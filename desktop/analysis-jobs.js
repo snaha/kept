@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { access } from 'node:fs/promises'
 import path from 'node:path'
 import { REFUSED_REASON } from './analysis/analyser.js'
 import { currentMethod, decodeVector } from './analysis/methods.js'
@@ -19,12 +20,13 @@ export const ANALYSE_PROCESS = 'analyser'
 export const ANALYSE_PRIORITY = -10
 export const ANALYSE_MODULE = new URL('./jobs/analyse-job.js', import.meta.url).href
 const CANDIDATE_PAGE = 500
+const fileExists = file => access(file).then(() => true, () => false)
 
 export const analyseSubject = (method, assetId) => `${method.id}@${method.version}:${assetId}`
 
 // catalog: the catalog store (getAsset, getAlbum, analysisCandidates). features: the feature store.
 // folders: () => the music folders. ffmpeg: the decoder's path, or undefined. modelDir: the models folder.
-export function createAnalysis({ catalog, features, folders, ffmpeg, modelDir, method = currentMethod(), module = ANALYSE_MODULE, now = Date.now, exists = existsSync, onError }) {
+export function createAnalysis({ catalog, features, folders, ffmpeg, modelDir, method = currentMethod(), module = ANALYSE_MODULE, now = Date.now, exists = fileExists, onError }) {
   const key = { method: method.id, version: method.version }
   const modelFiles = [`${method.model}.onnx`, `${method.model.replace('-music-512', '')}-basis.f32`]
   const missing = !ffmpeg ? 'no audio decoder' : !modelFiles.every(name => existsSync(path.join(modelDir, name))) ? 'no sound model' : ''
@@ -35,6 +37,11 @@ export function createAnalysis({ catalog, features, folders, ffmpeg, modelDir, m
     const folderOf = roots()
     const location = asset.locations.find(candidate => candidate.availability === 'available' && folderOf.has(candidate.sourceId))
     return location && path.join(folderOf.get(location.sourceId), ...location.path.split('/'))
+  }
+  // Asynchronous: a sleeping or unplugged drive must not hold up the main process while playback runs.
+  const hasFile = async asset => {
+    const file = fileOf(asset)
+    return !!file && await exists(file)
   }
   const sourceOf = asset => asset.locations.find(candidate => candidate.availability === 'available' && roots().has(candidate.sourceId))?.sourceId
   const aggregate = async albumId => {
@@ -53,8 +60,7 @@ export function createAnalysis({ catalog, features, folders, ffmpeg, modelDir, m
       if (!asset) return { assetId, ...key, outcome: 'gone' }
       if (!asset.analysisAllowed) return refusal(assetId)
       // A file that is not there now (a drive unplugged since the scan) waits for the next sweep. It is not unreadable.
-      const file = fileOf(asset)
-      if (!file || !exists(file)) return { assetId, ...key, outcome: 'unavailable' }
+      if (!await hasFile(asset)) return { assetId, ...key, outcome: 'unavailable' }
       return undefined
     },
     async prepare(job) {
@@ -112,8 +118,43 @@ export function createAnalysis({ catalog, features, folders, ffmpeg, modelDir, m
     return stats
   }
 
+  // How much of the collection this method version has heard, from the catalog as it is now. Read-only.
+  // tracks: the ones that may be analysed. analysed + unreadable + unavailable + waiting = tracks.
+  async function coverage() {
+    const counts = { tracks: 0, analysed: 0, unreadable: 0, unavailable: 0, waiting: 0, refused: 0 }
+    let after
+    do {
+      const page = await catalog.analysisCandidates({ after, limit: CANDIDATE_PAGE })
+      const allowed = page.assets.filter(asset => asset.analysisAllowed)
+      counts.refused += page.assets.length - allowed.length
+      const { assets } = allowed.length ? await features.assetOutcomes({ ...key, assetIds: allowed.map(asset => asset.assetId) }) : { assets: [] }
+      const outcomes = new Map(assets.map(asset => [asset.assetId, asset.outcome]))
+      const pending = allowed.filter(asset => outcomes.get(asset.assetId) !== 'done' && outcomes.get(asset.assetId) !== 'unreadable')
+      const present = new Set((await Promise.all(pending.map(async asset => (await hasFile(asset) ? asset.assetId : undefined)))).filter(Boolean))
+      for (const asset of allowed) {
+        counts.tracks++
+        const outcome = outcomes.get(asset.assetId)
+        if (outcome === 'done') counts.analysed++
+        else if (outcome === 'unreadable') counts.unreadable++
+        else if (!present.has(asset.assetId)) counts.unavailable++
+        else counts.waiting++
+      }
+      after = page.next
+    } while (after !== undefined)
+    return { ...counts, ready: !missing, missing: missing || undefined }
+  }
+
   return {
-    method, jobClass, ready: !missing, missing,
+    method, jobClass, ready: !missing, missing, coverage,
+    // Forgets every sound it has heard and listens to the whole collection again. Similar albums and
+    // sound traits come back as tracks are analysed again.
+    async restart(worker, onPurged) {
+      // Let any scan sweep finish before clearing its results. The service holds off new sweeps.
+      await running
+      await features.pruneMethods({ keep: [] })
+      onPurged?.()
+      return sweepOnce(worker)
+    },
     // One sweep at a time. A sweep asked for while one runs is run once more after it.
     sweep(worker, signal) {
       if (running) { again = true; return running }
