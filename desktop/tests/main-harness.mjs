@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import { newControlSecret } from '../profiles.js'
 
 export async function until(predicate, message) {
   const deadline = Date.now() + 2000;
@@ -25,7 +26,7 @@ export async function mainHarness({ setupComplete = false, migrationError, launc
     directory, trace: [], windows: [], handlers: new Map(), children: [], databases: [], catalogs: [],
     config: { setupComplete, musicFolders: [], musicFolder: '', source: 'empty' },
     profile: { name: 'review', root: directory, directory: path.join(directory, 'profile'), existingDirectory: path.join(directory, 'normal'), existing: false, portable: true },
-    app: new EventEmitter(), migrationError, saveError: undefined, paths: {}, launchFailure, pauses: [], restarts: 0,
+    app: new EventEmitter(), migrationError, saveError: undefined, paths: {}, launchFailure, pauses: [], restarts: 0, newControlSecret,
   };
   state.migration = new Promise(resolve => { state.finishMigration = resolve; });
   Object.assign(state.app, {
@@ -88,6 +89,7 @@ export async function mainHarness({ setupComplete = false, migrationError, launc
       export const readJSON = (file, fallback = {}) => existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : fallback;
       export const writeJSON = (file, value) => { if (state.writeError) throw state.writeError; writeFileSync(file, JSON.stringify(value)); };
       export const launchProfile = () => { if (state.launchFailure) throw new Error(state.launchFailure); return state.profile; };
+      export const newControlSecret = state.newControlSecret
       export const loadProfile = () => state.config;
       export const saveProfile = () => { if (state.saveError) { const error = state.saveError; state.saveError = undefined; throw error; } };
       export function lockProfile() {} export function rememberProfile() {}
@@ -161,6 +163,8 @@ export async function mainHarness({ setupComplete = false, migrationError, launc
     await build({
       entryPoints: [new URL('../main.js', import.meta.url).pathname], outfile,
       bundle: true, platform: 'node', format: 'esm', logLevel: 'silent',
+      // ws is CommonJS and requires node builtins at load; an ESM bundle has no require of its own
+      banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
       plugins: [{ name: 'main-fixture', setup(builder) {
         builder.onResolve({ filter: /^(electron|node:child_process|\.\/(profiles|storage-migration|music-database|catalog-database|library-service)\.js)$/ }, ({ path: name }) => ({ path: mapping[name], namespace: 'fixture' }));
         if (spotifyClientId) builder.onResolve({ filter: /^node:fs\/promises$/ }, ({ importer }) => {

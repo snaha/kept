@@ -1,6 +1,6 @@
 import type { ScanStatus } from 'subsonic-api';
 import { ok, session } from './api.svelte';
-import { appendToSession, enqueue, play, player, beginCollectionOperation, queueSession, type Grid } from './player.svelte';
+import { appendToSession, enqueue, play, player, beginCollectionOperation, queueSession, remote, type Grid } from './player.svelte';
 import { type Collection, type Track } from './music';
 import { localCatalog } from './local-catalog';
 export { album, playlist, localTrack } from './local-catalog';
@@ -15,6 +15,7 @@ class LibraryState {
   tiles = $state.raw<Tile[]>([]);
   revision = $state(0);
   loading = $state(false);
+  artistLoading = $state(false);
   error = $state('');
   source = $state<'all' | 'local'>('all');
   scan = $state({ scanning: false, count: 0, checked: false, error: '', pending: false, startError: '' });
@@ -23,7 +24,7 @@ class LibraryState {
   aliases = $state.raw<ReadonlyMap<string, string>>(new Map())
 }
 export const library = new LibraryState();
-let localTiles: Tile[] = [], req = 0, pickRequest = 0, listing = true;
+let localTiles: Tile[] = [], req = 0, artistRequest = 0, pickRequest = 0, listing = true;
 let viewAccount: typeof session.api
 /** The tile a collection ID names here: itself, or the catalog album the music server knows by that ID. */
 export const tileIdOf = (id: string | undefined) => (id === undefined ? undefined : library.aliases.get(id) ?? id);
@@ -55,6 +56,7 @@ export async function setMode(mode: Mode, refresh = false) {
   const keepTiles = listing && mode === library.mode && sameAccount
   if (!sameAccount) resetCatalogChoice()
   viewAccount = api
+  library.artistLoading = false;
   library.mode = mode; library.loading = true; library.error = ''; listing = true;
   if (!keepTiles) { localTiles = []; publish(false); }
   try {
@@ -122,7 +124,7 @@ export function watchScan() {
       if (!previous || previous.count !== next.count || previous.lastScan !== next.lastScan || (previous.scanning && !next.scanning)) { refreshPending = true; library.revision++; }
       previous = next;
       const now = performance.now();
-      if (listing && !library.loading && (!next.scanning ? refreshPending : now - lastRefresh >= 5000)) {
+      if (listing && !library.loading && !library.artistLoading && (!next.scanning ? refreshPending : now - lastRefresh >= 5000)) {
         refreshPending = false; lastRefresh = now;
         await setMode(library.mode, true);
       }
@@ -142,8 +144,8 @@ export function watchCatalog() {
   const refresh = () => {
     timer = undefined;
     if (catalogSource.active !== 'virtual' || !session.api) return;
-    // A load in flight owns the list: come back when it is done rather than supersede it.
-    if (library.loading) { timer = setTimeout(refresh, CATALOG_REFRESH_RETRY); return; }
+    // A load in flight, or an artist the user opened, owns the list: come back when it is done rather than supersede it.
+    if (library.loading || library.artistLoading) { timer = setTimeout(refresh, CATALOG_REFRESH_RETRY); return; }
     // An artist's albums picked from search are not a listing: only the open album and the search follow the change.
     if (listing) void setMode(library.mode, true); else library.revision++;
   };
@@ -163,36 +165,47 @@ export async function* trackPages(t: Tile): AsyncGenerator<Track[]> {
   const api = session.api; if (!api) throw new Error('Your library is not connected.');
   yield* trackPagesOf(api, t);
 }
+// Browsing an artist changes only this screen, so a phone in Control mode browses on its own.
+async function browseArtist(t: Tile) {
+  const api = session.api, mine = ++artistRequest, modeRequest = req;
+  const current = () => mine === artistRequest && modeRequest === req && api === session.api;
+  library.artistLoading = true; library.error = '';
+  try {
+    if (!api) throw new Error('Your library is not connected.');
+    const albums = await artistAlbumsOf(api, t);
+    if (!current()) return;
+    req++; library.loading = false;
+    listing = false; library.mode = 'albums'; library.tiles = albums;
+  } catch (error) {
+    if (current()) library.error = (error as Error).message;
+  } finally { if (mine === artistRequest) library.artistLoading = false; }
+}
 export async function pick(t: Tile) {
+  if (t.kind === 'artist') return browseArtist(t);
+  if (remote.send) return remote.send({ type: 'command', name: 'play', collection: t });
   const mine = ++pickRequest; player.loadingCollectionId = t.id; player.error = '';
   const selection = ++player.requestRevision, api = session.api;
   const operation = beginCollectionOperation('play', t.id);
   try {
-    if (t.kind !== 'artist') {
-      let version: number | undefined;
-      for await (const tracks of trackPages(t)) {
-        if (mine !== pickRequest || api !== session.api) return;
-        const included = tracks.filter(track => track.available).map(track => ({ ...track, playbackOrigin: t }));
-        if (!included.length) continue;
-        if (version === undefined) {
-          if (selection !== player.requestRevision) return;
-          version = play(included, 0, operation.id);
-          if (version < 0) return;
-        }
-        else if (!appendToSession(included, version)) return;
+    let version: number | undefined;
+    for await (const tracks of trackPages(t)) {
+      if (mine !== pickRequest || api !== session.api) return;
+      const included = tracks.filter(track => track.available).map(track => ({ ...track, playbackOrigin: t }));
+      if (!included.length) continue;
+      if (version === undefined) {
+        if (selection !== player.requestRevision) return;
+        version = play(included, 0, operation.id);
+        if (version < 0) return;
       }
-      if (version === undefined) throw new Error('This collection contains no music tracks.');
-      return;
+      else if (!appendToSession(included, version)) return;
     }
-    if (!api) throw new Error('Your library is not connected.');
-    const albums = await artistAlbumsOf(api, t);
-    if (mine !== pickRequest || selection !== player.requestRevision || api !== session.api) return;
-    req++; listing = false; library.mode = 'albums'; library.tiles = albums;
+    if (version === undefined) throw new Error('This collection contains no music tracks.');
   } catch (error) { if (mine === pickRequest && api === session.api) operation.fail(error); }
   finally { operation.finish(); if (mine === pickRequest) player.loadingCollectionId = ''; }
 }
 let addTail = Promise.resolve();
-export function addCollection(t: Tile) {
+export function addCollection(t: Tile, { revealQueue = true } = {}) {
+  if (remote.send) { remote.send({ type: 'command', name: 'add', collection: t }); return addTail; }
   const version = queueSession(), api = session.api;
   const operation = beginCollectionOperation('add', t.id);
   addTail = addTail.then(async () => {
@@ -203,7 +216,7 @@ export function addCollection(t: Tile) {
         if (version !== queueSession() || api !== session.api) return;
         const included = tracks.filter(track => track.available).map(track => ({ ...track, playbackOrigin: t }));
         if (!included.length) continue;
-        if (!includedTracks) enqueue(included); else if (!appendToSession(included, version)) return;
+        if (!includedTracks) enqueue(included, { revealQueue }); else if (!appendToSession(included, version)) return;
         includedTracks = true;
       }
       if (!includedTracks) throw new Error('This collection contains no music tracks.');
@@ -212,13 +225,15 @@ export function addCollection(t: Tile) {
   });
   return addTail;
 }
-export function disposeLibrary() { req++; pickRequest++; }
+export function disposeLibrary() { req++; artistRequest++; pickRequest++; library.artistLoading = false; }
 
-export function grid(): Grid {
-  const tiles = browseCollections(library.tiles).filter((t) => t.available), cum = new Float64Array(tiles.length + 1);
+export function grid(): Grid { return gridFor(browseCollections(library.tiles)) }
+export function gridFor(collections: Collection[]): Grid {
+  const tiles = collections.filter(tile => tile.available)
+  const cum = new Float64Array(tiles.length + 1)
   tiles.forEach((t, i) => (cum[i + 1] = cum[i] + Math.max(1, t.count)));
   return {
-    count: cum[tiles.length], key: tiles.map((t) => t.id).join(),
+    collections: tiles, count: cum[tiles.length], key: tiles.map((t) => t.id).join(),
     find: (albumId) => { const id = tileIdOf(albumId), i = tiles.findIndex((t) => t.kind === 'album' && t.id === id); return i < 0 ? -1 : cum[i]; },
     async song(n) {
       let lo = 0, hi = tiles.length - 1;

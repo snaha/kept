@@ -318,9 +318,11 @@ try {
     run('wait', '500');
     run('press', '/');
     run('fill', '[aria-label="Search library"]', 'Included song 1');
-    run('wait', '.results .song-row');
+    // The synthetic server's search also matches other songs once it answers: name the row instead of taking the first.
+    const addSearched = button('Add Included song 1 with a longer title to queue');
+    run('wait', addSearched);
     const commandsBeforeAdd = run('eval', 'window.__auditCommands.length').trim();
-    run('click', '.results .song-row .add');
+    run('click', addSearched);
     assert(`window.__auditCommands.length===${commandsBeforeAdd}`, 'Catalog Add to queue must not start playback');
     run('wait', '.now-playing');
     assert(`document.querySelectorAll('.now-playing .song').length===3 && document.querySelector('.bar .btns button[aria-label="Play"]')`, `Catalog Add to queue must reveal the appended occurrence while playback stays paused; trace=${run('eval', 'JSON.stringify(window.__auditCommands)').trim()}`);

@@ -359,6 +359,22 @@ describe('a change in the library while the wall is open', () => {
     stop()
   })
 
+  it('lets an artist the user opened finish loading when the library changes meanwhile', async () => {
+    const gate = deferred<void>()
+    let held = false
+    install({ catalogAlbums: async request => { if (held) await gate.promise; return bridge.catalogAlbums(request) } }); jobs(0)
+    const stop = watchCatalog()
+    await setMode('albums')
+    held = true
+    const opened = pick({ id: 'local:artist:Aardvark', rawId: 'artist:Aardvark', source: 'local', kind: 'artist', title: 'Aardvark', sub: 'Artist', cover: '', count: 1, available: true })
+    changed()
+    await new Promise(resolve => setTimeout(resolve, SEARCH_SETTLE))
+    gate.resolve(); await opened
+    await new Promise(resolve => setTimeout(resolve, REFRESH_WAIT.timeout / 2))
+    expect(library.tiles.map(tile => tile.title)).toEqual(['Another'])
+    stop()
+  })
+
   it('refreshes the open album in place when a repair renames a track, and leaves the server catalog alone', async () => {
     install(); jobs(0)
     const stop = watchCatalog()
