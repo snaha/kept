@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { control } from './control-client.svelte'
   import { keyboardScope } from './keyboard';
   import { onMount, tick, type Snippet } from 'svelte';
   import ArtworkView from './ArtworkView.svelte';
@@ -79,7 +80,7 @@
   if (menu) dismissActions(menu, false);
 }} />
 
-<ArtworkView id="player-view" className="now-playing" {palette} label="Now playing and queue" bind:listElement bind:bodyElement onkeydown={event => {
+<ArtworkView id="player-view" className={control.active ? 'now-playing remote-player' : 'now-playing'} {palette} label="Now playing and queue" bind:listElement bind:bodyElement onkeydown={event => {
   if (event.defaultPrevented) return;
   if ((event.target as HTMLElement).closest('.select-song') && !event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
     event.preventDefault(); event.stopPropagation();
@@ -126,7 +127,7 @@
         requestAnimationFrame(() => document.getElementById(`player-tab-${player.queueTab}`)?.focus());
       }}>
         <button id="player-tab-queue" role="tab" aria-selected={player.queueTab === 'queue'} aria-controls="player-track-list" tabindex={player.queueTab === 'queue' ? 0 : -1} onclick={() => void selectTab('queue')}>Queue <span>{player.queue.length}</span></button>
-        <button id="player-tab-history" role="tab" aria-selected={player.queueTab === 'history'} aria-controls="player-track-list" tabindex={player.queueTab === 'history' ? 0 : -1} onclick={() => void selectTab('history')}>Recently played <span>{listeningHistory.total}</span></button>
+        <button id="player-tab-history" role="tab" aria-selected={player.queueTab === 'history'} aria-controls="player-track-list" tabindex={player.queueTab === 'history' ? 0 : -1} onclick={() => void selectTab('history')}>{control.active ? 'Phone history' : 'Recently played'} <span>{listeningHistory.total}</span></button>
       </div>
       <div id="player-track-list" aria-busy={player.queueTab === 'history' && listeningHistory.loading} role="tabpanel" aria-labelledby={`player-tab-${player.queueTab}`}>
       {#if player.queueTab === 'history'}
@@ -139,10 +140,12 @@
         {#each recent as entry (entry.id)}
           {@const song = historyTrack(entry.context.queue[entry.index])}
           {@const origin = song.playbackOrigin || entry.context.origin}
+          <!-- In Control mode the computer resolves catalog tracks itself, whatever the phone could reach. -->
+          {@const playable = song.available || (control.active && song.catalogRef?.kind === 'asset')}
           <div class="song">
-            <button class="select-song recent-song" onclick={() => replayHistory(entry)} disabled={!song.available} aria-label="Play {song.title} from {origin?.title || song.album || 'your queue'}">
+            <button class="select-song recent-song" onclick={() => replayHistory(entry)} disabled={!playable} aria-label="Play {song.title} from {origin?.title || song.album || 'your queue'}">
               {#if song.cover}<img class="history-cover" src={song.cover} alt="" loading="lazy" />{:else}<span class="history-cover placeholder" aria-hidden="true"></span>{/if}
-              <span class="t">{song.title}<small>{song.artist}</small><small>{origin ? `${origin.kind === 'playlist' ? 'Playlist' : origin.kind === 'album' ? 'Album' : 'Artist'} · ${origin.title}` : song.album || 'Queue'} · {song.source}{song.available ? '' : ' · unavailable'}</small></span>
+              <span class="t">{song.title}<small>{song.artist}</small><small>{origin ? `${origin.kind === 'playlist' ? 'Playlist' : origin.kind === 'album' ? 'Album' : 'Artist'} · ${origin.title}` : song.album || 'Queue'} · {song.source}{playable ? '' : ' · unavailable'}</small></span>
               <time datetime={new Date(entry.playedAt).toISOString()}>{playedAt(entry.playedAt)}</time>
             </button>
           </div>

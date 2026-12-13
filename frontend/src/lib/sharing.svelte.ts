@@ -4,6 +4,7 @@ import { currentPageUrl, serverUrl } from './connection-security'
 import { randomId } from './random-id'
 
 const USER = 'share'
+export type ShareMode = 'control' | 'library'
 const HTTP_NO_CONTENT = 204
 type ShareUser = Record<string, unknown> & { id: string; userName: string; isAdmin: boolean }
 let operation = 0
@@ -19,7 +20,7 @@ function shareUser(value: unknown): ShareUser {
 
 // Browser credentials belong to a normalized server (including its base path)
 // and the account managing that server. Desktop credentials stay profile-local.
-export async function shareLink(signal?: AbortSignal) {
+export async function shareLinks(signal?: AbortSignal) {
   const current = ++operation
   const api = session.api
   const username = session.username
@@ -97,5 +98,11 @@ export async function shareLink(signal?: AbortSignal) {
     fragment.set('catalog', catalog.key)
     fragment.set('origin', catalog.origin)
   }
-  return `${frontend}#${fragment}`
+  const library = `${frontend}#${fragment}`
+  // The Control link is the Library link plus the secret that lets the phone drive the computer's playback.
+  if (!d?.controlSecret) return { library, control: undefined }
+  const control = new URLSearchParams(fragment)
+  control.set('m', 'control')
+  control.set('c', d.controlSecret)
+  return { library, control: `${frontend}#${control}` }
 }

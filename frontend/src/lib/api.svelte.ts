@@ -4,11 +4,12 @@ import { serverUrl } from './connection-security'
 import { randomId } from './random-id'
 import { rememberLanShare, type LanShare } from './lan-catalog'
 import { playbackResolver } from './playback-ref'
+import { rememberShareMode } from './control-mode.svelte'
 
-type Creds = { url: string; username: string; password: string };
+type Creds = { url: string; username: string; password: string; controlSecret?: string };
 let loginRevision = 0
 
-export const session = $state<{ api: SubsonicAPI | null; base: string; authQs: string; username: string; admin: boolean; error: string }>({
+export const session = $state<{ api: SubsonicAPI | null; base: string; authQs: string; username: string; admin: boolean; error: string; controlSecret?: string }>({
   api: null, base: '', authQs: '', username: '', admin: false, error: '',
 });
 
@@ -46,18 +47,19 @@ async function signIn(c: Creds, share?: Partial<LanShare>) {
   session.authQs = u.searchParams.toString()
   session.username = c.username
   session.admin = false
+  session.controlSecret = c.controlSecret
   session.api = api
   const admin = ok(await api.getUser({ username: c.username })).user.adminRole
   if (mine !== loginRevision) return
   session.admin = admin
-  writePreference('creds', JSON.stringify({ url: c.url, username: c.username, password: c.password, lan }))
+  writePreference('creds', JSON.stringify({ url: c.url, username: c.username, password: c.password, controlSecret: c.controlSecret, lan }))
 }
 
 export function logout() {
   loginRevision++
   rememberLanShare(undefined)
   if (!window.desktop) playbackResolver.clear()
-  writePreference('creds', null); session.api = null;
+  writePreference('creds', null); session.controlSecret = undefined; session.api = null;
 }
 
 export async function restore() {
@@ -76,8 +78,11 @@ export async function restore() {
   if (h.get('u') && h.get('p') && h.get('s')) {
     history.replaceState(undefined, '', location.pathname)
     const server = h.get('s')!
-    await restoreAccount({ url: server, username: h.get('u')!, password: h.get('p')! },
+    const controlSecret = h.get('m') === 'control' ? h.get('c') || undefined : undefined
+    await restoreAccount({ url: server, username: h.get('u')!, password: h.get('p')!, controlSecret },
       { origin: h.get('origin') ?? undefined, key: h.get('catalog') ?? undefined, server })
+    // Only the sign-in this link made switches the phone to Control: a failed or overtaken one leaves it alone.
+    if (controlSecret && session.api && session.controlSecret === controlSecret) rememberShareMode('control')
     return
   }
   // the desktop app injects its local server and account; otherwise use what the user typed last time
@@ -88,7 +93,8 @@ export async function restore() {
   }
   const saved = readJsonPreference<Partial<Creds> & { lan?: Partial<LanShare> }>('creds', {})
   if (saved && typeof saved.url === 'string' && typeof saved.username === 'string' && typeof saved.password === 'string') {
-    await restoreAccount({ url: saved.url, username: saved.username, password: saved.password }, saved.lan)
+    const controlSecret = typeof saved.controlSecret === 'string' ? saved.controlSecret : undefined
+    await restoreAccount({ url: saved.url, username: saved.username, password: saved.password, controlSecret }, saved.lan)
   }
 }
 
