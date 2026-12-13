@@ -34,3 +34,7 @@ tagsmith/fixtures/local/
 
 tagsmith/dist/
 desktop/tagsmith-read.js
+
+# Local agent checkouts and personal settings. Shared skills and settings in .claude/ stay committable.
+.claude/worktrees/
+.claude/settings.local.json
