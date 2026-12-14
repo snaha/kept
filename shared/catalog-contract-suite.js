@@ -250,6 +250,18 @@ export function runCatalogContractSuite(label, createService) {
     await assert.rejects(service.recordUserDecision({ kind: 'favorite', subject: { kind: 'album', id: 'album-none' }, value: true, decidedAt: T4 }), /^Error: unknown-subject:/)
   })
 
+  run('lists what every source said about a subject, also the values that do not win', async service => {
+    for (const source of [folder, navidrome, model]) await service.registerSource(source)
+    const { assetIds: [assetId] } = await service.ingestScan(scan([file('one', 'nd-album', 1), file('two', 'nd-album', 2)]))
+    const subject = { kind: 'asset', id: assetId }
+    await service.recordObservation({ sourceId: folder.id, subject, field: 'title', value: 'One', observedAt: T1 })
+    await service.recordObservation({ sourceId: model.id, subject, field: 'title', value: 'One (guess)', observedAt: T2 })
+    const { observations } = await service.listObservations({ subject })
+    assert.deepEqual(observations.filter(item => item.field === 'title').map(item => [item.sourceId, item.value, item.evidenceClass]), [[folder.id, 'One', 'deterministic'], [model.id, 'One (guess)', 'model']])
+    assert.equal((await service.getAsset({ assetId })).asset.fields.title.value, 'One')
+    await assert.rejects(service.listObservations({ subject: { kind: 'asset', id: 'asset-none' } }), /^Error: unknown-subject:/)
+  })
+
   run('refuses analysis for assets of a source that forbids it', async service => {
     await service.registerSource({ ...folder, policy: { ...policy, analysisAllowed: false } })
     await service.registerSource(navidrome)

@@ -325,6 +325,10 @@ export function createFakeCatalogService() {
     },
     getAlbum: request => ({ album: albums.has(request?.albumId) ? albumView(request.albumId) : undefined }),
     getAsset: request => ({ asset: assets.has(request?.assetId) ? assetView(assets.get(request.assetId)) : undefined }),
+    listObservations(request) {
+      const subject = requireSubject(request?.subject)
+      return { observations: [...observations.values()].filter(item => item.subject.kind === subject.kind && item.subject.id === subject.id) }
+    },
     getPlaybackLinks(request) {
       const ids = request?.assetIds
       if (!Array.isArray(ids) || ids.length > MAX_PLAYBACK_LINKS || !ids.every(isCatalogId)) throw invalid('playback assets')

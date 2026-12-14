@@ -131,6 +131,7 @@
           "catalog-bridge.js",
           "catalog-ledger.js",
           "catalog-projection.js",
+          "field-comparison.js",
           "tool-contracts.js",
           "tool-runner.js",
           "tool-support.js",

@@ -1,0 +1,35 @@
+// How the sources compare on one field of one track, as pure functions. Types: field-comparison.d.ts.
+
+// A value the user did not set is suggested only when the sources behind it are this sure together.
+export const SUGGEST_FROM = 0.75
+const SPACES = /\s+/g
+
+// Two sources say the same when their text matches after Unicode and spacing are normalised.
+// Case and punctuation are kept: they are what a correction is often about.
+export const candidateText = value => (value === undefined ? '' : String(value).normalize('NFC').replace(SPACES, ' ').trim())
+
+// candidates: [{ value, sourceId, label, confidence, basis? }]. current: the value the catalog shows.
+// Sources that share a basis (the music server reads the same file tags) are one witness: they
+// are listed together and counted once. Witnesses that agree are combined as independent, so
+// two that are each 60% sure are 84% sure together.
+export function compareField(candidates, current) {
+  const grouped = new Map()
+  for (const candidate of candidates) {
+    const value = candidateText(candidate.value)
+    if (!value) continue
+    const option = grouped.get(value) ?? { value, sources: [], witnesses: new Map() }
+    const basis = candidate.basis ?? candidate.sourceId
+    option.sources.push({ id: candidate.sourceId, label: candidate.label, confidence: candidate.confidence, basis: candidate.basis })
+    option.witnesses.set(basis, Math.max(option.witnesses.get(basis) ?? 0, candidate.confidence))
+    grouped.set(value, option)
+  }
+  const shown = candidateText(current)
+  const options = [...grouped.values()].map(({ witnesses, ...option }) => ({
+    ...option, witnesses: witnesses.size, current: option.value === shown,
+    confidence: 1 - [...witnesses.values()].reduce((doubt, confidence) => doubt * (1 - confidence), 1),
+  })).sort((a, b) => b.confidence - a.confidence || b.witnesses - a.witnesses || (a.value < b.value ? -1 : 1))
+  const [best, next] = options
+  const agreement = !best ? 'none' : next ? 'disagree' : best.witnesses > 1 ? 'agree' : 'single'
+  const suggested = best && !best.current && best.confidence >= SUGGEST_FROM && best.confidence > (next?.confidence ?? 0) ? best.value : undefined
+  return { options, agreement, suggested }
+}

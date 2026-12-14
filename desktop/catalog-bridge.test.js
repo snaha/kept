@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createCatalogBridge, validateCatalogBridgeRequest } from '../shared/catalog-bridge.js'
+import { DEFAULT_CONFIDENCE, FILE_TAGS_BASIS, createCatalogBridge, validateCatalogBridgeRequest } from '../shared/catalog-bridge.js'
+import { compareField } from '../shared/field-comparison.js'
+import { MAX_OPERATIONS, MAX_SUMMARY_LENGTH } from '../shared/catalog-ledger.js'
 import { createFakeCatalogService } from '../shared/catalog-fake.js'
 
 const T1 = 1000, T2 = 2000
@@ -125,4 +127,241 @@ test('requests of the catalog and review operations are validated before they cr
     ['activity', [{ offset: -1 }]], ['activity', [{ offset: '1' }]],
   ]
   for (const [method, args] of invalid) assert.throws(() => validateCatalogBridgeRequest(method, args), /Invalid catalog request/, `${method} ${JSON.stringify(args)}`)
+})
+
+test('a track is reviewed against its sources, and what the user picks is one change set that undoes field by field', async () => {
+  const { service, blueId } = await library()
+  const MB_SURE = 0.9, RULE_SURE = 0.5
+  let clock = T2, online = true
+  const suggestions = async ({ fields }) => {
+    if (!online) throw new Error('offline')
+    return [
+      { field: 'title', value: `${fields.title} (Remastered)`, sourceId: musicbrainz.id, label: 'MusicBrainz', confidence: MB_SURE },
+      { field: 'title', value: 'So  What', sourceId: 'tagsmith-filename', label: 'File name', confidence: RULE_SURE },
+      { field: 'title', value: 'x', sourceId: '../not-an-id', label: 'Bad', confidence: MB_SURE },
+    ]
+  }
+  const bridge = createCatalogBridge(service, { now: () => ++clock, suggestions })
+  const { album } = await bridge.catalogAlbum({ albumId: blueId })
+  const [{ assetId }] = album.tracks, subject = { kind: 'asset', id: assetId }
+  // The music server reads the same tags as the folder: listed, and counted as one witness.
+  await service.recordObservation({ sourceId: navidrome.id, subject, field: 'title', value: 'So What', observedAt: T2 })
+  const before = (await service.getAsset({ assetId })).asset
+  const reviewed = async () => bridge.trackReview({ assetId })
+  const title = field(await reviewed(), 'title')
+  assert.deepEqual([title.value, title.origin, title.undoable], ['So What', 'tags', false])
+  assert.deepEqual(title.candidates.map(item => [item.label, item.value, item.confidence, item.basis]), [
+    ['File tags', 'So What', DEFAULT_CONFIDENCE.tags, FILE_TAGS_BASIS], ['Navidrome', 'So What', DEFAULT_CONFIDENCE.tags, FILE_TAGS_BASIS],
+    ['MusicBrainz', 'So What (Remastered)', MB_SURE, undefined], ['File name', 'So  What', RULE_SURE, undefined],
+  ])
+  const compared = compareField(title.candidates, title.value)
+  assert.deepEqual(compared.options.map(option => [option.value, option.witnesses, option.sources.length, option.current]), [['So What (Remastered)', 1, 1, false], ['So What', 2, 3, true]])
+  assert.deepEqual([compared.agreement, compared.suggested, compared.options[1].confidence.toFixed(2)], ['disagree', 'So What (Remastered)', '0.80'])
+  assert.equal(compareField(field(await reviewed(), 'artist').candidates, 'Miles Davis').agreement, 'single')
+
+  // Accepting a suggestion and typing another value is one gesture: one receipt.
+  const request = { assetId, values: { title: ' So What (Remastered) ', artist: 'Miles Davis Sextet' }, changeId: 'change:review-1' }
+  assert.deepEqual(await bridge.applyTrackReview(request), { applied: true, changeId: 'change:review-1', fields: ['title', 'artist'] })
+  assert.deepEqual(await bridge.applyTrackReview(request), { applied: true, changeId: 'change:review-1', fields: ['title', 'artist'] })
+  assert.deepEqual(await bridge.applyTrackReview({ assetId, values: { title: 'So What (Remastered)' } }), { applied: false, reason: 'unchanged' })
+  const track = async () => { const [first] = (await bridge.catalogAlbum({ albumId: blueId })).album.tracks; return [first.title, first.artist] }
+  assert.deepEqual(await track(), ['So What (Remastered)', 'Miles Davis Sextet'])
+  assert.deepEqual((await bridge.catalogSearch({ query: 'remastered', tracks: { offset: 0, limit: 5 } })).tracks.map(item => item.assetId), [assetId])
+  const receipts = async () => (await bridge.activity()).entries.map(entry => [entry.id, entry.summary, entry.undone, entry.operations.map(item => [item.label, item.before, item.after, item.undone])])
+  assert.deepEqual(await receipts(), [['change:review-1', 'Reviewed the details of So What', false, [['Title', 'So What', 'So What (Remastered)', false], ['Artist', 'Miles Davis', 'Miles Davis Sextet', false]]]])
+  // The user's value is certain, so nothing is suggested over it. The file is as it was.
+  const mine = field(await reviewed(), 'title')
+  assert.deepEqual([mine.origin, mine.undoable, mine.candidates.at(-1).label, compareField(mine.candidates, mine.value).suggested], ['user', true, 'You', undefined])
+  const after = (await service.getAsset({ assetId })).asset
+  assert.deepEqual([after.contentHash, after.locations], [before.contentHash, before.locations])
+
+  // Undo one field, then the rest of the change set from Activity.
+  assert.deepEqual(await bridge.undoField({ assetId, field: 'title' }), { status: 'undone' })
+  assert.deepEqual(await track(), ['So What', 'Miles Davis Sextet'])
+  assert.deepEqual((await receipts())[0][3].map(item => item[3]), [true, false])
+  assert.equal((await bridge.undoField({ assetId, field: 'title' })).status, 'blocked')
+  assert.deepEqual(await bridge.undo({ id: 'change:review-1' }), { status: 'undone' })
+  assert.deepEqual([await track(), (await receipts())[0][2]], [['So What', 'Miles Davis'], true])
+  assert.equal(field(await reviewed(), 'artist').origin, 'tags')
+
+  // A service that cannot be asked leaves the stored sources on show.
+  online = false
+  const offline = await reviewed()
+  assert.deepEqual([offline.complete, field(offline, 'title').candidates.map(item => item.label)], [false, ['File tags', 'Navidrome']])
+  assert.deepEqual(await bridge.trackReview({ assetId: 'asset-none' }), { assetId: 'asset-none', fields: [], complete: true })
+
+  for (const [method, args] of [['track-review', [{ assetId }]], ['apply-track-review', [{ assetId, values: { title: 'A' } }]], ['undo-field', [{ assetId, field: 'artist' }]]]) assert.doesNotThrow(() => validateCatalogBridgeRequest(method, args))
+  for (const [method, args] of [
+    ['track-review', [{ assetId: '../x' }]], ['apply-track-review', [{ assetId, values: {} }]], ['apply-track-review', [{ assetId, values: { year: '1959' } }]],
+    ['apply-track-review', [{ assetId, values: { title: '  ' } }]], ['undo-field', [{ assetId, field: 'year' }]], ['undo-field', [{ assetId, albumId: blueId, field: 'title' }]],
+  ]) assert.throws(() => validateCatalogBridgeRequest(method, args), /Invalid catalog request/)
+})
+
+test('an album accepts every suggested field as one change set, leaving hand-set values and tracks without suggestions alone', async () => {
+  const { service, blueId } = await library()
+  const MB_SURE = 0.9, WEAK = 0.3
+  let clock = T2
+  const suggestions = async ({ fields }) => (fields.title === 'So What' ? [
+    { field: 'title', value: 'So What (Remastered)', sourceId: musicbrainz.id, label: 'MusicBrainz', confidence: MB_SURE },
+    { field: 'artist', value: 'Miles Davis Quintet', sourceId: musicbrainz.id, label: 'MusicBrainz', confidence: MB_SURE },
+  ] : [
+    { field: 'title', value: 'All Blues (Mono)', sourceId: musicbrainz.id, label: 'MusicBrainz', confidence: MB_SURE },
+    { field: 'artist', value: 'Davis', sourceId: 'tagsmith-filename', label: 'File name', confidence: WEAK },
+  ])
+  const bridge = createCatalogBridge(service, { now: () => ++clock, suggestions })
+  const { album } = await bridge.catalogAlbum({ albumId: blueId })
+  const [one, two] = album.tracks.map(track => track.assetId)
+  const shown = async () => (await bridge.catalogAlbum({ albumId: blueId })).album.tracks.map(track => [track.title, track.artist])
+  // The second title is the user's own: nothing is suggested over it. A weak artist suggestion is not one.
+  assert.deepEqual(await bridge.applyTrackReview({ assetId: two, values: { title: 'All Blues (mine)' } }), { applied: true, changeId: (await bridge.activity()).entries[0].id, fields: ['title'] })
+  const listed = await bridge.albumSuggestions({ albumId: blueId })
+  assert.deepEqual(listed.tracks.map(track => [track.assetId, track.changes.map(change => [change.field, change.from, change.to, change.by])]), [
+    [one, [['title', 'So What', 'So What (Remastered)', ['MusicBrainz']], ['artist', 'Miles Davis', 'Miles Davis Quintet', ['MusicBrainz']]]],
+  ])
+  assert.equal(listed.complete, true)
+  // A suggestion for the track the user set by hand is refused even if a stale review still names it.
+  const items = [
+    { assetId: one, field: 'title', value: 'So What (Remastered)' }, { assetId: one, field: 'artist', value: 'Miles Davis Quintet' },
+    { assetId: two, field: 'title', value: 'All Blues (Mono)' },
+  ]
+  const before = (await bridge.activity()).total
+  const request = { albumId: blueId, items, changeId: 'change:album-1' }
+  assert.deepEqual(await bridge.applyAlbumSuggestions(request), { applied: true, changeId: 'change:album-1', changes: 2, tracks: 1, skipped: 1 })
+  assert.deepEqual(await shown(), [['So What (Remastered)', 'Miles Davis Quintet'], ['All Blues (mine)', 'Miles Davis']])
+  // A resend after a lost reply applies nothing twice and is answered as the first send was.
+  assert.deepEqual(await bridge.applyAlbumSuggestions(request), { applied: true, changeId: 'change:album-1', changes: 2, tracks: 1, skipped: 1 })
+  const { entries, total } = await bridge.activity()
+  assert.equal(total, before + 1)
+  assert.deepEqual([entries[0].id, entries[0].summary, entries[0].operations.map(item => [item.label, item.before, item.after])], ['change:album-1', 'Accepted suggested details for Kind of Blue', [['Title', 'So What', 'So What (Remastered)'], ['Artist', 'Miles Davis', 'Miles Davis Quintet']]])
+  assert.deepEqual((await bridge.albumSuggestions({ albumId: blueId })).tracks, [])
+  assert.deepEqual(await bridge.applyAlbumSuggestions({ albumId: blueId, items: [items[0]] }), { applied: false, reason: 'unchanged' })
+
+  // One field can be undone on its own, then the whole change set from Activity.
+  assert.deepEqual(await bridge.undoField({ assetId: one, field: 'artist' }), { status: 'undone' })
+  assert.deepEqual(await shown(), [['So What (Remastered)', 'Miles Davis'], ['All Blues (mine)', 'Miles Davis']])
+  assert.deepEqual(await bridge.undo({ id: 'change:album-1' }), { status: 'undone' })
+  assert.deepEqual(await shown(), [['So What', 'Miles Davis'], ['All Blues (mine)', 'Miles Davis']])
+  assert.equal((await bridge.albumSuggestions({ albumId: blueId })).tracks.length, 1)
+
+  // Tracks the album does not own, and an album that is not known, are not written.
+  assert.deepEqual(await bridge.applyAlbumSuggestions({ albumId: blueId, items: [{ assetId: 'asset-none', field: 'title', value: 'x' }] }), { applied: false, reason: 'unchanged' })
+  assert.deepEqual(await bridge.albumSuggestions({ albumId: 'album-none' }), { albumId: 'album-none', tracks: [], complete: true })
+
+  assert.doesNotThrow(() => validateCatalogBridgeRequest('album-suggestions', [{ albumId: blueId }]))
+  assert.doesNotThrow(() => validateCatalogBridgeRequest('apply-album-suggestions', [request]))
+  for (const [method, args] of [
+    ['album-suggestions', [{ albumId: '../x' }]], ['album-suggestions', [{ albumId: blueId, assetId: one }]], ['apply-album-suggestions', [{ albumId: blueId, items: [] }]],
+    ['apply-album-suggestions', [{ albumId: blueId, items: [{ assetId: one, field: 'year', value: '1959' }] }]], ['apply-album-suggestions', [{ albumId: blueId, items: [{ assetId: one, field: 'title', value: '  ' }] }]],
+    ['apply-album-suggestions', [{ items }]], ['apply-album-suggestions', [{ albumId: blueId, items, changeId: '../x' }]],
+  ]) assert.throws(() => validateCatalogBridgeRequest(method, args), /Invalid catalog request/)
+})
+
+test('an album accept checks again when a hand edit lands while it is being checked, and leaves the hand edit alone', async () => {
+  const { service, blueId } = await library()
+  let clock = T2, during
+  // The hand edit lands while the accept reads the second track, after it has checked the first.
+  const watched = new Proxy(service, { get: (target, name) => name !== 'getAsset' ? target[name] : async request => {
+    const edit = request.assetId === during?.when ? during.edit : undefined
+    if (edit) { during = undefined; await edit() }
+    return target.getAsset(request)
+  } })
+  const bridge = createCatalogBridge(watched, { now: () => ++clock })
+  const [one, two] = (await bridge.catalogAlbum({ albumId: blueId })).album.tracks.map(track => track.assetId)
+  during = { when: two, edit: () => bridge.applyTrackReview({ assetId: one, values: { title: 'So What (mine)' } }) }
+  const items = [{ assetId: one, field: 'title', value: 'So What (Remastered)' }, { assetId: two, field: 'title', value: 'All Blues (Mono)' }]
+  assert.deepEqual(await bridge.applyAlbumSuggestions({ albumId: blueId, items, changeId: 'change:album-race' }), { applied: true, changeId: 'change:album-race', changes: 1, tracks: 1, skipped: 1 })
+  assert.equal(during, undefined)
+  assert.deepEqual((await bridge.catalogAlbum({ albumId: blueId })).album.tracks.map(track => track.title), ['So What (mine)', 'All Blues (Mono)'])
+})
+
+test('a resend is answered from the change set it names, and a change ID of another request is refused', async () => {
+  const { service, blueId } = await library()
+  let clock = T2
+  const bridge = createCatalogBridge(service, { now: () => ++clock })
+  const [one, two] = (await bridge.catalogAlbum({ albumId: blueId })).album.tracks.map(track => track.assetId)
+  const request = { assetId: one, values: { title: 'So What (Remastered)', artist: 'Miles Davis Sextet' }, changeId: 'change:resend-1' }
+  const receipt = { applied: true, changeId: 'change:resend-1', fields: ['title', 'artist'] }
+  assert.deepEqual(await bridge.applyTrackReview(request), receipt)
+  // Undoing one field since does not turn the resend into a new, smaller change.
+  assert.deepEqual(await bridge.undoField({ assetId: one, field: 'artist' }), { status: 'undone' })
+  assert.deepEqual(await bridge.applyTrackReview(request), receipt)
+  const shown = async () => (await bridge.catalogAlbum({ albumId: blueId })).album.tracks.map(track => [track.title, track.artist])
+  assert.deepEqual(await shown(), [['So What (Remastered)', 'Miles Davis'], ['All Blues', 'Miles Davis']])
+  // The same ID for another track, or for other values, is not a resend.
+  assert.deepEqual(await bridge.applyTrackReview({ assetId: two, values: { artist: 'Miles Davis' }, changeId: 'change:resend-1' }), { applied: false, reason: 'conflict' })
+  assert.deepEqual(await bridge.applyTrackReview({ assetId: one, values: { title: 'Something else' }, changeId: 'change:resend-1' }), { applied: false, reason: 'conflict' })
+  assert.deepEqual(await bridge.applyAlbumSuggestions({ albumId: blueId, items: [{ assetId: two, field: 'title', value: 'All Blues (Mono)' }], changeId: 'change:resend-1' }), { applied: false, reason: 'conflict' })
+  // Asking for more than the first send did, or naming its change from an album accept, is not a resend either.
+  assert.deepEqual(await bridge.applyTrackReview({ ...request, values: { ...request.values, title: 'So What (Remastered)' }, changeId: 'change:resend-1' }), receipt)
+  assert.deepEqual(await bridge.applyTrackReview({ assetId: one, values: { title: 'So What (Remastered)' }, changeId: 'change:resend-1' }), { applied: false, reason: 'conflict' })
+  assert.deepEqual(await bridge.applyAlbumSuggestions({ albumId: blueId, items: [{ assetId: one, field: 'title', value: 'So What (Remastered)' }], changeId: 'change:resend-1' }), { applied: false, reason: 'conflict' })
+  assert.deepEqual(await shown(), [['So What (Remastered)', 'Miles Davis'], ['All Blues', 'Miles Davis']])
+
+  // A resend that arrives while the first send is still saved gets the same answer, and one change set.
+  const both = [{ assetId: two, values: { title: 'All Blues (Mono)' }, changeId: 'change:resend-2' }, { assetId: two, values: { title: 'All Blues (Mono)' }, changeId: 'change:resend-2' }]
+  const answers = await Promise.all(both.map(item => bridge.applyTrackReview(item)))
+  assert.deepEqual(answers, [{ applied: true, changeId: 'change:resend-2', fields: ['title'] }, { applied: true, changeId: 'change:resend-2', fields: ['title'] }])
+  assert.equal((await bridge.activity()).entries.filter(entry => entry.id === 'change:resend-2').length, 1)
+  assert.deepEqual(await bridge.applyTrackReview({ assetId: two, values: { title: 'All Blues (Mono)', artist: 'Someone' }, changeId: 'change:resend-2' }), { applied: false, reason: 'conflict' })
+  // A change made before this bridge started, or by another one, is not this request's.
+  const later = createCatalogBridge(service, { now: () => ++clock })
+  assert.deepEqual(await later.applyTrackReview({ assetId: two, values: { title: 'All Blues (Mono)' }, changeId: 'change:resend-2' }), { applied: false, reason: 'conflict' })
+})
+
+test('an album accept and a review stay within what one change set takes', async () => {
+  const { service, blueId } = await library()
+  let clock = T2
+  const many = MAX_OPERATIONS + 1
+  const items = Array.from({ length: many }, (_, index) => ({ assetId: `asset-${index}`, field: 'title', value: 'x' }))
+  assert.throws(() => validateCatalogBridgeRequest('apply-album-suggestions', [{ albumId: blueId, items }]), /Invalid catalog request/)
+  assert.doesNotThrow(() => validateCatalogBridgeRequest('apply-album-suggestions', [{ albumId: blueId, items: items.slice(0, MAX_OPERATIONS) }]))
+  // Two values for one field of one track would be undone one at a time.
+  const twice = [{ assetId: 'asset-a', field: 'title', value: 'One' }, { assetId: 'asset-a', field: 'title', value: 'Two' }]
+  assert.throws(() => validateCatalogBridgeRequest('apply-album-suggestions', [{ albumId: blueId, items: twice }]), /Invalid catalog request/)
+
+  // An album with more suggested changes than one change set takes offers the first ones; the rest come after.
+  const big = createFakeCatalogService()
+  for (const source of [folder, navidrome]) await big.registerSource(source)
+  const count = MAX_OPERATIONS / 2 + 1
+  const { albumIds: [bigId] } = await big.ingestScan({ sourceId: folder.id, providerSourceId: navidrome.id, observedAt: T1, rootAvailable: true, complete: true,
+    files: Array.from({ length: count }, (_, index) => file(`song-${index}`, 'nd-big', index + 1, { album: 'Big', artist: 'Band', title: `Song ${index}` })) })
+  const sure = async ({ fields }) => [
+    { field: 'title', value: `${fields.title} (Live)`, sourceId: musicbrainz.id, label: 'MusicBrainz', confidence: 0.9 },
+    { field: 'artist', value: 'Band Two', sourceId: musicbrainz.id, label: 'MusicBrainz', confidence: 0.9 },
+  ]
+  const offered = await createCatalogBridge(big, { now: () => ++clock, suggestions: sure }).albumSuggestions({ albumId: bigId })
+  assert.deepEqual([offered.tracks.length, offered.tracks.flatMap(track => track.changes).length], [count - 1, MAX_OPERATIONS])
+
+  // A long title is saved, and saved again: the receipt names it within the ledger's length.
+  const bridge = createCatalogBridge(service, { now: () => ++clock })
+  const [one] = (await bridge.catalogAlbum({ albumId: blueId })).album.tracks.map(track => track.assetId)
+  const long = 'Ω'.repeat(MAX_SUMMARY_LENGTH)
+  assert.equal((await bridge.applyTrackReview({ assetId: one, values: { title: long } })).applied, true)
+  assert.equal((await bridge.applyTrackReview({ assetId: one, values: { title: `${long} again` } })).applied, true)
+  const [latest] = (await bridge.activity()).entries
+  assert.ok(latest.summary.length <= MAX_SUMMARY_LENGTH && latest.summary.startsWith('Reviewed the details of Ω') && latest.summary.endsWith('…'), latest.summary)
+})
+
+test('a request still being saved keeps its change ID, and a commit whose reply was lost is recognised as saved', async () => {
+  const { service, blueId } = await library()
+  let clock = T2, hold, lose = false
+  const watched = new Proxy(service, { get: (target, name) => {
+    if (name === 'getAsset') return async request => { if (hold && request.assetId === hold.assetId) await hold.promise; return target.getAsset(request) }
+    if (name === 'commitChangeSet') return async input => { const result = await target.commitChangeSet(input); if (lose) { lose = false; throw new Error('reply lost') } return result }
+    return target[name]
+  } })
+  const bridge = createCatalogBridge(watched, { now: () => ++clock })
+  const [one, two] = (await bridge.catalogAlbum({ albumId: blueId })).album.tracks.map(track => track.assetId)
+  let release = () => {}
+  hold = { assetId: one, promise: new Promise(resolve => { release = resolve }) }
+  const first = bridge.applyTrackReview({ assetId: one, values: { title: 'Held' }, changeId: 'change:held' })
+  // Many other named requests while it waits do not push it out.
+  await Promise.all(Array.from({ length: 101 }, (_, index) => bridge.applyTrackReview({ assetId: `asset-none-${index}`, values: { title: 'x' }, changeId: `change:other-${index}` })))
+  assert.deepEqual(await bridge.applyTrackReview({ assetId: two, values: { title: 'Other' }, changeId: 'change:held' }), { applied: false, reason: 'conflict' })
+  hold = undefined; release()
+  assert.deepEqual(await first, { applied: true, changeId: 'change:held', fields: ['title'] })
+
+  lose = true
+  assert.deepEqual(await bridge.applyTrackReview({ assetId: two, values: { title: 'Saved anyway' }, changeId: 'change:lost' }), { applied: true, changeId: 'change:lost', fields: ['title'] })
+  assert.deepEqual((await bridge.catalogAlbum({ albumId: blueId })).album.tracks.map(track => track.title), ['Held', 'Saved anyway'])
 })

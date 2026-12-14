@@ -5,6 +5,8 @@ import { validateToolInput } from './tool-contracts.js'
 import { CONSENT_KEYS, FAVORITE_FIELD, TRAIT_NAMES, USER_SOURCE_ID, isCatalogId, isTraitValue, traitField, traitOfField } from './catalog-rules.js'
 import { MAX_SEARCH_LIMIT, MAX_TAG_LENGTH } from './catalog-projection.js'
 import { SPOTIFY_CONSENT } from './spotify-source.js'
+import { compareField } from './field-comparison.js'
+import { MAX_OPERATIONS, MAX_SUMMARY_LENGTH } from './catalog-ledger.js'
 
 // The consents the window may decide. Provider sign-ins own theirs: Spotify's follows sign-in and sign-out in the main process.
 const WINDOW_CONSENT_KEYS = CONSENT_KEYS.filter(key => key !== SPOTIFY_CONSENT)
@@ -17,12 +19,29 @@ export const CATALOG_BRIDGE_METHODS = Object.freeze({
   'similar-albums': 'similarAlbums',
   'catalog-albums': 'catalogAlbums', 'catalog-album': 'catalogAlbum', 'catalog-search': 'catalogSearch', 'playback-links': 'playbackLinks',
   'album-review': 'albumReview', 'set-field': 'setField', 'lock-field': 'lockField', 'undo-field': 'undoField',
+  'track-review': 'trackReview', 'apply-track-review': 'applyTrackReview',
+  'album-suggestions': 'albumSuggestions', 'apply-album-suggestions': 'applyAlbumSuggestions',
 })
 // The operations after which every window shows something else.
-export const CATALOG_CHANGING_OPERATIONS = Object.freeze(['undo', 'set-field', 'lock-field', 'undo-field'])
+export const CATALOG_CHANGING_OPERATIONS = Object.freeze(['undo', 'set-field', 'lock-field', 'undo-field', 'apply-track-review', 'apply-album-suggestions'])
 // The album fields a user may correct, lock and take back in the album details.
 export const REVIEW_FIELDS = Object.freeze(['title', 'artist', 'year', 'genre'])
+// The track fields a user may review against what the sources say.
+export const TRACK_REVIEW_FIELDS = Object.freeze(['title', 'artist'])
+// What every source that reports the file's own tags reads: together they are one witness.
+export const FILE_TAGS_BASIS = 'file-tags'
+// How sure a stored value is when its source gives no confidence of its own.
+export const DEFAULT_CONFIDENCE = Object.freeze({ user: 1, tags: 0.6, deterministic: 0.8, model: 0.4 })
 export const MAX_ALBUM_PAGE = 500
+// Tracks of one album whose sources are asked at the same time.
+export const SUGGESTION_CONCURRENCY = 4
+// Most changes one album-wide accept may carry: what the ledger takes in one change set.
+export const MAX_ALBUM_SUGGESTIONS = MAX_OPERATIONS
+// How often an album-wide accept is worked out again when the album changed while it was being checked.
+const ACCEPT_ATTEMPTS = 3
+// How many named requests the bridge remembers, to answer their resends.
+const MAX_REMEMBERED = 100
+const ELLIPSIS = '…'
 export const MAX_PLAYBACK_LINKS = 500
 export const MAX_YEAR = 9999
 // Read tracks last so the response version identifies their stream links.
@@ -35,6 +54,8 @@ export const MAX_ACTIVITY_PAGE = 200
 export const TRAIT_COALESCE_MS = 3000
 const CHANGE_ID_PREFIX = 'change:'
 const USER_AUTHOR = { kind: 'user' }
+// A change ID that names another request's change set.
+const CONFLICT = Object.freeze({ applied: false, reason: 'conflict' })
 const UNDONE_STATES = ['undone', 'suppressed']
 const BLOCKED_DETAIL = 'Undo the later change to this first.'
 const SUPPRESSED_DETAIL = 'Kept will not make this change again.'
@@ -53,6 +74,12 @@ const isSearchPage = page => page === undefined || (isObject(page) && isCount(pa
 const isAlbumTarget = request => (request.albumId === undefined ? isProviderId(request.providerAlbumId) : request.providerAlbumId === undefined && isCatalogId(request.albumId))
 const isFieldValue = (field, value) => (field === 'year' ? isLimit(value, MAX_YEAR) : typeof value === 'string' && value.trim().length > 0 && value.length <= MAX_TAG_LENGTH)
 const isChangeId = value => value === undefined || isCatalogId(value)
+const isTagText = value => typeof value === 'string' && value.trim().length > 0 && value.length <= MAX_TAG_LENGTH
+const isTrackValues = values => isObject(values) && Object.keys(values).length > 0 && Object.entries(values).every(([field, value]) => TRACK_REVIEW_FIELDS.includes(field) && isTagText(value))
+const isSuggestionItem = item => isObject(item) && isCatalogId(item.assetId) && TRACK_REVIEW_FIELDS.includes(item.field) && isTagText(item.value)
+// One value per field of a track: two would be two operations on one field, and one Undo would bring back the other.
+const isOncePerField = items => new Set(items.map(item => `${item.assetId}\n${item.field}`)).size === items.length
+const isConfidence = value => typeof value === 'number' && value >= 0 && value <= 1
 const isMigrationAlbum = album => isObject(album) && isProviderId(album.providerAlbumId)
   && (album.favorite === undefined || typeof album.favorite === 'boolean') && (album.traits === undefined || isTraits(album.traits))
 
@@ -67,7 +94,14 @@ export function validateCatalogBridgeRequest(method, args) {
   if (method === 'catalog-albums' && !((request.offset === undefined || isCount(request.offset)) && (request.limit === undefined || isLimit(request.limit, MAX_ALBUM_PAGE))
     && (request.sort === undefined || typeof request.sort === 'string')
     && (request.artist === undefined || (typeof request.artist === 'string' && request.artist.trim() && request.artist.length <= MAX_TAG_LENGTH)))) fail()
-  if (['catalog-album', 'album-review', 'set-field', 'lock-field', 'undo-field'].includes(method) && !isCatalogId(request.albumId)) fail()
+  // A track's field is taken back by its asset, an album's by its anchor.
+  if (method === 'undo-field' && request.albumId === undefined) return isCatalogId(request.assetId) && TRACK_REVIEW_FIELDS.includes(request.field) ? request : fail()
+  if (['catalog-album', 'album-review', 'set-field', 'lock-field', 'undo-field'].includes(method) && !(isCatalogId(request.albumId) && request.assetId === undefined)) fail()
+  if (['track-review', 'apply-track-review'].includes(method) && !isCatalogId(request.assetId)) fail()
+  if (method === 'album-suggestions' && !(isCatalogId(request.albumId) && Object.keys(request).length === 1)) fail()
+  if (method === 'apply-album-suggestions' && !(isCatalogId(request.albumId) && Array.isArray(request.items) && request.items.length > 0 && request.items.length <= MAX_ALBUM_SUGGESTIONS
+    && request.items.every(isSuggestionItem) && isOncePerField(request.items) && isChangeId(request.changeId))) fail()
+  if (method === 'apply-track-review' && !(isTrackValues(request.values) && isChangeId(request.changeId))) fail()
   if (method === 'similar-albums' && (!isCatalogId(request.albumId) || Object.keys(request).length !== 1)) fail()
   if (method === 'catalog-search' && !(typeof request.query === 'string' && Object.keys(SEARCH_PAGES).every(kind => isSearchPage(request[kind])))) fail()
   if (method === 'playback-links' && !(Array.isArray(request.assetIds) && request.assetIds.length <= MAX_PLAYBACK_LINKS && request.assetIds.every(isCatalogId))) fail()
@@ -127,7 +161,7 @@ function compareOperation({ operation, before }, nameOf) {
   return { label: 'Music server link', after: nameOf(operation.subject) }
 }
 
-export function createCatalogBridge(service, { now = Date.now, providerSourceId = NAVIDROME_SOURCE_ID, tools, estimates, soundSimilarity, newId = () => `${CHANGE_ID_PREFIX}${globalThis.crypto.randomUUID()}` } = {}) {
+export function createCatalogBridge(service, { now = Date.now, providerSourceId = NAVIDROME_SOURCE_ID, tools, estimates, soundSimilarity, suggestions, newId = () => `${CHANGE_ID_PREFIX}${globalThis.crypto.randomUUID()}` } = {}) {
   // The anchor of a provider album, once a scan has linked it. Before the first scan the provider is not registered.
   const anchorOf = async providerAlbumId => {
     try { return (await service.resolveProviderId({ sourceId: providerSourceId, kind: 'album', externalId: providerAlbumId })).subject }
@@ -155,7 +189,112 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
     for (const decision of decisions) await service.recordUserDecision({ ...decision, subject })
     return { applied: true }
   }
-  return {
+  // Who a shown value comes from: the user, the file tags, or a route that changed it.
+  const originOf = async (current, kinds) => {
+    const author = current.changeSetId === undefined ? undefined : (await service.getChangeSet({ id: current.changeSetId })).changeSet?.author
+    const byRoute = author ? author.kind !== 'user' : current.sourceId !== USER_SOURCE_ID && !TAG_SOURCE_KINDS.includes(kinds.get(current.sourceId))
+    return { origin: byRoute ? 'route' : author || current.sourceId === USER_SOURCE_ID ? 'user' : 'tags', by: byRoute ? author?.route ?? author?.id ?? current.sourceId : undefined }
+  }
+  const textOf = value => (typeof value === 'string' || typeof value === 'number' ? String(value) : undefined)
+  // A receipt's summary names a track or an album, shortened to what the ledger keeps.
+  const summaryOf = (text, name) => {
+    const full = `${text} ${name}`
+    if (full.length <= MAX_SUMMARY_LENGTH) return full
+    const kept = full.slice(0, MAX_SUMMARY_LENGTH - ELLIPSIS.length)
+    return `${/[\uD800-\uDBFF]$/.test(kept) ? kept.slice(0, -1) : kept}${ELLIPSIS}`
+  }
+  // Requests that name their change, by change ID: what was asked, and the answer. A resend after a lost
+  // reply is the same request under the same ID: it gets the first answer, also while that is still being
+  // worked out, and whatever the catalog shows now (a field of it may have been undone since). The same ID
+  // with another request, or naming a change set this bridge did not make for it, is refused.
+  // Requests still being worked out are never forgotten; finished ones are kept, the newest first, up to a bound.
+  const pending = new Map(), remembered = new Map()
+  const once = async (changeId, request, work) => {
+    if (changeId === undefined) return work()
+    const asked = JSON.stringify(request), known = pending.get(changeId) ?? remembered.get(changeId)
+    if (known) return known.asked === asked ? known.answer : CONFLICT
+    const answer = (async () => ((await service.getChangeSet({ id: changeId })).changeSet ? CONFLICT : work()))()
+    pending.set(changeId, { asked, answer })
+    try {
+      const result = await answer
+      // An answer that saved nothing is not kept: the same request may be tried again.
+      if (result.applied) {
+        remembered.set(changeId, { asked, answer })
+        for (const oldest of remembered.keys()) { if (remembered.size <= MAX_REMEMBERED) break; remembered.delete(oldest) }
+      }
+      return result
+    } finally { pending.delete(changeId) }
+  }
+  // A commit whose acknowledgement was lost may still have landed: the change set under its ID, with
+  // exactly its operations, is that commit.
+  const commit = async input => {
+    try { return await service.commitChangeSet(input) } catch (error) {
+      const { changeSet } = await service.getChangeSet({ id: input.id }).catch(() => ({ changeSet: undefined }))
+      const sent = JSON.stringify(input.operations), landed = changeSet && JSON.stringify(changeSet.operations.map(item => item.operation))
+      if (changeSet?.author.kind === input.author.kind && landed === sent) return { status: 'applied', changeSet }
+      throw error
+    }
+  }
+  const trackReceipt = changeSet => ({ applied: true, changeId: changeSet.id, fields: changeSet.operations.map(item => item.operation.field) })
+  const albumReceipt = (changeSet, skipped) => ({ applied: true, changeId: changeSet.id, changes: changeSet.operations.length, tracks: new Set(changeSet.operations.map(item => item.operation.subject.id)).size, skipped })
+  let bridge
+  // Album-wide accept: what every track of an album would change to if its suggestions were taken.
+  const albumAccept = {
+    // Per track, the fields that have a "Suggested" option as compareField defines it: never over a hand-set
+    // value, never one the sources are not sure of. Tracks with nothing to suggest are left out.
+    async albumSuggestions({ albumId }) {
+      const { album } = await service.getCatalogAlbum({ albumId })
+      if (!album) return { albumId, tracks: [], complete: true }
+      const reviews = []
+      for (let at = 0; at < album.tracks.length; at += SUGGESTION_CONCURRENCY) {
+        reviews.push(...await Promise.all(album.tracks.slice(at, at + SUGGESTION_CONCURRENCY).map(track => bridge.trackReview({ assetId: track.assetId }))))
+      }
+      // One accept is one change set, so it carries no more than the ledger takes: the rest is offered once it is done.
+      const tracks = []
+      let offered = 0
+      album.tracks.forEach((track, index) => {
+        const changes = []
+        for (const row of reviews[index].fields) {
+          if (row.origin === 'user') continue
+          const { suggested, options } = compareField(row.candidates, row.value)
+          if (suggested === undefined) continue
+          changes.push({ field: row.field, from: row.value, to: suggested, by: options.find(option => option.value === suggested).sources.map(source => source.label) })
+        }
+        if (!changes.length || offered + changes.length > MAX_ALBUM_SUGGESTIONS) return
+        offered += changes.length
+        tracks.push({ assetId: track.assetId, title: textOf(track.title), changes })
+      })
+      return { albumId, tracks, complete: reviews.every(review => review.complete) }
+    },
+    // The reviewed changes as one change set, so one Undo in Activity takes back all of it and each field can
+    // still be undone on its own. A value that was set by hand or already changed since the review is left alone.
+    // The check and the commit are one decision: the commit names the catalog version the check read, and an
+    // album that changed in between (a hand edit, a scan) is checked again.
+    async applyAlbumSuggestions({ albumId, items, changeId }) {
+      const request = { kind: 'album', albumId, items: items.map(item => [item.assetId, item.field, item.value.trim()]) }
+      return once(changeId, request, async () => {
+        for (let attempt = 0; attempt < ACCEPT_ATTEMPTS; attempt++) {
+          const [{ album, version }, { sources }] = await Promise.all([service.getCatalogAlbum({ albumId }), service.listSources()])
+          if (!album) return { applied: false, reason: 'unknown-album' }
+          const kinds = new Map(sources.map(source => [source.id, source.kind])), ours = new Set(album.tracks.map(track => track.assetId)), operations = []
+          for (const { assetId, field, value } of items) {
+            const { asset } = ours.has(assetId) ? await service.getAsset({ assetId }) : {}
+            const current = asset?.fields[field]
+            const text = value.trim()
+            if (!asset || text === textOf(current?.value) || (current && (await originOf(current, kinds)).origin === 'user')) continue
+            operations.push({ kind: 'set-field', subject: { kind: 'asset', id: assetId }, field, value: text })
+          }
+          if (!operations.length) return { applied: false, reason: 'unchanged' }
+          const result = await commit({ id: changeId ?? newId(), author: USER_AUTHOR, operations, baseVersion: version, committedAt: now(), summary: summaryOf('Accepted suggested details for', album.title ?? 'an album') })
+          if (result.status === 'applied') return albumReceipt(result.changeSet, items.length - operations.length)
+          if (result.reason !== 'stale') return { applied: false, reason: result.reason }
+        }
+        return { applied: false, reason: 'stale' }
+      })
+    },
+  }
+  return bridge = {
+    ...albumAccept,
     // Read from the projection: one small row per album, however large the library.
     async albums() {
       const albums = {}
@@ -202,10 +341,7 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
         const current = album.fields[field], locked = projected?.locks.includes(field) ?? false
         const value = typeof current?.value === 'string' || typeof current?.value === 'number' ? current.value : undefined
         if (value === undefined) { fields.push({ field, locked, undoable: false }); continue }
-        const author = current.changeSetId === undefined ? undefined : (await service.getChangeSet({ id: current.changeSetId })).changeSet?.author
-        const byRoute = author ? author.kind !== 'user' : current.sourceId !== USER_SOURCE_ID && !TAG_SOURCE_KINDS.includes(kinds.get(current.sourceId))
-        const origin = byRoute ? 'route' : author || current.sourceId === USER_SOURCE_ID ? 'user' : 'tags'
-        fields.push({ field, value, origin, by: byRoute ? author?.route ?? author?.id ?? current.sourceId : undefined, locked, undoable: current.changeSetId !== undefined })
+        fields.push({ field, value, ...await originOf(current, kinds), locked, undoable: current.changeSetId !== undefined })
       }
       return { fields, version }
     },
@@ -223,9 +359,66 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
       })
       return result.status === 'applied' ? { applied: true } : { applied: false, reason: result.reason }
     },
-    // Takes back the newest change to one field, whoever made it.
-    async undoField({ albumId, field }) {
-      const result = await service.undoField({ subject: { kind: 'album', id: albumId }, field, undoneAt: now() })
+    // One track, field by field: the value shown, and what each source says it should be.
+    // Stored observations are the newest per source. suggestions adds what a service outside
+    // the catalog offers ({ field, value, sourceId, label, confidence, basis? }); when it fails
+    // the stored ones are still shown.
+    async trackReview({ assetId }) {
+      const subject = { kind: 'asset', id: assetId }
+      const [{ asset }, { sources }] = await Promise.all([service.getAsset({ assetId }), service.listSources()])
+      if (!asset) return { assetId, fields: [], complete: true }
+      const byId = new Map(sources.map(source => [source.id, source])), kinds = new Map(sources.map(source => [source.id, source.kind]))
+      const newest = new Map()
+      for (const observation of (await service.listObservations({ subject })).observations) {
+        const key = `${observation.field}\n${observation.sourceId}`
+        if (TRACK_REVIEW_FIELDS.includes(observation.field) && !(newest.get(key)?.observedAt > observation.observedAt)) newest.set(key, observation)
+      }
+      const shown = Object.fromEntries(TRACK_REVIEW_FIELDS.map(field => [field, textOf(asset.fields[field]?.value)]))
+      let offered = [], complete = true
+      try { offered = suggestions ? await suggestions({ assetId, albumId: asset.albumId, duration: asset.duration, fields: shown }) : [] } catch { complete = false }
+      const fields = []
+      for (const field of TRACK_REVIEW_FIELDS) {
+        const current = asset.fields[field], value = shown[field]
+        const candidates = [...newest.values()].filter(observation => observation.field === field && textOf(observation.value) !== undefined).map(observation => {
+          const source = byId.get(observation.sourceId), tags = TAG_SOURCE_KINDS.includes(source?.kind)
+          return {
+            value: textOf(observation.value), sourceId: observation.sourceId, label: tags && source.kind === 'local-folder' ? 'File tags' : source?.label ?? observation.sourceId,
+            confidence: tags ? DEFAULT_CONFIDENCE.tags : DEFAULT_CONFIDENCE[observation.evidenceClass], basis: tags ? FILE_TAGS_BASIS : undefined,
+          }
+        })
+        for (const item of offered) {
+          if (isObject(item) && item.field === field && isTagText(item.value) && isCatalogId(item.sourceId) && isConfidence(item.confidence)) {
+            candidates.push({ value: item.value, sourceId: item.sourceId, label: typeof item.label === 'string' ? item.label : item.sourceId, confidence: item.confidence, basis: typeof item.basis === 'string' ? item.basis : undefined })
+          }
+        }
+        const { origin, by } = value === undefined ? {} : await originOf(current, kinds)
+        // A value set through the ledger is a candidate too: the user's own is certain.
+        if (value !== undefined && current.changeSetId !== undefined) {
+          candidates.push(origin === 'user' ? { value, sourceId: USER_SOURCE_ID, label: 'You', confidence: DEFAULT_CONFIDENCE.user }
+            : { value, sourceId: current.sourceId, label: `Kept (${by})`, confidence: DEFAULT_CONFIDENCE[current.evidenceClass] })
+        }
+        fields.push({ field, value, origin, by, undoable: current?.changeSetId !== undefined, candidates })
+      }
+      return { assetId, albumId: asset.albumId, fields, complete }
+    },
+    // What the user chose in a review, as one change set: one receipt and one Undo for the
+    // whole gesture, each field also undoable on its own. Values already shown are left out.
+    async applyTrackReview({ assetId, values, changeId }) {
+      const request = { kind: 'track', assetId, values: TRACK_REVIEW_FIELDS.map(field => [field, values[field]?.trim()]) }
+      return once(changeId, request, async () => {
+        const subject = { kind: 'asset', id: assetId }
+        const { asset } = await service.getAsset({ assetId })
+        if (!asset) return { applied: false, reason: 'unknown-track' }
+        const operations = TRACK_REVIEW_FIELDS.filter(field => values[field] !== undefined && values[field].trim() !== textOf(asset.fields[field]?.value))
+          .map(field => ({ kind: 'set-field', subject, field, value: values[field].trim() }))
+        if (!operations.length) return { applied: false, reason: 'unchanged' }
+        const result = await commit({ id: changeId ?? newId(), author: USER_AUTHOR, operations, committedAt: now(), summary: summaryOf('Reviewed the details of', textOf(asset.fields.title?.value) ?? 'a track') })
+        return result.status === 'applied' ? trackReceipt(result.changeSet) : { applied: false, reason: result.reason }
+      })
+    },
+    // Takes back the newest change to one field of an album or of a track, whoever made it.
+    async undoField({ albumId, assetId, field }) {
+      const result = await service.undoField({ subject: albumId === undefined ? { kind: 'asset', id: assetId } : { kind: 'album', id: albumId }, field, undoneAt: now() })
       return result.status === 'undone' ? { status: 'undone' } : { status: 'blocked', reason: result.reason, blockedBy: result.blockedBy }
     },
     // A hand-set trait is a change set, so it has a receipt and an Undo. The window may name

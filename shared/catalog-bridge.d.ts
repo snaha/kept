@@ -1,5 +1,6 @@
 import type { ToolRun, ToolRunRequest } from './tools'
 import type { ToolRunner } from './tool-runner'
+import type { FieldCandidate } from './field-comparison'
 import type {
   AlbumView, CatalogAlbum, CatalogAlbumDetail, CatalogArtist, CatalogLink, CatalogService, CatalogTrack, CommitRejection, ConsentKey, ConsentRecord, TraitName,
   TraitValues, UndoResult,
@@ -33,6 +34,22 @@ export type FieldReceipt = { applied: true } | { applied: false; reason: CommitR
 type TraitEstimate = { value: number, confidence?: number }
 type EstimatedAlbums = Record<string, Partial<Record<TraitName, TraitEstimate>>>
 type SimilarAlbums = { analysed: boolean; albumIds: string[] }
+export type TrackReviewField = 'title' | 'artist'
+// One field of a track: what the catalog shows, and what each source says. The comparison
+// (options, agreement, suggestion) is compareField over candidates.
+export type TrackFieldReview = { field: TrackReviewField; value?: string; origin?: FieldOrigin; by?: string; undoable: boolean; candidates: FieldCandidate[] }
+// complete is false when a service that offers suggestions could not be asked.
+export type TrackReview = { assetId: string; albumId?: string; fields: TrackFieldReview[]; complete: boolean }
+export type TrackSuggestion = FieldCandidate & { field: TrackReviewField }
+export type TrackSuggestionRequest = { assetId: string; albumId?: string; duration?: number; fields: Partial<Record<TrackReviewField, string>> }
+export type TrackReviewReceipt = { applied: true; changeId: string; fields: TrackReviewField[] } | { applied: false; reason: CommitRejection | 'unchanged' | 'unknown-track' | 'conflict' }
+// What taking a track's suggestions would change: the value shown, the suggested one and who suggests it.
+export type SuggestedChange = { field: TrackReviewField; from?: string; to: string; by: string[] }
+export type SuggestedTrack = { assetId: string; title?: string; changes: SuggestedChange[] }
+// complete is false when a service that offers suggestions could not be asked for some track.
+export type AlbumSuggestions = { albumId: string; tracks: SuggestedTrack[]; complete: boolean }
+export type AlbumSuggestionItem = { assetId: string; field: TrackReviewField; value: string }
+export type AlbumSuggestionsReceipt = { applied: true; changeId: string; changes: number; tracks: number; skipped: number } | { applied: false; reason: CommitRejection | 'unchanged' | 'unknown-album' | 'conflict' }
 export type UndoReceipt = { status: 'undone' } | { status: 'blocked'; reason: Extract<UndoResult, { status: 'blocked' }>['reason']; blockedBy: string[] }
 export type CatalogBridge = {
   albums(): Promise<{ albums: Record<string, AlbumState> }>
@@ -53,12 +70,20 @@ export type CatalogBridge = {
   albumReview(request: { albumId: string }): Promise<{ fields: FieldReview[]; version: number }>
   setField(request: { albumId: string; field: ReviewField; value: string | number; changeId?: string }): Promise<FieldReceipt>
   lockField(request: { albumId: string; field: ReviewField; locked: boolean; changeId?: string }): Promise<FieldReceipt>
-  undoField(request: { albumId: string; field: ReviewField }): Promise<UndoReceipt>
+  undoField(request: { albumId: string; field: ReviewField } | { assetId: string; field: TrackReviewField }): Promise<UndoReceipt>
+  trackReview(request: { assetId: string }): Promise<TrackReview>
+  // One change set for every field that changes, named by changeId so a resend applies nothing twice.
+  applyTrackReview(request: { assetId: string; values: Partial<Record<TrackReviewField, string>>; changeId?: string }): Promise<TrackReviewReceipt>
+  // Every track of the album whose sources suggest another value, never over a value set by hand.
+  albumSuggestions(request: { albumId: string }): Promise<AlbumSuggestions>
+  // The reviewed changes as one change set, named by changeId so a resend applies nothing twice.
+  applyAlbumSuggestions(request: { albumId: string; items: AlbumSuggestionItem[]; changeId?: string }): Promise<AlbumSuggestionsReceipt>
   consent(): Promise<ConsentRecord>
   setConsent(request: { consent: ConsentKey; value: 'granted' | 'denied' }): Promise<ConsentRecord>
 }
 export type CatalogBridgeOperation = 'albums' | 'set-trait' | 'set-favorite' | 'migrate' | 'consent' | 'set-consent' | 'activity' | 'undo' | 'tool' | 'estimated-traits' | 'similar-albums'
   | 'catalog-albums' | 'catalog-album' | 'catalog-search' | 'playback-links' | 'album-review' | 'set-field' | 'lock-field' | 'undo-field'
+  | 'track-review' | 'apply-track-review' | 'album-suggestions' | 'apply-album-suggestions'
 
 export const NAVIDROME_SOURCE_ID: string
 export const CATALOG_BRIDGE_METHODS: Readonly<Record<CatalogBridgeOperation, keyof CatalogBridge>>
@@ -68,7 +93,12 @@ export const MAX_ACTIVITY_PAGE: number
 export const TRAIT_COALESCE_MS: number
 export const CATALOG_CHANGING_OPERATIONS: readonly CatalogBridgeOperation[]
 export const REVIEW_FIELDS: readonly ReviewField[]
+export const TRACK_REVIEW_FIELDS: readonly TrackReviewField[]
+export const FILE_TAGS_BASIS: string
+export const DEFAULT_CONFIDENCE: Readonly<{ user: number; tags: number; deterministic: number; model: number }>
 export const MAX_ALBUM_PAGE: number
+export const SUGGESTION_CONCURRENCY: number
+export const MAX_ALBUM_SUGGESTIONS: number
 export const MAX_PLAYBACK_LINKS: number
 export const MAX_YEAR: number
 export function validateCatalogBridgeRequest(method: string, args: unknown[]): unknown
@@ -79,4 +109,6 @@ export function createCatalogBridge(service: CatalogService, options?: {
   tools?: ToolRunner
   estimates?: { estimate(): Promise<EstimatedAlbums> }
   soundSimilarity?: (albumId: string) => Promise<SimilarAlbums>
+  // What services outside the catalog say a track's fields should be.
+  suggestions?: (request: TrackSuggestionRequest) => Promise<TrackSuggestion[]>
 }): CatalogBridge

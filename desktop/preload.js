@@ -54,6 +54,10 @@ contextBridge.exposeInMainWorld('musicCatalog', {
   setField: request => catalogCall('set-field', request),
   lockField: request => catalogCall('lock-field', request),
   undoField: request => catalogCall('undo-field', request),
+  trackReview: request => catalogCall('track-review', request),
+  applyTrackReview: request => catalogCall('apply-track-review', request),
+  albumSuggestions: request => catalogCall('album-suggestions', request),
+  applyAlbumSuggestions: request => catalogCall('apply-album-suggestions', request),
   onChange: callback => {
     const listener = () => callback()
     ipcRenderer.on('catalog:changed', listener)

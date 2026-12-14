@@ -313,6 +313,8 @@ export interface CatalogService {
   recordUserDecision(decision: UserDecisionInput): Promise<UserDecision>
   getAlbum(request: { albumId: string }): Promise<{ album?: AlbumView }>
   getAsset(request: { assetId: string }): Promise<{ asset?: AssetView }>
+  // Everything the sources said about one subject, oldest first: what a review compares.
+  listObservations(request: { subject: EntityRef }): Promise<{ observations: Observation[] }>
   getPlaybackLinks(request: { assetIds: string[] }): Promise<{ links: Record<string, CatalogLink[]>; version: number }>
   listAlbums(request: { offset?: number; limit?: number }): Promise<{ albums: AlbumView[]; total: number }>
   getConsent(): Promise<ConsentRecord>

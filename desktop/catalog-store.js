@@ -20,7 +20,7 @@ export const DEFAULT_ALBUM_PAGE = 50
 export const MAX_ALBUM_PAGE = 500
 export const CATALOG_METHODS = Object.freeze([
   'registerSource', 'listSources', 'ingestScan', 'linkProvider', 'resolveProviderId', 'recordObservation',
-  'recordUserDecision', 'getAlbum', 'getAsset', 'listAlbums', 'getConsent', 'setConsent',
+  'recordUserDecision', 'getAlbum', 'getAsset', 'listObservations', 'listAlbums', 'getConsent', 'setConsent',
   'commitChangeSet', 'undoChangeSet', 'undoField', 'getChangeSet', 'listChangeSets',
   'listCatalogAlbums', 'getCatalogAlbum', 'searchCatalog', 'getPlaybackLinks', 'rebuildProjections', 'verifyProjections',
 ])
@@ -576,6 +576,10 @@ export class CatalogStore {
   getAsset(request) {
     const row = typeof request?.assetId === 'string' ? this.get('SELECT * FROM assets WHERE id=?', request.assetId) : undefined
     return { asset: row && this.assetView(row) }
+  }
+  listObservations(request) {
+    const subject = this.requireSubject(request?.subject)
+    return { observations: this.all('SELECT * FROM observations WHERE subject_kind=? AND subject_id=? ORDER BY seq', subject.kind, subject.id).map(observationOf) }
   }
   getPlaybackLinks(request) {
     const ids = request?.assetIds
