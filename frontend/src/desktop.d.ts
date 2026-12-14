@@ -10,7 +10,7 @@ interface Window {
     clear(scope: string): Promise<void>;
   };
   // The identity spine (desktop/preload.js). Absent in a browser: device preferences serve instead.
-  musicCatalog?: import('../../shared/catalog-bridge').CatalogBridge & { onChange: (callback: () => void) => () => void };
+  musicCatalog?: import('../../shared/catalog-bridge').CatalogBridge & { onChange: (callback: () => void) => () => void; onSuggestionsChange?: (callback: (assetId: string) => void) => () => void };
   // Background jobs (desktop/preload.js): playback reports go to the library worker, progress comes back.
   musicJobs?: import('./lib/jobs.svelte').JobsBridge;
   // The optional LLM assistant (desktop/preload.js). The key is kept by the main process; the window only learns that one exists.

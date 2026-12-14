@@ -362,7 +362,7 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
     // One track, field by field: the value shown, and what each source says it should be.
     // Stored observations are the newest per source. suggestions adds what a service outside
     // the catalog offers ({ field, value, sourceId, label, confidence, basis? }); when it fails
-    // the stored ones are still shown.
+    // the stored ones are still shown. refreshing: a service is being asked in the background.
     async trackReview({ assetId }) {
       const subject = { kind: 'asset', id: assetId }
       const [{ asset }, { sources }] = await Promise.all([service.getAsset({ assetId }), service.listSources()])
@@ -374,8 +374,13 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
         if (TRACK_REVIEW_FIELDS.includes(observation.field) && !(newest.get(key)?.observedAt > observation.observedAt)) newest.set(key, observation)
       }
       const shown = Object.fromEntries(TRACK_REVIEW_FIELDS.map(field => [field, textOf(asset.fields[field]?.value)]))
-      let offered = [], complete = true
-      try { offered = suggestions ? await suggestions({ assetId, albumId: asset.albumId, duration: asset.duration, fields: shown }) : [] } catch { complete = false }
+      // The hook answers with a list, or with { candidates, refreshing } when it asks services in the background.
+      let offered = [], complete = true, refreshing = false
+      try {
+        const answer = suggestions ? await suggestions({ assetId, albumId: asset.albumId, duration: asset.duration, fields: shown }) : []
+        offered = Array.isArray(answer) ? answer : answer.candidates
+        refreshing = !Array.isArray(answer) && answer.refreshing === true
+      } catch { complete = false }
       const fields = []
       for (const field of TRACK_REVIEW_FIELDS) {
         const current = asset.fields[field], value = shown[field]
@@ -399,7 +404,7 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
         }
         fields.push({ field, value, origin, by, undoable: current?.changeSetId !== undefined, candidates })
       }
-      return { assetId, albumId: asset.albumId, fields, complete }
+      return { assetId, albumId: asset.albumId, fields, complete, refreshing }
     },
     // What the user chose in a review, as one change set: one receipt and one Undo for the
     // whole gesture, each field also undoable on its own. Values already shown are left out.

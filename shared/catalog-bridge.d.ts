@@ -39,8 +39,9 @@ export type TrackReviewField = 'title' | 'artist'
 // (options, agreement, suggestion) is compareField over candidates.
 export type TrackFieldReview = { field: TrackReviewField; value?: string; origin?: FieldOrigin; by?: string; undoable: boolean; candidates: FieldCandidate[] }
 // complete is false when a service that offers suggestions could not be asked.
-export type TrackReview = { assetId: string; albumId?: string; fields: TrackFieldReview[]; complete: boolean }
+export type TrackReview = { assetId: string; albumId?: string; fields: TrackFieldReview[]; complete: boolean; refreshing?: boolean }
 export type TrackSuggestion = FieldCandidate & { field: TrackReviewField }
+export type TrackSuggestions = TrackSuggestion[] | { candidates: TrackSuggestion[]; refreshing?: boolean }
 export type TrackSuggestionRequest = { assetId: string; albumId?: string; duration?: number; fields: Partial<Record<TrackReviewField, string>> }
 export type TrackReviewReceipt = { applied: true; changeId: string; fields: TrackReviewField[] } | { applied: false; reason: CommitRejection | 'unchanged' | 'unknown-track' | 'conflict' }
 // What taking a track's suggestions would change: the value shown, the suggested one and who suggests it.
@@ -110,5 +111,5 @@ export function createCatalogBridge(service: CatalogService, options?: {
   estimates?: { estimate(): Promise<EstimatedAlbums> }
   soundSimilarity?: (albumId: string) => Promise<SimilarAlbums>
   // What services outside the catalog say a track's fields should be.
-  suggestions?: (request: TrackSuggestionRequest) => Promise<TrackSuggestion[]>
+  suggestions?: (request: TrackSuggestionRequest) => Promise<TrackSuggestions>
 }): CatalogBridge

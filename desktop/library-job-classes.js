@@ -4,8 +4,9 @@
 //   priority and maxAttempts are defaults for the jobs of the class
 //   commit(job, result, store) runs in the main process just before the job is marked done
 import { RECONSTRUCT_CLASS, commitReconstruction, prepareReconstruction } from './reconstruct-jobs.js'
+import { SUGGEST_CLASS, commitSuggestion, prepareSuggestion } from './track-suggestions.js'
 
-export const createLibraryJobClasses = ({ onCatalogChange, appVersion } = {}) => [
+export const createLibraryJobClasses = ({ onCatalogChange, onSuggestionsChange, appVersion } = {}) => [
   {
     name: 'hash', process: 'library', module: new URL('./jobs/hash-job.js', import.meta.url).href, maxAttempts: 3,
     // A replaced file has no result. Cache only the metadata of the version the worker read.
@@ -24,6 +25,18 @@ export const createLibraryJobClasses = ({ onCatalogChange, appVersion } = {}) =>
     async commit(job, result, store) {
       const stored = await commitReconstruction(job, result, store)
       if (stored.commits.some(commit => commit.status === 'applied' && !commit.replayed)) onCatalogChange?.()
+      return stored
+    },
+  },
+  // One source's suggestions for one track (jobs/suggest-job.js). Shares the reconstruction's process: it is the one that may open a
+  // socket, and MusicBrainz is asked one request a second for the whole of Kept.
+  {
+    name: SUGGEST_CLASS, process: 'reconstruct', module: new URL('./jobs/suggest-job.js', import.meta.url).href, maxAttempts: 3,
+    prepare: (job, store) => prepareSuggestion(job, store, appVersion),
+    async commit(job, result, store) {
+      const stored = await commitSuggestion(job, result, store)
+      // Only an answer that differs is news, and only to an open review of this track: the projection did not change.
+      if (stored.status === 'stored' && stored.changed) onSuggestionsChange?.(job.payload.assetId)
       return stored
     },
   },

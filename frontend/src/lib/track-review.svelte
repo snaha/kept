@@ -27,7 +27,7 @@
   let rows = $state<Row[]>(empty())
   // Picks and typed text are the user's until applied or dropped. A background update never replaces them.
   let picks = $state<Partial<Record<TrackReviewField, Pick>>>({})
-  let note = $state(''), failed = $state(false), busy = $state(false)
+  let note = $state(''), failed = $state(false), busy = $state(false), refreshing = $state(false)
   let heading = $state<HTMLHeadingElement>(), panel = $state<HTMLElement>()
   // Every load takes a turn, and only the latest for the track on screen may change what is shown.
   let turn = 0
@@ -48,6 +48,7 @@
         const item = review.fields.find(candidate => candidate.field === field) ?? { field, undoable: false, candidates: [] }
         return { ...item, ...compareField(item.candidates, item.value) }
       })
+      refreshing = review.refreshing === true
       if (!fitted) { fitted = true; await tick(); if (mine === turn && panel && settledTop !== undefined && panel.getBoundingClientRect().top === settledTop) panel.scrollIntoView({ block: 'nearest' }) }
       if (!review.complete && !note) say(PARTIAL)
       else if (failed && note === LOAD_ERROR) say('')
@@ -60,7 +61,9 @@
     void tick().then(() => { heading?.focus({ preventScroll: true }); panel?.scrollIntoView({ block: 'nearest' }); settledTop = panel?.getBoundingClientRect().top })
     // A scan, a repair or an undo elsewhere: the rows are replaced in place.
     const unwatch = window.musicCatalog?.onChange(() => void load())
-    return () => { unwatch?.(); session++ }
+    // A service answered for this track: the options are replaced in place, picks and typed text stay.
+    const unwatchSuggestions = window.musicCatalog?.onSuggestionsChange?.(changed => { if (changed === assetId) void load() })
+    return () => { unwatch?.(); unwatchSuggestions?.(); session++ }
   })
 
   function say(text: string, error = false) { note = text; failed = error }
@@ -160,7 +163,7 @@
     </fieldset>
   {/each}
   <button class="apply" disabled={!changes} onclick={apply}>{changes > 1 ? `Apply ${changes} changes` : 'Apply'}</button>
-  <p id="track-review-note" class="note" class:failed role="status">{note}</p>
+  <p id="track-review-note" class="note" class:failed role="status">{note || (refreshing ? 'Refreshing…' : '')}</p>
   <p>A solid dot is yours, a dashed ring is what a service or Kept says, a plain ring is what the files say. Sources that read the same file tags count once. Every change is listed in Settings, Activity.</p>
 </section>
 <style>

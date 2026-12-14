@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { JOB_METHODS, JOB_MIGRATION, JobQueue } from './job-queue.js'
 import { RECONSTRUCT_METHODS, RECONSTRUCT_MIGRATION, ReconstructStore } from './reconstruct-store.js'
+import { SUGGESTION_METHODS, SUGGESTION_MIGRATION, SuggestionStore } from './suggestion-store.js'
 import { MAX_PLAYBACK_LINKS } from '../shared/catalog-bridge.js'
 import {
   APPROVING_CLASSES, CONSENT_KEYS, TRAIT_FIELD_PREFIX, TRAIT_NAMES, USER_SOURCE, USER_SOURCE_ID, catalogError, isCatalogId,
@@ -26,7 +27,7 @@ export const CATALOG_METHODS = Object.freeze([
 ])
 // Not part of CatalogService: the scanner's memory of which file had which payload hash.
 // analysisCandidates is the analyser's view of the assets.
-export const STORE_METHODS = Object.freeze([...CATALOG_METHODS, 'fileHashes', 'storeFileHashes', 'analysisCandidates', ...JOB_METHODS, ...RECONSTRUCT_METHODS])
+export const STORE_METHODS = Object.freeze([...CATALOG_METHODS, 'fileHashes', 'storeFileHashes', 'analysisCandidates', ...JOB_METHODS, ...RECONSTRUCT_METHODS, ...SUGGESTION_METHODS])
 export const MAX_CANDIDATE_PAGE = 500
 
 // Entry n takes the schema from version n to n + 1. Never edit a released entry: add one.
@@ -86,7 +87,9 @@ RECONSTRUCT_MIGRATION,
 `, `
   ALTER TABLE locations ADD COLUMN legacy_playback INTEGER NOT NULL DEFAULT 0;
   UPDATE locations SET legacy_playback=1 WHERE provider_source_id IS NULL AND provider_track_id IS NULL;
-`]
+`,
+// What the sources outside the catalog suggested for a track (suggestion-store.js). Never observations.
+SUGGESTION_MIGRATION]
 export const CATALOG_SCHEMA_VERSION = MIGRATIONS.length
 
 const SUBJECT_KINDS = ['album', 'asset']
@@ -146,6 +149,7 @@ export class CatalogStore {
     this.ledger = createLedger(this)
     this.jobs = new JobQueue(this)
     this.reconstruct = new ReconstructStore(this)
+    this.suggestions = new SuggestionStore(this)
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;')
     this.migrate()
     this.run('INSERT OR IGNORE INTO sources(id, kind, label, evidence_class, licence, analysis_allowed, network) VALUES(?,?,?,?,?,?,?)',
@@ -176,7 +180,7 @@ export class CatalogStore {
   call(method, request) {
     if (!STORE_METHODS.includes(method)) throw new Error('Unknown catalog operation')
     const input = request === undefined ? undefined : plain(request)
-    const owner = JOB_METHODS.includes(method) ? this.jobs : RECONSTRUCT_METHODS.includes(method) ? this.reconstruct : this
+    const owner = JOB_METHODS.includes(method) ? this.jobs : RECONSTRUCT_METHODS.includes(method) ? this.reconstruct : SUGGESTION_METHODS.includes(method) ? this.suggestions : this
     return plain(owner[method](input) ?? {})
   }
   close() { this.db.close() }

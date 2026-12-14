@@ -114,6 +114,7 @@ test('upgrading a legacy catalog keeps its streams until ingest can replace them
     ALTER TABLE album_tracks DROP COLUMN scan_numbering;
     ALTER TABLE file_hashes DROP COLUMN file_version;
     DROP INDEX search_rows_artist;
+    DROP TABLE suggestion_cache;
     DELETE FROM catalog_meta WHERE key='projection_format';
     PRAGMA user_version=${LEGACY_LOCATION_SCHEMA};
   `)

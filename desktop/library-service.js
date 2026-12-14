@@ -4,6 +4,7 @@ import { LibraryWorker } from './library-worker.js'
 import { ProcessExecutor } from './library-process.js'
 import { createReconstructJobs } from './reconstruct-jobs.js'
 import { ResourcePolicy } from './resource-policy.js'
+import { SUGGEST_CLASS } from './track-suggestions.js'
 
 const PLAYBACK_KINDS = ['state', 'track-start', 'stall']
 
@@ -12,8 +13,8 @@ const PLAYBACK_KINDS = ['state', 'track-start', 'stall']
 // analysis: from createAnalysis (analysis-jobs.js), when sound analysis is part of this profile.
 // idleMs: how long a worker process with nothing to do is kept (library-process.js).
 export function createLibraryService({
-  store, fork, onProgress, onError, onCatalogChange, appVersion, now = Date.now,
-  policy = new ResourcePolicy({ now }), classes = createLibraryJobClasses({ onCatalogChange, appVersion }), analysis, idleMs,
+  store, fork, onProgress, onError, onCatalogChange, onSuggestionsChange, appVersion, now = Date.now,
+  policy = new ResourcePolicy({ now }), classes = createLibraryJobClasses({ onCatalogChange, onSuggestionsChange, appVersion }), analysis, idleMs,
 }) {
   const worker = new LibraryWorker({ store, classes: analysis ? [...classes, analysis.jobClass] : classes, policy, now, onProgress, onError, executorFor: name => new ProcessExecutor({ fork, name, idleMs }) })
   let analysisPaused = false, restarting
@@ -21,6 +22,8 @@ export function createLibraryService({
   const key = snapshot => `${snapshot.mode}:${snapshot.dutyCycle}:${snapshot.concurrency}`
   return {
     worker, policy, hashJobs: createHashJobs(worker), reconstruct: createReconstructJobs({ worker, store }),
+    // The track review's suggestions: running jobs are dropped when the user withdraws online lookups.
+    suggest: { interrupt: () => worker.interruptClass(SUGGEST_CLASS) },
     start: () => worker.start(),
     stop: () => worker.stop(),
     status: () => worker.status(),

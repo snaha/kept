@@ -14,6 +14,7 @@ export const MIN_INTERVAL_MS = 1100
 export const DEFAULT_REQUEST_BUDGET = 10
 const RELEASE_SEARCH_LIMIT = 8
 const RECORDING_SEARCH_LIMIT = 10
+const RECORDING_MATCH_LIMIT = 5
 const RETRY_WAIT_MS = 2000
 const MS_PER_SECOND = 1000
 const HTTP_NOT_FOUND = 404
@@ -44,6 +45,13 @@ export function reduceRelease(body) {
       })),
     })),
   }
+}
+// A recording search result as a track review uses it: the score MusicBrainz gave, the title, the
+// credited artist and the length. Nothing else is copied (no tags, genres, ratings or disambiguation).
+export function reduceRecordingMatches(body) {
+  return (Array.isArray(body.recordings) ? body.recordings : [])
+    .filter(recording => isMbid(recording.id) && text(recording.title))
+    .map(recording => ({ score: Number(recording.score) || 0, title: text(recording.title), artist: creditOf(recording['artist-credit']), length: Number(recording.length) || 0 }))
 }
 const releaseIds = body => (Array.isArray(body.releases) ? body.releases : []).map(release => release.id).filter(isMbid)
 const recordingReleaseIds = body => (Array.isArray(body.recordings) ? body.recordings : []).flatMap(recording => releaseIds(recording))
@@ -119,6 +127,11 @@ export function createMusicBrainz({
     searchRecordings({ title, artist }) {
       const key = `search-recording:${exact(title).toLowerCase()}|${exact(artist).toLowerCase()}`
       return search('recording', RECORDING_SEARCH_LIMIT, key, terms => `recording:(${terms(title)}) AND artist:(${terms(artist)})`, recordingReleaseIds)
+    },
+    // The recordings that match a title and an artist, best first: [{ score, title, artist, length }].
+    matchRecordings({ title, artist }) {
+      const key = `search-recording-match:${exact(title).toLowerCase()}|${exact(artist ?? '').toLowerCase()}`
+      return search('recording', RECORDING_MATCH_LIMIT, key, terms => (artist ? `recording:(${terms(title)}) AND artist:(${terms(artist)})` : `recording:(${terms(title)})`), reduceRecordingMatches)
     },
     requests: () => sent,
     // What this client fetched, for the cache: [{ key, value? }].

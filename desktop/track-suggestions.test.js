@@ -1,0 +1,239 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { CatalogStore, STORE_METHODS } from './catalog-store.js'
+import { createMusicBrainz, reduceRecordingMatches } from './musicbrainz.js'
+import { proposeForFile } from './tagsmith-suggest.js'
+import suggestJob from './jobs/suggest-job.js'
+import { SUGGEST_CLASS, commitSuggestion, createTrackSuggestions, prepareSuggestion, suggestionSubject } from './track-suggestions.js'
+import { createLibraryJobClasses } from './library-job-classes.js'
+import { createCatalogBridge } from '../shared/catalog-bridge.js'
+import {
+  MB_CONFIDENCE_CEILING, MB_FAR_FACTOR, MB_MAX_RECORDINGS, MB_MIN_SCORE, MB_UNKNOWN_LENGTH_FACTOR, MUSICBRAINZ_TTL_DAYS, TAGSMITH_OVERRIDE_FACTOR, TAGSMITH_RULE_CONFIDENCE, TAGSMITH_SOURCE_ID,
+  durationFactor, musicbrainzCandidates, planSuggestions, suggestionQuery, tagsmithCandidates,
+} from '../shared/suggestion-sources.js'
+import { MUSICBRAINZ_SOURCE_ID } from '../shared/reconstruct.js'
+import { installNetworkGuard } from './tests/network-guard.js'
+
+// Track suggestions: the mapping from what a source says to candidates, the cache in library.sqlite, and who may
+// publish a refresh. Services are fakes; the network guard fails the test that touches a real one.
+
+const T0 = 1000
+const DAY_MS = 86400000
+const SIZE = 4096
+const SECONDS = 200
+const MS_PER_SECOND = 1000
+const FULL_SCORE = 100
+const RECORDING_ID = '11111111-1111-4111-8111-111111111111'
+const FOLDER = { id: 'folder-a', kind: 'local-folder', label: 'Music', evidenceClass: 'deterministic', licence: 'user', policy: { analysisAllowed: true, network: 'none' } }
+const NAVIDROME = { id: 'navidrome', kind: 'navidrome', label: 'Navidrome', evidenceClass: 'deterministic', licence: 'user', policy: { analysisAllowed: true, network: 'lan' } }
+const FIELDS = { title: 'Harbour Lights', artist: 'The Band' }
+const hit = (overrides = {}) => ({ score: FULL_SCORE, title: 'Harbour Lights', artist: 'The Band', length: SECONDS * MS_PER_SECOND, ...overrides })
+
+test('a recording search becomes candidates by its score and how close its length is', () => {
+  const [best] = musicbrainzCandidates([hit()], { duration: SECONDS })
+  assert.equal(best.confidence, MB_CONFIDENCE_CEILING)
+  const byField = musicbrainzCandidates([hit({ title: 'Harbour Lights (Live)' }), hit({ score: MB_MIN_SCORE - 1, title: 'Weak' })], { duration: SECONDS })
+  // Below the minimum score nothing is offered; one candidate for each field and value.
+  assert.deepEqual(byField.map(item => [item.field, item.value]), [['title', 'Harbour Lights (Live)'], ['artist', 'The Band']])
+  const near = musicbrainzCandidates([hit()], { duration: SECONDS })[0].confidence, far = musicbrainzCandidates([hit()], { duration: SECONDS * 3 })[0].confidence
+  assert.ok(far < near)
+  assert.equal(far, Math.round(MB_CONFIDENCE_CEILING * MB_FAR_FACTOR * 100) / 100)
+  assert.equal(durationFactor(undefined, 1000), MB_UNKNOWN_LENGTH_FACTOR)
+  assert.equal(durationFactor(SECONDS, 0), MB_UNKNOWN_LENGTH_FACTOR)
+  // Halfway between the exact and the far distance is halfway between the factors.
+  assert.ok(Math.abs(durationFactor(SECONDS, SECONDS * MS_PER_SECOND + 8500) - (1 + MB_FAR_FACTOR) / 2) < 0.001)
+  // The best candidates only, the highest confidence for a repeated value, best first.
+  const many = musicbrainzCandidates(Array.from({ length: MB_MAX_RECORDINGS + 2 }, (_, index) => hit({ score: FULL_SCORE - index, title: `Take ${index}` })), { duration: SECONDS })
+  assert.equal(new Set(many.filter(item => item.field === 'title').map(item => item.value)).size, MB_MAX_RECORDINGS)
+  assert.deepEqual(many.map(item => item.confidence), [...many.map(item => item.confidence)].sort((a, b) => b - a))
+  assert.deepEqual(musicbrainzCandidates(undefined), [])
+})
+
+test('a search answer is reduced to core fields and only a title and an artist are sent', async t => {
+  const guard = installNetworkGuard()
+  t.after(() => guard.restore())
+  const body = { recordings: [{ id: RECORDING_ID, score: 99, title: 'Harbour Lights', length: 201000, tags: [{ name: 'rock' }], genres: [{ name: 'rock' }], rating: { value: 5 }, disambiguation: 'x',
+    'artist-credit': [{ name: 'The Band', joinphrase: '' }] }, { id: 'not-an-id', score: 100, title: 'Dropped' }] }
+  assert.deepEqual(reduceRecordingMatches(body), [{ score: 99, title: 'Harbour Lights', artist: 'The Band', length: 201000 }])
+  const urls = []
+  const client = createMusicBrainz({ fetch: async url => { urls.push(String(url)); return { ok: true, status: 200, headers: new Headers(), json: async () => body } }, sleep: async () => {}, now: () => T0 })
+  assert.equal((await client.matchRecordings({ title: FIELDS.title, artist: FIELDS.artist })).length, 1)
+  assert.equal(urls.length, 1)
+  assert.match(decodeURIComponent(urls[0]), /^https:\/\/musicbrainz\.org\/ws\/2\/recording\?query=recording:\(Harbour Lights\) AND artist:\(The Band\)&fmt=json/)
+  assert.doesNotMatch(urls[0], /\/Users\/|flac|folder-a/)
+})
+
+test('tagsmith changes become candidates with a confidence per rule, and only title and artist', () => {
+  const candidates = tagsmithCandidates([
+    { field: 'title', from: '', to: 'Harbour Lights', source: 'filename' },
+    { field: 'artist', from: 'TheBand', to: 'The Band', source: 'rules' },
+    { field: 'album', from: '', to: 'Tidewater', source: 'rules' },
+    { field: 'title', from: '', to: 'Offline Only', source: 'musicbrainz' },
+  ])
+  assert.deepEqual(candidates, [
+    { field: 'title', value: 'Harbour Lights', confidence: TAGSMITH_RULE_CONFIDENCE.filename, basis: 'tagsmith' },
+    { field: 'artist', value: 'The Band', confidence: Math.round(TAGSMITH_RULE_CONFIDENCE.rules * TAGSMITH_OVERRIDE_FACTOR * 100) / 100, basis: 'tagsmith' },
+  ])
+})
+
+test('tagsmith is asked for the one file, reading only its folder, and nothing when it is not there', async () => {
+  const dir = path.join(tmpdir(), 'kept-no-such-folder')
+  assert.equal(await proposeForFile(path.join(dir, 'a.flac'), { tagsmith: {} }), undefined)
+  const directory = mkdtempSync(path.join(tmpdir(), 'kept-tagsmith-'))
+  try {
+    const { writeFileSync } = await import('node:fs')
+    writeFileSync(path.join(directory, '01 - Harbour Lights.flac'), '')
+    writeFileSync(path.join(directory, 'notes.txt'), '')
+    const read = []
+    const library = {
+      readTags: async file => { read.push(path.basename(file)); return { path: file, tags: {}, extra: {}, raw: {}, duration: 0, pictures: [] } },
+      classify: () => ({ class: 'album', stats: { identified: 0 } }),
+      plan: () => ({ decisions: [] }), categorize: () => ({}), relPath: (roots, file) => path.relative(roots[0], file),
+      propose: () => ({ files: [{ path: '01 - Harbour Lights.flac', changes: [{ field: 'title', from: '', to: 'Harbour Lights', source: 'filename' }] }] }),
+    }
+    const file = path.join(directory, '01 - Harbour Lights.flac')
+    assert.deepEqual(await proposeForFile(file, { tagsmith: library }), [{ field: 'title', from: '', to: 'Harbour Lights', source: 'filename' }])
+    assert.deepEqual(read, ['01 - Harbour Lights.flac'])
+  } finally { rmSync(directory, { recursive: true, force: true }) }
+})
+
+// A catalog with one track, as the store worker would answer.
+function open(t) {
+  const directory = mkdtempSync(path.join(tmpdir(), 'kept-suggestions-'))
+  const raw = new CatalogStore(path.join(directory, 'library.sqlite'))
+  const store = Object.fromEntries(STORE_METHODS.map(method => [method, async request => raw.call(method, request)]))
+  raw.registerSource(FOLDER)
+  raw.registerSource(NAVIDROME)
+  raw.ingestScan({
+    sourceId: FOLDER.id, providerSourceId: NAVIDROME.id, observedAt: T0, rootAvailable: true, complete: true,
+    files: [{ path: 'Tidewater/01 - Harbour Lights.flac', contentHash: 'hash-0', size: SIZE, duration: SECONDS, track: 1, providerTrackId: 'nd-track-0', providerAlbumId: 'nd-album', tags: { title: FIELDS.title, artist: FIELDS.artist, album: 'Tidewater' } }],
+  })
+  t.after(() => { raw.close(); rmSync(directory, { recursive: true, force: true }) })
+  const assetId = raw.getCatalogAlbum({ albumId: raw.listCatalogAlbums({}).albums[0].id }).album.tracks[0].assetId
+  let clock = T0
+  const jobs = []
+  const suggestions = createTrackSuggestions({ store, enqueue: async list => { jobs.push(...list) }, folders: () => [], now: () => clock })
+  const rename = title => raw.commitChangeSet({ id: `change:rename-${clock + 1}`, author: { kind: 'user' }, committedAt: ++clock, operations: [{ kind: 'set-field', subject: { kind: 'asset', id: assetId }, field: 'title', value: title }] })
+  return { raw, store, assetId, jobs, suggestions, rename, advance: ms => { clock += ms }, now: () => clock }
+}
+const ask = (env, fields = FIELDS) => env.suggestions.suggestions({ assetId: env.assetId, fields })
+const answer = (env, sourceId, candidates, { query = suggestionQuery(FIELDS), issued = env.now() } = {}) => commitSuggestion({ payload: { assetId: env.assetId, sourceId, issued } }, { query, candidates }, env.store, env.now)
+const SAID = [{ field: 'title', value: 'Harbour Lights (Remastered)', confidence: 0.7 }]
+
+test('a miss asks in the background, a hit serves at once, and a changed title is a miss', async t => {
+  const env = open(t)
+  // A miss: nothing is served, tagsmith is asked, and MusicBrainz is not until the user allows it.
+  let result = await ask(env)
+  assert.deepEqual(result, { candidates: [], refreshing: true })
+  assert.deepEqual(env.jobs.map(job => [job.class, job.subject]), [[SUGGEST_CLASS, suggestionSubject(env.assetId, TAGSMITH_SOURCE_ID)]])
+  env.raw.setConsent({ consent: 'online-lookups', value: 'granted', decidedAt: T0 })
+  env.jobs.length = 0
+  await ask(env)
+  assert.deepEqual(env.jobs.map(job => job.payload.sourceId).sort(), [MUSICBRAINZ_SOURCE_ID, TAGSMITH_SOURCE_ID])
+
+  // A hit: kept, labelled by its source, served without asking again.
+  assert.equal((await answer(env, MUSICBRAINZ_SOURCE_ID, SAID)).status, 'stored')
+  await answer(env, TAGSMITH_SOURCE_ID, [])
+  env.jobs.length = 0
+  result = await ask(env)
+  assert.deepEqual(result, { candidates: [{ ...SAID[0], sourceId: MUSICBRAINZ_SOURCE_ID, label: 'MusicBrainz' }], refreshing: false })
+  assert.equal(env.jobs.length, 0)
+  // The kept answer is a suggestion, never an observation.
+  assert.equal(env.raw.all('SELECT 1 FROM observations WHERE source_id=?', MUSICBRAINZ_SOURCE_ID).length, 0)
+
+  // Shown another title: the answer belongs to another question, so it is not served and is asked again.
+  env.rename('Harbour Lights Reprise')
+  result = await ask(env, { ...FIELDS, title: 'Harbour Lights Reprise' })
+  assert.deepEqual(result.candidates, [])
+  assert.equal(result.refreshing, true)
+  assert.equal(env.jobs.length, 2)
+})
+
+test('a stale answer is served while it is asked again, and the same answer is no news', async t => {
+  const env = open(t)
+  env.raw.setConsent({ consent: 'online-lookups', value: 'granted', decidedAt: T0 })
+  await answer(env, MUSICBRAINZ_SOURCE_ID, SAID)
+  await answer(env, TAGSMITH_SOURCE_ID, [])
+  env.advance(MUSICBRAINZ_TTL_DAYS * DAY_MS)
+  env.jobs.length = 0
+  const result = await ask(env)
+  // MusicBrainz is past its TTL (tagsmith's is shorter still): both are asked, the old answer is shown meanwhile.
+  assert.equal(result.candidates.length, 1)
+  assert.equal(result.refreshing, true)
+  assert.deepEqual(env.jobs.map(job => job.payload.sourceId).sort(), [MUSICBRAINZ_SOURCE_ID, TAGSMITH_SOURCE_ID])
+  assert.deepEqual(await answer(env, MUSICBRAINZ_SOURCE_ID, SAID), { status: 'stored', changed: false })
+  assert.equal((await answer(env, MUSICBRAINZ_SOURCE_ID, [{ ...SAID[0], confidence: 0.6 }])).changed, true)
+})
+
+test('a stale completion cannot publish over a newer one or over another title', async t => {
+  const env = open(t)
+  await answer(env, MUSICBRAINZ_SOURCE_ID, SAID, { issued: T0 + 5 })
+  // Asked for earlier than what is kept: dropped, and the kept answer stays.
+  const older = await answer(env, MUSICBRAINZ_SOURCE_ID, [{ field: 'title', value: 'Older', confidence: 0.5 }], { issued: T0 + 1 }).catch(error => error)
+  assert.match(older.message, /changed while/)
+  assert.equal((await env.store.suggestionCache({ assetId: env.assetId })).entries[0].candidates[0].value, SAID[0].value)
+  // Answering the title that was shown before a rename: dropped, nothing kept for it.
+  env.rename('Renamed')
+  const late = await answer(env, TAGSMITH_SOURCE_ID, SAID, { issued: T0 + 9 }).catch(error => error)
+  assert.match(late.message, /changed while/)
+  assert.equal((await env.store.suggestionCache({ assetId: env.assetId })).entries.some(entry => entry.sourceId === TAGSMITH_SOURCE_ID), false)
+})
+
+test('a failed refresh keeps the cached answer, and a job refused by consent keeps nothing', async t => {
+  const env = open(t)
+  const guard = installNetworkGuard()
+  t.after(() => guard.restore())
+  env.raw.setConsent({ consent: 'online-lookups', value: 'granted', decidedAt: T0 })
+  await answer(env, MUSICBRAINZ_SOURCE_ID, SAID)
+  // The service is unreachable: the job throws before anything is committed.
+  const offline = createMusicBrainz({ fetch: async () => { throw new Error('offline') }, sleep: async () => {}, now: () => T0 })
+  await assert.rejects(offline.matchRecordings({ title: FIELDS.title, artist: FIELDS.artist }), { code: 'network' })
+  const kept = (await env.store.suggestionCache({ assetId: env.assetId })).entries.find(entry => entry.sourceId === MUSICBRAINZ_SOURCE_ID)
+  assert.deepEqual(kept.candidates, SAID)
+  // The cache is still what the review shows, through the bridge.
+  const bridge = createCatalogBridge(env.raw, { suggestions: env.suggestions.suggestions })
+  const review = await bridge.trackReview({ assetId: env.assetId })
+  assert.equal(review.complete, true)
+  assert.ok(review.fields.find(field => field.field === 'title').candidates.some(candidate => candidate.value === SAID[0].value && candidate.label === 'MusicBrainz'))
+  // Consent withdrawn before the job started: it sends nothing and its result is not kept.
+  env.raw.setConsent({ consent: 'online-lookups', value: 'denied', decidedAt: T0 + 1 })
+  const payload = await prepareSuggestion({ payload: { assetId: env.assetId, sourceId: MUSICBRAINZ_SOURCE_ID, issued: T0 } }, env.store, 'test')
+  assert.equal(payload.online, false)
+  const result = await suggestJob({ payload })
+  assert.deepEqual(result, { skipped: 'not-permitted' })
+  assert.deepEqual(await commitSuggestion({ payload }, result, env.store), { status: 'skipped' })
+  assert.deepEqual(guard.attempts, [])
+})
+
+test('a suggestion for a changed track is prepared with the title it shows now', async t => {
+  const env = open(t)
+  env.rename('Renamed')
+  const payload = await prepareSuggestion({ payload: { assetId: env.assetId, sourceId: TAGSMITH_SOURCE_ID, issued: T0, query: 'old' } }, env.store, 'test')
+  assert.equal(payload.title, 'Renamed')
+  assert.equal(payload.query, suggestionQuery({ title: 'Renamed', artist: FIELDS.artist }))
+  assert.equal(payload.location.path, 'Tidewater/01 - Harbour Lights.flac')
+})
+
+test('planSuggestions asks MusicBrainz only with consent, a title and an artist', () => {
+  const entries = []
+  const sources = request => planSuggestions({ entries, now: T0, ...request }).due
+  assert.deepEqual(sources({ fields: FIELDS, online: false }), [TAGSMITH_SOURCE_ID])
+  assert.deepEqual(sources({ fields: FIELDS, online: true }), [MUSICBRAINZ_SOURCE_ID, TAGSMITH_SOURCE_ID])
+  assert.deepEqual(sources({ fields: { title: FIELDS.title }, online: true }), [TAGSMITH_SOURCE_ID])
+})
+
+test('a changed suggestion tells only the review of that track, never the catalog', async t => {
+  const env = open(t)
+  const catalogChanges = [], suggestionChanges = []
+  const suggest = createLibraryJobClasses({ onCatalogChange: () => catalogChanges.push(1), onSuggestionsChange: assetId => suggestionChanges.push(assetId) }).find(definition => definition.name === SUGGEST_CLASS)
+  const job = { payload: { assetId: env.assetId, sourceId: MUSICBRAINZ_SOURCE_ID, issued: env.now() } }
+  const result = { query: suggestionQuery(FIELDS), candidates: SAID }
+  await suggest.commit(job, result, env.store)
+  // The same answer again is no news.
+  await suggest.commit({ payload: { ...job.payload, issued: env.now() + 1 } }, result, env.store)
+  assert.deepEqual(suggestionChanges, [env.assetId])
+  assert.deepEqual(catalogChanges, [])
+})

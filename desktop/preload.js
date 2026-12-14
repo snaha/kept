@@ -63,6 +63,12 @@ contextBridge.exposeInMainWorld('musicCatalog', {
     ipcRenderer.on('catalog:changed', listener)
     return () => ipcRenderer.removeListener('catalog:changed', listener)
   },
+  // A kept suggestion for one track changed. Nothing else did: only an open review of it needs to look again.
+  onSuggestionsChange: callback => {
+    const listener = (_event, change) => { if (typeof change?.assetId === 'string') callback(change.assetId) }
+    ipcRenderer.on('catalog:suggestions-changed', listener)
+    return () => ipcRenderer.removeListener('catalog:suggestions-changed', listener)
+  },
 })
 
 const analysisCall = async (operation, request) => {

@@ -1,0 +1,82 @@
+import { MUSICBRAINZ_SOURCE_ID } from '../shared/reconstruct.js'
+import { isCatalogId } from '../shared/catalog-rules.js'
+import { MAX_TAG_LENGTH } from '../shared/catalog-projection.js'
+import { sourceById, suggestionQuery } from '../shared/suggestion-sources.js'
+
+// What the sources outside the catalog said about a track, kept so a review opens at once and
+// offline. A suggestion is not an observation: it lives in a table of its own, is never read by
+// the projection or the ledger, and can be fetched again. Runs on the catalog worker, inside CatalogStore.
+
+export const SUGGESTION_METHODS = Object.freeze(['suggestionCache', 'suggestionContext', 'storeSuggestions'])
+
+// Entry for the MIGRATIONS list of catalog-store.js.
+// One row per track and source: the question it answered (the shown title and artist, see
+// suggestionQuery), the reduced candidates as JSON, when they were fetched, and issued, the time
+// the refresh that fetched them was asked for. A completion that was asked for earlier than what is
+// stored cannot replace it.
+export const SUGGESTION_MIGRATION = `
+  CREATE TABLE suggestion_cache(asset_id TEXT NOT NULL, source_id TEXT NOT NULL, query TEXT NOT NULL, candidates TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL, issued INTEGER NOT NULL, PRIMARY KEY(asset_id, source_id)) STRICT;
+`
+
+const MAX_CANDIDATES = 20
+const FIELDS = ['title', 'artist']
+const invalid = detail => new Error(`invalid-request: ${detail}`)
+const isTime = value => Number.isSafeInteger(value) && value > 0
+const isCandidate = item => item !== null && typeof item === 'object' && FIELDS.includes(item.field)
+  && typeof item.value === 'string' && item.value.trim().length > 0 && item.value.length <= MAX_TAG_LENGTH
+  && typeof item.confidence === 'number' && item.confidence >= 0 && item.confidence <= 1 && (item.basis === undefined || typeof item.basis === 'string')
+const text = field => (typeof field?.value === 'string' ? field.value : undefined)
+
+export class SuggestionStore {
+  constructor(store) { this.store = store }
+
+  assetOf(assetId) {
+    if (!isCatalogId(assetId)) throw invalid('asset')
+    return this.store.getAsset({ assetId }).asset
+  }
+
+  shownOf(asset) { return { title: text(asset?.fields.title), artist: text(asset?.fields.artist) } }
+
+  // Whether the user allows online lookups, read as every MusicBrainz caller reads it.
+  online() { return this.store.reconstruct.permissions()[MUSICBRAINZ_SOURCE_ID]?.status === 'permitted' }
+
+  // Every kept answer for a track, and whether the user allows online lookups now.
+  suggestionCache(request) {
+    const assetId = request?.assetId
+    if (!isCatalogId(assetId)) throw invalid('asset')
+    const entries = this.store.all('SELECT source_id, query, candidates, fetched_at FROM suggestion_cache WHERE asset_id=?', assetId)
+      .map(row => ({ sourceId: row.source_id, query: row.query, candidates: JSON.parse(row.candidates), fetchedAt: row.fetched_at }))
+    return { entries, online: this.online() }
+  }
+
+  // What a job needs when it starts: what is shown now, the track's length, the consent as it is now
+  // and where the file is. Only the title and the artist are ever sent to a service.
+  suggestionContext(request) {
+    const asset = this.assetOf(request?.assetId)
+    if (!asset) return { known: false, online: this.online() }
+    const shown = this.shownOf(asset)
+    const rows = this.store.all('SELECT source_id, path, availability FROM locations WHERE asset_id=? ORDER BY rowid', request.assetId)
+    const where = rows.find(row => row.availability === 'available') ?? rows[0]
+    return { known: true, ...shown, duration: asset.duration, query: suggestionQuery(shown), online: this.online(), location: where && { sourceId: where.source_id, path: where.path, available: where.availability === 'available' } }
+  }
+
+  // Keeps a refresh's answer. It is dropped as stale when the track now shows another title or artist
+  // than the one it answered, or when a refresh asked for later has stored its answer already.
+  // changed: whether the candidates differ from what was kept, so a window need only update then.
+  storeSuggestions(request) {
+    const { assetId, sourceId, query, candidates, fetchedAt, issued } = request ?? {}
+    if (!isCatalogId(assetId) || !sourceById(sourceId) || typeof query !== 'string' || !isTime(fetchedAt) || !isTime(issued)) throw invalid('suggestions')
+    if (!Array.isArray(candidates) || candidates.length > MAX_CANDIDATES || !candidates.every(isCandidate)) throw invalid('candidates')
+    const reduced = candidates.map(({ field, value, confidence, basis }) => ({ field, value, confidence, ...basis === undefined ? {} : { basis } }))
+    return this.store.transaction(() => {
+      const asset = this.assetOf(assetId)
+      if (!asset || suggestionQuery(this.shownOf(asset)) !== query) return { status: 'stale' }
+      const kept = this.store.get('SELECT candidates, issued FROM suggestion_cache WHERE asset_id=? AND source_id=?', assetId, sourceId)
+      if (kept && kept.issued > issued) return { status: 'stale' }
+      const body = JSON.stringify(reduced)
+      this.store.run('INSERT OR REPLACE INTO suggestion_cache(asset_id, source_id, query, candidates, fetched_at, issued) VALUES(?,?,?,?,?,?)', assetId, sourceId, query, body, fetchedAt, issued)
+      return { status: 'stored', changed: kept?.candidates !== body }
+    })
+  }
+}
