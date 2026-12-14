@@ -33,10 +33,23 @@ export async function proposeForFile(file, { rest = async () => {}, tagsmith, si
     try { files.push(await library.readTags(path.join(dir, name))) } catch { /* an unreadable file counts as absent */ }
   }
   if (!files.some(info => info.path === file)) return []
+  return proposeForFolder(library, dir, files).get(file) ?? []
+}
+
+// The files of a folder as the local source reads them: in name order, none at all for a dump this large.
+// Shared with the tagging lab, so it sees what the app sees.
+export const eligibleFiles = (files, count = files.length) => (count > MAX_FOLDER_FILES ? [] : [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)))
+
+// The pure half, shared with the tagging lab: Tagsmith's no-network proposal for every file of one folder
+// whose tags were already read. files: Tagsmith's FileInfo, paths inside dir. Resolves nothing and reads
+// nothing: Map of absolute path -> changes [{ field, from, to, source }].
+export function proposeForFolder(library, dir, files) {
+  if (!files.length) return new Map()
   const { class: kind, stats } = library.classify(dir, files)
   const folder = { dir, class: kind, files, images: [], stats, identified: stats.identified / files.length >= IDENTIFIED_SHARE, findings: [] }
   const inventory = { roots: [dir], scanned: '', folders: [folder], unreadable: [] }
   const { decisions } = library.plan(inventory)
   const proposal = library.propose(inventory, library.categorize(inventory, decisions))
-  return proposal.files.find(plan => plan.path === library.relPath(inventory.roots, file))?.changes ?? []
+  const byRelative = new Map(proposal.files.map(plan => [plan.path, plan.changes]))
+  return new Map(files.map(info => [info.path, byRelative.get(library.relPath(inventory.roots, info.path)) ?? []]))
 }
