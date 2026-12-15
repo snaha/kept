@@ -95,6 +95,14 @@ into `generate.js` with invented names before it is fixed; the holdout is never 
 
 ## Log
 
+Generator 8, seeds 1–5: a fresh holdout. The one before it had been looked at 141 times against a budget of 40. The
+new one was written by a reviewer who did not read the rules and checked by another who did not write it, so holdout
+numbers below this table do not compare with it.
+
+| Step | Branch | dev fix / offer / wrong / false / unstable | holdout fix / offer / wrong / false / unstable | transfer fix / offer / wrong / false | real self-damage fix / wrong; real-clean false | Verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| Review of the whole stack, and the fresh holdout | `feat/tagging-review-fixes`, `feat/tagging-fresh-holdout` | 82.2% / 88.0% / 0.79 / 0.11 / 0 | 16.0% / 16.0% / 3.60 / 0 / 0 | 47.8% / 50.0% / 2.27 / 0.23 | 69.2% / 1.21; 0.37 | New baseline. On damage no rule was written for, what holds is a name taken from another copy (422 fixed, 58 wrong) and a track number taken off a title (108 fixed, 0 wrong); Tagsmith's own readings got 62 wrong and none right. Every other damaged field there is absent: no source offers its value. The review's fixes moved nothing offline; a copy whose tags name another track no longer changes an album in bulk. Before any of this work (Tagsmith's rules alone, under the old comparison) the real collection's self-damage run fixed 5.8%, 0 wrong, with no healthy tag changed |
+
 Generator 7, seeds 1–5. Real library: a private 149-track collection (19 checked fields), measured as before.
 Half the compilations are filed under whoever compiled them (a DJ, a label, an orchestra), not Various Artists.
 `--without <rule,...>` runs the same libraries without some rules, to read what a rule earns by what is lost without it.

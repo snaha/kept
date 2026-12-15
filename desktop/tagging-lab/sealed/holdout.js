@@ -1,100 +1,88 @@
-// Sealed holdout. The tagger's author does not read this file.
-const WIDTH = 3
+// Sealed holdout. Only the independent reviewer may read this file.
+// The tagger's author runs it through the lab without inspecting the cases.
+const WIDTH = 2
 const pad = number => String(number).padStart(WIDTH, '0')
-const slug = text => text.replaceAll(' ', '_')
-const FIELDS = ['title', 'artist']
 
+// Repetition weights the caller's uniform draw. Keep specialized exports uncommon.
+// Every stem independently preserves both fields since tag loss is drawn separately.
+const ORDINARY = ['indexed', 'square', 'trailing', 'quoted', 'disc']
 export const HOLDOUT_LAYOUTS = [
-  'track', 'bracket', 'underscore', 'suffix', 'reverse',
-  'dash', 'catalog', 'parentheses', 'compact', 'credit',
+  ...ORDINARY, ...ORDINARY, 'cue', 'store', 'playlist',
 ]
 
-export function holdoutFileName(layout, { artist, album, title, number }) {
+export function holdoutFileName(layout, { artist, title, number, disc }) {
   const index = pad(number)
   switch (layout) {
-    case 'track': return index
-    case 'bracket': return `[${index}] ${title}`
-    case 'underscore': return `${index}_${slug(artist)}__${slug(title)}`
-    case 'suffix': return `${title} [${index}]`
-    case 'reverse': return `${title} — ${artist}`
-    case 'dash': return `${number}) ${artist} – ${title}`
-    case 'catalog': return `${artist} [${album}] ${index} ${title}`
-    case 'parentheses': return `${artist} (${number}) ${title}`
-    case 'compact': return `${index}-${slug(title)}`
-    case 'credit': return `${title} (by ${artist})`
+    case 'indexed': return `${artist} - [${index}] ${title}`
+    case 'square': return `${index} ${title} [${artist}]`
+    case 'trailing': return `${artist} - ${title} - ${index}`
+    case 'quoted': return `${artist} - “${title}”`
+    case 'disc': return `${disc || 1}.${index} ${artist} - ${title}`
+    case 'cue': return `CD${disc || 1} T${index} - ${title} [${artist}]`
+    case 'store': return `${artist}「${title}」`
+    case 'playlist': return `${title} • ${artist} • item ${index}`
     default: throw new Error(`Unknown layout ${layout}`)
   }
 }
 
+// Several common transformations only apply to a subset of credits or titles.
+const COMMON = ['clean', 'version-loss', 'sort-order', 'short-credit', 'search-key', 'album-fill']
 export const HOLDOUT_DAMAGES = [
-  'clean', 'clean', 'whitespace', 'untitled', 'anonymous', 'mirror',
-  'upload', 'caps-lock', 'index', 'transposed', 'credit', 'debris',
-  'encoding', 'container', 'repeated', 'clipped',
+  ...COMMON, ...COMMON, ...COMMON, 'clean', 'csv', 'cue-sheet', 'html', 'library-path',
 ]
 
-// Invert the case of one word, preserving the rest of the credit or title.
-function invertWord(text) {
-  return text.replace(/[a-z]+/i, word => word.replace(/[a-z]/gi, letter =>
-    letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase()))
+const FIELDS = ['title', 'artist']
+
+// A sort key saved over the display credit. Leave single names intact.
+function sortCredit(artist) {
+  if (artist.includes(' feat. ')) return artist
+  if (artist.startsWith('The ')) return `${artist.slice('The '.length)}, The`
+  const parts = artist.split(' ')
+  if (parts.length !== 2 || parts[0] === 'DJ') return artist
+  return `${parts[1]}, ${parts[0]}`
 }
 
-export function holdoutDamage(kind, tags, { pick, word }, number) {
-  const { title, artist, album } = tags
-  const field = pick(FIELDS)
+function rewrite(kind, tags, { pick }) {
+  const { title, artist, album, albumartist } = tags
   switch (kind) {
-    case 'clean': return []
-    case 'whitespace':
-      tags.artist = pick(['', '\t ', '\u00a0'])
-      tags.title = pick(['  ', '\t', '\u200b'])
-      break
-    case 'untitled':
-      tags.title = pick(['Sin título', 'Sans titre', `Pista ${pad(number)}`, `Audio_${pad(number)}`])
-      break
-    case 'anonymous':
-      tags.artist = pick(['Artiste inconnu', 'Unbekannter Interpret', 'Desconocido', '<no artist>'])
-      break
-    case 'mirror':
-      tags[field] = `[https://${word().toLowerCase()}.invalid] ${tags[field]}`
-      break
-    case 'upload':
-      tags.title = `${title} {rip by @${word()}}`
-      break
-    case 'caps-lock':
-      tags[field] = invertWord(tags[field])
-      break
-    case 'index':
-      tags.title = pick([`#${pad(number)} · ${title}`, `${title} [No. ${number}]`, `(${number}) ${title}`])
-      break
-    case 'transposed':
-      tags.artist = title
-      tags.title = artist
-      break
-    case 'credit': {
-      const [lead, guest] = artist.split(' feat. ')
-      if (guest) {
-        tags.artist = lead
-        tags.title = `${title} (ft. ${guest})`
-      } else {
-        tags.artist = `${lead} featuring ${word()}`
-      }
-      break
+    case 'clean': return
+    case 'csv':
+      tags.title = `"${title}",`
+      return
+    case 'version-loss':
+      tags.title = title.replace(/ (?:\([^)]+\)|- .+)$/, '')
+      return
+    case 'sort-order':
+      tags.artist = sortCredit(artist)
+      return
+    case 'short-credit':
+      tags.artist = artist.replace(/^DJ /, '').replace(/ & the .+?(?= feat\. |$)/, '')
+      return
+    case 'cue-sheet':
+      tags.title = `TITLE "${title}"`
+      return
+    case 'search-key': {
+      const field = pick(FIELDS)
+      tags[field] = tags[field].replace(/[^a-zA-Z0-9]/g, '')
+      return
     }
-    case 'debris':
-      tags[field] = pick([`\t${tags[field]}\u00a0`, `“${tags[field]}”...`, `${tags[field]} ;;`])
-      break
-    case 'encoding':
-      tags[field] = tags[field].replace(/[aeiouy]/i, pick(['Ã©', 'Ã¶', 'Ã¡', 'Ã¼']))
-      break
-    case 'container':
-      tags.title = album ? `${title} [${album}]` : `${artist} :: ${title}`
-      break
-    case 'repeated':
-      tags.artist = `${artist}; ${artist}`
-      break
-    case 'clipped':
-      tags[field] = tags[field].slice(0, Math.ceil(tags[field].length / 2))
-      break
+    case 'html':
+      if (artist.includes('&')) tags.artist = artist.replaceAll('&', '&amp;')
+      else tags.title = `<b>${title}</b>`
+      return
+    case 'album-fill':
+      if (album) tags.title = album
+      if (albumartist) tags.artist = albumartist
+      return
+    case 'library-path':
+      tags.artist = `Music\\${artist}`
+      return
     default: throw new Error(`Unknown damage ${kind}`)
   }
-  return FIELDS.filter(key => tags[key] !== (key === 'title' ? title : artist))
+}
+
+export function holdoutDamage(kind, tags, tools) {
+  const before = { ...tags }
+  rewrite(kind, tags, tools)
+  return FIELDS.filter(field => tags[field] !== before[field])
 }

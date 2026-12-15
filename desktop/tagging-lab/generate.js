@@ -8,7 +8,7 @@
 import { HOLDOUT_DAMAGES, HOLDOUT_LAYOUTS, holdoutDamage, holdoutFileName } from './sealed/holdout.js'
 
 // Bump when the library a seed gives changes: a baseline from another version is not comparable.
-export const GENERATOR_VERSION = 7
+export const GENERATOR_VERSION = 8
 const SYLLABLES = ['ka', 'ver', 'lo', 'min', 'dra', 'sel', 'tor', 'pha', 'ny', 'quo', 'bel', 'zor', 'ith', 'mar', 'eon', 'vas', 'tri', 'lu', 'ost', 'cal', 'fen', 'rho', 'dax', 'wen', 'ul', 'bri', 'sko', 'yo', 'nim', 'gar']
 const UNIT = 2 ** 32
 const PAD = 2
