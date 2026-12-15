@@ -81,6 +81,17 @@ test('the case is restored only from the same words written properly in the file
   assert.equal(repaired({ artist: 'VELMOR', file: '/m/Velmor/03 - Kite.mp3' }, 'artist')['case-from-file'], undefined, 'a folder name is not how an act writes itself')
 })
 
+test("a file name's case is suggested over a shouted tag on its own, and a stylised one it agrees with stays", () => {
+  const [fromFile] = repairCandidates({ title: 'DAWN SONG', file: '/m/Velo/03 - Dawn Song.mp3' })
+  const field = compareField([{ value: 'DAWN SONG', sourceId: 'local', label: 'File tags', confidence: 0.6, basis: 'file-tags' }, { ...fromFile, sourceId: 'tagsmith', label: 'Kept rules', basis: 'local-files' }], 'DAWN SONG')
+  assert.deepEqual([field.suggested, field.confident], ['Dawn Song', false], 'suggested on the track, never accepted with its album')
+  assert.deepEqual(repairCandidates({ title: 'SUN!', file: '/m/Velo/03 - SUN!.mp3' }), [])
+  for (const [title, file] of [['SUN!', '03 - Sun.mp3'], ['HUMBLE.', '03 - Humble.mp3'], ['GO!', '03 - go.mp3'], ['ÅNGSTRÖM', '03 - Angstrom.mp3']]) {
+    assert.deepEqual(repairCandidates({ title, file: `/m/Velo/${file}` }).filter(item => item.rule === 'case-from-file'), [], `${title}: a name that loses a mark is not only cased otherwise`)
+  }
+  assert.equal(repaired({ artist: 'VELO', file: '/m/Dawn/Velo - Kite.mp3' }, 'artist')['case-from-file'], 'Velo')
+})
+
 test('junk is no witness, and over junk a value more likely right than not is suggested', () => {
   const tags = { value: 'Track 3', sourceId: 'local', label: 'File tags', confidence: 0.6, basis: 'file-tags' }
   const guess = { value: 'Dawn Song', sourceId: 'tagsmith', label: 'Tagsmith', confidence: 0.6 }

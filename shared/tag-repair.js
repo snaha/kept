@@ -6,9 +6,16 @@ import { cleanTitle, norm, parseFileName, sameArtist } from './reconstruct-match
 
 export const REPAIR_SOURCE_ID = 'kept-rules'
 export const REPAIR_LABEL = 'Kept rules'
+// Rules whose answer is suggested track by track and never taken with a whole album at once: a case is how someone
+// chose to write a name, which one file's name does not settle for an album.
+const PER_TRACK = new Set(['case-from-file'])
 // How sure each rule is. A rule that removes something that cannot be part of a name is near certain;
-// one that has to choose where a name ends is less so.
-export const REPAIR_CONFIDENCE = Object.freeze({ website: 0.85, 'track-number': 0.75, 'artist-prefix': 0.8, 'split-title': 0.6, 'case-from-file': 0.7 })
+// one that has to choose where a name ends is less so. A file's name that writes the same words as a shouted tag
+// in another case had the case right in every measured instance: all of the tagging lab's, and 17 of 17 in a
+// private 149-track collection whose own titles were shouted (docs/tagging-lab.md, step 6); 0.8 sits below that
+// count's lower 95% bound (0.82), and never changed a title or an act that was right. One collection is weak evidence
+// for every library, so the value is provisional, and the rule acts track by track (PER_TRACK).
+export const REPAIR_CONFIDENCE = Object.freeze({ website: 0.85, 'track-number': 0.75, 'artist-prefix': 0.8, 'split-title': 0.6, 'case-from-file': 0.8 })
 
 // A value that names nothing: what servers and rippers write when they know nothing.
 const PLACEHOLDER = /^\s*(?:\[?(?:unknown|untitled|no title|unknown (?:artist|album|title))\]?|(?:audio ?)?track ?\d{1,3}|piste ?\d{1,3}|titel ?\d{1,3})\s*$/i
@@ -39,15 +46,16 @@ function withoutSite(value) {
 
 const shouting = value => value.length >= MIN_CASE_LENGTH && /\p{L}/u.test(value) && (value === value.toUpperCase() || value === value.toLowerCase())
 
-// The same words written another way in the file's name: the case to restore.
+// The same words written another way in the file's name: the case to restore. Only the case: a name that also
+// drops a mark ('SUN!' and 'Sun', 'HUMBLE.' and 'Humble') may be the act's own styling, which the file lost.
 function caseFromFile(value, sources) {
   if (!shouting(value)) return undefined
-  const key = norm(value)
+  const key = value.trim().toLowerCase()
   for (const source of sources) {
     const text = String(source ?? '').replace(/_/g, ' ')
     for (const part of [text, ...text.split(DASH)]) {
       const candidate = part.trim()
-      if (candidate !== value && norm(candidate) === key && !shouting(candidate)) return candidate
+      if (candidate !== value && candidate.toLowerCase() === key && !shouting(candidate)) return candidate
     }
   }
   return undefined
@@ -69,7 +77,7 @@ export function repairCandidates({ title = '', artist = '', track, file = '', si
   const out = []
   const add = (field, value, rule) => {
     const text = typeof value === 'string' ? value.trim() : ''
-    if (text && !isJunk(text) && text !== (field === 'title' ? title : artist).trim()) out.push({ field, value: text, rule, confidence: REPAIR_CONFIDENCE[rule] })
+    if (text && !isJunk(text) && text !== (field === 'title' ? title : artist).trim()) out.push({ field, value: text, rule, confidence: REPAIR_CONFIDENCE[rule], ...PER_TRACK.has(rule) ? { bulk: false } : {} })
   }
   const name = file.split('/').pop() ?? '', stem = parseFileName(name).stem
   // The file's name has `text` as the title: it ends with it (after its number and any act), and does not also
