@@ -23,9 +23,10 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { hashAudioPayload } from '../audio-payload.js'
 import { tagObservations } from '../../shared/catalog-projection.js'
+import { MAX_COPIES, byPlace, trackNumber } from '../../shared/suggestion-sources.js'
 import { isJunk } from '../../shared/tag-repair.js'
 import { DAMAGES, GENERATOR_VERSION, devDamage, evidenceOf, generateLibrary, random, tools } from './generate.js'
-import { REVIEW_FIELDS, UNKNOWN_ARTIST, fileInfo, reviewFolder } from './review.js'
+import { REVIEW_FIELDS, UNKNOWN_ARTIST, fileInfo, localCandidates, reviewFolder } from './review.js'
 import { OFFER_TOP, score } from './score.js'
 
 const AUDIO = /\.(mp3|flac|m4a|ogg|opus|wma|wav|aac|aiff|ape|wv)$/i
@@ -80,7 +81,7 @@ export function copyNames(tracks, order = FORWARD) {
   if (order === REVERSED) copied.reverse()
   // The music server names a file whose title is blank by its name, and files a blank artist as unknown, before the
   // catalog ranks the copies.
-  const scanned = copied.map(({ file, recording, tags }) => ({ assetId: recording, path: file, tags: { title: tags.title?.trim() || path.basename(file, path.extname(file)), artist: tags.artist?.trim() || UNKNOWN_ARTIST, album: tags.album, albumArtist: tags.albumartist, year: Number(tags.year) || undefined } }))
+  const scanned = copied.map(({ file, recording, tags }) => ({ assetId: recording, path: file, track: trackNumber(tags.track), tags: { title: tags.title?.trim() || path.basename(file, path.extname(file)), artist: tags.artist?.trim() || UNKNOWN_ARTIST, album: tags.album, albumArtist: tags.albumartist, year: Number(tags.year) || undefined } }))
   const named = new Map()
   for (const { subject, field, value } of tagObservations(scanned, () => undefined)) named.set(subject.id, { ...named.get(subject.id), [field]: value })
   return new Map(copied.map(track => [track.file, named.get(track.recording) ?? {}]))
@@ -90,12 +91,27 @@ const outcome = (review, field) => review.fields[field].suggested ?? review.show
 
 // Every folder reviewed with its files in scan order, or the same library scanned the other way round.
 // folders: [{ dir, files, tracks: [{ file, recording, info }] }]. Returns reviews by file path.
-function reviewLibrary(tagsmith, folders, order) {
+// A recording with copies has one review: it pools what the local source reads in each copy's folder (the app's
+// suggestion job reads every available copy, track-suggestions.js).
+// Every folder's local answers, read once (the local source sorts a folder's files, so the order does not matter),
+// and per file of a recording with copies the answers its one review pools: those of the files the app's job reads,
+// the first 1 + MAX_COPIES in path order (suggestion-store.js localFiles), whichever of them the file is.
+function localAnswers(tagsmith, folders) {
+  const byFolder = new Map(folders.map(folder => [folder.dir, localCandidates(tagsmith, folder.dir, folder.tracks.map(track => track.info), folder.files)]))
+  const local = new Map([...byFolder.values()].flatMap(answers => [...answers]))
+  const byRecording = new Map(), tracks = folders.flatMap(folder => folder.tracks)
+  for (const track of tracks) byRecording.set(track.recording, [...byRecording.get(track.recording) ?? [], track.file])
+  const read = files => [...files].sort(byPlace).slice(0, 1 + MAX_COPIES).map(file => local.get(file) ?? [])
+  const copies = new Map(tracks.filter(track => byRecording.get(track.recording).length > 1).map(track => [track.file, read(byRecording.get(track.recording))]))
+  return { byFolder, copies }
+}
+
+function reviewLibrary(tagsmith, folders, order, { byFolder, copies } = localAnswers(tagsmith, folders)) {
   const assets = copyNames(folders.flatMap(folder => folder.tracks.map(({ file, recording, info }) => ({ file, recording, tags: info.tags }))), order)
   const reviews = new Map()
   for (const folder of folders) {
     const infos = folder.tracks.map(track => track.info)
-    for (const [file, review] of reviewFolder(tagsmith, folder.dir, order === REVERSED ? infos.reverse() : infos, folder.files, assets)) reviews.set(file, review)
+    for (const [file, review] of reviewFolder(tagsmith, folder.dir, order === REVERSED ? infos.reverse() : infos, folder.files, assets, copies, byFolder.get(folder.dir))) reviews.set(file, review)
   }
   return reviews
 }
@@ -103,7 +119,8 @@ function reviewLibrary(tagsmith, folders, order) {
 // Records for one library: each track's fields, judged, and whether scanning the other way round changes them.
 // folders as reviewLibrary takes them, each track with { truth, damaged, evidence } and folder with its split.
 function libraryRecords(tagsmith, folders) {
-  const forward = reviewLibrary(tagsmith, folders, FORWARD), reversed = reviewLibrary(tagsmith, folders, REVERSED)
+  const answers = localAnswers(tagsmith, folders)
+  const forward = reviewLibrary(tagsmith, folders, FORWARD, answers), reversed = reviewLibrary(tagsmith, folders, REVERSED, answers)
   return folders.flatMap(folder => folder.tracks.flatMap(track => REVIEW_FIELDS.map(field => {
     const review = forward.get(track.file)
     return { split: folder.split, field, truth: track.truth[field], raw: review.raw[field], named: review.named[field], shown: review.shown[field], comparison: review.fields[field], damage: track.damaged?.[field], evidence: track.evidence?.[field], unstable: outcome(review, field) !== outcome(reversed.get(track.file), field) }

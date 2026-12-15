@@ -250,6 +250,42 @@ export function runCatalogContractSuite(label, createService) {
     await assert.rejects(service.recordUserDecision({ kind: 'favorite', subject: { kind: 'album', id: 'album-none' }, value: true, decidedAt: T4 }), /^Error: unknown-subject:/)
   })
 
+  run('copies of one recording are named by the best-tagged copy, whatever order a scan lists them in', async service => {
+    await service.registerSource(folder)
+    const tagged = { path: 'Velo Marquee/Dawn/03 - Kite.flac', contentHash: 'hash-kite', size: SIZE, tags: { title: 'Kite', artist: 'Velo Marquee', album: 'Dawn', albumArtist: 'Velo Marquee', year: YEAR } }
+    const copy = { path: 'Copies/Track 01.flac', contentHash: 'hash-kite', size: SIZE, tags: { title: 'Track 1', artist: '' } }
+    const loose = { path: 'Loose/kite.flac', contentHash: 'hash-kite', size: SIZE, tags: { title: 'kite (copy)', artist: 'Velo Marquee' } }
+    for (const [at, files] of [[T1, [tagged, copy, loose]], [T2, [loose, copy, tagged]]]) {
+      const { assetIds: [assetId] } = await service.ingestScan({ sourceId: folder.id, observedAt: at, rootAvailable: true, complete: true, files })
+      const { fields } = (await service.getAsset({ assetId })).asset
+      assert.deepEqual([fields.title.value, fields.artist.value], ['Kite', 'Velo Marquee'], `scan at ${at}`)
+    }
+  })
+
+  run('a field the best copy leaves blank or junk comes from the next copy', async service => {
+    await service.registerSource(folder)
+    const best = { path: 'A/01.flac', contentHash: 'hash-moss', size: SIZE, tags: { title: 'Track 1', artist: 'Velo Marquee', album: 'Dawn', year: YEAR } }
+    const named = { path: 'B/moss.flac', contentHash: 'hash-moss', size: SIZE, tags: { title: 'Moss', artist: '' } }
+    const { assetIds: [assetId] } = await service.ingestScan({ sourceId: folder.id, observedAt: T1, rootAvailable: true, complete: true, files: [best, named] })
+    const { fields } = (await service.getAsset({ assetId })).asset
+    assert.deepEqual([fields.title.value, fields.artist.value], ['Moss', 'Velo Marquee'])
+  })
+
+  run('a copy titled after its track number is read without it only when another copy\'s track number confirms it', async service => {
+    await service.registerSource(folder)
+    const name = async files => {
+      const { assetIds: [assetId] } = await service.ingestScan({ sourceId: folder.id, observedAt: T1, rootAvailable: true, complete: true, files })
+      return (await service.getAsset({ assetId })).asset.fields.title.value
+    }
+    const original = { path: 'Velo Marquee/Dawn/kite.flac', contentHash: 'hash-kite', size: SIZE, track: 3, tags: { title: 'Track 3', artist: 'Velo Marquee', album: 'Dawn' } }
+    const copy = { path: 'Copies/Track 01.flac', contentHash: 'hash-kite', size: SIZE, tags: { title: '03 - Kite', artist: '' } }
+    assert.equal(await name([original, copy]), 'Kite')
+    assert.equal(await name([{ ...original, track: 7 }, copy]), '03 - Kite', 'another edition\'s number confirms nothing')
+    assert.equal(await name([{ ...copy, track: 3 }]), '03 - Kite', 'a file never confirms its own number')
+    assert.equal(await name([{ ...original, path: 'Dawn/b.flac' }, { ...copy, track: 7 }]), '03 - Kite', 'a copy numbered 7 is another edition')
+    assert.equal(await name([{ ...original, path: 'Dawn/b.flac' }, { ...copy, track: 0 }]), 'Kite', 'a copy numbered 0 numbers nothing')
+  })
+
   run('lists what every source said about a subject, also the values that do not win', async service => {
     for (const source of [folder, navidrome, model]) await service.registerSource(source)
     const { assetIds: [assetId] } = await service.ingestScan(scan([file('one', 'nd-album', 1), file('two', 'nd-album', 2)]))

@@ -478,13 +478,14 @@ export class CatalogStore {
         return { assetIds: [], albumIds: [], conflicts: [] }
       }
       const known = snapshot.complete ? this.all('SELECT path, asset_id FROM locations WHERE source_id=? AND availability<>?', source.id, 'missing') : []
-      const seen = new Set(), groups = new Map(), assetIds = [], tagged = [], changed = new Set()
+      const seen = new Set(), groups = new Map(), assetIds = [], tagged = [], changed = new Set(), relocated = new Set()
       for (const file of snapshot.files) {
         const assetId = `asset:${file.contentHash}:${file.size}`
-        tagged.push({ assetId, tags: file.tags })
+        tagged.push({ assetId, tags: file.tags, path: file.path, track: file.track })
         // A changed asset, duration, location or stream ID can change the projection.
         const located = this.get('SELECT asset_id, availability, provider_source_id, provider_track_id, legacy_playback, seen_at FROM locations WHERE source_id=? AND path=?', source.id, file.path)
-        if (located && located.asset_id !== assetId) this.touch({ kind: 'asset', id: located.asset_id })
+        if (located && located.asset_id !== assetId) { this.touch({ kind: 'asset', id: located.asset_id }); relocated.add(located.asset_id) }
+        if (!located || located.asset_id !== assetId || located.availability !== 'available') relocated.add(assetId)
         const stored = this.run(`INSERT INTO assets(id, content_hash, size, duration) VALUES(?,?,?,?)
           ON CONFLICT(id) DO UPDATE SET duration=excluded.duration WHERE excluded.duration IS NOT NULL AND duration IS NOT excluded.duration`,
         assetId, file.contentHash, file.size, file.duration)
@@ -507,7 +508,9 @@ export class CatalogStore {
         if (seen.has(path)) continue
         this.run('UPDATE locations SET availability=? WHERE source_id=? AND path=?', 'missing', source.id, path)
         this.touch({ kind: 'asset', id: assetId })
+        relocated.add(assetId)
       }
+      this.suggestions.forgetLocal(relocated)
       const conflicts = []
       const albumIds = provider ? this.anchor(provider, snapshot.observedAt, groups, conflicts) : []
       for (const { subject, field, value } of tagObservations(tagged, assetId => this.albumOf(assetId))) this.observeTag(source, subject, field, value, snapshot.observedAt)

@@ -1,7 +1,7 @@
 import { MUSICBRAINZ_SOURCE_ID } from '../shared/reconstruct.js'
 import { isCatalogId } from '../shared/catalog-rules.js'
 import { MAX_TAG_LENGTH } from '../shared/catalog-projection.js'
-import { sourceById, suggestionQuery } from '../shared/suggestion-sources.js'
+import { MAX_COPIES, TAGSMITH_SOURCE_ID, byPlace, sourceById, suggestionQuery } from '../shared/suggestion-sources.js'
 
 // What the sources outside the catalog said about a track, kept so a review opens at once and
 // offline. A suggestion is not an observation: it lives in a table of its own, is never read by
@@ -54,22 +54,44 @@ export class SuggestionStore {
     return { entries, online: this.online() }
   }
 
+  // The files the local source reads for a recording: its available locations in path order, whatever order scans
+  // found them in, the first as where the file is and up to MAX_COPIES more. places names them, so an answer read
+  // from other files than the recording has now is not kept.
+  localFiles(assetId) {
+    const rows = this.store.all('SELECT source_id, path, availability FROM locations WHERE asset_id=?', assetId)
+      .sort((a, b) => byPlace(a.source_id, b.source_id) || byPlace(a.path, b.path))
+    const available = rows.filter(row => row.availability === 'available')
+    const where = available[0] ?? rows[0]
+    const copies = available.filter(row => row !== where).slice(0, MAX_COPIES)
+    return {
+      location: where && { sourceId: where.source_id, path: where.path, available: where.availability === 'available' },
+      copies: copies.map(row => ({ sourceId: row.source_id, path: row.path })),
+      places: [where, ...copies].filter(Boolean).map(row => `${row.source_id}:${row.path}`).join('\n'),
+    }
+  }
+
+  // A recording whose copies changed (one found, moved or gone) has its local answer forgotten, so the next review
+  // reads the folders it has now.
+  forgetLocal(assetIds) {
+    for (const assetId of assetIds) this.store.run('DELETE FROM suggestion_cache WHERE asset_id=? AND source_id=?', assetId, TAGSMITH_SOURCE_ID)
+  }
+
   // What a job needs when it starts: what is shown now, the track's length, the consent as it is now
-  // and where the file is. Only the title and the artist are ever sent to a service.
+  // and where the file is, with where its other available copies are (the same audio, filed elsewhere), so the local
+  // source reads every copy's folder for the recording's one review. Only the title and the artist are ever sent
+  // to a service.
   suggestionContext(request) {
     const asset = this.assetOf(request?.assetId)
     if (!asset) return { known: false, online: this.online() }
     const shown = this.shownOf(asset)
-    const rows = this.store.all('SELECT source_id, path, availability FROM locations WHERE asset_id=? ORDER BY rowid', request.assetId)
-    const where = rows.find(row => row.availability === 'available') ?? rows[0]
-    return { known: true, ...shown, duration: asset.duration, query: suggestionQuery(shown), online: this.online(), location: where && { sourceId: where.source_id, path: where.path, available: where.availability === 'available' } }
+    return { known: true, ...shown, duration: asset.duration, query: suggestionQuery(shown), online: this.online(), ...this.localFiles(request.assetId) }
   }
 
   // Keeps a refresh's answer. It is dropped as stale when the track now shows another title or artist
   // than the one it answered, or when a refresh asked for later has stored its answer already.
   // changed: whether the candidates differ from what was kept, so a window need only update then.
   storeSuggestions(request) {
-    const { assetId, sourceId, query, candidates, fetchedAt, issued } = request ?? {}
+    const { assetId, sourceId, query, candidates, fetchedAt, issued, places } = request ?? {}
     if (!isCatalogId(assetId) || !sourceById(sourceId) || typeof query !== 'string' || !isTime(fetchedAt) || !isTime(issued)) throw invalid('suggestions')
     if (!Array.isArray(candidates) || candidates.length > MAX_CANDIDATES || !candidates.every(isCandidate)) throw invalid('candidates')
     // Who said it is kept with what was said, so the review names the right source.
@@ -77,6 +99,8 @@ export class SuggestionStore {
     return this.store.transaction(() => {
       const asset = this.assetOf(assetId)
       if (!asset || suggestionQuery(this.shownOf(asset)) !== query) return { status: 'stale' }
+      // A local answer read from files the recording no longer has, or before another copy was found, is stale too.
+      if (sourceId === TAGSMITH_SOURCE_ID && places !== undefined && places !== this.localFiles(assetId).places) return { status: 'stale' }
       const kept = this.store.get('SELECT candidates, issued FROM suggestion_cache WHERE asset_id=? AND source_id=?', assetId, sourceId)
       if (kept && kept.issued > issued) return { status: 'stale' }
       const body = JSON.stringify(reduced)

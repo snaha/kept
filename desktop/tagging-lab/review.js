@@ -6,7 +6,7 @@ import path from 'node:path'
 import { DEFAULT_CONFIDENCE, FILE_TAGS_BASIS } from '../../shared/catalog-bridge.js'
 import { compareField } from '../../shared/field-comparison.js'
 import { cleanTitle } from '../../shared/reconstruct-match.js'
-import { TAGSMITH_SOURCE_ID } from '../../shared/suggestion-sources.js'
+import { TAGSMITH_SOURCE_ID, pooledCandidates } from '../../shared/suggestion-sources.js'
 import { eligibleFiles, folderCandidates } from '../tagsmith-suggest.js'
 
 export const REVIEW_FIELDS = ['title', 'artist']
@@ -44,13 +44,16 @@ function catalogView(info, asset) {
 // Not modelled: values a user or an earlier repair already set through the ledger (a fresh library).
 // files: how many audio files the folder holds, read or not, which decides whether it is too large.
 // assets: per file path, its recording's projected { title, artist } when the recording has copies elsewhere.
-export function reviewFolder(tagsmith, dir, infos, files = infos.length, assets = new Map()) {
-  const local = folderCandidates(tagsmith, dir, eligibleFiles(infos, files))
+// copies: per file path of a recording with copies, the local answer lists its one review pools (in place of the
+// file's own).
+export const localCandidates = (tagsmith, dir, infos, files = infos.length) => folderCandidates(tagsmith, dir, eligibleFiles(infos, files))
+// local: the folder's local answers when they were read already.
+export function reviewFolder(tagsmith, dir, infos, files = infos.length, assets = new Map(), copies = new Map(), local = localCandidates(tagsmith, dir, infos, files)) {
   const reviews = new Map()
   for (const info of infos) {
     const { raw, named, shown, candidates } = catalogView(info, assets.get(info.path))
     // The lab names each candidate by its rule too, so its changes can be counted per rule; the label is not scored.
-    for (const candidate of local.get(info.path) ?? []) {
+    for (const candidate of pooledCandidates(copies.get(info.path) ?? [local.get(info.path) ?? []])) {
       const label = candidate.label ?? 'Tagsmith'
       candidates[candidate.field]?.push({ ...candidate, sourceId: TAGSMITH_SOURCE_ID, label: candidate.rule ? `${label}: ${candidate.rule}` : label })
     }

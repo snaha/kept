@@ -28,8 +28,8 @@ damage is still judged on its own tags. A real library run groups copies by the 
   its act, bitrate tags, underscores, numbers in the title tag), written by the tagger's author and so softer than
   the holdout. It tells whether a rule learned conventions or memorised dev's: no rule is written by reading it.
 - Every library is also reviewed scanned the other way round (files in reverse order, copies in reverse order):
-  a field whose outcome changes is **unstable**. Today copies of a recording are named by whichever the scan lists
-  last, so the order shows. The local source sorts a folder's files itself, so within a folder the reversal
+  a field whose outcome changes is **unstable**. Before the copies step, copies of a recording were named by
+  whichever the scan listed last, so the order showed. The local source sorts a folder's files itself, so within a folder the reversal
   changes nothing; it exercises the order of copies across folders.
 - Read, not gated: where each recoverable field that is not fixed is lost (**absent**: no option is the truth;
   **outranked**: another value is suggested or ranked first; **unsure**: the truth ranks first but is not
@@ -94,6 +94,7 @@ Generator 6, seeds 1–5. Real library: a private 149-track collection (19 check
 | Step | Branch | dev fix / offer / wrong / false / unstable | holdout fix / offer / wrong / false / unstable | transfer fix / offer / wrong / false | real self-damage fix / wrong; real-clean false | Verdict |
 |---|---|---|---|---|---|---|
 | Lab: conventions by grammar, transfer family, editions, copies as evidence | `feat/tagging-lab-conventions` | 66.8% / 87.7% / 1.46 / 0.39 / 5.43 | 18.0% / 18.7% / 1.42 / 0.11 / 5.47 | 31.1% / 37.9% / 3.53 / 0.19 | 55.8% / 0.91; 0.37 | New baseline. Today's rules carry badly to other conventions: on transfer, splitting a title at a dash takes the title for the act (99 wrong) and the template reads titles as acts (53). New dev layouts show 38 wrong readings from the template and Tagsmith. Copies are now ranked by what the music server shows (a blank title as its file name), as in the app, which makes naming by the last copy scanned less stable still |
+| 3 (plan). Copies named and reviewed together | `feat/tagging-copies` | 69.1% / 89.5% / 0.75 / 0.17 / 0 | 20.4% / 21.1% / 1.21 / 0 / 0 | 33.9% / 40.7% / 3.54 / 0.33 | 55.8% / 0.91; 0.37 | KEEP (gain); seeds 11–13 KEEP. A recording is named by the cleanest reading any copy gives ('03 - Kite' read as 'Kite' only when another copy's track tag says 3 and the copy numbers itself no otherwise), so no scan order changes it (unstable 5.4 → 0 on dev); its one review pools the local answers of its first four available copies in path order. A local answer read from other files than the recording has now is dropped, and a scan that finds, moves or loses a copy forgets the kept one. Dev wrong 1.46 → 0.75. The real library has no copies |
 
 ### Archived: generator 5, seeds 1–5, copies as one asset
 

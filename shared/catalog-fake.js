@@ -247,7 +247,7 @@ export function createFakeCatalogService() {
       const seen = new Set(), groups = new Map(), assetIds = [], tagged = []
       for (const file of snapshot.files) {
         const assetId = `asset:${file.contentHash}:${file.size}`
-        tagged.push({ assetId, tags: file.tags })
+        tagged.push({ assetId, tags: file.tags, path: file.path, track: file.track })
         const duration = file.duration ?? assets.get(assetId)?.duration
         assets.set(assetId, { id: assetId, contentHash: file.contentHash, size: file.size, duration })
         locations.set(key(source.id, file.path), { assetId, sourceId: source.id, path: file.path, availability: 'available', seenAt: snapshot.observedAt,

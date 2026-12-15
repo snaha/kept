@@ -117,9 +117,10 @@ test('a gain counts only when it holds across the libraries of every seed', () =
   assert.equal(pairedLow(seeded([0.5, 0.5]), seeded([0.6, 0.6]), 'dev', 'fix'), undefined, 'too few seeds to tell')
 })
 
-test('the order a scan lists copies in names a recording today, which the lab counts as unstable', () => {
+test('copies name a recording alike whatever order a scan lists them in', () => {
   const tracks = [{ file: 'A/01.mp3', recording: 'r', tags: { title: 'Kite', artist: 'Velo' } }, { file: 'B/x.mp3', recording: 'r', tags: { title: 'Track 1', artist: '' } }, { file: 'C/y.mp3', recording: 's', tags: { title: 'Moss', artist: 'Velo' } }]
-  assert.notDeepEqual(copyNames(tracks, 'forward').get('A/01.mp3'), copyNames(tracks, 'reversed').get('A/01.mp3'))
+  assert.deepEqual(copyNames(tracks, 'forward').get('A/01.mp3'), { title: 'Kite', artist: 'Velo' })
+  assert.deepEqual(copyNames(tracks, 'reversed').get('B/x.mp3'), copyNames(tracks, 'forward').get('A/01.mp3'))
   assert.equal(copyNames(tracks).has('C/y.mp3'), false, 'a recording with no copies keeps its own tags')
 })
 

@@ -96,6 +96,26 @@ export function tagsmithCandidates(changes, { ambiguous = false } = {}) {
   return [...best.values()]
 }
 
+// The local answers for one recording, read from each of its copies' folders: one list, each value of a field kept
+// once at the surest any copy gives it, surest first, at most POOLED_LIMIT (the cache keeps no more for a source).
+// Everything read locally is still one witness: copies travel with each other's tags, so they never add up.
+export const POOLED_LIMIT = 20
+// Other copies of a recording whose folders the local source also reads, at most: the first in path order.
+export const MAX_COPIES = 3
+// The order copies are chosen in, by code unit and the same in the app and the lab (SQLite orders bytes, which
+// differs past the basic plane).
+export const byPlace = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
+// A track number as a copy confirms one: zero, like none, numbers nothing.
+export const trackNumber = value => (Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : undefined)
+export function pooledCandidates(lists) {
+  const best = new Map()
+  for (const candidate of lists.flat()) {
+    const key = `${candidate.field}\n${candidate.value}`
+    if (!(best.get(key)?.confidence >= candidate.confidence)) best.set(key, candidate)
+  }
+  return [...best.values()].sort((a, b) => b.confidence - a.confidence).slice(0, POOLED_LIMIT)
+}
+
 export const isStale = (entry, now) => now - entry.fetchedAt >= (sourceById(entry.sourceId)?.ttlMs ?? 0)
 
 // What to serve of the kept answers [{ sourceId, query, candidates, fetchedAt }] and which sources to ask

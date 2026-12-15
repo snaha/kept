@@ -24,5 +24,6 @@ export function compareAlbums(sort: Exclude<CatalogSort, 'added'>): (a: Projecte
 export function compareTracks(a: CatalogTrack, b: CatalogTrack): number
 export function compareArtists(a: CatalogArtist, b: CatalogArtist): number
 export function isScanTags(tags: unknown): tags is ScanTags
-export function tagObservations(files: readonly { assetId: string; tags?: ScanTags }[], albumOf: (assetId: string) => string | undefined): { subject: EntityRef; field: string; value: JsonValue }[]
+export function bestCopyTags(copies: readonly { tags?: ScanTags; path?: string; track?: number }[]): { title?: string; artist?: string }
+export function tagObservations(files: readonly { assetId: string; tags?: ScanTags; path?: string; track?: number }[], albumOf: (assetId: string) => string | undefined): { subject: EntityRef; field: string; value: JsonValue }[]
 export function normalSearch(request: unknown): { terms: string[]; kinds: readonly CatalogSearchKind[]; limit: number; offset: number }

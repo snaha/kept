@@ -6,12 +6,12 @@ import path from 'node:path'
 import { CatalogStore, STORE_METHODS } from './catalog-store.js'
 import { createMusicBrainz, reduceRecordingMatches } from './musicbrainz.js'
 import { candidatesForFile } from './tagsmith-suggest.js'
-import suggestJob from './jobs/suggest-job.js'
+import suggestJob, { localAnswers } from './jobs/suggest-job.js'
 import { SUGGEST_CLASS, commitSuggestion, createTrackSuggestions, prepareSuggestion, suggestionSubject } from './track-suggestions.js'
 import { createLibraryJobClasses } from './library-job-classes.js'
 import { createCatalogBridge } from '../shared/catalog-bridge.js'
 import {
-  MB_CONFIDENCE_CEILING, MB_FAR_FACTOR, MB_MAX_RECORDINGS, MB_MIN_SCORE, MB_UNKNOWN_LENGTH_FACTOR, MUSICBRAINZ_TTL_DAYS, TAGSMITH_BASIS, TAGSMITH_OVERRIDE_FACTOR, TAGSMITH_RULE_CONFIDENCE, TAGSMITH_SOURCE_ID,
+  MB_CONFIDENCE_CEILING, MB_FAR_FACTOR, MB_MAX_RECORDINGS, MB_MIN_SCORE, MB_UNKNOWN_LENGTH_FACTOR, MUSICBRAINZ_TTL_DAYS, TAGSMITH_BASIS, TAGSMITH_OVERRIDE_FACTOR, TAGSMITH_RULE_CONFIDENCE, TAGSMITH_SOURCE_ID, MAX_COPIES, byPlace,
   durationFactor, musicbrainzCandidates, planSuggestions, suggestionQuery, tagsmithCandidates,
 } from '../shared/suggestion-sources.js'
 import { MUSICBRAINZ_SOURCE_ID } from '../shared/reconstruct.js'
@@ -215,6 +215,77 @@ test('a suggestion for a changed track is prepared with the title it shows now',
   assert.equal(payload.title, 'Renamed')
   assert.equal(payload.query, suggestionQuery({ title: 'Renamed', artist: FIELDS.artist }))
   assert.equal(payload.location.path, 'Tidewater/01 - Harbour Lights.flac')
+})
+
+test('a recording filed twice is prepared with its other copy, so the local source reads both folders', async t => {
+  const env = open(t)
+  const file = { contentHash: 'hash-0', size: SIZE, duration: SECONDS, providerAlbumId: 'nd-album', tags: { title: FIELDS.title, artist: FIELDS.artist, album: 'Tidewater' } }
+  env.raw.ingestScan({
+    sourceId: FOLDER.id, providerSourceId: NAVIDROME.id, observedAt: T0 + 1, rootAvailable: true, complete: true,
+    files: [{ ...file, path: 'Tidewater/01 - Harbour Lights.flac', track: 1, providerTrackId: 'nd-track-0' }, { ...file, path: 'Loose/harbour.flac', providerTrackId: 'nd-track-1' }],
+  })
+  const payload = await prepareSuggestion({ payload: { assetId: env.assetId, sourceId: TAGSMITH_SOURCE_ID, issued: T0 } }, env.store, 'test')
+  // In path order, whatever order the scans found them in.
+  assert.equal(payload.location.path, 'Loose/harbour.flac')
+  assert.deepEqual(payload.copies, [{ sourceId: FOLDER.id, path: 'Tidewater/01 - Harbour Lights.flac' }])
+})
+
+test('the copies read are the first in code-unit order, as the lab chooses them, whatever SQLite would sort', async t => {
+  const env = open(t)
+  const file = { contentHash: 'hash-0', size: SIZE, duration: SECONDS, providerAlbumId: 'nd-album', tags: { title: FIELDS.title, artist: FIELDS.artist, album: 'Tidewater' } }
+  // U+E000 sorts after an emoji's surrogates by code unit, before them by UTF-8 bytes: one of them is the fifth.
+  const paths = ['Loose/\uE000.flac', 'Loose/\u{1F3B5}.flac', 'Loose/c.flac', 'Loose/b.flac', 'Loose/a.flac']
+  env.raw.ingestScan({ sourceId: FOLDER.id, providerSourceId: NAVIDROME.id, observedAt: T0 + 1, rootAvailable: true, complete: true, files: paths.map((where, index) => ({ ...file, path: where, providerTrackId: `nd-track-${index}` })) })
+  const payload = await prepareSuggestion({ payload: { assetId: env.assetId, sourceId: TAGSMITH_SOURCE_ID, issued: T0 } }, env.store, 'test')
+  const chosen = [...paths].sort(byPlace).slice(0, 1 + MAX_COPIES)
+  assert.deepEqual([payload.location.path, ...payload.copies.map(copy => copy.path)], chosen)
+  assert.deepEqual([chosen.includes('Loose/\u{1F3B5}.flac'), chosen.includes('Loose/\uE000.flac')], [true, false])
+})
+
+test('a local answer read before a copy was found or lost is not kept, and a kept one is forgotten', async t => {
+  const env = open(t)
+  // The queue commits with the job as it was queued, and the result of the prepared one (library-worker.js).
+  const job = { payload: { assetId: env.assetId, sourceId: TAGSMITH_SOURCE_ID, issued: env.now() } }
+  const prepared = await prepareSuggestion(job, env.store, 'test')
+  const result = { query: prepared.query, candidates: SAID, places: prepared.places }
+  assert.equal((await commitSuggestion(job, result, env.store, env.now)).status, 'stored')
+  const file = { contentHash: 'hash-0', size: SIZE, duration: SECONDS, providerAlbumId: 'nd-album', tags: { title: FIELDS.title, artist: FIELDS.artist, album: 'Tidewater' } }
+  env.raw.ingestScan({
+    sourceId: FOLDER.id, providerSourceId: NAVIDROME.id, observedAt: T0 + 1, rootAvailable: true, complete: true,
+    files: [{ ...file, path: 'Tidewater/01 - Harbour Lights.flac', track: 1, providerTrackId: 'nd-track-0' }, { ...file, path: 'Loose/harbour.flac', providerTrackId: 'nd-track-1' }],
+  })
+  const { entries } = await env.store.suggestionCache({ assetId: env.assetId })
+  assert.equal(entries.some(entry => entry.sourceId === TAGSMITH_SOURCE_ID), false, 'the new copy\'s folder has not been read')
+  await assert.rejects(commitSuggestion({ payload: { ...job.payload, issued: env.now() + 1 } }, result, env.store, env.now), /changed/)
+})
+
+test('the job reads the folder of every copy it is handed', async t => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'kept-copies-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const { mkdirSync, writeFileSync } = await import('node:fs')
+  for (const folder of ['Tidewater', 'Loose']) mkdirSync(path.join(directory, folder))
+  writeFileSync(path.join(directory, 'Tidewater', '01 - Harbour Lights.flac'), '')
+  writeFileSync(path.join(directory, 'Loose', 'Velo - Harbour Lights.flac'), '')
+  const proposals = { '01 - Harbour Lights.flac': [{ field: 'title', from: '', to: 'Harbour Lights', source: 'filename' }], 'Velo - Harbour Lights.flac': [{ field: 'artist', from: '', to: 'Velo', source: 'filename' }] }
+  const tagsmith = {
+    readTags: async file => ({ path: file, tags: {}, extra: {}, raw: {}, duration: 0, pictures: [] }),
+    classify: () => ({ class: 'album', stats: { identified: 0 } }), plan: () => ({ decisions: [] }), categorize: () => ({}), relPath: (roots, file) => path.relative(roots[0], file),
+    propose: () => ({ files: Object.entries(proposals).map(([name, changes]) => ({ path: name, changes })) }),
+  }
+  const payload = { sourceId: TAGSMITH_SOURCE_ID, query: 'q', roots: { [FOLDER.id]: directory }, location: { sourceId: FOLDER.id, path: 'Tidewater/01 - Harbour Lights.flac', available: true }, copies: [{ sourceId: FOLDER.id, path: 'Loose/Velo - Harbour Lights.flac' }], places: 'the files read' }
+  const { candidates, places } = await suggestJob({ payload, tagsmith, rest: async () => {} })
+  assert.deepEqual(candidates.map(item => [item.field, item.value]).sort(), [['artist', 'Velo'], ['title', 'Harbour Lights']])
+  assert.equal(places, 'the files read', 'the answer names the files it was read from, for the commit')
+})
+
+test('the local answers of every copy are pooled: each value once, at the surest, and an unreadable copy is left out', async () => {
+  const said = {
+    '/a.flac': [{ field: 'title', value: 'Harbour Lights', confidence: 0.6 }, { field: 'artist', value: 'Velo', confidence: 0.5 }],
+    '/b.flac': [{ field: 'title', value: 'Harbour Lights', confidence: 0.7 }],
+  }
+  const pooled = await localAnswers(['/a.flac', '/b.flac', '/gone.flac'], async file => said[file])
+  assert.deepEqual(pooled.map(item => [item.field, item.value, item.confidence]), [['title', 'Harbour Lights', 0.7], ['artist', 'Velo', 0.5]])
+  assert.equal(await localAnswers(['/gone.flac'], async () => undefined), undefined)
 })
 
 test('planSuggestions asks MusicBrainz only with consent, a title and an artist', () => {
