@@ -3,6 +3,7 @@ import path from 'node:path'
 import { loadTagsmith } from './embedded-tags.js'
 import { TAGSMITH_BASIS, tagsmithCandidates } from '../shared/suggestion-sources.js'
 import { parseFileName } from '../shared/reconstruct-match.js'
+import { albumCandidates } from '../shared/album-inference.js'
 import { REPAIR_LABEL, dashAmbiguous, repairCandidates } from '../shared/tag-repair.js'
 
 // The local source of a track review: Tagsmith's no-network rules over the folder a file is in
@@ -64,9 +65,12 @@ export function folderCandidates(library, dir, files) {
   const proposals = proposeForFolder(library, dir, files)
   const siblings = files.map(info => info.tags.title)
   const stems = files.map(info => parseFileName(path.basename(info.path)).stem)
+  const artists = files.map(info => info.tags.artist)
   return new Map(files.map((info, index) => [info.path, [
     ...tagsmithCandidates(proposals.get(info.path), { ambiguous: dashAmbiguous(stems[index], stems) }),
-    ...repairCandidates({ title: info.tags.title, artist: info.tags.artist, track: info.tags.track || undefined, file: info.path, siblings })
-      .map(({ field, value, confidence, rule }) => ({ field, value, confidence, rule, basis: TAGSMITH_BASIS, label: REPAIR_LABEL })),
+    ...[
+      ...repairCandidates({ title: info.tags.title, artist: info.tags.artist, track: info.tags.track || undefined, file: info.path, siblings }),
+      ...albumCandidates({ artist: info.tags.artist, albumartist: info.tags.albumartist, dir, others: artists.filter((_, other) => other !== index), file: info.path, title: info.tags.title }),
+    ].map(({ field, value, confidence, rule }) => ({ field, value, confidence, rule, basis: TAGSMITH_BASIS, label: REPAIR_LABEL })),
   ]]))
 }
