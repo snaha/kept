@@ -89,6 +89,12 @@ export function proposeForFolder(library, dir, files) {
   return new Map(files.map(info => [info.path, byRelative.get(library.relPath(inventory.roots, info.path)) ?? []]))
 }
 
+// A bare number read as an act ('Velo - 03 - Sun' gives '03') is the track's when the file's tag says so, when it is
+// written with a leading zero, or when another file of the folder gives another number. Any other may be an act's name.
+const BARE_NUMBER = /^\d{1,3}$/
+const isTrackNumber = (value, track, numbers) => BARE_NUMBER.test(value)
+  && (value.startsWith('0') || Number(value) === Number.parseInt(track, 10) || numbers.some(other => other !== value))
+
 // The local source's candidates for every file of one folder: Tagsmith's rules, and Kept's own repairs of
 // the file's title and artist (shared/tag-repair.js). Pure, shared with the tagging lab.
 // Map of absolute path -> [{ field, value, confidence, basis, label? }].
@@ -98,6 +104,10 @@ export function folderCandidates(library, dir, files) {
   const stems = files.map(info => parseFileName(path.basename(info.path)).stem)
   const artists = files.map(info => info.tags.artist)
   const template = folderTemplateCandidates(files.map(info => ({ title: info.tags.title, artist: info.tags.artist, albumartist: info.tags.albumartist, track: info.tags.track || undefined, file: info.path })))
+  const named = files.map((info, index) => tagsmithCandidates(proposals.get(info.path), { ambiguous: dashAmbiguous(stems[index], stems) }))
+  const numbers = named.flat().filter(({ field, value }) => field === 'artist' && BARE_NUMBER.test(value)).map(({ value }) => value)
+  // A placeholder ('[unknown]', 'Track 03') is no better an answer than it is a tag, and a track number is no act.
+  const says = info => ({ field, value }) => !isJunk(value) && !(field === 'artist' && isTrackNumber(value, info.tags.track, numbers))
   // An answer for a field the file's tag leaves blank says so: what the catalog shows there is the server's stand-in.
   const overTag = info => candidate => {
     const tag = String(info.tags[candidate.field] ?? '').trim()
@@ -105,11 +115,11 @@ export function folderCandidates(library, dir, files) {
     return isJunk(tag) ? candidate : { ...candidate, from: tag }
   }
   return new Map(files.map((info, index) => [info.path, [
-    ...tagsmithCandidates(proposals.get(info.path), { ambiguous: dashAmbiguous(stems[index], stems) }),
+    ...named[index],
     ...[
       ...repairCandidates({ title: info.tags.title, artist: info.tags.artist, albumartist: info.tags.albumartist, track: info.tags.track || undefined, file: info.path, siblings, acts: artists.filter((_, other) => other !== index), stems: stems.filter((_, other) => other !== index) }),
       ...template[index],
       ...albumCandidates({ artist: info.tags.artist, albumartist: info.tags.albumartist, dir, others: artists.filter((_, other) => other !== index), file: info.path, title: info.tags.title }),
     ].map(({ field, value, confidence, rule, bulk, checked }) => ({ field, value, confidence, rule, ...bulk === undefined ? {} : { bulk }, ...checked === undefined ? {} : { checked }, basis: TAGSMITH_BASIS, label: REPAIR_LABEL })),
-  ].map(overTag(info))]))
+  ].filter(says(info)).map(overTag(info))]))
 }

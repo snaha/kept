@@ -212,3 +212,21 @@ test("a quality tag at a title's end goes, and '03 Title' loses a zero-padded nu
   assert.deepEqual(titles({ title: '03 Kite [FLAC]', track: '3' }), [['Kite', 'track-number']], 'one answer cleans both')
   assert.deepEqual(titles({ title: '03 - Kite [FLAC]', track: '3' }), [['Kite', 'track-number']])
 })
+
+test('a placeholder or a track number in a file name is never suggested as the artist, and an act named by a number still is', async () => {
+  const FIELDS = ['title', 'artist', 'album', 'albumartist', 'track', 'totaltracks', 'disc', 'totaldiscs', 'date', 'genre', 'compilation']
+  const { loadTagsmith } = await import('./embedded-tags.js')
+  const { folderCandidates } = await import('./tagsmith-suggest.js')
+  const library = await loadTagsmith()
+  const artists = (names, track = () => '', artist = '[unknown]') => {
+    const files = names.map((name, index) => ({ path: `/m/Dawn/${name}.mp3`, tags: { ...Object.fromEntries(FIELDS.map(field => [field, ''])), title: `Song ${'abcd'[index]}`, artist, album: 'Dawn', track: track(index) }, extra: {}, raw: {}, duration: 0, pictures: [] }))
+    return [...folderCandidates(library, '/m/Dawn', files).values()].map(list => [...new Set(list.filter(item => item.field === 'artist').map(item => item.value))])
+  }
+  const songs = ['Sun', 'Moss', 'Fern', 'Kite']
+  assert.deepEqual(artists(songs.map((song, index) => `[unknown] - 0${index + 1} - ${song}`), index => String(index + 1)), [[], [], [], []])
+  assert.deepEqual(artists(songs.map((song, index) => `[unknown] - ${index + 11} - ${song}`)), [[], [], [], []], 'numbers that differ from file to file')
+  // A song alone in its folder has no other number to compare with.
+  assert.deepEqual(artists(['847 - 03 - Sun'], undefined, ''), [[]], 'a leading zero')
+  assert.deepEqual(artists(['847 - 12 - Sun'], () => '12', ''), [[]], 'the number its tag gives')
+  assert.deepEqual(artists(songs.map((song, index) => `0${index + 1} - 847 - ${song}`), index => String(index + 1)), [['847'], ['847'], ['847'], ['847']])
+})
