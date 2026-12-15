@@ -13,15 +13,20 @@ not modelled. Copies of one recording in different folders are one catalog asset
 are named by the catalog's own projection over all of them (`tagObservations`, scanned in path order); each copy's
 damage is still judged on its own tags. A real library run groups copies by the app's own audio hash.
 
-- `generate.js` invents albums, multi-disc albums, compilations, loose folders and folders of copies from
-  made-up syllables, names the files in one of several layouts and damages the tags. Clean folders are the
-  controls. For every field it records where the truth still survives (`tags`, `file-name`, `folder`,
-  `siblings`), written whole and in its own case.
+- `generate.js` invents albums, multi-disc albums, compilations, loose folders, folders of copies and other
+  editions (the same recordings, well tagged, under another album and numbering) from made-up syllables. It names
+  the files by a grammar drawn apart from the damage (the order of the parts, what follows a number, what joins
+  words, the padding) and damages the tags. Clean folders are the controls. For every field it records where the
+  truth still survives (`tags`, `file-name`, `folder`, `siblings`, `copies`: another copy's tags), written whole
+  and in its own case.
 - **dev** is the split the tagger's author looks at. **holdout** comes from `sealed/holdout.js`, written by
   a reviewer who does not work on the tagger (in this project, Codex). The author of a tagger change does not
   read that file; it is only run. When a reviewer judges the holdout has leaked into the tagger, they replace it.
-- **clean** is the negative control: a library nobody damaged, in dev and holdout layouts alike, drawn from its
-  own stream. Every change there is a false change.
+- **clean** is the negative control: a library nobody damaged, in every family's layouts, drawn from its own
+  stream. Every change there is a false change.
+- **transfer** is a family of conventions and damage dev never has (other orders and separators, a title before
+  its act, bitrate tags, underscores, numbers in the title tag), written by the tagger's author and so softer than
+  the holdout. It tells whether a rule learned conventions or memorised dev's: no rule is written by reading it.
 - Every library is also reviewed scanned the other way round (files in reverse order, copies in reverse order):
   a field whose outcome changes is **unstable**. Today copies of a recording are named by whichever the scan lists
   last, so the order shows. The local source sorts a folder's files itself, so within a folder the reversal
@@ -84,7 +89,13 @@ into `generate.js` with invented names before it is fixed; the holdout is never 
 
 ## Log
 
-Generator 5, seeds 1–5, copies as one asset. Real library: a private 149-track collection (19 checked fields).
+Generator 6, seeds 1–5. Real library: a private 149-track collection (19 checked fields), measured as before.
+
+| Step | Branch | dev fix / offer / wrong / false / unstable | holdout fix / offer / wrong / false / unstable | transfer fix / offer / wrong / false | real self-damage fix / wrong; real-clean false | Verdict |
+|---|---|---|---|---|---|---|
+| Lab: conventions by grammar, transfer family, editions, copies as evidence | `feat/tagging-lab-conventions` | 66.8% / 87.7% / 1.46 / 0.39 / 5.43 | 18.0% / 18.7% / 1.42 / 0.11 / 5.47 | 31.1% / 37.9% / 3.53 / 0.19 | 55.8% / 0.91; 0.37 | New baseline. Today's rules carry badly to other conventions: on transfer, splitting a title at a dash takes the title for the act (99 wrong) and the template reads titles as acts (53). New dev layouts show 38 wrong readings from the template and Tagsmith. Copies are now ranked by what the music server shows (a blank title as its file name), as in the app, which makes naming by the last copy scanned less stable still |
+
+### Archived: generator 5, seeds 1–5, copies as one asset
 
 | Step | Branch | dev fix / offer / wrong / false / unstable | holdout fix / offer / wrong / false / unstable | real self-damage fix / wrong; real-clean false | Verdict |
 |---|---|---|---|---|---|

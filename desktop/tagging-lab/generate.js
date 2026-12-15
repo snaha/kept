@@ -8,7 +8,7 @@
 import { HOLDOUT_DAMAGES, HOLDOUT_LAYOUTS, holdoutDamage, holdoutFileName } from './sealed/holdout.js'
 
 // Bump when the library a seed gives changes: a baseline from another version is not comparable.
-export const GENERATOR_VERSION = 5
+export const GENERATOR_VERSION = 6
 const SYLLABLES = ['ka', 'ver', 'lo', 'min', 'dra', 'sel', 'tor', 'pha', 'ny', 'quo', 'bel', 'zor', 'ith', 'mar', 'eon', 'vas', 'tri', 'lu', 'ost', 'cal', 'fen', 'rho', 'dax', 'wen', 'ul', 'bri', 'sko', 'yo', 'nim', 'gar']
 const UNIT = 2 ** 32
 const PAD = 2
@@ -20,8 +20,10 @@ const ALBUM_TAG_DAMAGE = 0.25
 const STYLISED_SHARE = 0.06
 const FEATURE_SHARE = 0.08
 const VERSION_SHARE = 0.08
-// Share of album tracks that also turn up as a poorly tagged copy in a folder of copies.
+// Share of album tracks that also turn up as a poorly tagged copy in a folder of copies, and as a well tagged
+// track of another edition (a collection with its own album and numbering).
 const DUPLICATE_SHARE = 0.04
+const EDITION_SHARE = 0.03
 const MIN_SECONDS = 150
 const SPAN_SECONDS = 240
 const DISCS = 2
@@ -36,14 +38,33 @@ const TITLE_TAILS = ['Reprise', 'Live', 'Part Two', 'Interlude', 'Outro']
 const MAX_LEADING_NUMBER = 99
 
 export const SPLITS = ['dev', 'holdout']
-// The negative control: a library nobody damaged, in dev and holdout layouts alike, where every change is false.
+// The negative control: a library nobody damaged, in every family of layouts, where every change is false.
 // It draws from its own stream, so the dev and holdout libraries of a seed stay as they were.
 export const CLEAN = 'clean'
 const CLEAN_STREAM = 7919
-// File-name layouts of the dev split. track: the file name says nothing but a number.
-export const LAYOUTS = ['nn-title', 'nn.title', 'artist-title', 'nn-artist-title', 'title', 'track']
+// The transfer check: conventions and damage the dev split never uses, written by the tagger's author, so softer
+// than the holdout. A rule fitted to dev's conventions should fall here; no rule is written by reading it.
+export const TRANSFER = 'transfer'
+const TRANSFER_STREAM = 6007
+// File names are built from a grammar, drawn apart from the damage: the order of the parts (nn: the track number,
+// disc-nn: disc and track, track: 'Track nn' and nothing else), what follows a number, what joins words, and how
+// numbers are padded.
+export const GRAMMARS = {
+  dev: {
+    orders: [['nn', 'title'], ['nn', 'artist', 'title'], ['artist', 'title'], ['title'], ['artist', 'nn', 'title'], ['track']],
+    numberSeparators: [' - ', '. ', ' ', '-'], textSeparators: [' - ', ' – '], pads: [2, 1],
+  },
+  [TRANSFER]: {
+    orders: [['title', 'artist'], ['nn', 'title', 'artist'], ['nn', 'album', 'title'], ['disc-nn', 'title'], ['artist', 'album', 'nn', 'title']],
+    numberSeparators: [') ', ' _ ', '_', ' '], textSeparators: [' ~ ', ' -- ', ' · ', ' — '], pads: [3, 2],
+  },
+}
+const NUMBERED = ['nn', 'disc-nn', 'track']
 // Damage done to the tags of a dev folder. clean folders are the controls: any change there is a false change.
 export const DAMAGES = ['clean', 'clean', 'empty-tags', 'track-placeholder', 'unknown-artist', 'crammed-title', 'junk-site-artist', 'case-title', 'case-artist', 'extension-title', 'mixed']
+// The transfer split's damage: some of dev's, and kinds dev never has.
+export const TRANSFER_DAMAGES = ['clean', 'clean', 'empty-tags', 'track-placeholder', 'unknown-artist', 'crammed-title', 'case-title', 'mixed', 'leading-number', 'bitrate-suffix', 'underscored', 'title-then-artist']
+const BITRATES = ['[320kbps]', '(128 kbps)', '[FLAC]', '{V0}']
 const KINDS = ['album', 'album', 'album', 'multidisc', 'compilation', 'dump']
 const JUNK_SITES = ['www.vexomusic.net', 'tunezora.com', 'mp3lodo.ru', 'www.dalbeat.org']
 const VERSIONS = ['(Live)', '(Radio Edit)', '(Extended Mix)', '(Acoustic)']
@@ -82,18 +103,20 @@ export function tools(rand) {
   return { int, pick, chance, word, words, artist, title, seconds, id }
 }
 
-const pad = number => String(number).padStart(PAD, '0')
+const pad = (number, width = PAD) => String(number).padStart(width, '0')
 
-function devFileName(layout, { artist, title, number }) {
-  switch (layout) {
-    case 'nn-title': return `${pad(number)} - ${title}`
-    case 'nn.title': return `${pad(number)}. ${title}`
-    case 'artist-title': return `${artist} - ${title}`
-    case 'nn-artist-title': return `${pad(number)} - ${artist} - ${title}`
-    case 'title': return title
-    case 'track': return `Track ${pad(number)}`
-    default: throw new Error(`Unknown layout ${layout}`)
-  }
+// One folder's naming convention, drawn from a grammar. numbered: false for a loose folder, whose names carry no
+// track numbers. Its name is what the lab reports.
+function drawLayout(grammar, t, numbered) {
+  const orders = numbered ? grammar.orders : grammar.orders.filter(order => !order.some(part => NUMBERED.includes(part)))
+  const layout = { order: t.pick(orders), numberSeparator: t.pick(grammar.numberSeparators), textSeparator: t.pick(grammar.textSeparators), pad: t.pick(grammar.pads) }
+  return { ...layout, name: `${layout.order.join('+')}|${layout.numberSeparator}|${layout.textSeparator}|${layout.pad}` }
+}
+
+function grammarFileName(layout, { artist, album, title, number, disc }) {
+  if (layout.order[0] === 'track') return `Track ${pad(number)}`
+  const part = name => (name === 'nn' ? pad(number, layout.pad) : name === 'disc-nn' ? `${disc || 1}-${pad(number, layout.pad)}` : { artist, album, title }[name])
+  return layout.order.map((name, index) => (index === 0 ? '' : NUMBERED.includes(layout.order[index - 1]) ? layout.numberSeparator : layout.textSeparator) + part(name)).join('')
 }
 
 // What one kind of damage does to one track's tags. Returns the fields it touched.
@@ -108,6 +131,17 @@ export function devDamage(kind, tags, { pick, chance }, number) {
     case 'case-artist': tags.artist = chance(EVEN) ? tags.artist.toLowerCase() : tags.artist.toUpperCase(); return ['artist']
     case 'extension-title': tags.title = `${tags.title}.mp3`; return ['title']
     default: return []
+  }
+}
+
+// Damage only the transfer split has; the rest is dev's.
+function transferDamage(kind, tags, t, number) {
+  switch (kind) {
+    case 'leading-number': tags.title = `${pad(number)} ${tags.title}`; return ['title']
+    case 'bitrate-suffix': tags.title = `${tags.title} ${t.pick(BITRATES)}`; return ['title']
+    case 'underscored': { const spaced = tags.title.replace(/ /g, '_'); if (spaced === tags.title) return []; tags.title = spaced; return ['title'] }
+    case 'title-then-artist': tags.title = `${tags.title} - ${tags.artist}`; if (t.chance(EVEN)) { tags.artist = ''; return ['title', 'artist'] } return ['title']
+    default: return devDamage(kind, tags, t, number)
   }
 }
 
@@ -134,11 +168,12 @@ export function evidenceOf(track, folder, siblings) {
 // One folder or, for a multi-disc album, one folder per disc.
 function folders(split, t, root) {
   const kind = t.pick(KINDS)
-  const family = split === CLEAN ? t.pick(SPLITS) : split
-  const layouts = family === 'dev' ? LAYOUTS : HOLDOUT_LAYOUTS
-  const layout = kind === 'dump' ? t.pick(layouts.filter(name => name !== 'track')) : t.pick(layouts)
-  const harm = split === CLEAN ? 'clean' : t.pick(split === 'dev' ? DAMAGES : HOLDOUT_DAMAGES)
-  const name = family === 'dev' ? devFileName : holdoutFileName
+  const family = split === CLEAN ? t.pick([...SPLITS, TRANSFER]) : split
+  // The holdout draws its layouts as it always has, so its libraries stay as the reviewer wrote them.
+  const layout = family === 'holdout' ? (kind === 'dump' ? t.pick(HOLDOUT_LAYOUTS.filter(name => name !== 'track')) : t.pick(HOLDOUT_LAYOUTS)) : drawLayout(GRAMMARS[family], t, kind !== 'dump')
+  const damages = { dev: DAMAGES, holdout: HOLDOUT_DAMAGES, [TRANSFER]: TRANSFER_DAMAGES }
+  const harm = split === CLEAN ? 'clean' : t.pick(damages[split])
+  const name = family === 'holdout' ? holdoutFileName : grammarFileName
   const albumArtist = t.artist(), album = t.words(1, 3)
   // Folders are named by people: an act written in capitals is often not, in its folder.
   const folderArtist = albumArtist === albumArtist.toUpperCase() && t.chance(EVEN) ? albumArtist[0] + albumArtist.slice(1).toLowerCase() : albumArtist
@@ -164,16 +199,16 @@ function folders(split, t, root) {
         title, artist, album: blankAlbum ? t.pick(['', '[Unknown Album]']) : truth.album, track: numbered ? String(number) : '', disc: discs > 1 ? String(disc) : '',
         albumartist: kind === 'compilation' ? 'Various Artists' : numbered ? albumArtist : '',
       }
-      const here = harm === 'mixed' ? t.pick(DAMAGES.filter(item => item !== 'clean' && item !== 'mixed')) : harm
-      const doDamage = split === 'holdout' ? holdoutDamage : devDamage
+      const here = harm === 'mixed' ? t.pick((damages[split] ?? DAMAGES).filter(item => item !== 'clean' && item !== 'mixed')) : harm
+      const doDamage = split === 'holdout' ? holdoutDamage : split === TRANSFER ? transferDamage : devDamage
       const touched = !partial || t.chance(PARTIAL_DAMAGE) ? doDamage(here, tags, t, number) : []
       const extension = t.chance(FLAC_SHARE) ? 'flac' : 'mp3'
       tracks.push({
-        file: `${dir}/${name(layout, { artist, album, title, number })}.${extension}`, tags, duration: t.seconds(), recording: t.id(), truth,
+        file: `${dir}/${name(layout, { artist, album, title, number, disc: discs > 1 ? disc : 0 })}.${extension}`, tags, duration: t.seconds(), recording: t.id(), truth,
         damaged: Object.fromEntries(touched.map(field => [field, here])),
       })
     }
-    out.push({ split, kind, layout, damage: harm, dir, tracks })
+    out.push({ split, kind, layout: layout.name ?? layout, damage: harm, dir, tracks })
   }
   for (const folder of out) for (const track of folder.tracks) track.evidence = evidenceOf(track, folder, folder.tracks)
   return out
@@ -197,6 +232,37 @@ function duplicates(split, t, root, albums) {
   return [folder]
 }
 
+// Another edition of some album tracks: a collection holding the same recordings, well tagged, under its own album
+// and numbering. A repair across copies must not carry an album's numbering into another edition.
+function editions(split, t, root, albums) {
+  const picked = albums.filter(folder => folder.kind === 'album').flatMap(folder => folder.tracks).filter(() => t.chance(EDITION_SHARE))
+  if (!picked.length) return []
+  const album = `${t.word()} Collection`, dir = `${root}/Various Artists/${album}`, layout = drawLayout(GRAMMARS[split], t, true)
+  const tracks = picked.map((original, index) => {
+    const number = index + 1, { title, artist } = original.truth
+    const tags = { title, artist, album, track: String(number), disc: '', albumartist: 'Various Artists' }
+    return { file: `${dir}/${grammarFileName(layout, { artist, album, title, number })}.mp3`, tags, duration: original.duration, recording: original.recording, truth: { title, artist, album, track: number, disc: 0 }, damaged: {} }
+  })
+  const folder = { split, kind: 'edition', layout: layout.name, damage: 'clean', dir, tracks }
+  for (const track of tracks) track.evidence = evidenceOf(track, folder, tracks)
+  return [folder]
+}
+
+// The truth written in another copy's tags is evidence too: the catalog holds them as one recording.
+function copyEvidence(folders) {
+  const byRecording = new Map()
+  for (const track of folders.flatMap(folder => folder.tracks)) byRecording.set(track.recording, [...byRecording.get(track.recording) ?? [], track])
+  for (const copies of byRecording.values()) {
+    if (copies.length < 2) continue
+    for (const track of copies) {
+      for (const field of ['title', 'artist']) {
+        const truth = track.truth[field]
+        if (copies.some(other => other !== track && Object.values(other.tags).some(value => writes(value, truth)))) track.evidence[field] = [...new Set([...track.evidence[field], 'copies'])]
+      }
+    }
+  }
+}
+
 // seeds: one library per seed; albums: folders per split per seed. Returns { version, folders }.
 export function generateLibrary({ seed = 1, albums = 100, root = '/lab' } = {}) {
   const all = []
@@ -205,9 +271,14 @@ export function generateLibrary({ seed = 1, albums = 100, root = '/lab' } = {}) 
     const made = []
     for (let n = 0; n < albums; n++) made.push(...folders(split, t, `${root}/${seed}/${split}`))
     all.push(...made, ...duplicates(split, t, `${root}/${seed}/${split}`, made))
+    if (split === 'dev') all.push(...editions(split, t, `${root}/${seed}/${split}`, made))
   }
   const t = tools(random(seed * SPLITS.length + CLEAN_STREAM))
   for (let n = 0; n < albums; n++) all.push(...folders(CLEAN, t, `${root}/${seed}/${CLEAN}`))
+  const transfer = tools(random(seed * SPLITS.length + TRANSFER_STREAM)), made = []
+  for (let n = 0; n < albums; n++) made.push(...folders(TRANSFER, transfer, `${root}/${seed}/${TRANSFER}`))
+  all.push(...made, ...duplicates(TRANSFER, transfer, `${root}/${seed}/${TRANSFER}`, made), ...editions(TRANSFER, transfer, `${root}/${seed}/${TRANSFER}`, made))
+  copyEvidence(all)
   return { version: GENERATOR_VERSION, seed, folders: all }
 }
 

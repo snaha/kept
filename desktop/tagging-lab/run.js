@@ -78,7 +78,9 @@ export function copyNames(tracks, order = FORWARD) {
   for (const track of tracks) count.set(track.recording, (count.get(track.recording) ?? 0) + 1)
   const copied = tracks.filter(track => count.get(track.recording) > 1).sort((a, b) => (a.file < b.file ? -1 : 1))
   if (order === REVERSED) copied.reverse()
-  const scanned = copied.map(({ file, recording, tags }) => ({ assetId: recording, path: file, tags: { title: tags.title, artist: tags.artist, album: tags.album, albumArtist: tags.albumartist, year: Number(tags.year) || undefined } }))
+  // The music server names a file whose title is blank by its name, and files a blank artist as unknown, before the
+  // catalog ranks the copies.
+  const scanned = copied.map(({ file, recording, tags }) => ({ assetId: recording, path: file, tags: { title: tags.title?.trim() || path.basename(file, path.extname(file)), artist: tags.artist?.trim() || UNKNOWN_ARTIST, album: tags.album, albumArtist: tags.albumartist, year: Number(tags.year) || undefined } }))
   const named = new Map()
   for (const { subject, field, value } of tagObservations(scanned, () => undefined)) named.set(subject.id, { ...named.get(subject.id), [field]: value })
   return new Map(copied.map(track => [track.file, named.get(track.recording) ?? {}]))

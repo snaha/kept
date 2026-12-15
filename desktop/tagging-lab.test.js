@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { LAYOUTS, generateLibrary, writes } from './tagging-lab/generate.js'
+import { GRAMMARS, TRANSFER, generateLibrary, writes } from './tagging-lab/generate.js'
 import { answerFinder, copyNames, pairedLow, scoreSynthetic, verdict } from './tagging-lab/run.js'
 import { judge } from './tagging-lab/score.js'
 
 const option = (value, confidence, current = false) => ({ value, confidence, current, sources: [], witnesses: 1 })
+// Whether a layout's name was drawn from a family's grammar: its order of parts and its separators.
+const drawnFrom = (name, family) => {
+  const [order, numberSeparator, textSeparator] = String(name).split('|'), grammar = GRAMMARS[family]
+  return grammar.orders.some(parts => parts.join('+') === order) && grammar.numberSeparators.includes(numberSeparator) && grammar.textSeparators.includes(textSeparator)
+}
 const comparison = (suggested, options) => ({ suggested, options, agreement: 'disagree' })
 // A run measured alike on three libraries, so a gain holds across them.
 const PAIRED_SEEDS = [1, 2, 3]
@@ -15,7 +20,8 @@ test('the lab library is the same for a seed and keeps the holdout layouts out o
   const a = generateLibrary({ seed: 3, albums: 20 }), b = generateLibrary({ seed: 3, albums: 20 })
   assert.deepEqual(a, b)
   assert.notDeepEqual(a, generateLibrary({ seed: 4, albums: 20 }))
-  for (const folder of a.folders.filter(item => item.split === 'dev' && item.kind !== 'copies')) assert.ok(LAYOUTS.includes(folder.layout))
+  for (const folder of a.folders.filter(item => item.split === 'dev' && item.kind !== 'copies')) assert.ok(drawnFrom(folder.layout, 'dev'), folder.layout)
+  for (const folder of a.folders.filter(item => item.split === TRANSFER && item.kind !== 'copies')) assert.ok(drawnFrom(folder.layout, TRANSFER) && !drawnFrom(folder.layout, 'dev'), folder.layout)
   assert.ok(a.folders.some(folder => folder.damage === 'clean'), 'clean folders are the controls')
   assert.ok(a.folders.some(folder => folder.kind === 'multidisc') && a.folders.some(folder => folder.kind === 'copies'))
   const files = a.folders.flatMap(folder => folder.tracks.map(track => track.file))
@@ -117,11 +123,24 @@ test('the order a scan lists copies in names a recording today, which the lab co
   assert.equal(copyNames(tracks).has('C/y.mp3'), false, 'a recording with no copies keeps its own tags')
 })
 
-test('the clean library is damaged nowhere and uses both families of layouts', () => {
+test('another edition holds the same recordings, well tagged, under its own album and numbering', () => {
+  const { folders } = generateLibrary({ seed: 1, albums: 100 })
+  const edition = folders.find(folder => folder.split === 'dev' && folder.kind === 'edition'), tracks = folders.flatMap(folder => folder.tracks)
+  assert.ok(edition && edition.tracks.every(track => !Object.keys(track.damaged).length))
+  for (const track of edition.tracks) {
+    const original = tracks.find(other => other !== track && other.recording === track.recording && other.truth.album)
+    assert.ok(original && original.truth.title === track.truth.title && original.truth.album !== track.truth.album)
+  }
+  const copied = tracks.find(track => track.damaged.artist === 'copy' && track.evidence.artist.includes('copies'))
+  assert.ok(copied, 'what another copy says is evidence')
+})
+
+test('the clean library is damaged nowhere and uses every family of layouts', () => {
   const clean = generateLibrary({ seed: 2, albums: 30 }).folders.filter(folder => folder.split === 'clean')
   assert.ok(clean.length >= 30)
   assert.ok(clean.every(folder => folder.damage === 'clean' && folder.tracks.every(track => !Object.keys(track.damaged).length && track.tags.title === track.truth.title)))
-  assert.ok(clean.some(folder => LAYOUTS.includes(folder.layout)) && clean.some(folder => !LAYOUTS.includes(folder.layout)))
+  assert.ok(clean.some(folder => drawnFrom(folder.layout, 'dev')) && clean.some(folder => drawnFrom(folder.layout, TRANSFER)))
+  assert.ok(clean.some(folder => !drawnFrom(folder.layout, 'dev') && !drawnFrom(folder.layout, TRANSFER)), 'and the holdout\'s')
 })
 
 test('an answer key entry belongs to one file only', () => {
