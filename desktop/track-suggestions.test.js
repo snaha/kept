@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { CatalogStore, STORE_METHODS } from './catalog-store.js'
@@ -84,7 +84,6 @@ test('tagsmith is asked for the one file, reading only its folder, and nothing w
   assert.equal(await candidatesForFile(path.join(dir, 'a.flac'), { tagsmith: {} }), undefined)
   const directory = mkdtempSync(path.join(tmpdir(), 'kept-tagsmith-'))
   try {
-    const { writeFileSync } = await import('node:fs')
     writeFileSync(path.join(directory, '01 - Harbour Lights.flac'), '')
     writeFileSync(path.join(directory, 'notes.txt'), '')
     const read = []
@@ -98,6 +97,50 @@ test('tagsmith is asked for the one file, reading only its folder, and nothing w
     assert.deepEqual(await candidatesForFile(file, { tagsmith: library }), [{ field: 'title', value: 'Harbour Lights', confidence: TAGSMITH_RULE_CONFIDENCE.filename, basis: TAGSMITH_BASIS, blank: true }], 'the file has no title tag')
     assert.deepEqual(read, ['01 - Harbour Lights.flac'])
   } finally { rmSync(directory, { recursive: true, force: true }) }
+})
+
+test('an album asked about track by track reads its folder once, and again once a file in it changes', async t => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'kept-folder-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const files = ['01 - Kite.flac', '02 - Moss.flac', '03 - Fern.flac'].map(name => path.join(directory, name))
+  for (const file of files) writeFileSync(file, '')
+  const read = []
+  const library = {
+    readTags: async file => { read.push(path.basename(file)); return { path: file, tags: {}, extra: {}, raw: {}, duration: 0, pictures: [] } },
+    classify: () => ({ class: 'album', stats: { identified: 0 } }), plan: () => ({ decisions: [] }), categorize: () => ({}), relPath: (roots, file) => path.relative(roots[0], file),
+    propose: () => ({ files: files.map(file => ({ path: path.basename(file), changes: [{ field: 'title', from: '', to: path.basename(file, '.flac').slice(5), source: 'filename' }] })) }),
+  }
+  const titles = async () => (await Promise.all([files[0], files[1]].map(async file => (await candidatesForFile(file, { tagsmith: library })).find(item => item.field === 'title').value)))
+  await candidatesForFile(files[2], { tagsmith: library })
+  assert.deepEqual(await titles(), ['Kite', 'Moss'])
+  assert.equal(read.length, files.length)
+  writeFileSync(files[1], 'changed')
+  await candidatesForFile(files[0], { tagsmith: library })
+  assert.equal(read.length, files.length * 2)
+  // A file that cannot be read is tried again each time, and only it.
+  writeFileSync(files[1], 'changed again')
+  const { readTags } = library
+  library.readTags = async file => { if (file === files[0]) { read.push('failed'); throw new Error('busy') } return readTags(file) }
+  read.length = 0
+  for (const file of files) assert.equal((await candidatesForFile(file, { tagsmith: library })).length, file === files[0] ? 0 : 1)
+  assert.deepEqual(read.filter(name => name !== 'failed'), ['02 - Moss.flac', '03 - Fern.flac'])
+  library.readTags = readTags
+  assert.equal((await titles())[0], 'Kite')
+  // Two jobs start on a changed folder together. One reads it all; the other fails its last read and is stopped.
+  writeFileSync(files[1], 'changed a third time')
+  const stopped = new AbortController()
+  let slow = () => {}, reached = () => {}
+  const waiting = new Promise(resolve => { slow = resolve }), blocked = new Promise(resolve => { reached = resolve })
+  let first = true
+  library.readTags = async file => { if (file === files[2] && first) { first = false; reached(); await waiting; throw new Error('busy') } return readTags(file) }
+  const late = candidatesForFile(files[2], { tagsmith: library, signal: stopped.signal })
+  await blocked
+  assert.equal((await candidatesForFile(files[2], { tagsmith: library })).length, 1)
+  stopped.abort()
+  slow()
+  await late
+  library.readTags = async () => { throw new Error('busy') }
+  assert.equal((await candidatesForFile(files[2], { tagsmith: library })).length, 1, 'what the other job read is still there')
 })
 
 // A catalog with one track, as the store worker would answer.

@@ -1,4 +1,4 @@
-import { readdir } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { loadTagsmith } from './embedded-tags.js'
 import { TAGSMITH_BASIS, tagsmithCandidates } from '../shared/suggestion-sources.js'
@@ -30,15 +30,45 @@ export async function candidatesForFile(file, { rest = async () => {}, tagsmith,
   let names
   try { names = (await readdir(dir)).filter(isAudio).sort() } catch { return undefined }
   if (!names.includes(path.basename(file)) || names.length > MAX_FOLDER_FILES) return []
-  const files = []
+  const stamp = await folderStamp(dir, names)
+  const folders = keptFolders(library)
+  // Kept from the start, so two jobs on one folder fill the same entry and neither replaces what the other read.
+  const kept = folders.get(dir)?.stamp === stamp ? folders.get(dir) : { stamp, read: new Map(), answered: 0, answers: new Map() }
+  keep(folders, dir, kept)
   for (const name of names) {
+    // Only what is not read yet: all of a folder the first time, then the files that could not be read before.
+    if (kept.read.has(name)) continue
     if (signal?.aborted) throw new Error('Aborted')
     // Between files, so playback is never starved by an album being read.
     await rest()
-    try { files.push(await library.readTags(path.join(dir, name))) } catch { /* an unreadable file counts as absent */ }
+    try { kept.read.set(name, await library.readTags(path.join(dir, name))) } catch { /* an unreadable file counts as absent */ }
   }
-  if (!files.some(info => info.path === file)) return []
-  return folderCandidates(library, dir, files).get(file) ?? []
+  if (kept.answered !== kept.read.size) {
+    kept.answers = folderCandidates(library, dir, names.filter(name => kept.read.has(name)).map(name => kept.read.get(name)))
+    kept.answered = kept.read.size
+  }
+  return kept.answers.get(file) ?? []
+}
+
+// What was read of the last few folders ({ stamp, read: name -> FileInfo, answers, and answered: how many
+// files they were worked out from }), so an album whose tracks are asked
+// about one after another is read once and not once per track. A folder is read again when any of its files changed
+// (folderStamp).
+const KEPT_FOLDERS = 4
+const foldersByLibrary = new WeakMap()
+const keptFolders = library => {
+  if (!foldersByLibrary.has(library)) foldersByLibrary.set(library, new Map())
+  return foldersByLibrary.get(library)
+}
+function keep(folders, dir, entry) {
+  folders.delete(dir)
+  folders.set(dir, entry)
+  if (folders.size > KEPT_FOLDERS) folders.delete(folders.keys().next().value)
+}
+// Every file's name, size and time of change: a tag written, a file added or gone gives another.
+async function folderStamp(dir, names) {
+  const stats = await Promise.all(names.map(name => stat(path.join(dir, name)).catch(() => undefined)))
+  return JSON.stringify(names.map((name, index) => [name, stats[index]?.size, stats[index]?.mtimeMs, stats[index]?.ctimeMs]))
 }
 
 // The files of a folder as the local source reads them: in name order, none at all for a dump this large.
