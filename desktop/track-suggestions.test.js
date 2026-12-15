@@ -372,6 +372,7 @@ const ALBUM_TRACKS = [['Harbour Lights', 214], ['Low Tide', 187], ['Kite', 244],
 const PLACEHOLDER = `asset:hash-3:${SIZE}`
 const MS = 1000
 function fileAlbum(env) {
+  env.raw.setConsent({ consent: 'online-lookups', value: 'granted', decidedAt: T0 })
   const file = { size: SIZE, providerAlbumId: 'nd-album', tags: { artist: FIELDS.artist, album: 'Tidewater' } }
   env.raw.ingestScan({
     sourceId: FOLDER.id, providerSourceId: NAVIDROME.id, observedAt: T0 + 1, rootAvailable: true, complete: true,
@@ -381,7 +382,7 @@ function fileAlbum(env) {
 const releaseNaming = (fetched = []) => ({
   async searchReleases(query) { fetched.push(query); return ['r1'] },
   async release() {
-    return { id: 'r1', title: 'Tidewater', artist: FIELDS.artist, media: [{ position: 1, tracks: [...ALBUM_TRACKS.slice(0, 3).map(([title, duration], index) => ({ position: index + 1, title, length: duration * MS })), { position: 4, title: 'Fern', length: ALBUM_TRACKS[3][1] * MS }] }] }
+    return { id: 'r1', title: 'Tidewater', artist: FIELDS.artist, media: [{ position: 1, tracks: [...ALBUM_TRACKS.slice(0, 3).map(([title, duration], index) => ({ position: index + 1, title, artist: FIELDS.artist, length: duration * MS })), { position: 4, title: 'Fern', artist: FIELDS.artist, length: ALBUM_TRACKS[3][1] * MS }] }] }
   },
 })
 const prepared = env => prepareSuggestion({ payload: { assetId: PLACEHOLDER, sourceId: MUSICBRAINZ_SOURCE_ID, issued: env.now() } }, env.store, 'test')
@@ -410,9 +411,14 @@ test('an answer read by an album is dropped once the album reads otherwise, befo
   const read = await suggestJob({ payload: { ...await prepared(env), online: true }, musicbrainz: releaseNaming() })
   const cached = async () => (await env.store.suggestionCache({ assetId: PLACEHOLDER })).entries.map(entry => entry.sourceId)
   let edits = 0
-  const retitle = async (id, title) => env.raw.commitChangeSet({ id: `change:album-${++edits}`, author: { kind: 'user' }, committedAt: env.now() + 1, operations: [{ kind: 'set-field', subject: { kind: 'asset', id }, field: 'title', value: title }] })
+  const retitle = async (id, value, field = 'title') => env.raw.commitChangeSet({ id: `change:album-${++edits}`, author: { kind: 'user' }, committedAt: env.now() + 1, operations: [{ kind: 'set-field', subject: { kind: 'asset', id }, field, value }] })
   assert.equal((await commitSuggestion(job, read, env.store, env.now)).status, 'stored')
   assert.deepEqual(await cached(), [MUSICBRAINZ_SOURCE_ID])
+  await retitle(`asset:hash-1:${SIZE}`, 'The Band & Ida', 'artist')
+  assert.deepEqual(await cached(), [], 'a witness credited otherwise')
+  const again = await suggestJob({ payload: { ...await prepared(env), online: true }, musicbrainz: releaseNaming() })
+  assert.deepEqual(again.candidates, read.candidates)
+  assert.equal((await commitSuggestion({ payload: { ...job.payload, issued: env.now() + 1 } }, again, env.store, env.now)).changed, true, 'the answer it hid is news, though it says the same')
   await retitle(`asset:hash-1:${SIZE}`, 'Low Tide (Live)')
   assert.deepEqual(await cached(), [], 'a witness renamed')
   const late = await suggestJob({ payload: { ...await prepared(env), online: true }, musicbrainz: releaseNaming() })
@@ -453,6 +459,10 @@ test("an album's shared search is stopped only when every job waiting on it has 
   assert.equal((await keptAlbumReleases(answering, payload.album, new AbortController().signal)).length, 1, 'a job right after asks again')
   assert.equal(asked, 1)
   forgetAlbumReleases()
+  const gone = new AbortController()
+  gone.abort(new Error('gone already'))
+  await assert.rejects(keptAlbumReleases(answering, payload.album, gone.signal), /gone already/)
+  assert.equal(asked, 1, 'a job stopped before it asks starts no search')
 })
 
 test('the local job keeps a blank mark only when the catalog shows the file name in its place', async t => {
@@ -468,6 +478,30 @@ test('the local job keeps a blank mark only when the catalog shows the file name
   const ask = title => suggestJob({ tagsmith, payload: { sourceId: TAGSMITH_SOURCE_ID, title, artist: FIELDS.artist, roots: { [FOLDER.id]: directory }, location: { sourceId: FOLDER.id, path: '01 - Harbour Lights.flac', available: true }, copies: [] } })
   assert.equal((await ask('01 - Harbour Lights')).candidates[0].blank, true, "the server's stand-in")
   assert.equal((await ask('Harbour Lights (Live)')).candidates[0].blank, undefined, 'a title from elsewhere')
+})
+
+test('the album is read only for an online placeholder, not for every job', async t => {
+  const env = open(t)
+  fileAlbum(env)
+  const context = async (assetId, sourceId) => (await env.store.suggestionContext({ assetId, sourceId })).album
+  assert.ok(await context(PLACEHOLDER, MUSICBRAINZ_SOURCE_ID))
+  assert.equal(await context(PLACEHOLDER, TAGSMITH_SOURCE_ID), undefined)
+  assert.equal(await context(`asset:hash-1:${SIZE}`, MUSICBRAINZ_SOURCE_ID), undefined, 'a track with a title')
+  env.raw.setConsent({ consent: 'online-lookups', value: 'denied', decidedAt: T0 + 1 })
+  assert.equal(await context(PLACEHOLDER, MUSICBRAINZ_SOURCE_ID), undefined)
+})
+
+test("a file's name shown for a blank tag is not sent to MusicBrainz as a title", async () => {
+  const sent = []
+  const musicbrainz = { matchRecordings: async query => { sent.push(query.title); return [] } }
+  const tagsmith = { readTags: async file => { if (file.includes('gone')) throw new Error('unreadable'); return { tags: { title: file.includes('tagged') ? 'Kite' : '' } } } }
+  const ask = (title, file) => suggestJob({ musicbrainz, tagsmith, payload: { sourceId: MUSICBRAINZ_SOURCE_ID, title, artist: 'Velo', online: true, query: 'q', roots: { a: '/m' }, location: { sourceId: 'a', path: file, available: true } } })
+  assert.deepEqual(await ask('my tape side b', 'blank/my tape side b.mp3'), { skipped: 'no-query' })
+  assert.deepEqual(await ask('my tape side b', 'gone/my tape side b.mp3'), { skipped: 'no-query' }, 'a tag that cannot be read may be blank')
+  assert.deepEqual(await ask('Moss', 'tagged/Moss.mp3'), { skipped: 'no-query' }, "a file of that name tagged otherwise does not vouch for it")
+  await ask('Kite', 'tagged/Kite.mp3')
+  await ask('Moss', 'blank/Kite.mp3')
+  assert.deepEqual(sent, ['Kite', 'Moss'])
 })
 
 test("a copy's repair of a name the catalog does not show is never taken with a whole album", async () => {

@@ -42,6 +42,7 @@ export function reduceRelease(body) {
       position: Number(medium.position) || 1,
       tracks: (Array.isArray(medium.tracks) ? medium.tracks : []).map(track => ({
         position: Number(track.position) || 0, title: text(track.title), length: Number(track.length ?? track.recording?.length) || 0, recordingId: text(track.recording?.id) || undefined,
+        artist: creditOf(track['artist-credit'] ?? track.recording?.['artist-credit']) || undefined,
       })),
     })),
   }

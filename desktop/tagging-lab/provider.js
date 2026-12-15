@@ -54,8 +54,9 @@ export function inventedProvider(folders, seed) {
   for (const tracks of albums.values()) {
     const [first] = tracks
     if (t.chance(SAME_NAME_SHARE)) {
-      add({ id: mbid(next++), title: first.truth.album, artist: t.artist(), date: '', status: 'Official', releaseGroupId: mbid(next++),
-        media: [{ position: 1, tracks: tracks.map((track, index) => ({ position: index + 1, recordingId: mbid(next++), length: length(t.seconds()), title: t.title('') })) }] })
+      const artist = t.artist()
+      add({ id: mbid(next++), title: first.truth.album, artist, date: '', status: 'Official', releaseGroupId: mbid(next++),
+        media: [{ position: 1, tracks: tracks.map((track, index) => ({ position: index + 1, recordingId: mbid(next++), length: length(t.seconds()), title: t.title(''), artist })) }] })
     }
     const missing = t.chance(MISSING_SHARE)
     const group = mbid(next++)
@@ -64,7 +65,7 @@ export function inventedProvider(folders, seed) {
       position: disc,
       tracks: tracks.filter(track => (track.truth.disc || 1) === disc).sort((a, b) => a.truth.track - b.truth.track).map(track => ({
         position: track.truth.track, recordingId: mbid(next++), length: length(track.duration),
-        title: t.chance(RETITLED_SHARE) ? `${track.truth.title} ${t.pick(RETITLES)}` : track.truth.title,
+        title: t.chance(RETITLED_SHARE) ? `${track.truth.title} ${t.pick(RETITLES)}` : track.truth.title, artist: track.truth.artist,
       })),
     }))
     const release = { id: mbid(next++), title: first.truth.album, artist: first.tags.albumartist, date: '', status: 'Official', releaseGroupId: group, media }
@@ -80,7 +81,7 @@ export function inventedProvider(folders, seed) {
       const deluxe = t.chance(EVEN)
       const edited = media.map(medium => {
         const listed = medium.tracks.map(track => ({ ...track }))
-        if (deluxe) for (let bonus = 1; bonus <= BONUS_TRACKS; bonus++) listed.push({ position: listed.length + 1, recordingId: mbid(next++), length: length(t.seconds()), title: t.title('') })
+        if (deluxe) for (let bonus = 1; bonus <= BONUS_TRACKS; bonus++) listed.push({ position: listed.length + 1, recordingId: mbid(next++), length: length(t.seconds()), title: t.title(''), artist: release.artist })
         else if (listed.length > 1) {
           // Two tracks trade places, each with its own length and recording.
           const a = t.int(0, listed.length - 1), b = (a + 1) % listed.length

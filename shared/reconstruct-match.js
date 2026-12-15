@@ -217,7 +217,7 @@ export function assignTracks(locals, slots) {
 
 export const releaseSlots = release => release.media.flatMap(medium => medium.tracks.map(track => ({
   disc: medium.position, position: track.position, title: track.title, recordingId: track.recordingId,
-  duration: track.length > 0 ? track.length / MS_PER_SECOND : undefined,
+  duration: track.length > 0 ? track.length / MS_PER_SECOND : undefined, artist: track.artist,
 })))
 
 // How well a release holds an album-sized set of local tracks, and whether the policy accepts it.

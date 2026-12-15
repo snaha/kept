@@ -2,7 +2,7 @@
 // The album's tracks that have a title find the release (the same acceptance policy as album reconstruction,
 // reconstruct-match.js); the track takes the title the release has at its number, when its length agrees. Shared by
 // the suggestion job and the tagging lab, so the lab measures what the app does. Types: release-suggestions.d.ts.
-import { DURATION_SAME, MIN_COVERAGE, MIN_MATCHED, evaluateRelease, isVarious, known, norm, releaseSlots, sameArtist } from './reconstruct-match.js'
+import { DURATION_SAME, MIN_COVERAGE, MIN_MATCHED, TITLE_MIN, evaluateRelease, isVarious, known, norm, releaseSlots, sameArtist, similarity } from './reconstruct-match.js'
 import { MB_CONFIDENCE_CEILING, durationFactor } from './suggestion-sources.js'
 import { isJunk } from './tag-repair.js'
 
@@ -26,7 +26,7 @@ export const wantsRelease = (album, own) => Boolean(isJunk(own?.title) && own.tr
 
 // How each release holds an album's tracklist by length alone, when too few of its tracks have a title: a release
 // fits when, at the album's numbers, at least MIN_MATCHED of its tracks and MIN_COVERAGE of the album's last as long
-// (DURATION_SAME). A tracklist's lengths are seldom another album's.
+// (DURATION_SAME), and none that has a title is named otherwise there. A tracklist's lengths are seldom another album's.
 function fitsByLengths(album, releases) {
   const tracks = timed(album)
   return releases.map(release => {
@@ -34,9 +34,12 @@ function fitsByLengths(album, releases) {
     // A track with no disc fits by its number and length on one disc only: on two, it tells neither.
     const at = track => slots.flatMap((slot, index) => (slot.position === track.track && (track.disc === undefined || slot.disc === track.disc)
       && slot.duration > 0 && Math.abs(slot.duration - track.duration) <= DURATION_SAME ? [index] : []))
-    const pairs = tracks.flatMap(track => { const found = at(track); return found.length === 1 ? [{ id: track.id, slot: found[0] }] : [] })
-    return { release, slots, assignment: { pairs }, matched: pairs.length, coverage: pairs.length / tracks.length }
-  }).filter(fit => fit.matched >= MIN_MATCHED && fit.coverage >= MIN_COVERAGE)
+    const pairs = tracks.flatMap(track => { const found = at(track); return found.length === 1 ? [{ id: track.id, title: track.title, slot: found[0] }] : [] })
+    // Two files of one number fit one slot: one match.
+    const matched = new Set(pairs.map(pair => pair.slot)).size
+    const contradicted = pairs.some(pair => !isJunk(pair.title) && similarity(pair.title, slots[pair.slot].title, true) < TITLE_MIN)
+    return { release, slots, assignment: { pairs }, matched, coverage: matched / tracks.length, contradicted }
+  }).filter(fit => fit.matched >= MIN_MATCHED && fit.coverage >= MIN_COVERAGE && !fit.contradicted)
 }
 
 // The slot of the track in one release that fits the album, or undefined. Its disc is its own, or else the one disc
@@ -78,11 +81,14 @@ export function releaseCandidates(album, own, releases) {
     return theirs ? norm(theirs.title) !== norm(slot.title) : !fit.assignment.pairs.every(pair => held.has(pair.id))
   })
   if (contested) return []
+  // By lengths, a title another track of the album already has is that track's.
+  if (!titled && witnesses(album, own).some(track => norm(track.title) === norm(slot.title))) return []
   if (own.duration > 0 && slot.duration > 0 && Math.abs(own.duration - slot.duration) >= SLOT_VETO_SECONDS) return []
   // As sure as a recording that matched with a full score, for the share of the album's tracks the release holds.
   const confidence = round(MB_CONFIDENCE_CEILING * Math.min(...rivals.map(fit => fit.coverage)) * durationFactor(own.duration, slot.duration && slot.duration * MS_PER_SECOND))
-  const artist = rivals[0].release.artist
-  const oneAct = rivals.every(fit => sameArtist(fit.release.artist, artist))
+  // The track's own credit, never the release's: a compilation is credited to its curator.
+  const { artist } = slot
+  const oneAct = slots.every(other => sameArtist(other.artist, artist))
   // Suggested track by track, never taken with a whole album at once: a release writes some titles its own way
   // ('Kite (Remastered)'), which the user sees one track at a time.
   return [

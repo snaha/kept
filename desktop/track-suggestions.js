@@ -19,7 +19,7 @@ export const suggestionSubject = (assetId, sourceId) => `${assetId}${SUBJECT_SEP
 // What a job is handed when it starts: the track as it is now, and the consent as it is now.
 // A track whose title or artist changed since the job was queued answers the new question.
 export async function prepareSuggestion(job, store, appVersion) {
-  const context = await store.suggestionContext({ assetId: job.payload.assetId })
+  const context = await store.suggestionContext({ assetId: job.payload.assetId, sourceId: job.payload.sourceId })
   return { ...job.payload, ...context, appVersion }
 }
 

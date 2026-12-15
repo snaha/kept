@@ -3,6 +3,7 @@ import { isCatalogId } from '../shared/catalog-rules.js'
 import { MAX_TAG_LENGTH } from '../shared/catalog-projection.js'
 import { MAX_COPIES, TAGSMITH_SOURCE_ID, byPlace, sourceById, suggestionQuery } from '../shared/suggestion-sources.js'
 import { albumKey } from '../shared/release-suggestions.js'
+import { isJunk } from '../shared/tag-repair.js'
 
 // What the sources outside the catalog said about a track, kept so a review opens at once and
 // offline. A suggestion is not an observation: it lives in a table of its own, is never read by
@@ -107,7 +108,10 @@ export class SuggestionStore {
     const asset = this.assetOf(request?.assetId)
     if (!asset) return { known: false, online: this.online() }
     const shown = this.shownOf(asset)
-    return { known: true, ...shown, duration: asset.duration, query: suggestionQuery(shown), online: this.online(), ...this.localFiles(request.assetId), album: this.albumContext(request.assetId) }
+    const online = this.online(), files = this.localFiles(request.assetId)
+    // The album is read only for the question that uses it: a whole album per job would be its square of reads.
+    const byAlbum = request.sourceId === MUSICBRAINZ_SOURCE_ID && online && isJunk(shown.title)
+    return { known: true, ...shown, duration: asset.duration, query: suggestionQuery(shown), online, ...files, album: byAlbum ? this.albumContext(request.assetId) : undefined }
   }
 
   // Keeps a refresh's answer. It is dropped as stale when the track now shows another title or artist
@@ -127,11 +131,12 @@ export class SuggestionStore {
       // A local answer read from files the recording no longer has, or before another copy was found, is stale too.
       if (sourceId === TAGSMITH_SOURCE_ID && places !== undefined && places !== this.localFiles(assetId).places) return { status: 'stale' }
       if (album !== undefined && album !== this.albumKeyOf(assetId)) return { status: 'stale' }
-      const kept = this.store.get('SELECT candidates, issued FROM suggestion_cache WHERE asset_id=? AND source_id=?', assetId, sourceId)
+      const kept = this.store.get('SELECT candidates, issued, album FROM suggestion_cache WHERE asset_id=? AND source_id=?', assetId, sourceId)
       if (kept && kept.issued > issued) return { status: 'stale' }
       const body = JSON.stringify(reduced)
       this.store.run('INSERT OR REPLACE INTO suggestion_cache(asset_id, source_id, query, candidates, fetched_at, issued, album) VALUES(?,?,?,?,?,?,?)', assetId, sourceId, query, body, fetchedAt, issued, album ?? null)
-      return { status: 'stored', changed: kept?.candidates !== body }
+      // An answer kept for an album that read otherwise was not served, so the same words are news.
+      return { status: 'stored', changed: kept?.candidates !== body || (kept.album ?? undefined) !== album }
     })
   }
 }

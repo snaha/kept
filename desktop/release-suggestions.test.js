@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { RELEASE_BASIS, albumReleaseCandidates, releaseCandidates, wantsRelease } from '../shared/release-suggestions.js'
 import { SUGGEST_FROM, compareField } from '../shared/field-comparison.js'
+import { reduceRelease } from './musicbrainz.js'
 
 // Invented names only. Lengths in seconds on the album, in milliseconds on a release, as each side keeps them.
 const SECONDS = [201, 187, 244, 173, 219]
@@ -11,9 +12,9 @@ const album = (titles = TITLES, seconds = SECONDS) => ({
   title: 'Tidewater', artist: 'Velo',
   tracks: titles.map((title, index) => ({ id: `asset:${index}`, title, artist: 'Velo', duration: seconds[index], track: index + 1 })),
 })
-const release = ({ id = 'r1', group = 'g1', artist = 'Velo', titles = TITLES, seconds = SECONDS } = {}) => ({
+const release = ({ id = 'r1', group = 'g1', artist = 'Velo', titles = TITLES, seconds = SECONDS, credits = [] } = {}) => ({
   id, title: 'Tidewater', artist, releaseGroupId: group,
-  media: [{ position: 1, tracks: titles.map((title, index) => ({ position: index + 1, title, length: seconds[index] * MS, recordingId: `${id}-${index}` })) }],
+  media: [{ position: 1, tracks: titles.map((title, index) => ({ position: index + 1, title, artist: credits[index] ?? artist, length: seconds[index] * MS, recordingId: `${id}-${index}` })) }],
 })
 const placeholder = (index, titles = TITLES) => titles.map((title, at) => (at === index ? `Track ${index + 1}` : title))
 
@@ -112,4 +113,30 @@ test('a shorter release that fits and holds only tracks the album release holds 
   const shown = album(titles.map((title, index) => (index === 4 ? 'Track 5' : title)), seconds)
   const firstFour = release({ id: 'r7', group: 'g7', titles: titles.slice(0, 4), seconds: seconds.slice(0, 4) })
   assert.deepEqual(releaseCandidates(shown, shown.tracks[4], [release({ titles, seconds }), firstFour]).map(item => item.value), ['Dawn'])
+})
+
+test("the act a release suggests is the track's own credit, not the one the compilation is filed under", () => {
+  const shown = album(placeholder(1))
+  const own = { ...shown.tracks[1], artist: '[Unknown Artist]' }
+  shown.tracks[1] = own
+  const artists = releases => releaseCandidates(shown, own, releases).filter(item => item.field === 'artist').map(item => item.value)
+  assert.deepEqual(artists([release({ credits: ['Ida', 'Oslo'] })]), ['Oslo'])
+  assert.deepEqual(artists([release({ credits: ['Ida', 'Oslo'] }), release({ id: 'r2', credits: ['Ida', 'Fern'] })]), [], 'editions that credit it otherwise')
+  assert.deepEqual(artists([release({ credits: ['Ida', ''] })]), [], 'no credit is no act')
+  const [track] = reduceRelease({ id: 'r1', title: 'Tidewater', 'artist-credit': [{ name: 'Ida' }], media: [{ position: 1, tracks: [{ position: 1, title: 'Kite', 'artist-credit': [{ name: 'Oslo', joinphrase: '' }] }] }] }).media[0].tracks
+  assert.equal(track.artist, 'Oslo')
+})
+
+test('lengths alone tell nothing against the titles an album has, nor when two files share a number', () => {
+  const shown = album(['Track 1', 'Kite', 'Track 3'], SECONDS)
+  const own = shown.tracks[0]
+  const seconds = SECONDS.slice(0, 3)
+  assert.deepEqual(releaseCandidates(shown, own, [release({ titles: ['Moss', 'Kite', 'Fern'], seconds })]).map(item => item.value), ['Moss'])
+  assert.deepEqual(releaseCandidates(shown, own, [release({ titles: ['Moss', 'Low Tide', 'Fern'], seconds })]), [], 'its titled track is named otherwise there')
+  const untimed = album(['Track 1', 'Kite', 'Track 3', 'Track 4'], [SECONDS[0], undefined, SECONDS[2], SECONDS[3]])
+  assert.deepEqual(releaseCandidates(untimed, untimed.tracks[0], [release()]), [], 'a title another track has, whose length is unknown')
+  const doubled = album(['Track 1', 'Track 1', 'Track 2'], [SECONDS[0], SECONDS[0], SECONDS[1]])
+  doubled.tracks[1].track = 1
+  doubled.tracks[2].track = 2
+  assert.deepEqual(releaseCandidates(doubled, doubled.tracks[2], [release()]), [], 'two slots are too few to tell a release')
 })

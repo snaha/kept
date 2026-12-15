@@ -145,7 +145,7 @@ export function pooledCandidates(lists) {
 // name of one of the recording's files (its extension off, as the server writes it); for an artist, junk. A title
 // the catalog took from another copy, a provider or the user is no stand-in, whatever the files read leave blank.
 // shown: { title, artist } as the catalog shows them. files: the paths of the recording's files the answer read.
-const fileStem = file => String(file).split(/[\\/]/).pop().replace(/\.[^.]+$/, '')
+export const fileStem = file => String(file).split(/[\\/]/).pop().replace(/\.[^.]+$/, '')
 export function standInMarks(candidates, shown, files) {
   const stems = new Set(files.map(file => candidateText(fileStem(file))))
   const standIn = { title: stems.has(candidateText(shown?.title)), artist: isJunk(shown?.artist) }
