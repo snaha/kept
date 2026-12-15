@@ -136,6 +136,17 @@ test('another edition holds the same recordings, well tagged, under its own albu
   assert.ok(copied, 'what another copy says is evidence')
 })
 
+test('some compilations are filed under whoever compiled them, not Various Artists, and name none of their acts', () => {
+  const compilations = generateLibrary({ seed: 1, albums: 100 }).folders.filter(folder => folder.split === 'dev' && folder.kind === 'compilation')
+  const curated = compilations.filter(folder => !folder.dir.includes('/Various Artists/'))
+  assert.ok(curated.length && compilations.length > curated.length)
+  for (const folder of curated) {
+    const curator = folder.tracks.map(track => track.tags.albumartist).find(Boolean)
+    assert.ok(curator === undefined || (curator !== 'Various Artists' && folder.tracks.every(track => track.truth.artist !== curator)), folder.dir)
+  }
+  assert.ok(curated.some(folder => folder.tracks.some(track => track.tags.albumartist)), 'and the album-artist tag names who compiled them')
+})
+
 test('the clean library is damaged nowhere and uses every family of layouts', () => {
   const clean = generateLibrary({ seed: 2, albums: 30 }).folders.filter(folder => folder.split === 'clean')
   assert.ok(clean.length >= 30)

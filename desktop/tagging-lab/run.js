@@ -4,6 +4,8 @@
 //   node tagging-lab/run.js --compare tagging-lab/baseline.json   deltas on the same seeds and a keep or skip verdict
 //   node tagging-lab/run.js --write-baseline tagging-lab/baseline.json
 //   node tagging-lab/run.js --seeds 11,12,13 --albums 150         other libraries, to check a gain is not one library's luck
+//   node tagging-lab/run.js --without album-artist,album-consensus  the same without some rules, against a baseline:
+//                                                                  what a rule earns, by what is lost without it
 //   node tagging-lab/run.js --library <folder> [--key <answer-key.json>]   a real library, local only
 //
 // A real library prints totals only: no names, paths or tags. Its answer key lists the tracks someone
@@ -106,33 +108,33 @@ function localAnswers(tagsmith, folders) {
   return { byFolder, copies }
 }
 
-function reviewLibrary(tagsmith, folders, order, { byFolder, copies } = localAnswers(tagsmith, folders)) {
+function reviewLibrary(tagsmith, folders, order, { byFolder, copies } = localAnswers(tagsmith, folders), without = []) {
   const assets = copyNames(folders.flatMap(folder => folder.tracks.map(({ file, recording, info }) => ({ file, recording, tags: info.tags }))), order)
   const reviews = new Map()
   for (const folder of folders) {
     const infos = folder.tracks.map(track => track.info)
-    for (const [file, review] of reviewFolder(tagsmith, folder.dir, order === REVERSED ? infos.reverse() : infos, folder.files, assets, copies, byFolder.get(folder.dir))) reviews.set(file, review)
+    for (const [file, review] of reviewFolder(tagsmith, folder.dir, order === REVERSED ? infos.reverse() : infos, folder.files, assets, copies, byFolder.get(folder.dir), without)) reviews.set(file, review)
   }
   return reviews
 }
 
 // Records for one library: each track's fields, judged, and whether scanning the other way round changes them.
 // folders as reviewLibrary takes them, each track with { truth, damaged, evidence } and folder with its split.
-function libraryRecords(tagsmith, folders) {
+function libraryRecords(tagsmith, folders, without = []) {
   const answers = localAnswers(tagsmith, folders)
-  const forward = reviewLibrary(tagsmith, folders, FORWARD, answers), reversed = reviewLibrary(tagsmith, folders, REVERSED, answers)
+  const forward = reviewLibrary(tagsmith, folders, FORWARD, answers, without), reversed = reviewLibrary(tagsmith, folders, REVERSED, answers, without)
   return folders.flatMap(folder => folder.tracks.flatMap(track => REVIEW_FIELDS.map(field => {
     const review = forward.get(track.file)
     return { split: folder.split, field, truth: track.truth[field], raw: review.raw[field], named: review.named[field], shown: review.shown[field], comparison: review.fields[field], damage: track.damaged?.[field], evidence: track.evidence?.[field], unstable: outcome(review, field) !== outcome(reversed.get(track.file), field) }
   })))
 }
 
-export async function scoreSynthetic({ seeds = DEFAULT_SEEDS, albums = DEFAULT_ALBUMS } = {}) {
+export async function scoreSynthetic({ seeds = DEFAULT_SEEDS, albums = DEFAULT_ALBUMS, without = [] } = {}) {
   const tagsmith = await loadTagsmith()
   const records = [], bySeed = {}
   for (const seed of seeds) {
     const folders = generateLibrary({ seed, albums }).folders.map(folder => ({ ...folder, files: folder.tracks.length, tracks: folder.tracks.map(track => ({ ...track, info: fileInfo(track) })) }))
-    const seeded = libraryRecords(tagsmith, folders)
+    const seeded = libraryRecords(tagsmith, folders, without)
     bySeed[seed] = score(seeded).splits
     records.push(...seeded)
   }
@@ -316,10 +318,10 @@ function logLook(seeds) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const { values } = parseArgs({ options: { seeds: { type: 'string' }, albums: { type: 'string' }, library: { type: 'string' }, key: { type: 'string' }, compare: { type: 'string' }, json: { type: 'string' }, 'write-baseline': { type: 'string' }, quiet: { type: 'boolean' } } })
+  const { values } = parseArgs({ options: { seeds: { type: 'string' }, albums: { type: 'string' }, library: { type: 'string' }, key: { type: 'string' }, compare: { type: 'string' }, json: { type: 'string' }, 'write-baseline': { type: 'string' }, quiet: { type: 'boolean' }, without: { type: 'string' } } })
   // A real library's failure is reported without its message, which can hold a path or a tag.
   const result = values.library ? await scoreLibrary({ library: values.library, key: values.key }).catch(error => { console.error(`library run failed: ${error?.code ?? error?.name ?? 'error'}`); process.exit(1) })
-    : await scoreSynthetic({ seeds: values.seeds ? values.seeds.split(',').map(Number) : DEFAULT_SEEDS, albums: Number(values.albums ?? DEFAULT_ALBUMS) })
+    : await scoreSynthetic({ seeds: values.seeds ? values.seeds.split(',').map(Number) : DEFAULT_SEEDS, albums: Number(values.albums ?? DEFAULT_ALBUMS), without: values.without ? values.without.split(',') : [] })
   if (values.library) console.log(`library: ${result.library.files} files in ${result.library.folders} folders, ${result.library.copied} recordings with copies`)
   print(values.quiet ? { splits: result.splits } : result)
   if (!values.library) {

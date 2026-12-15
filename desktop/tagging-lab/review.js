@@ -48,12 +48,15 @@ function catalogView(info, asset) {
 // file's own).
 export const localCandidates = (tagsmith, dir, infos, files = infos.length) => folderCandidates(tagsmith, dir, eligibleFiles(infos, files))
 // local: the folder's local answers when they were read already.
-export function reviewFolder(tagsmith, dir, infos, files = infos.length, assets = new Map(), copies = new Map(), local = localCandidates(tagsmith, dir, infos, files)) {
+// without: rule names whose candidates are left out, to measure what a rule earns by what is lost without it.
+export function reviewFolder(tagsmith, dir, infos, files = infos.length, assets = new Map(), copies = new Map(), local = localCandidates(tagsmith, dir, infos, files), without = []) {
   const reviews = new Map()
   for (const info of infos) {
     const { raw, named, shown, candidates } = catalogView(info, assets.get(info.path))
     // The lab names each candidate by its rule too, so its changes can be counted per rule; the label is not scored.
-    for (const candidate of pooledCandidates(copies.get(info.path) ?? [local.get(info.path) ?? []])) {
+    // A rule left out is left out before pooling, as if it had never answered: a weaker answer of the same value stays.
+    const kept = list => list.filter(item => !without.some(rule => item.rule?.startsWith(rule)))
+    for (const candidate of pooledCandidates((copies.get(info.path) ?? [local.get(info.path) ?? []]).map(kept))) {
       const label = candidate.label ?? 'Tagsmith'
       candidates[candidate.field]?.push({ ...candidate, sourceId: TAGSMITH_SOURCE_ID, label: candidate.rule ? `${label}: ${candidate.rule}` : label })
     }

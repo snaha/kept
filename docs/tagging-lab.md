@@ -89,7 +89,15 @@ into `generate.js` with invented names before it is fixed; the holdout is never 
 
 ## Log
 
-Generator 6, seeds 1–5. Real library: a private 149-track collection (19 checked fields), measured as before.
+Generator 7, seeds 1–5. Real library: a private 149-track collection (19 checked fields), measured as before.
+Half the compilations are filed under whoever compiled them (a DJ, a label, an orchestra), not Various Artists.
+`--without <rule,...>` runs the same libraries without some rules, to read what a rule earns by what is lost without it.
+
+| Step | Branch | dev fix / offer / wrong / false / unstable | holdout fix / offer / wrong / false / unstable | transfer fix / offer / wrong / false | real self-damage fix / wrong; real-clean false | Verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| Lab: compilations filed under a curator, rules measured by removal | `feat/tagging-album-safety` | 65.7% / 87.0% / 0.86 / 0.15 / 0 | 21.5% / 22.0% / 1.54 / 0 / 0 | 30.4% / 36.6% / 4.21 / 0.27 | 55.8% / 0.91; 0.37 | New baseline (and two albums never share a folder, nor two tracks of a disc a title). Without the album rules (album-artist, album-consensus) dev fix falls 7.8 points and transfer wrong rises 2.3 per 100: they earn their place, and curated compilations cost them little (dev 0 wrong, 33 partial). The harm left is in rules read from names: on transfer the template makes 139 wrong and splitting a title 80 |
+
+### Archived: generator 6, seeds 1–5, every compilation under Various Artists
 
 | Step | Branch | dev fix / offer / wrong / false / unstable | holdout fix / offer / wrong / false / unstable | transfer fix / offer / wrong / false | real self-damage fix / wrong; real-clean false | Verdict |
 |---|---|---|---|---|---|---|

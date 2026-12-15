@@ -8,7 +8,7 @@
 import { HOLDOUT_DAMAGES, HOLDOUT_LAYOUTS, holdoutDamage, holdoutFileName } from './sealed/holdout.js'
 
 // Bump when the library a seed gives changes: a baseline from another version is not comparable.
-export const GENERATOR_VERSION = 6
+export const GENERATOR_VERSION = 7
 const SYLLABLES = ['ka', 'ver', 'lo', 'min', 'dra', 'sel', 'tor', 'pha', 'ny', 'quo', 'bel', 'zor', 'ith', 'mar', 'eon', 'vas', 'tri', 'lu', 'ost', 'cal', 'fen', 'rho', 'dax', 'wen', 'ul', 'bri', 'sko', 'yo', 'nim', 'gar']
 const UNIT = 2 ** 32
 const PAD = 2
@@ -24,6 +24,10 @@ const VERSION_SHARE = 0.08
 // track of another edition (a collection with its own album and numbering).
 const DUPLICATE_SHARE = 0.04
 const EDITION_SHARE = 0.03
+// Share of compilations filed under whoever compiled them (a DJ, a label, a composer of a soundtrack), whose
+// album-artist tag names them and not the acts on the tracks.
+const UNMARKED_SHARE = 0.5
+const CURATORS = [word => `${word} Records`, word => `DJ ${word}`, word => `${word} Orchestra`, word => word]
 const MIN_SECONDS = 150
 const SPAN_SECONDS = 240
 const DISCS = 2
@@ -174,11 +178,12 @@ function folders(split, t, root) {
   const damages = { dev: DAMAGES, holdout: HOLDOUT_DAMAGES, [TRANSFER]: TRANSFER_DAMAGES }
   const harm = split === CLEAN ? 'clean' : t.pick(damages[split])
   const name = family === 'holdout' ? holdoutFileName : grammarFileName
-  const albumArtist = t.artist(), album = t.words(1, 3)
+  const unmarked = kind === 'compilation' && t.chance(UNMARKED_SHARE)
+  const albumArtist = unmarked ? t.pick(CURATORS)(t.word()) : t.artist(), album = t.words(1, 3)
   // Folders are named by people: an act written in capitals is often not, in its folder.
   const folderArtist = albumArtist === albumArtist.toUpperCase() && t.chance(EVEN) ? albumArtist[0] + albumArtist.slice(1).toLowerCase() : albumArtist
   const base = kind === 'dump' ? `${root}/${t.pick(['Downloads', 'Misc', 'New Folder'])} ${t.word()}`
-    : kind === 'compilation' ? `${root}/Various Artists/${album}`
+    : kind === 'compilation' && !unmarked ? `${root}/Various Artists/${album}`
     : t.chance(EVEN) ? `${root}/${folderArtist}/${album}` : `${root}/${folderArtist} - ${album}`
   const discs = kind === 'multidisc' ? DISCS : 1
   const partial = harm !== 'clean' && t.chance(PARTIAL_SHARE)
@@ -190,14 +195,18 @@ function folders(split, t, root) {
     const tracks = []
     for (let number = 1; number <= count; number++) {
       let artist = kind === 'album' || kind === 'multidisc' ? albumArtist : t.artist()
-      let title = t.title(artist)
-      if (t.chance(VERSION_SHARE)) title = `${title} ${t.pick(VERSIONS)}`
+      // Two tracks of one disc never share a title: a folder that names its files by title alone would hold one file.
+      let title
+      do {
+        title = t.title(artist)
+        if (t.chance(VERSION_SHARE)) title = `${title} ${t.pick(VERSIONS)}`
+      } while (tracks.some(other => other.truth.title === title))
       if (t.chance(FEATURE_SHARE)) artist = `${artist} feat. ${t.word()}`
       const numbered = kind !== 'dump'
       const truth = { title, artist, album: numbered ? album : '', track: numbered ? number : 0, disc: discs > 1 ? disc : 0 }
       const tags = {
         title, artist, album: blankAlbum ? t.pick(['', '[Unknown Album]']) : truth.album, track: numbered ? String(number) : '', disc: discs > 1 ? String(disc) : '',
-        albumartist: kind === 'compilation' ? 'Various Artists' : numbered ? albumArtist : '',
+        albumartist: kind === 'compilation' && !unmarked ? 'Various Artists' : numbered ? albumArtist : '',
       }
       const here = harm === 'mixed' ? t.pick((damages[split] ?? DAMAGES).filter(item => item !== 'clean' && item !== 'mixed')) : harm
       const doDamage = split === 'holdout' ? holdoutDamage : split === TRANSFER ? transferDamage : devDamage
@@ -264,19 +273,30 @@ function copyEvidence(folders) {
 }
 
 // seeds: one library per seed; albums: folders per split per seed. Returns { version, folders }.
+// One more album of a split, drawn again while its folder is one an album already has: two albums never share a folder.
+function freshFolders(split, t, base, used) {
+  for (;;) {
+    const drawn = folders(split, t, base)
+    if (drawn.every(folder => !used.has(folder.dir))) {
+      for (const folder of drawn) used.add(folder.dir)
+      return drawn
+    }
+  }
+}
+
 export function generateLibrary({ seed = 1, albums = 100, root = '/lab' } = {}) {
-  const all = []
+  const all = [], used = new Set()
   for (const [index, split] of SPLITS.entries()) {
     const t = tools(random(seed * SPLITS.length + index))
     const made = []
-    for (let n = 0; n < albums; n++) made.push(...folders(split, t, `${root}/${seed}/${split}`))
+    for (let n = 0; n < albums; n++) made.push(...freshFolders(split, t, `${root}/${seed}/${split}`, used))
     all.push(...made, ...duplicates(split, t, `${root}/${seed}/${split}`, made))
     if (split === 'dev') all.push(...editions(split, t, `${root}/${seed}/${split}`, made))
   }
   const t = tools(random(seed * SPLITS.length + CLEAN_STREAM))
-  for (let n = 0; n < albums; n++) all.push(...folders(CLEAN, t, `${root}/${seed}/${CLEAN}`))
+  for (let n = 0; n < albums; n++) all.push(...freshFolders(CLEAN, t, `${root}/${seed}/${CLEAN}`, used))
   const transfer = tools(random(seed * SPLITS.length + TRANSFER_STREAM)), made = []
-  for (let n = 0; n < albums; n++) made.push(...folders(TRANSFER, transfer, `${root}/${seed}/${TRANSFER}`))
+  for (let n = 0; n < albums; n++) made.push(...freshFolders(TRANSFER, transfer, `${root}/${seed}/${TRANSFER}`, used))
   all.push(...made, ...duplicates(TRANSFER, transfer, `${root}/${seed}/${TRANSFER}`, made), ...editions(TRANSFER, transfer, `${root}/${seed}/${TRANSFER}`, made))
   copyEvidence(all)
   return { version: GENERATOR_VERSION, seed, folders: all }
