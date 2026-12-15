@@ -164,6 +164,38 @@ describe('component integration and occurrence identity', () => {
       if (hide) Object.defineProperty(HTMLElement.prototype, 'hidePopover', hide);
     }
   });
+  it('restores the queue scroll when enqueue switches away from history', async () => {
+    const queueLength = 24
+    const scrollPosition = 300
+    play(Array.from({ length: queueLength }, () => ({ ...track })))
+    const options = createRawSnippet(() => ({ render: () => '<span></span>' }))
+    render(Queue, { onclose: () => {}, options })
+    await tick()
+    const list = document.querySelector<HTMLElement>('.now-playing .list')!
+    list.scrollTop = scrollPosition
+    expect(list.scrollTop).toBe(scrollPosition)
+    document.getElementById('player-tab-history')!.click()
+    await tick()
+    expect(list.scrollTop).toBe(0)
+    enqueue([track])
+    await tick()
+    await tick()
+    expect(player.queueTab).toBe('queue')
+    expect(list.scrollTop).toBe(scrollPosition)
+  })
+
+  it('shows a numbered fallback for a failed upcoming cover', async () => {
+    play([track, { ...track, cover: '/missing-upcoming.png' }])
+    const options = createRawSnippet(() => ({ render: () => '<span></span>' }))
+    render(Queue, { onclose: () => {}, options })
+    await tick()
+    const row = document.querySelector('.now-playing .song:not(.current)')!
+    row.querySelector('img')!.dispatchEvent(new Event('error'))
+    await tick()
+    expect(row.querySelector('.empty-art')?.textContent).toBe('2')
+    expect(row.querySelector('.empty-art')?.getAttribute('aria-label')).toBe('Artwork unavailable for Song')
+  })
+
   it('replaces failed queue artwork and retries when the cover URL changes', async () => {
     play([{ ...track, cover: '/invalid-queue-cover.png' }]);
     const options = createRawSnippet(() => ({ render: () => '<span></span>' }));

@@ -4,8 +4,7 @@
   import { tick } from 'svelte';
   import { session } from './api.svelte';
   import { jumpRandom, next, prev, player, seek, setOrder, setVolume, toggle, type Order } from './player.svelte';
-  import { grid, library, tileIdOf } from './library.svelte';
-  import { browseCollections } from './browse-source'
+  import { canDiscoverMusic, grid, library, tileIdOf } from './library.svelte';
   import Queue from './Queue.svelte';
   import { artworkPalette, fallbackPalette } from './artwork-palette';
   let palette = $state(fallbackPalette);
@@ -89,8 +88,7 @@
   function share() { player.viewFrom = 'bottom'; player.queueOpen = false; player.view = player.view === 'share' ? '' : 'share'; menu = false; }
   function visualize() { player.visOpen = true; menu = false; }
   const discover = $derived(!player.song && !player.queue.length)
-  const canDiscover = $derived(!player.requesting && !player.randomRequesting &&
-    browseCollections(library.tiles).some(tile => tile.available))
+  const canDiscover = $derived(canDiscoverMusic())
   function playOrDiscover() {
     if (discover) jumpRandom(grid, { replaceScope: true })
     else void toggle()

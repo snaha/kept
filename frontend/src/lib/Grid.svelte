@@ -197,13 +197,21 @@
   function changeSource() { artistFilter = ''; filterChanged(); }
   function resetFilters() { extended = false; query = ''; artistFilter = ''; library.source = 'all'; sort = DEFAULT_SORT; sortDirection = 1; showFilter = 'all'; favoritesOnly = false; coversOnly = false; resetDig(); filterChanged(); }
 
-  let viewportWidth = $state(innerWidth), viewportHeight = $state(innerHeight), scrollTop = $state(0);
+  let viewportWidth = $state(innerWidth), viewportHeight = $state(innerHeight), scrollTop = $state(0)
+  // Search changes the scrollbar gutters without resizing the outer box.
+  // Remeasure immediately on return, before the next ResizeObserver callback.
+  $effect(() => {
+    if (!extended) viewportWidth = scroller.clientWidth
+  })
   // The transient toolbar floats above the wall. Only persistent panels
   // reserve space, so their controls never cover filtered results.
   const wallInset = $derived(searching || dig.open || toolbar.mode !== 'library' ? filterHeight : 0)
-  const pixelGap = $derived(Math.max(0.2, gap * innerWidth / 3312));
+  let windowWidth = $state(innerWidth)
+  const DESIGN_WIDTH = 3312
+  const MIN_GAP = 0.2
+  const pixelGap = $derived(Math.max(MIN_GAP, gap * windowWidth / DESIGN_WIDTH))
   const MIN_TILE_WIDTH = 140
-  const preferredCols = $derived(docked ? Math.round(cols * viewportWidth / innerWidth) : cols)
+  const preferredCols = $derived(docked ? Math.round(cols * Math.min(1, viewportWidth / windowWidth)) : cols)
   const effectiveCols = $derived(Math.max(1, Math.min(preferredCols, Math.floor(viewportWidth / MIN_TILE_WIDTH))))
   const rowStep = $derived(Math.max(1, (viewportWidth - pixelGap * (effectiveCols + 1)) / effectiveCols + pixelGap));
   const totalRows = $derived(Math.ceil(shown.length / effectiveCols));
@@ -361,7 +369,31 @@
   onDestroy(cancelReveal)
 
   let scroller: HTMLDivElement;
-  // Playback and background refreshes keep the user's scroll position.
+  // A resize can arrive in several passes as the dock and toolbar are measured.
+  // Keep the same collection through those passes, even when its column changes.
+  type WallLayout = { columns: number, step: number, inset: number, gap: number }
+  let previousLayout: WallLayout | undefined
+  let anchor: { index: number, offset: number, top: number } | undefined
+  $effect(() => {
+    const before = previousLayout
+    const after = !extended && browseLayout === 'grid'
+      ? { columns: effectiveCols, step: rowStep, inset: wallInset, gap: pixelGap }
+      : undefined
+    previousLayout = after
+    const top = untrack(() => scrollTop)
+    if (!before || !after || !top) {
+      anchor = undefined
+      return
+    }
+    if (!anchor || Math.abs(anchor.top - top) > 1) {
+      const row = Math.max(0, Math.floor((top - before.inset) / before.step))
+      anchor = { index: row * before.columns, offset: before.inset + before.gap + row * before.step - top, top }
+    }
+    const row = Math.floor(anchor.index / after.columns)
+    scroller.scrollTop = after.inset + after.gap + row * after.step - anchor.offset
+    anchor.top = scroller.scrollTop
+    scrollTop = anchor.top
+  })
 
   // subtle whole-grid drift with the mouse; native scroll does the rest
   const drift = new Spring({ x: 0, y: 0 }, { stiffness: 0.05, damping: 0.5 });
@@ -380,7 +412,7 @@
   // The Share drawer owns the screen: the pointer at the top does not pull the header over it.
   const nearTop = $derived(pointerNearTop && player.view !== 'share');
   const barShown = $derived(searching || dig.open || toolbar.selecting || toolbar.mode !== 'library' || controlsFocused || !!rightView || overBrowse || scrollRevealed || (!touch && pointerObserved && nearTop) || (!hidden && !player.topHidden && (touch || nearTop)));
-  $effect(() => { if (!barShown) toolbar.selecting = false; });
+  $effect(() => { if (covered || !barShown) toolbar.selecting = false; });
   $effect(() => { document.documentElement.style.setProperty('--topbar', `${filterHeight}px`); });
   $effect(() => { document.documentElement.style.setProperty('--browsebar', `${barShown && !library.details ? filterHeight : 0}px`); });
 
@@ -431,11 +463,11 @@
     <label class="browse-search"><Icon name="search" /><input type="search" aria-label="Search library" placeholder={extended ? 'Search all music' : library.mode === 'albums' ? 'Filter albums' : 'Filter playlists'} maxlength="500" bind:this={searchInput} value={query} oninput={event => updateQuery(event.currentTarget.value)} onkeydown={searchKeys} aria-keyshortcuts="/ Control+k Meta+k" autocomplete="off" spellcheck="false" /></label>
     <div class="library-controls" role="group" aria-label="Library filters and sorting">
     {#if extended}
-      <div class="collection-filter"><LibrarySelect label="Search result type" bind:value={searchKind} onchange={() => scroller?.scrollTo({ top: 0 })} options={[{ value: 'all', label: 'All results' }, { value: 'song', label: 'Songs' }, { value: 'album', label: 'Albums' }, { value: 'artist', label: 'Artists' }, { value: 'playlist', label: 'Playlists' }]} /></div>
+      <div class="collection-filter"><LibrarySelect {covered} label="Search result type" bind:value={searchKind} onchange={() => scroller?.scrollTo({ top: 0 })} options={[{ value: 'all', label: 'All results' }, { value: 'song', label: 'Songs' }, { value: 'album', label: 'Albums' }, { value: 'artist', label: 'Artists' }, { value: 'playlist', label: 'Playlists' }]} /></div>
     {:else}
-    <div class="show-filter"><LibrarySelect label="Show music" bind:value={showFilter} onchange={filterChanged} options={[{ value: 'all', label: 'All music' }, { value: 'favorites', label: 'Favorites' }, { value: 'mood', label: 'Tagged for Dig' }, ...genres.map(genre => ({ value: `genre:${genre}`, label: genre }))]} /></div>
-    <div class="collection-filter"><LibrarySelect label="Collection type" bind:value={collectionMode} onchange={() => { showFilter = 'all'; changeMode(collectionMode as Mode); }} options={[{ value: 'albums', label: 'Albums' }, { value: 'playlists', label: 'Playlists' }]} /></div>
-    <div class="sort-filter"><LibrarySelect label="Sort library" bind:value={sort} onchange={sortChanged} options={[{ value: 'title', label: 'Album title' }, { value: 'artist', label: 'Artist name' }, { value: 'year', label: 'Release year' }, { value: 'plays', label: 'Number of plays' }, { value: 'color', label: 'Cover color' }, { value: 'random', label: 'Random order' }, { value: 'recent', label: 'Recently added' }, { value: 'library', label: 'Library order' }]} /></div>
+    <div class="show-filter"><LibrarySelect {covered} label="Show music" bind:value={showFilter} onchange={filterChanged} options={[{ value: 'all', label: 'All music' }, { value: 'favorites', label: 'Favorites' }, { value: 'mood', label: 'Tagged for Dig' }, ...genres.map(genre => ({ value: `genre:${genre}`, label: genre }))]} /></div>
+    <div class="collection-filter"><LibrarySelect {covered} label="Collection type" bind:value={collectionMode} onchange={() => { showFilter = 'all'; changeMode(collectionMode as Mode); }} options={[{ value: 'albums', label: 'Albums' }, { value: 'playlists', label: 'Playlists' }]} /></div>
+    <div class="sort-filter"><LibrarySelect {covered} label="Sort library" bind:value={sort} onchange={sortChanged} options={[{ value: 'title', label: 'Album title' }, { value: 'artist', label: 'Artist name' }, { value: 'year', label: 'Release year' }, { value: 'plays', label: 'Number of plays' }, { value: 'color', label: 'Cover color' }, { value: 'random', label: 'Random order' }, { value: 'recent', label: 'Recently added' }, { value: 'library', label: 'Library order' }]} /></div>
     <button class="sort-direction icon-button" aria-label="Reverse sort order" aria-pressed={sortDirection === -1} disabled={sort === 'random'} title="Reverse sort order" onclick={() => { sortDirection *= -1; applySort(); }}><Icon name="sort" /></button>
     {/if}
     </div>
@@ -468,7 +500,7 @@
     <div class="secondary-controls"><button class="icon-button" aria-label="Back to library" onclick={() => { toolbar.mode = 'library'; toolbar.selecting = false; }}><Icon name="back" /></button>
     {#if filtersOpen}
       <div class="filter-tray">
-        {#if !extended && library.mode === 'albums'}<LibrarySelect label="Filter by artist" bind:value={artistFilter} onchange={filterChanged} options={[{ value: '', label: 'All artists' }, ...artists.map(name => ({ value: name, label: name }))]} />{/if}
+        {#if !extended && library.mode === 'albums'}<LibrarySelect {covered} label="Filter by artist" bind:value={artistFilter} onchange={filterChanged} options={[{ value: '', label: 'All artists' }, ...artists.map(name => ({ value: name, label: name }))]} />{/if}
         <Button variant="ghost" size="sm" onclick={resetFilters}><Icon name="reset" /> Reset filters</Button>
         <span class="library-count">{`${shown.length} of ${sourceTiles.length} ${library.mode}`}</span>
       </div>
@@ -512,7 +544,7 @@
 {/snippet}
 
 <!-- an image dropped anywhere becomes the custom background -->
-<svelte:window onkeydown={e => {
+<svelte:window bind:innerWidth={windowWidth} onkeydown={e => {
   const target = e.target
   const combo = e.ctrlKey || e.metaKey
   if (['PageDown', 'PageUp', 'Home', 'End', 'ArrowDown', 'ArrowUp', 'Escape'].includes(e.key)) cancelReveal()
@@ -554,7 +586,7 @@
     <CoverFlow {gloss} bind:this={coverFlow} tiles={shown} top={filterHeight} bind:selectedId={flowId} onplay={pick} onopen={tile => { cancelReveal(); library.details = tile; player.queueOpen = false; player.view = '' }} />
   {:else}
   <div class="grid" class:m-vinyl={bg.scroll && bg.material === 'vinyl'} class:m-grille={bg.scroll && bg.material === 'grille'}
-    class:m-fabric={bg.scroll && bg.material === 'fabric'} class:m-custom={bg.scroll && (bg.material === 'custom' || bg.material === 'noise')} style:--cols={effectiveCols} style:--gap="max(0.2px, calc({gap} * var(--u)))"
+    class:m-fabric={bg.scroll && bg.material === 'fabric'} class:m-custom={bg.scroll && (bg.material === 'custom' || bg.material === 'noise')} style:--cols={effectiveCols} style:--gap="{pixelGap}px"
     style:padding-top="{wallInset + pixelGap + firstRow * rowStep}px" style:padding-bottom="calc(var(--botbar, 60px) + {pixelGap + (totalRows - lastRow) * rowStep}px)"
     style:transform="translate3d({drift.current.x * -8}px, {drift.current.y * -6}px, 0)">
     {#each visibleTiles as t, i (t.id)}
@@ -597,7 +629,7 @@
     --sheen: repeating-linear-gradient(105deg, #fff0 0, #ffffff0a 160px, #ffffff16 270px, #ffffff0a 380px, #fff0 520px,
         #fff0 780px, #ffffff0a 920px, #ffffff16 1030px, #ffffff0a 1140px, #fff0 1300px, #fff0 1400px);
   }
-  .grid { display: grid; align-content: start; grid-template-columns: repeat(var(--cols), 1fr); gap: var(--gap); padding-inline: var(--gap); min-height: 100%; box-sizing: border-box; will-change: transform; }
+  .grid { overflow-anchor: none; display: grid; align-content: start; grid-template-columns: repeat(var(--cols), 1fr); gap: var(--gap); padding-inline: var(--gap); min-height: 100%; box-sizing: border-box; will-change: transform; }
   /* custom: the imported image as authored, repeated at its own size or stretched to cover */
   .m-custom { background: var(--custom) center / auto repeat #000; }
   .fill .m-custom, .fill.m-custom { background-size: cover; background-repeat: no-repeat; }

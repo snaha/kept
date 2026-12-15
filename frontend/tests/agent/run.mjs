@@ -472,6 +472,46 @@ try {
     run('wait', '3200');
     assert(`getComputedStyle(document.querySelector('.browse')).opacity==='1'`, 'Resting over chrome must keep it visible');
     capture(size, 'hover-chrome');
+    if (width >= DOCK_BREAKPOINT) {
+      // Measure the collection independently of the wall's pointer parallax.
+      evaluate(`(() => {
+        window.__tileTop = tile => tile.getBoundingClientRect().top -
+          new DOMMatrix(getComputedStyle(document.querySelector('.grid')).transform).m42
+        const tile = [...document.querySelectorAll('.grid .tile')].find(tile => window.__tileTop(tile) + tile.offsetHeight > 0)
+        window.__anchorId = tile.dataset.collectionId
+        window.__anchorY = window.__tileTop(tile)
+      })()`)
+      const checkAnchor = action => {
+        run('wait', '450')
+        assert(`[...document.querySelectorAll('.grid .tile')].some(tile =>
+          tile.dataset.collectionId === window.__anchorId && Math.abs(window.__tileTop(tile) - window.__anchorY) <= 2)`,
+          action + ' must preserve the visible collection and its vertical position')
+      }
+      run('click', button('Dig into your music'))
+      checkAnchor('Opening Dig')
+      run('click', button('Dig into your music'))
+      checkAnchor('Closing Dig')
+      run('press', 'q')
+      run('wait', '.now-playing.docked')
+      checkAnchor('Docking the queue')
+      run('press', '/')
+      openField('Show music')
+      const phone = viewports.find(([w]) => w < DOCK_BREAKPOINT)
+      if (phone) {
+        run('set', 'viewport', ...phone.map(String))
+        run('wait', '.now-playing.artwork-view')
+        run('wait', '350')
+        assert(`!document.querySelector('.library-select-menu') && document.activeElement.matches('${button('Close now playing')}')`,
+          'Expanding the dock must close the covered dropdown and transfer focus to the queue')
+        capture(size, 'queue-after-resize')
+        run('set', 'viewport', String(width), String(height))
+        run('wait', '.now-playing.docked')
+        run('wait', '350')
+      } else run('press', 'Escape')
+      run('click', button('Close now playing'))
+      checkAnchor('Closing the queue')
+      run('press', '/')
+    }
     run('focus', '[aria-label="Search library"]');
     run('mouse', 'move', String(width / 2), String(height / 2));
     run('wait', '3200');

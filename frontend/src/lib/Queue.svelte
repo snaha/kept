@@ -1,37 +1,51 @@
 <script lang="ts">
   import { control } from './control-client.svelte'
   import { keyboardScope } from './keyboard';
-  import { onMount, tick, type Snippet } from 'svelte';
+  import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { artworkFocusScope } from './artwork-focus'
   import { wideQueue } from './queue-layout'
-  import { browseCollections } from './browse-source'
-  import { grid, library } from './library.svelte'
+  import { canDiscoverMusic, grid } from './library.svelte'
+  import QueueCover from './queue-cover.svelte'
   import Icon from './ui/icon.svelte';
   import { jumpRandom, jump, moveQueue, removeQueue, replayHistory, toggle, player } from './player.svelte';
   import { listeningHistory, loadHistory, clearHistory, historyTrack, searchHistory, retryHistory } from './listening-history.svelte';
   let historyInput = $state<HTMLInputElement>()
   let historyQuery = $state('');
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
-  let artworkActive = false;
-  onMount(() => { artworkActive = true; return () => { artworkActive = false; clearTimeout(searchTimer); }; });
-  const recent = $derived(listeningHistory.entries);
-  const coverUrl = $derived(player.song?.cover || '');
-  let coverImage = $derived({ url: coverUrl, failed: false });
+  onMount(() => () => clearTimeout(searchTimer))
+  const recent = $derived(listeningHistory.entries)
+  let closeButton: HTMLButtonElement
+  let wasDocked = wideQueue.current
+  $effect(() => {
+    const docked = wideQueue.current
+    const active = document.activeElement
+    if (wasDocked && !docked && !document.querySelector('dialog[open]') &&
+        (active === document.body || active?.closest('.browse, .scroll, .library-select-menu'))) {
+      closeButton.focus({ preventScroll: true })
+    }
+    wasDocked = docked
+  })
   const playedAt = (time: number) => new Date(time).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   let { onclose, options }: { onclose: () => void; options: Snippet } = $props();
   let listElement = $state<HTMLDivElement>()
-  const canDig = $derived(!player.requesting && !player.randomRequesting && browseCollections(library.tiles).some(tile => tile.available))
+  const canDig = $derived(canDiscoverMusic())
   const tabScroll: Partial<Record<'queue' | 'history', number>> = {};
-  async function selectTab(tab: 'queue' | 'history') {
-    if (tab === player.queueTab) return;
-    const menu = openActionId ? document.getElementById(openActionId) : null;
-    if (menu) dismissActions(menu, false);
-    openActionId = '';
-    tabScroll[player.queueTab] = listElement?.scrollTop ?? 0
-    player.queueTab = tab
-    await tick()
-    if (player.queueTab === tab) listElement?.scrollTo({ top: tabScroll[tab] ?? 0 })
-  }
+  // Enqueue, replay and the playback menu can also switch tabs.
+  let previousTab = player.queueTab
+  $effect.pre(() => {
+    const tab = player.queueTab
+    if (tab === previousTab) return
+    untrack(() => {
+      const menu = openActionId ? document.getElementById(openActionId) : undefined
+      if (menu) dismissActions(menu, false)
+      openActionId = ''
+      tabScroll[previousTab] = listElement?.scrollTop ?? 0
+      previousTab = tab
+    })
+    void tick().then(() => {
+      if (player.queueTab === tab && listElement?.isConnected) listElement.scrollTop = tabScroll[tab] ?? 0
+    })
+  })
   const nativePopovers = typeof HTMLElement.prototype.showPopover === 'function' && typeof HTMLElement.prototype.hidePopover === 'function';
   let openActionId = $state('');
   const actionTrigger = (id: string) => document.querySelector<HTMLElement>(`[data-actions-for="${id}"]`);
@@ -102,15 +116,15 @@
   else close();
 }}>
   <header>
-    <button class="detail-icon" onclick={close} aria-label="Close now playing"><Icon name="close" /></button>
+    <button bind:this={closeButton} class="detail-icon" onclick={close} aria-label="Close now playing"><Icon name="close" /></button>
       <div class="list-tabs" role="tablist" tabindex="-1" aria-label="Player views" onkeydown={event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault(); event.stopPropagation();
-        void selectTab(event.key === 'Home' ? 'queue' : event.key === 'End' ? 'history' : player.queueTab === 'queue' ? 'history' : 'queue');
+        player.queueTab = event.key === 'Home' ? 'queue' : event.key === 'End' ? 'history' : player.queueTab === 'queue' ? 'history' : 'queue'
         requestAnimationFrame(() => document.getElementById(`player-tab-${player.queueTab}`)?.focus());
       }}>
-        <button id="player-tab-queue" role="tab" aria-selected={player.queueTab === 'queue'} aria-controls="player-track-list" tabindex={player.queueTab === 'queue' ? 0 : -1} onclick={() => void selectTab('queue')}>Playing next <span>{player.queue.length}</span></button>
-        <button id="player-tab-history" role="tab" aria-selected={player.queueTab === 'history'} aria-controls="player-track-list" tabindex={player.queueTab === 'history' ? 0 : -1} onclick={() => void selectTab('history')}>{control.active ? 'Phone history' : 'History'} <span>{listeningHistory.total}</span></button>
+        <button id="player-tab-queue" role="tab" aria-selected={player.queueTab === 'queue'} aria-controls="player-track-list" tabindex={player.queueTab === 'queue' ? 0 : -1} onclick={() => (player.queueTab = 'queue')}>Playing next <span>{player.queue.length}</span></button>
+        <button id="player-tab-history" role="tab" aria-selected={player.queueTab === 'history'} aria-controls="player-track-list" tabindex={player.queueTab === 'history' ? 0 : -1} onclick={() => (player.queueTab = 'history')}>{control.active ? 'Phone history' : 'History'} <span>{listeningHistory.total}</span></button>
       </div>
     {@render options()}
   </header>
@@ -162,18 +176,9 @@
         <div class="song" class:current={i === player.index}>
           <button class="select-song" onclick={() => listen(i)} disabled={!song.available} aria-label="{i === player.index && (player.playing || player.pending) ? 'Pause' : 'Play'} {song.title}" aria-current={i === player.index ? 'true' : undefined}>
             <span class="thumb">
-              {#if song.cover && (i !== player.index || !coverImage.failed)}
-                {#key song.cover}
-                  <img class:detail-cover={i === player.index} src={song.cover} loading="lazy" alt=""
-                    onerror={event => {
-                      if (!artworkActive) return
-                      if (i === player.index && event.currentTarget.getAttribute('src') === coverImage.url) coverImage = { ...coverImage, failed: true }
-                      else event.currentTarget.setAttribute('hidden', '')
-                    }} />
-                {/key}
-              {:else}
-                <span class="empty-art detail-cover" role="img" aria-label="Artwork unavailable for {song.album || song.title}">{i + 1}</span>
-              {/if}
+              {#key song.cover}
+                <QueueCover cover={song.cover} label={song.album || song.title} position={i + 1} current={i === player.index} />
+              {/key}
               {#if i === player.index && player.pending}
                 <span class="pending" aria-label="Connecting playback"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7" stroke-dasharray="24 20" /></svg></span>
               {:else if i === player.index && player.playing && !player.suspended}
@@ -221,14 +226,12 @@
   header :global(.detail-icon:hover) { background: var(--play-line); }
   .list { flex: 1; min-height: 0; padding: 8px 12px 16px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--play-line) transparent; }
   .thumb { position: relative; display: grid; place-items: center; width: 48px; height: 48px; background: var(--play-line); }
-  .thumb img, .empty-art { width: 100%; height: 100%; object-fit: cover; }
   .playing, .thumb .pending { position: absolute; inset: 0; display: grid; place-items: center; color: white; background: #0008; }
   .dig-up { display: inline-flex; gap: 6px; align-items: center; margin-top: 16px; padding: 8px 12px; border: 0; border-radius: 8px; color: #111; background: var(--play-accent); }
   @media (prefers-reduced-motion: no-preference) {
     .now-playing { animation: arrive 160ms var(--ui-ease); }
     @keyframes arrive { from { opacity: .6; transform: translateX(10px); } }
   }
-  .empty-art.detail-cover { background: var(--play-bar); display: grid; place-items: center; }
   .list-tabs { display: flex; flex: 1; padding: 2px; border: 1px solid var(--play-line); border-radius: 9px; }
   .list-tabs button { display: flex; flex: 1 1 50%; justify-content: center; gap: 4px; align-items: center; padding: 6px 2px; min-height: 34px; font-size: 13px; border: 0; border-radius: 7px; background: transparent; color: var(--play-muted); font-weight: 550; }
   .list-tabs button span { color: var(--play-muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }

@@ -14,6 +14,8 @@ Component cases below live in
 
 | Fixed error / protected invariant | Maintained check | Boundary / remaining check |
 | --- | --- | --- |
+| Dock and Dig reflow must preserve the visible album, and a full-screen queue must dismiss covered filters | [agent/run.mjs](../frontend/tests/agent/run.mjs) checks collection identity and vertical offset, then resizes an open dropdown and checks focus | Physical device rotation remains manual |
+| Queue scroll survives enqueue from History and missing upcoming artwork has a numbered fallback | Component tests `restores the queue scroll` and `shows a numbered fallback` | Synthetic queue and image errors |
 | Settings is a long sidebar, dividers stop short, final actions are clipped | [agent/run.mjs](../frontend/tests/agent/run.mjs) centered modal/category keys, expanded divider width/no scrollbar shift, bottom action reachability, tab scroll reset, Escape/X and trigger focus | Geometry/interaction assertions; inspected screenshots still required for visual approval |
 | Spare window height stretches short library rows | Browser component test `keeps the same horizontal and vertical gap` compares the actual gaps in a partially filled two-row wall | Synthetic geometry at a fixed size |
 | Browsing starts music unintentionally, listening indicator misses actual playback, only half of bottom bar clicks | Agent empty-queue Dig playback, visible seek control, sort reachability, cover-vs-play/listening assertions, full-width bar hit testing with albums and duplicate playlist occurrences, empty track and history filter recovery, large artwork/palette, Queue/history tabs and explicit open/close | Real media element with silent stream; actual audible output remains native |

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Combobox } from 'bits-ui';
-  let { value = $bindable(''), options, label, onchange, portalTarget }: {
-    value?: string; options: { value: string; label: string }[]; label: string; onchange?: () => void; portalTarget?: Element;
+  let { value = $bindable(''), options, label, covered = false, onchange, portalTarget }: {
+    covered?: boolean; value?: string; options: { value: string; label: string }[]; label: string; onchange?: () => void; portalTarget?: Element;
   } = $props();
   let field = $state<HTMLDivElement>()
   let open = $state(false), query = $state('');
@@ -12,9 +12,16 @@
   const PAGE_SIZE = 60
   let limit = $state(PAGE_SIZE)
   let inputValue = $state('');
+  $effect.pre(() => {
+    if (covered && open) {
+      open = false
+      query = ''
+      limit = PAGE_SIZE
+    }
+  })
   $effect(() => { inputValue = open ? query : selectedLabel; });
 </script>
-<Combobox.Root type="single" allowDeselect={false} value={selected} {items} bind:open {inputValue}
+<Combobox.Root disabled={covered} type="single" allowDeselect={false} value={selected} {items} bind:open {inputValue}
   onOpenChange={() => { query = ''; limit = PAGE_SIZE }} onValueChange={(next) => { value = next === '__all__' ? '' : next; onchange?.(); }}>
   <div class="library-select-field" bind:this={field}>
     <Combobox.Input aria-label={label} placeholder={selectedLabel}
