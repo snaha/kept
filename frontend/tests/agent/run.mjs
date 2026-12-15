@@ -36,20 +36,25 @@ const openCover = (selector = '.tile-wrap:first-child .tile') => {
   run('mouse', 'up')
 }
 const clickBarBackground = () => {
-  const [x, y] = JSON.parse(evaluate(`(() => { const r=document.querySelector('.bar-toggle').getBoundingClientRect(); return [r.left+8,r.top+r.height/2]; })()`));
+  const [x, y] = JSON.parse(evaluate(`(() => { const r=document.querySelector('.bar').getBoundingClientRect(); return [r.left+1,r.top+r.height/2]; })()`));
   assert(`document.elementFromPoint(${x},${y})?.classList.contains('bar-toggle')`, 'The left edge of the playback bar must reach its full-width background target');
-  run('mouse', 'move', String(x), String(y));
-  run('mouse', 'down'); run('mouse', 'up');
-};
+  assert(`document.elementFromPoint(document.querySelector('.bar').getBoundingClientRect().right - 1, ${y})?.classList.contains('bar-toggle')`, 'The right edge must reach the same playback target')
+  run('mouse', 'move', String(x), String(y))
+  run('mouse', 'down')
+  run('mouse', 'up')
+}
 const DOCK_BREAKPOINT = 1000
 const DOCK_WIDTH = 360
 const BAR_MAX_WIDTH = 1080
 const checkBarWidths = available => {
   const width = Math.min(available, BAR_MAX_WIDTH)
   assert(`['.browse', '.bar'].every(selector => {
-    const rect = document.querySelector(selector).getBoundingClientRect()
-    return rect.width === ${width} && rect.left === ${(available - width) / 2}
-  })`, 'Both bars must be centered within the library and respect the shared width limit')
+    const bar = document.querySelector(selector)
+    const rect = bar.querySelector('.bar-content').getBoundingClientRect()
+    return bar.getBoundingClientRect().left === 0 && bar.offsetWidth === ${available}
+      && (selector !== '.bar' || bar.querySelector('.bar-toggle').offsetWidth === ${available})
+      && rect.width === ${width} && rect.left === ${(available - width) / 2}
+  })`, 'Both bars must span the library and center their width-limited controls')
 }
 const SEARCH_MAX_WIDTH = 960
 const SEARCH_FIELD_HEIGHT = 44
@@ -61,7 +66,8 @@ const checkSearchLayout = () => {
     const close = rect('.close-search')
     const header = rect('.results header')
     const bar = rect('.browse')
-    return bar.width <= ${SEARCH_MAX_WIDTH} && field.height === ${SEARCH_FIELD_HEIGHT}
+    return bar.left === 0 && bar.right === innerWidth
+      && rect('.browse .bar-content').width === Math.min(innerWidth, ${SEARCH_MAX_WIDTH}) && field.height === ${SEARCH_FIELD_HEIGHT}
       && field.height === type.height && field.height === close.height
       && field.top === close.top && (field.top === type.top || type.top > field.bottom)
       && field.left === header.left && close.right === header.right && header.top >= bar.bottom

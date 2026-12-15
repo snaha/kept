@@ -140,57 +140,60 @@
     </div>
   {/if}
   <div class="bar library-bar" class:discover class:hidden={hidden && discover && !canDiscover && !player.queueOpen && !player.view && !menu && !player.pending && !player.error} class:lit={player.queueOpen || !!player.view || menu || !!library.details} bind:clientHeight={barHeight} role="group" aria-label="Playback bar">
-    <button class="bar-toggle" onclick={showAlbum} aria-label={barLabel} title={player.song ? barLabel : undefined}
-      aria-disabled={!playingAlbum} tabindex={playingAlbum ? 0 : -1} aria-expanded={showingCollection} aria-controls="album-view"></button>
-    {#if player.song}
-      <span class="left">
-        {#if playingCover && playingCover !== failedCover}<img src={playingCover} alt="" onerror={() => (failedCover = playingCover)} />
-        {:else}<span class="cover-fallback" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="16" cy="16" r="12"/><circle cx="16" cy="16" r="8"/><circle cx="16" cy="16" r="2"/></svg></span>{/if}
-        <span class="meta"><b>{player.song.title}</b> <span>{player.song.artist}{#if player.song.album}{' · '}{player.song.album}{/if}</span></span>
+    <div class="bar-content">
+      <button class="bar-toggle" onclick={showAlbum} aria-label={barLabel} title={player.song ? barLabel : undefined}
+        aria-disabled={!playingAlbum} tabindex={playingAlbum ? 0 : -1} aria-expanded={showingCollection} aria-controls="album-view"></button>
+      {#if player.song}
+        <span class="left">
+          {#if playingCover && playingCover !== failedCover}<img src={playingCover} alt="" onerror={() => (failedCover = playingCover)} />
+          {:else}<span class="cover-fallback" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="16" cy="16" r="12"/><circle cx="16" cy="16" r="8"/><circle cx="16" cy="16" r="2"/></svg></span>{/if}
+          <span class="meta"><b>{player.song.title}</b> <span>{player.song.artist}{#if player.song.album}{' · '}{player.song.album}{/if}</span></span>
+        </span>
+      {:else}
+        <span class="left"></span>
+      {/if}
+      <span class="ctl">
+        <span class="btns">
+          <button onclick={prev} disabled={!player.song} aria-label="Previous track" aria-keyshortcuts="ArrowLeft"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M5 5h2v14H5zM19 5v14L8 12z" /></svg></button>
+          <button class="primary" onclick={playOrDiscover} disabled={discover && !canDiscover}
+            aria-label={discover ? 'Dig songs from current view' : player.playing || player.pending ? 'Pause' : 'Play'}><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">{#if player.pending}<circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="24 20" />{:else if player.playing}<path d="M7 5h4v14H7zM14 5h4v14h-4z" />{:else}<path d="m8 4 13 8-13 8z" />{/if}</svg>
+            {#if discover}<span class="dig-caption">Dig songs from current view</span>{/if}
+          </button>
+          <button onclick={next} disabled={!player.song} aria-label="Next track" aria-keyshortcuts="ArrowRight"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M17 5h2v14h-2zM5 5l11 7-11 7z" /></svg></button>
+        </span>
       </span>
-    {:else}
-      <span class="left"></span>
-    {/if}
-    <span class="ctl">
-      <span class="btns">
-        <button onclick={prev} disabled={!player.song} aria-label="Previous track" aria-keyshortcuts="ArrowLeft"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M5 5h2v14H5zM19 5v14L8 12z" /></svg></button>
-        <button class="primary" onclick={playOrDiscover} disabled={discover && !canDiscover}
-          aria-label={discover ? 'Dig songs from current view' : player.playing || player.pending ? 'Pause' : 'Play'}><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">{#if player.pending}<circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="24 20" />{:else if player.playing}<path d="M7 5h4v14H7zM14 5h4v14h-4z" />{:else}<path d="m8 4 13 8-13 8z" />{/if}</svg>
-          {#if discover}<span class="dig-caption">Dig songs from current view</span>{/if}
-        </button>
-        <button onclick={next} disabled={!player.song} aria-label="Next track" aria-keyshortcuts="ArrowRight"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M17 5h2v14h-2zM5 5l11 7-11 7z" /></svg></button>
-      </span>
-    </span>
-    <div class="volume" title={`Volume ${volume}%`}>
-      <button onclick={mute} disabled={!volumeSupported} aria-label={volume === 0 ? 'Unmute' : 'Mute'}><Icon name={volume === 0 ? 'mute' : 'volume'} /></button>
-      <Slider type="single" min={0} max={100} step={1} value={volume} onValueChange={setVolume} disabled={!volumeSupported} aria-label="Local playback volume" />
+      <div class="volume" title={`Volume ${volume}%`}>
+        <button onclick={mute} disabled={!volumeSupported} aria-label={volume === 0 ? 'Unmute' : 'Mute'}><Icon name={volume === 0 ? 'mute' : 'volume'} /></button>
+        <Slider type="single" min={0} max={100} step={1} value={volume} onValueChange={setVolume} disabled={!volumeSupported} aria-label="Local playback volume" />
+      </div>
+      <button class="key" class:down={player.queueOpen} onclick={revealPlayer} aria-expanded={player.queueOpen} aria-controls="player-view" aria-keyshortcuts="q" aria-label="Queue and history" title={player.queueOpen ? 'Close queue and recently played' : 'Open queue and recently played'}>
+        {#if player.queueOpen}<Icon name="close" />{:else}<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>{/if}
+      </button>
+      {#if player.song}
+      <div class="progress" role="slider" tabindex="0" aria-label="Seek" aria-valuemin={0} aria-valuemax={player.duration || 0} aria-valuenow={Math.min(player.time, player.duration || 0)} aria-valuetext={`${fmt(player.time)} of ${fmt(player.duration)}`}
+        onclick={(e) => { const bounds = e.currentTarget.getBoundingClientRect(); seek((e.clientX - bounds.left) / bounds.width); }}
+        onkeydown={(e) => { if (!player.duration || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); e.stopPropagation(); seek(e.key === 'Home' ? 0 : e.key === 'End' ? 1 : (player.time + (e.key === 'ArrowLeft' ? -10 : 10)) / player.duration); }}>
+        <span class="seek-times"><span>{fmt(player.time)}</span><span>−{fmt(Math.max(0, player.duration - player.time))}</span></span>
+        <i style:width="{player.duration ? (player.time / player.duration) * 100 : 0}%"></i>
+      </div>
+      {/if}
     </div>
-    <button class="key" class:down={player.queueOpen} onclick={revealPlayer} aria-expanded={player.queueOpen} aria-controls="player-view" aria-keyshortcuts="q" aria-label="Queue and history" title={player.queueOpen ? 'Close queue and recently played' : 'Open queue and recently played'}>
-      {#if player.queueOpen}<Icon name="close" />{:else}<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>{/if}
-    </button>
-    {#if player.song}
-    <div class="progress" role="slider" tabindex="0" aria-label="Seek" aria-valuemin={0} aria-valuemax={player.duration || 0} aria-valuenow={Math.min(player.time, player.duration || 0)} aria-valuetext={`${fmt(player.time)} of ${fmt(player.duration)}`}
-      onclick={(e) => { const bounds = e.currentTarget.getBoundingClientRect(); seek((e.clientX - bounds.left) / bounds.width); }}
-      onkeydown={(e) => { if (!player.duration || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); e.stopPropagation(); seek(e.key === 'Home' ? 0 : e.key === 'End' ? 1 : (player.time + (e.key === 'ArrowLeft' ? -10 : 10)) / player.duration); }}>
-      <span class="seek-times"><span>{fmt(player.time)}</span><span>−{fmt(Math.max(0, player.duration - player.time))}</span></span>
-      <i style:width="{player.duration ? (player.time / player.duration) * 100 : 0}%"></i>
-    </div>
-    {/if}
   </div>
   </div>
 {/if}
 
 <style>
   .playback-world { color: var(--play-text); font-family: var(--ui-font); }
-  .bar { border-radius: var(--bar-corner) var(--bar-corner) 0 0; position: fixed; left: 0; right: var(--sidebar, 0px); bottom: 0; z-index: 8; display: flex; align-items: center; height: calc(80px + env(safe-area-inset-bottom, 0px)); padding: 0 16px env(safe-area-inset-bottom, 0px); gap: 16px; background: var(--ui-chrome); color: #fff; font: 12px/1.4 var(--ui-font); transition: opacity 180ms ease-out;
+  .bar { position: fixed; left: 0; right: var(--sidebar, 0px); bottom: 0; z-index: 8; background: var(--ui-chrome); color: #fff; font: 12px/1.4 var(--ui-font); transition: opacity 180ms ease-out;
     --play-text: #fff; --play-muted: #b6b6b6; --play-accent: #eee; --play-bar: #121212; --play-line: #ffffff24; }
+  .bar-content { position: relative; display: flex; align-items: center; height: calc(80px + env(safe-area-inset-bottom, 0px)); padding: 0 16px env(safe-area-inset-bottom, 0px); gap: 16px; }
   .bar.hidden:not(:hover):not(:focus-within) { opacity: 0; pointer-events: none; }
   .bar:focus-within { opacity: 1; pointer-events: auto; }
   .bar button { border: 0; color: inherit; font: inherit; cursor: pointer; background: transparent; border-radius: 4px; }
   .bar button:not(.bar-toggle):hover, .bar .key.down { background: #ffffff18; }
   .bar button:disabled { opacity: .35; cursor: default; }
   .bar button:focus-visible, .progress:focus-visible { outline: 2px solid #eee; outline-offset: -3px; }
-  .bar .bar-toggle { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; padding: 0; border-radius: 0; }
+  .bar .bar-toggle { position: absolute; top: 0; left: 50%; transform: translateX(-50%); z-index: 0; width: calc(100vw - var(--sidebar)); height: 100%; padding: 0; border-radius: 0; }
   .bar .bar-toggle[aria-disabled=true] { cursor: default; }
   .bar-toggle[aria-disabled=false]:is(:hover, :focus-visible) + .left .meta b { text-decoration: underline; text-underline-offset: 3px; }
   .bar-toggle[aria-disabled=false]:active + .left { opacity: .76; }
@@ -240,7 +243,7 @@
   @media (max-width: 1100px) { .volume { width: 100px; } .bar .volume { margin-left: auto; }  }
   :global(:root:has(.now-playing.docked)) .volume { width: 100px; }
   @media (max-width: 700px) {
-    .bar { height: calc(68px + env(safe-area-inset-bottom, 0px)); padding: 0 8px env(safe-area-inset-bottom, 0px); gap: 4px; }
+    .bar-content { height: calc(68px + env(safe-area-inset-bottom, 0px)); padding: 0 8px env(safe-area-inset-bottom, 0px); gap: 4px; }
     .bar .left { max-width: none; padding: 0; margin: 0; font-size: 12px; gap: 8px; } .bar img, .cover-fallback { width: 40px; height: 40px; } .meta { font-size: 13px; } .meta span { font-size: 12px; }
     .ctl { position: static; transform: none; gap: 0; }
     .discover .ctl { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 8px; }
