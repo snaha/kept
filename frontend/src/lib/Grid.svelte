@@ -458,69 +458,71 @@
 
 <div class="browse library-bar" inert={covered} class:docked class:extended class:hidden={!barShown} class:selecting={toolbar.selecting}
   onpointerenter={event => (overBrowse = event.pointerType === 'mouse')} onpointerleave={() => (overBrowse = false)} bind:clientHeight={filterHeight} role="region" aria-label="Library toolbar">
-  <div class="compact-bar">
-    {#if !extended}<button class="dig-trigger" disabled={searching} title={searching ? 'Clear search to use Dig' : undefined} aria-label="Dig into your music" aria-expanded={dig.open} aria-controls="dig-controls" class:selected={dig.open || digActive()} onclick={() => { dig.open = !dig.open; toolbar.mode = 'library'; toolbar.selecting = false; }}><Icon name="dig" /><span>Dig{digActive() ? ` · ${shown.length}` : ''}</span></button>{/if}
-    <label class="browse-search"><Icon name="search" /><input type="search" aria-label="Search library" placeholder={extended ? 'Search all music' : library.mode === 'albums' ? 'Filter albums' : 'Filter playlists'} maxlength="500" bind:this={searchInput} value={query} oninput={event => updateQuery(event.currentTarget.value)} onkeydown={searchKeys} aria-keyshortcuts="/ Control+k Meta+k" autocomplete="off" spellcheck="false" /></label>
-    <div class="library-controls" role="group" aria-label="Library filters and sorting">
-    {#if extended}
-      <div class="collection-filter"><LibrarySelect {covered} label="Search result type" bind:value={searchKind} onchange={() => scroller?.scrollTo({ top: 0 })} options={[{ value: 'all', label: 'All results' }, { value: 'song', label: 'Songs' }, { value: 'album', label: 'Albums' }, { value: 'artist', label: 'Artists' }, { value: 'playlist', label: 'Playlists' }]} /></div>
-    {:else}
-    <div class="show-filter"><LibrarySelect {covered} label="Show music" bind:value={showFilter} onchange={filterChanged} options={[{ value: 'all', label: 'All music' }, { value: 'favorites', label: 'Favorites' }, { value: 'mood', label: 'Tagged for Dig' }, ...genres.map(genre => ({ value: `genre:${genre}`, label: genre }))]} /></div>
-    <div class="collection-filter"><LibrarySelect {covered} label="Collection type" bind:value={collectionMode} onchange={() => { showFilter = 'all'; changeMode(collectionMode as Mode); }} options={[{ value: 'albums', label: 'Albums' }, { value: 'playlists', label: 'Playlists' }]} /></div>
-    <div class="sort-filter"><LibrarySelect {covered} label="Sort library" bind:value={sort} onchange={sortChanged} options={[{ value: 'title', label: 'Album title' }, { value: 'artist', label: 'Artist name' }, { value: 'year', label: 'Release year' }, { value: 'plays', label: 'Number of plays' }, { value: 'color', label: 'Cover color' }, { value: 'random', label: 'Random order' }, { value: 'recent', label: 'Recently added' }, { value: 'library', label: 'Library order' }]} /></div>
-    <button class="sort-direction icon-button" aria-label="Reverse sort order" aria-pressed={sortDirection === -1} disabled={sort === 'random'} title="Reverse sort order" onclick={() => { sortDirection *= -1; applySort(); }}><Icon name="sort" /></button>
-    {/if}
-    </div>
-    {#if extended}
-      <button class="icon-button close-search" aria-label="Back to filtered library" onclick={collapseSearch}><Icon name="back" />Back</button>
-    {:else}
-    {#if browseLayout === 'grid'}<label class="inline-size"><Icon name="display" /><Slider type="single" min={1} max={10} step={1} value={11 - cols} onValueChange={resizeGrid} aria-label="Grid size" /></label>{/if}
-    <div class="bar-modes" class:expanded={toolbar.selecting}>
-      <button class="icon-button" aria-label="Choose toolbar mode" aria-expanded={toolbar.selecting} aria-controls="toolbar-mode-options" title="Display options" onclick={() => (toolbar.selecting = !toolbar.selecting)}><Icon name="filter" /></button>
-      <div class="mode-options" id="toolbar-mode-options" use:keyboardScope={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeModes(); } }} inert={!toolbar.selecting}>
-        {#each [['library', 'Library'], ['filters', 'Filters'], ['layout', 'Layout'], ['look', 'Background'], ['theme', 'Theme']] as [mode, label] (mode)}
-          <button aria-label={label === 'Filters' ? 'Library filters' : label} aria-pressed={toolbar.mode === mode} onclick={() => showMode(mode as BarMode)}>{label}</button>
-        {/each}
+  <div class="bar-content">
+    <div class="compact-bar">
+      {#if !extended}<button class="dig-trigger" disabled={searching} title={searching ? 'Clear search to use Dig' : undefined} aria-label="Dig into your music" aria-expanded={dig.open} aria-controls="dig-controls" class:selected={dig.open || digActive()} onclick={() => { dig.open = !dig.open; toolbar.mode = 'library'; toolbar.selecting = false; }}><Icon name="dig" /><span>Dig{digActive() ? ` · ${shown.length}` : ''}</span></button>{/if}
+      <label class="browse-search"><Icon name="search" /><input type="search" aria-label="Search library" placeholder={extended ? 'Search all music' : library.mode === 'albums' ? 'Filter albums' : 'Filter playlists'} maxlength="500" bind:this={searchInput} value={query} oninput={event => updateQuery(event.currentTarget.value)} onkeydown={searchKeys} aria-keyshortcuts="/ Control+k Meta+k" autocomplete="off" spellcheck="false" /></label>
+      <div class="library-controls" role="group" aria-label="Library filters and sorting">
+      {#if extended}
+        <div class="collection-filter"><LibrarySelect {covered} label="Search result type" bind:value={searchKind} onchange={() => scroller?.scrollTo({ top: 0 })} options={[{ value: 'all', label: 'All results' }, { value: 'song', label: 'Songs' }, { value: 'album', label: 'Albums' }, { value: 'artist', label: 'Artists' }, { value: 'playlist', label: 'Playlists' }]} /></div>
+      {:else}
+      <div class="show-filter"><LibrarySelect {covered} label="Show music" bind:value={showFilter} onchange={filterChanged} options={[{ value: 'all', label: 'All music' }, { value: 'favorites', label: 'Favorites' }, { value: 'mood', label: 'Tagged for Dig' }, ...genres.map(genre => ({ value: `genre:${genre}`, label: genre }))]} /></div>
+      <div class="collection-filter"><LibrarySelect {covered} label="Collection type" bind:value={collectionMode} onchange={() => { showFilter = 'all'; changeMode(collectionMode as Mode); }} options={[{ value: 'albums', label: 'Albums' }, { value: 'playlists', label: 'Playlists' }]} /></div>
+      <div class="sort-filter"><LibrarySelect {covered} label="Sort library" bind:value={sort} onchange={sortChanged} options={[{ value: 'title', label: 'Album title' }, { value: 'artist', label: 'Artist name' }, { value: 'year', label: 'Release year' }, { value: 'plays', label: 'Number of plays' }, { value: 'color', label: 'Cover color' }, { value: 'random', label: 'Random order' }, { value: 'recent', label: 'Recently added' }, { value: 'library', label: 'Library order' }]} /></div>
+      <button class="sort-direction icon-button" aria-label="Reverse sort order" aria-pressed={sortDirection === -1} disabled={sort === 'random'} title="Reverse sort order" onclick={() => { sortDirection *= -1; applySort(); }}><Icon name="sort" /></button>
+      {/if}
       </div>
+      {#if extended}
+        <button class="icon-button close-search" aria-label="Back to filtered library" onclick={collapseSearch}><Icon name="back" />Back</button>
+      {:else}
+      {#if browseLayout === 'grid'}<label class="inline-size"><Icon name="display" /><Slider type="single" min={1} max={10} step={1} value={11 - cols} onValueChange={resizeGrid} aria-label="Grid size" /></label>{/if}
+      <div class="bar-modes" class:expanded={toolbar.selecting}>
+        <button class="icon-button" aria-label="Choose toolbar mode" aria-expanded={toolbar.selecting} aria-controls="toolbar-mode-options" title="Display options" onclick={() => (toolbar.selecting = !toolbar.selecting)}><Icon name="filter" /></button>
+        <div class="mode-options" id="toolbar-mode-options" use:keyboardScope={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeModes(); } }} inert={!toolbar.selecting}>
+          {#each [['library', 'Library'], ['filters', 'Filters'], ['layout', 'Layout'], ['look', 'Background'], ['theme', 'Theme']] as [mode, label] (mode)}
+            <button aria-label={label === 'Filters' ? 'Library filters' : label} aria-pressed={toolbar.mode === mode} onclick={() => showMode(mode as BarMode)}>{label}</button>
+          {/each}
+        </div>
+      </div>
+      {#if assistantAvailable()}<button class="icon-button assistant-trigger" aria-label="Ask for music" title="Ask for music (⌘ or Ctrl J)" aria-keyshortcuts="Control+j Meta+j" onclick={event => openAssistant(event.currentTarget)}><Icon name="assistant" /></button>{/if}
+      <ControlSwitch />
+      <button class="icon-button settings-trigger" aria-label="Settings" aria-pressed={player.view === 'settings'} title="Settings" onclick={() => open('settings')}><Icon name="settings" /></button>
+      {/if}
     </div>
-    {#if assistantAvailable()}<button class="icon-button assistant-trigger" aria-label="Ask for music" title="Ask for music (⌘ or Ctrl J)" aria-keyshortcuts="Control+j Meta+j" onclick={event => openAssistant(event.currentTarget)}><Icon name="assistant" /></button>{/if}
-    <ControlSwitch />
-    <button class="icon-button settings-trigger" aria-label="Settings" aria-pressed={player.view === 'settings'} title="Settings" onclick={() => open('settings')}><Icon name="settings" /></button>
+    {#if searching && !extended}
+      <div class="matches">
+        <strong>{shown.length} {library.mode === 'albums' ? (shown.length === 1 ? 'album' : 'albums') : (shown.length === 1 ? 'playlist' : 'playlists')} matching</strong>
+        <span role="status">{otherMatches ? `Also ${otherMatches}` : catalogSearch.loading || catalogSearch.spotifyLoading ? 'Searching…' : ''}</span>
+        <button onclick={extendSearch} aria-label="Search all music" aria-keyshortcuts="Enter">Search all music <kbd aria-hidden="true">↵</kbd></button>
+      </div>
     {/if}
+    {#if dig.open && !searching}<DigPanel matches={shown.length} total={sourceTiles.length} {tagged} {estimated} onrandom={discover} />{/if}
+    {#if toolbar.mode !== 'library'}
+      <div class="secondary-controls"><button class="icon-button" aria-label="Back to library" onclick={() => { toolbar.mode = 'library'; toolbar.selecting = false; }}><Icon name="back" /></button>
+      {#if filtersOpen}
+        <div class="filter-tray">
+          {#if !extended && library.mode === 'albums'}<LibrarySelect {covered} label="Filter by artist" bind:value={artistFilter} onchange={filterChanged} options={[{ value: '', label: 'All artists' }, ...artists.map(name => ({ value: name, label: name }))]} />{/if}
+          <Button variant="ghost" size="sm" onclick={resetFilters}><Icon name="reset" /> Reset filters</Button>
+          <span class="library-count">{`${shown.length} of ${sourceTiles.length} ${library.mode}`}</span>
+        </div>
+      {:else if toolbar.mode === 'layout'}
+        <div class="controls">
+          <div class="group" aria-label="Library view"><button aria-pressed={browseLayout === 'grid'} onclick={() => void changeLayout('grid')}>Grid</button><button aria-pressed={browseLayout === 'flow'} onclick={() => void changeLayout('flow')}>Cover Flow</button></div>
+          {#if browseLayout === 'grid'}
+          {#if advancedLayout}<label class="slider-control"><span>Columns</span><Slider type="single" min={1} max={10} step={1} value={cols} onValueChange={value => (cols = value)} aria-label="Album columns" /><output>{cols}</output></label><label class="slider-control"><span>Gap</span><Slider type="single" min={0} max={160} step={1} value={gap} onValueChange={value => (gap = value)} aria-label="Album spacing" /><output>{gap}</output></label>
+          {:else}<label class="slider-control"><span>Grid size</span><Slider type="single" min={1} max={10} step={1} value={11 - cols} onValueChange={resizeGrid} aria-label="Advanced grid size" /><output>{effectiveCols} across</output></label>{/if}
+          <Button variant="outline" size="sm" aria-pressed={advancedLayout} onclick={() => (advancedLayout = !advancedLayout)}>{advancedLayout ? 'Simple' : 'Advanced'}</Button>
+          {/if}
+          <Button variant="outline" size="sm" aria-label="Glossy sleeves" aria-pressed={gloss} onclick={() => (gloss = !gloss)}>Glossy sleeves</Button>
+        </div>
+      {:else if toolbar.mode === 'look'}
+        <div class="controls"><span class="group" role="radiogroup" aria-label="Background">{#each Object.entries(MATERIALS) as [key, label] (key)}<button class="opt" class:on={bg.material === key} role="radio" aria-checked={bg.material === key} disabled={key === 'custom' && !bg.custom} onclick={() => (bg.material = key as keyof typeof MATERIALS)}>{label}</button>{/each}<button class="opt" onclick={randomBackground}>Random</button></span></div>
+      {:else if toolbar.mode === 'theme'}<ComponentStyles />{/if}
+      </div>
+    {/if}
+    {#if revealMessage}<div class="color-status" role="status">{revealMessage}{#if previousBrowse}<button onclick={() => void returnToBrowse()}>Return to previous view</button>{/if}</div>{/if}
+    {#if sort === 'color'}<div class="color-status" role="status">{catalog.colorsLoading ? `Reading cover colors · ${colorsReady} ready` : 'Cover colors ready'}<button disabled={catalog.colorsLoading} onclick={applySort}>Apply color sort</button></div>{/if}
   </div>
-  {#if searching && !extended}
-    <div class="matches">
-      <strong>{shown.length} {library.mode === 'albums' ? (shown.length === 1 ? 'album' : 'albums') : (shown.length === 1 ? 'playlist' : 'playlists')} matching</strong>
-      <span role="status">{otherMatches ? `Also ${otherMatches}` : catalogSearch.loading || catalogSearch.spotifyLoading ? 'Searching…' : ''}</span>
-      <button onclick={extendSearch} aria-label="Search all music" aria-keyshortcuts="Enter">Search all music <kbd aria-hidden="true">↵</kbd></button>
-    </div>
-  {/if}
-  {#if dig.open && !searching}<DigPanel matches={shown.length} total={sourceTiles.length} {tagged} {estimated} onrandom={discover} />{/if}
-  {#if toolbar.mode !== 'library'}
-    <div class="secondary-controls"><button class="icon-button" aria-label="Back to library" onclick={() => { toolbar.mode = 'library'; toolbar.selecting = false; }}><Icon name="back" /></button>
-    {#if filtersOpen}
-      <div class="filter-tray">
-        {#if !extended && library.mode === 'albums'}<LibrarySelect {covered} label="Filter by artist" bind:value={artistFilter} onchange={filterChanged} options={[{ value: '', label: 'All artists' }, ...artists.map(name => ({ value: name, label: name }))]} />{/if}
-        <Button variant="ghost" size="sm" onclick={resetFilters}><Icon name="reset" /> Reset filters</Button>
-        <span class="library-count">{`${shown.length} of ${sourceTiles.length} ${library.mode}`}</span>
-      </div>
-    {:else if toolbar.mode === 'layout'}
-      <div class="controls">
-        <div class="group" aria-label="Library view"><button aria-pressed={browseLayout === 'grid'} onclick={() => void changeLayout('grid')}>Grid</button><button aria-pressed={browseLayout === 'flow'} onclick={() => void changeLayout('flow')}>Cover Flow</button></div>
-        {#if browseLayout === 'grid'}
-        {#if advancedLayout}<label class="slider-control"><span>Columns</span><Slider type="single" min={1} max={10} step={1} value={cols} onValueChange={value => (cols = value)} aria-label="Album columns" /><output>{cols}</output></label><label class="slider-control"><span>Gap</span><Slider type="single" min={0} max={160} step={1} value={gap} onValueChange={value => (gap = value)} aria-label="Album spacing" /><output>{gap}</output></label>
-        {:else}<label class="slider-control"><span>Grid size</span><Slider type="single" min={1} max={10} step={1} value={11 - cols} onValueChange={resizeGrid} aria-label="Advanced grid size" /><output>{effectiveCols} across</output></label>{/if}
-        <Button variant="outline" size="sm" aria-pressed={advancedLayout} onclick={() => (advancedLayout = !advancedLayout)}>{advancedLayout ? 'Simple' : 'Advanced'}</Button>
-        {/if}
-        <Button variant="outline" size="sm" aria-label="Glossy sleeves" aria-pressed={gloss} onclick={() => (gloss = !gloss)}>Glossy sleeves</Button>
-      </div>
-    {:else if toolbar.mode === 'look'}
-      <div class="controls"><span class="group" role="radiogroup" aria-label="Background">{#each Object.entries(MATERIALS) as [key, label] (key)}<button class="opt" class:on={bg.material === key} role="radio" aria-checked={bg.material === key} disabled={key === 'custom' && !bg.custom} onclick={() => (bg.material = key as keyof typeof MATERIALS)}>{label}</button>{/each}<button class="opt" onclick={randomBackground}>Random</button></span></div>
-    {:else if toolbar.mode === 'theme'}<ComponentStyles />{/if}
-    </div>
-  {/if}
-  {#if revealMessage}<div class="color-status" role="status">{revealMessage}{#if previousBrowse}<button onclick={() => void returnToBrowse()}>Return to previous view</button>{/if}</div>{/if}
-  {#if sort === 'color'}<div class="color-status" role="status">{catalog.colorsLoading ? `Reading cover colors · ${colorsReady} ready` : 'Cover colors ready'}<button disabled={catalog.colorsLoading} onclick={applySort}>Apply color sort</button></div>{/if}
 </div>
 
 {#snippet collectionCard(t: Tile, index = -1)}
@@ -656,7 +658,7 @@
       linear-gradient(#141414, #0e0e0e);
   }
 
-  .browse { border-radius: 0 0 var(--bar-corner) var(--bar-corner); position: fixed; inset: 0 var(--sidebar, 0px) auto 0; z-index: 6; color: var(--ui-text); background: var(--ui-surface); border-bottom: 1px solid var(--ui-border); font: 12px/1.4 var(--ui-font); will-change: transform; }
+  .browse { position: fixed; inset: 0 var(--sidebar, 0px) auto 0; z-index: 6; color: var(--ui-text); background: var(--ui-surface); border-bottom: 1px solid var(--ui-border); font: 12px/1.4 var(--ui-font); will-change: transform; }
   .matches { display: flex; align-items: center; gap: 12px; padding: 6px 12px 8px; border-top: 1px solid var(--ui-border); font-size: 13px; }
   .browse .matches button:focus-visible { outline-offset: -2px; }
   .matches span { margin-left: auto; color: var(--ui-text-muted); }
