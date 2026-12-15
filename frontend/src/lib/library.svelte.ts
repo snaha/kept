@@ -227,6 +227,11 @@ export function addCollection(t: Tile, { revealQueue = true } = {}) {
 }
 export function disposeLibrary() { req++; artistRequest++; pickRequest++; library.artistLoading = false; }
 
+export function canDiscoverMusic() {
+  return !player.requesting && !player.randomRequesting &&
+    browseCollections(library.tiles).some(tile => tile.available)
+}
+
 export function grid(): Grid { return gridFor(browseCollections(library.tiles)) }
 export function gridFor(collections: Collection[]): Grid {
   const tiles = collections.filter(tile => tile.available)

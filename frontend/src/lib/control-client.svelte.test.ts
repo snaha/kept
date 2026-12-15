@@ -57,7 +57,7 @@ describe('phone control', () => {
     // The phone could not resolve this asset, so on its own it would show the track as unavailable.
     const catalogTrack: Track = { ...track, id: 'local:track:occurrence-3', rawId: 'asset-paper-kite', title: 'Paper Kite', catalogRef: { kind: 'asset', id: 'asset-paper-kite' } }
     const options = createRawSnippet(() => ({ render: () => '<span></span>' }))
-    render(Queue, { onclose: () => {}, palette: '', options }); await tick()
+    render(Queue, { onclose: () => {}, options }); await tick()
     document.querySelector<HTMLButtonElement>('#player-tab-history')!.click(); await tick()
     // Opening the queue loads this account's history; the play is added after that.
     listeningHistory.entries = [{ id: 'fixture-play', index: 0, cursor: 0, playedAt: 1, context: { id: 'fixture-queue', queue: [catalogTrack], order: 'normal', permutation: [] } }]

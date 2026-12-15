@@ -4,8 +4,8 @@
   import { player, play, toggle, enqueue } from './player.svelte';
   import type { Collection, Track } from './music';
   import Icon from './ui/icon.svelte';
-  let { kind = $bindable('all'), top, cols, gap, card, onartist, onclear }: {
-    kind: string; top: number; cols: number; gap: number; card: Snippet<[Collection]>;
+  let { kind = $bindable('all'), top, card, onartist, onclear }: {
+    kind: string; top: number; card: Snippet<[Collection]>;
     onartist: (artist: Collection) => void; onclear: () => void;
   } = $props();
   const albums = $derived(catalogSearch.collections.filter(tile => tile.kind === 'album'));
@@ -20,13 +20,18 @@
   let resultsElement: HTMLElement;
   let groupOrder = $state<string[]>([]);
   let layoutKey = '', layoutRevision = 0;
-  function changeKind(value: string) { kind = value; resultsElement.closest('.scroll')?.scrollTo({ top: 0 }); }
+  const PREVIEW_COVERS = 12
+  function changeKind(value: string) {
+    kind = value
+    resultsElement.closest('.scroll')?.scrollTo({ top: 0 })
+    resultsElement.focus({ preventScroll: true })
+  }
   $effect.pre(() => {
     const key = JSON.stringify([catalogSearch.query, catalogSearch.source, kind]);
     const available = [
-      ...((kind === 'all' || kind === 'song') && tracks.length ? ['song'] : []),
       ...((kind === 'all' || kind === 'album') && albums.length ? ['album'] : []),
       ...((kind === 'all' || kind === 'playlist') && playlists.length ? ['playlist'] : []),
+      ...((kind === 'all' || kind === 'song') && tracks.length ? ['song'] : []),
       ...((kind === 'all' || kind === 'artist') && artists.length ? ['artist'] : []),
       ...((kind === 'all' || kind === 'song') && spotifyTracks.length ? ['spotify'] : []),
     ];
@@ -37,7 +42,8 @@
     const revision = ++layoutRevision;
     if (changed || !resultsElement) return;
     const scroller = resultsElement.closest<HTMLElement>('.scroll');
-    if (!scroller) return;
+    // A wrapping toolbar must leave the count visible at the start of results.
+    if (!scroller || scroller.scrollTop === 0) return
     const bounds = scroller.getBoundingClientRect();
     const focused = document.activeElement?.closest<HTMLElement>('.song-row, .tile-wrap, .artist');
     const focusedBox = focused?.getBoundingClientRect();
@@ -60,9 +66,11 @@
   function retry() { startCatalogSearch(catalogSearch.query, catalogSearch.source); }
 </script>
 
-<section class="results" bind:this={resultsElement} style:padding-top="{top + 20}px" aria-label="Catalog search results">
-  <header><div><h1>Search results</h1><p>{withSpotify ? 'Your music and Spotify' : 'Your music'} · Albums, songs, artists and playlists</p></div><button class="clear" onclick={onclear}>Clear search</button></header>
-  <p class="search-status" role="status">{searching ? (withSpotify ? 'Searching your catalog and Spotify…' : 'Searching your catalog…') : `${count} ${count === 1 ? 'result' : 'results'}${catalogSearch.moreLocal ? ' loaded' : ''}`}</p>
+<section tabindex="-1" class="results" class:overview={kind === 'all'} bind:this={resultsElement} style:--toolbar-height="{top}px" aria-label="Catalog search results">
+  <header>
+    <p class="search-status" role="status">{searching ? (withSpotify ? 'Searching your catalog and Spotify…' : 'Searching your catalog…') : `${count} ${count === 1 ? 'result' : 'results'}${catalogSearch.moreLocal ? ' loaded' : ''}${withSpotify ? ' · Your music and Spotify' : ''}`}</p>
+    <button class="clear" onclick={onclear}>Clear search</button>
+  </header>
   {#each Object.entries(catalogSearch.errors) as [source, message]}
     <p class="notice" role="alert">{source} could not be searched: {message} <button onclick={retry}>Retry search</button></p>
   {/each}
@@ -73,16 +81,30 @@
     {:else if group === 'artist'}{@render artistResults()}
     {:else}{@const category = groups.find(item => item.type === group)!}{@render collectionResults(category.type, category.label, category.items)}{/if}
   {/each}
-  {#if !count && !searching && !Object.keys(catalogSearch.errors).length && !spotifyError}<p class="notice">No matches for “{catalogSearch.query}”. Try a song, album, artist or playlist name.</p>{/if}
+  {#if !count && !searching && !Object.keys(catalogSearch.errors).length && !spotifyError}
+    <div class="notice">
+      {#if kind !== 'all'}
+        <p>No {kind === 'song' ? 'songs' : kind === 'artist' ? 'artists' : kind === 'album' ? 'albums' : 'playlists'} match “{catalogSearch.query}”.</p>
+        <button onclick={() => changeKind('all')}>Show all results</button>
+      {:else}
+        <p>No matches for “{catalogSearch.query}”. Try a shorter name or check the spelling.</p>
+      {/if}
+    </div>
+  {/if}
   {#if catalogSearch.moreLocal}<button class="more" onclick={moreCatalogSearch} disabled={catalogSearch.loading}>{catalogSearch.loading ? 'Loading results…' : 'Load more results'}</button>{/if}
 </section>
 
+{#snippet browse(type: string, label: string)}
+  {#if kind === 'all'}
+    <button class="browse-all" onclick={() => changeKind(type)}>Browse {label} <Icon name="back" /></button>
+  {/if}
+{/snippet}
 {#snippet songResults()}
   {#if kind === 'all' || kind === 'song'}
     {#if tracks.length}
-      <section aria-label="Song results"><h2>Songs <span>{catalogSearch.tracks.length}{catalogSearch.moreLocal ? '+' : ''}</span></h2>
-        {#each tracks as track (track.id)}{@render songRow(track, 'Local')}{/each}
-        {#if kind === 'all' && catalogSearch.tracks.length > 5}<button class="more" onclick={() => changeKind('song')}>Show all songs</button>{/if}
+      <section aria-label="Song results"><h2>Songs <span>{catalogSearch.tracks.length}{catalogSearch.moreLocal ? '+' : ''}</span>{@render browse('song', 'songs')}</h2>
+        <div class="songs">{#each tracks as track (track.id)}{@render songRow(track, 'Local')}{/each}</div>
+
       </section>
     {/if}
   {/if}
@@ -100,53 +122,66 @@
   </div>
 {/snippet}
 {#snippet spotifyResults()}
-  <section aria-label="Spotify song results"><h2>On Spotify <span>{catalogSearch.spotifyTracks.length}</span></h2>
-    {#each spotifyTracks as track (track.id)}{@render songRow(track, 'Spotify')}{/each}
-    {#if kind === 'all' && catalogSearch.spotifyTracks.length > 5}<button class="more" onclick={() => changeKind('song')}>Show all Spotify songs</button>{/if}
+  <section aria-label="Spotify song results"><h2>On Spotify <span>{catalogSearch.spotifyTracks.length}</span>{@render browse('song', 'Spotify songs')}</h2>
+    <div class="songs">{#each spotifyTracks as track (track.id)}{@render songRow(track, 'Spotify')}{/each}</div>
+
   </section>
 {/snippet}
 {#snippet collectionResults(type: string, label: string, items: Collection[])}
     {#if (kind === 'all' || kind === type) && items.length}
-      <section aria-label="{label} results"><h2>{label} <span>{items.length}</span></h2>
-        <div class="covers" style:--result-cols={cols} style:gap="{Math.max(12, gap)}px">
-          {#each (kind === 'all' ? items.slice(0, 6) : items) as tile (tile.id)}{@render card(tile)}{/each}
+      <section aria-label="{label} results"><h2>{label} <span>{items.length}</span>{@render browse(type, label.toLocaleLowerCase())}</h2>
+        <div class="covers">
+          {#each (kind === 'all' ? items.slice(0, PREVIEW_COVERS) : items) as tile (tile.id)}{@render card(tile)}{/each}
         </div>
-        {#if kind === 'all' && items.length > 6}<button class="more" onclick={() => changeKind(type)}>Show all {label.toLocaleLowerCase()}</button>{/if}
+
       </section>
     {/if}
 {/snippet}
 {#snippet artistResults()}
   {#if (kind === 'all' || kind === 'artist') && artists.length}
-    <section aria-label="Artist results"><h2>Artists <span>{catalogSearch.artists.length}</span></h2><div class="artists">
+    <section aria-label="Artist results"><h2>Artists <span>{catalogSearch.artists.length}</span>{@render browse('artist', 'artists')}</h2><div class="artists">
       {#each artists as artist (artist.id)}<button class="artist" onclick={() => onartist(artist)}>{#if artist.cover}<img src={artist.cover} alt="" loading="lazy" />{/if}<span>{artist.title}<small>Local · {artist.count} {artist.count === 1 ? 'album' : 'albums'}</small></span><Icon name="back" /></button>{/each}
-    </div>{#if kind === 'all' && catalogSearch.artists.length > 6}<button class="more" onclick={() => changeKind('artist')}>Show all artists</button>{/if}</section>
+    </div></section>
   {/if}{/snippet}
 
 <style>
-  .results { overflow-anchor: none; min-height: 100%; box-sizing: border-box; padding: 20px 24px calc(var(--botbar, 60px) + 32px); color: var(--ui-text); background: var(--ui-surface); font: 14px/1.5 var(--ui-font); }
+  .results { overflow-anchor: none; min-height: 100%; box-sizing: border-box; max-width: var(--search-width); margin-inline: auto; padding: calc(var(--toolbar-height) + 12px) var(--search-gutter) calc(var(--botbar, 60px) + 32px); color: var(--ui-text); background: var(--ui-surface); font: 14px/1.5 var(--ui-font); }
   header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-  h1 { font-size: 22px; line-height: 1.3; margin: 0; } header p { margin: 6px 0 0; color: var(--ui-text-muted); font-size: 12px; }
-  h2 { margin: 24px 0 12px; font-size: 16px; } h2 span { color: var(--ui-text-muted); font-weight: 400; font-size: 12px; margin-left: 6px; }
-  button { color: inherit; font: inherit; border: 0; background: transparent; cursor: pointer; border-radius: 4px; }
+  .results:focus { outline: none; }
+  .browse-all { display: inline-flex; gap: 6px; align-items: center; margin-left: 6px; padding: 6px; font: 500 13px/1.4 var(--ui-font); letter-spacing: normal; color: var(--ui-text-muted); }
+  .browse-all :global(svg) { width: 16px; height: 16px; transform: rotate(180deg); }
+  .results > section { margin-top: 16px; }
+  .results > section + section { padding-top: 24px; border-top: 1px solid var(--ui-border); }
+  h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 20px; letter-spacing: -.02em; }
+  h2 span { padding: 2px 6px; background: var(--ui-accent); color: #111; border-radius: 12px; font: 600 12px/16px var(--ui-font); font-variant-numeric: tabular-nums; }
+  @media (min-width: 701px) {
+    .overview .songs { display: grid; grid-template-columns: repeat(auto-fill, minmax(288px, 1fr)); gap: 8px; }
+    .overview .song-row { min-width: 0; border: 0; background: var(--ui-chrome); border-radius: var(--ui-radius); }
+    .overview .song-row.current { background: var(--ui-muted); }
+    .overview .song-source { display: none; }
+    .overview .song-name, .overview small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  }
+  button { color: inherit; font: inherit; border: 0; background: transparent; cursor: pointer; border-radius: var(--ui-radius); }
   button:hover { background: var(--ui-muted); } button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; } button:disabled { opacity: .45; cursor: default; }
   .clear, .more, .notice button { min-height: 40px; padding: 8px 12px; border: 1px solid var(--ui-border); white-space: nowrap; }
-  .search-status { color: var(--ui-text-muted); font-size: 12px; } .search-status { min-height: 18px; margin: 14px 0 0; }
-  .song-row { display: flex; align-items: center; border-bottom: 1px solid var(--ui-border); max-width: 1100px; }
+  .search-status { color: var(--ui-text-muted); font-size: 12px; } .search-status { min-height: 18px; margin: 0; }
+  .song-row { display: flex; align-items: center; border-bottom: 1px solid var(--ui-border); min-width: 0; }
   .song-row.current { background: var(--ui-muted); }
-  .song { min-height: 64px; padding: 10px 12px; display: flex; align-items: center; flex: 1; min-width: 0; gap: 12px; text-align: left; }
-  .song-cover { position: relative; display: grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; background: var(--ui-muted); }
-  img { display: block; width: 40px; height: 40px; object-fit: cover; } .song-state { position: absolute; inset: 0; display: grid; place-items: center; color: white; background: #0009; opacity: 0; }
+  .song { min-height: 64px; padding: 8px; display: flex; align-items: center; flex: 1; min-width: 0; gap: 12px; text-align: left; }
+  .song-cover { position: relative; display: grid; place-items: center; width: 48px; height: 48px; flex-shrink: 0; background: var(--ui-muted); }
+  img { display: block; width: 48px; height: 48px; object-fit: cover; } .song-state { position: absolute; inset: 0; display: grid; place-items: center; color: white; background: #0009; opacity: 0; }
   .song:hover .song-state, .song:focus-visible .song-state, .current .song-state { opacity: 1; }
   .pause { display: none; } .song:hover .listening, .song:focus-visible .listening { display: none; } .song:hover .pause, .song:focus-visible .pause { display: flex; }
-  .song-name { flex: 1; min-width: 0; overflow-wrap: anywhere; } small { display: block; color: var(--ui-text-muted); font-size: 12px; margin-top: 3px; }
+  .song-name { font-weight: 600; flex: 1; min-width: 0; overflow-wrap: anywhere; } small { font-weight: 400; display: block; color: var(--ui-text-muted); font-size: 12px; margin-top: 3px; }
   .song-source, .duration { color: var(--ui-text-muted); font-size: 12px; flex-shrink: 0; } .duration { font-variant-numeric: tabular-nums; }
   .add { display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0; flex-shrink: 0; }
-  .covers { display: grid; grid-template-columns: repeat(var(--result-cols), minmax(0, 1fr)); }
-  .covers :global(.tile-info) { opacity: 1; }
+  .covers { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(144px, 100%), 1fr)); }
+  .overview .covers { grid-auto-flow: column; grid-auto-columns: clamp(108px, 12vw, 128px); grid-template-columns: none; overflow-x: auto; margin: -8px; padding: 8px; scrollbar-width: thin; scrollbar-color: var(--ui-border) transparent; }
   .artists { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 8px; }
   .artist { display: flex; align-items: center; gap: 12px; padding: 10px; min-height: 60px; text-align: left; } .artist span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .artist :global(svg) { transform: rotate(180deg); }
-  .notice { line-height: 1.6; max-width: 72ch; overflow-wrap: anywhere; } .more { margin-top: 20px; }
-  @media (max-width: 700px) { .results { padding-inline: 12px; } header { align-items: flex-start; } h1 { font-size: 18px; } .clear, .more, .notice button { min-height: 44px; } .song { padding: 10px 4px; gap: 8px; } .song-source { display: none; } .song-state { opacity: 1; } }
-  @media (prefers-reduced-motion: no-preference) { .pending { animation: spin 900ms linear infinite; } }
+  .notice { color: var(--ui-text-muted); line-height: 1.6; max-width: 72ch; overflow-wrap: anywhere; } .more { margin-top: 20px; }
+  @media (max-width: 700px) { .browse-all { min-height: 44px; } h2 { font-size: 18px; flex-wrap: wrap; } .clear, .more, .notice button { min-height: 44px; } .song { padding: 10px 4px; gap: 8px; } small { display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } .song-source { display: none; } .song-state { opacity: 1; } }
+  @keyframes reveal { from { opacity: .7; transform: translateY(4px); } }
+  @media (prefers-reduced-motion: no-preference) { .results { animation: reveal 150ms var(--ui-ease); } .pending { animation: spin 900ms linear infinite; } }
   @keyframes spin { to { transform: rotate(360deg); } }
 </style>

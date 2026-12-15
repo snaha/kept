@@ -139,7 +139,7 @@ describe('component integration and occurrence identity', () => {
     play([track, { ...track, rawId: 'two', id: 'local:track:two' }, track]);
     const ids = player.queue.map(t => t.queueEntryId); expect(new Set(ids).size).toBe(3);
     const options = createRawSnippet(() => ({ render: () => '<span></span>' }));
-    render(Queue, { onclose: () => {}, palette: '', options }); await tick();
+    render(Queue, { onclose: () => {}, options }); await tick();
     const buttons = [...document.querySelectorAll<HTMLButtonElement>('.track-menu')];
     const selected = buttons[2]; selected.focus(); moveQueue(2, 1); await tick();
     expect([...document.querySelectorAll('.track-menu')][1]).toBe(selected); expect(document.activeElement).toBe(selected);
@@ -153,7 +153,7 @@ describe('component integration and occurrence identity', () => {
     Object.defineProperty(HTMLElement.prototype, 'hidePopover', { value: undefined, configurable: true });
     try {
       play([track, track]); const options = createRawSnippet(() => ({ render: () => '<span></span>' }));
-      render(Queue, { onclose: () => {}, palette: '', options }); await tick();
+      render(Queue, { onclose: () => {}, options }); await tick();
       const trigger = document.querySelector<HTMLButtonElement>('.track-menu')!; trigger.click(); await tick();
       const menu = document.querySelector<HTMLElement>('[data-queue-actions]:not([hidden])')!;
       expect(menu).not.toBeNull(); expect(menu.contains(document.activeElement)).toBe(true);
@@ -164,10 +164,42 @@ describe('component integration and occurrence identity', () => {
       if (hide) Object.defineProperty(HTMLElement.prototype, 'hidePopover', hide);
     }
   });
+  it('restores the queue scroll when enqueue switches away from history', async () => {
+    const queueLength = 24
+    const scrollPosition = 300
+    play(Array.from({ length: queueLength }, () => ({ ...track })))
+    const options = createRawSnippet(() => ({ render: () => '<span></span>' }))
+    render(Queue, { onclose: () => {}, options })
+    await tick()
+    const list = document.querySelector<HTMLElement>('.now-playing .list')!
+    list.scrollTop = scrollPosition
+    expect(list.scrollTop).toBe(scrollPosition)
+    document.getElementById('player-tab-history')!.click()
+    await tick()
+    expect(list.scrollTop).toBe(0)
+    enqueue([track])
+    await tick()
+    await tick()
+    expect(player.queueTab).toBe('queue')
+    expect(list.scrollTop).toBe(scrollPosition)
+  })
+
+  it('shows a numbered fallback for a failed upcoming cover', async () => {
+    play([track, { ...track, cover: '/missing-upcoming.png' }])
+    const options = createRawSnippet(() => ({ render: () => '<span></span>' }))
+    render(Queue, { onclose: () => {}, options })
+    await tick()
+    const row = document.querySelector('.now-playing .song:not(.current)')!
+    row.querySelector('img')!.dispatchEvent(new Event('error'))
+    await tick()
+    expect(row.querySelector('.empty-art')?.textContent).toBe('2')
+    expect(row.querySelector('.empty-art')?.getAttribute('aria-label')).toBe('Artwork unavailable for Song')
+  })
+
   it('replaces failed queue artwork and retries when the cover URL changes', async () => {
     play([{ ...track, cover: '/invalid-queue-cover.png' }]);
     const options = createRawSnippet(() => ({ render: () => '<span></span>' }));
-    render(Queue, { onclose: () => {}, palette: '', options }); await tick();
+    render(Queue, { onclose: () => {}, options }); await tick();
     const image = document.querySelector<HTMLImageElement>('.now-playing img.detail-cover')!;
     image.dispatchEvent(new Event('error')); await tick();
     expect(document.querySelector('.now-playing img.detail-cover')).toBeNull();
@@ -185,7 +217,7 @@ describe('component integration and occurrence identity', () => {
   it('ignores late artwork errors after the player and album details close', async () => {
     play([{ ...track, cover: '/late-queue-cover.png' }]);
     const options = createRawSnippet(() => ({ render: () => '<span></span>' }));
-    render(Queue, { onclose: () => {}, palette: '', options }); await tick();
+    render(Queue, { onclose: () => {}, options }); await tick();
     const queueImage = document.querySelector<HTMLImageElement>('.now-playing img.detail-cover')!;
     cleanup();
     render(CollectionDetails, { tile: { ...tile, cover: '/late-album-cover.png' }, onclose: () => {} }); await tick();
@@ -442,6 +474,17 @@ describe('review regressions', () => {
       expect(document.activeElement).toBe(input);
     } finally { dialog.close(); dialog.remove(); lower.remove(); upper.remove(); }
   });
+  it('keeps the same horizontal and vertical gap when a small library leaves spare height', async () => {
+    const tiles = ['a', 'b', 'c'].map(rawId => ({ ...tile, rawId, id: `local:album:${rawId}` }))
+    render(Grid, { tiles, onpick: () => {}, hidden: false })
+    await tick()
+    const wall = document.querySelector<HTMLElement>('.grid')!
+    wall.style.setProperty('--cols', '2')
+    wall.style.width = '390px'
+    wall.style.minHeight = '844px'
+    const [first, second, third] = Array.from(wall.querySelectorAll('.tile-wrap'), card => card.getBoundingClientRect())
+    expect(Math.abs((third.top - first.bottom) - (second.left - first.right))).toBeLessThan(1)
+  })
   it('mounts a bounded window of a large library and warms covers through one deduplicated pool', async () => {
     class TestImage extends EventTarget {
       static started: TestImage[] = []; onload: (() => void) | null = null; onerror: (() => void) | null = null; #src = '';
@@ -540,8 +583,21 @@ describe('review regressions', () => {
     const bar = () => document.querySelector<HTMLButtonElement>('.bar-toggle')!;
     bar().click(); await tick();
     expect(document.querySelector('.album-view')).toBeNull();
-    expect(player.queueOpen).toBe(true)
-    expect(bar().getAttribute('aria-label')).toBe('Open queue')
+    expect(player.queueOpen).toBe(false)
+    expect(bar().getAttribute('aria-disabled')).toBe('true')
+    play([track])
+    await tick()
+    bar().click()
+    await tick()
+    expect(player.queueOpen).toBe(false)
+    expect(library.details).toBeUndefined()
+    play([{ ...track, albumInfo: origin }])
+    await tick()
+    bar().click()
+    await tick()
+    expect(library.details?.id).toBe(origin.id)
+    bar().click()
+    await tick()
     play([{ ...track, playbackOrigin: origin }]); await tick();
     bar().click(); await tick();
     expect(document.querySelector('.album-view')?.getAttribute('aria-label')).toBe('Bar Album details'); expect(document.querySelector('.now-playing')).toBeNull();
@@ -625,7 +681,7 @@ describe('review regressions', () => {
   });
   it('lets the real Settings modal own focus above Queue and restores the queue control', async () => {
     play([track]);
-    render(Queue, { onclose: () => {}, palette: '', options: createRawSnippet(() => ({ render: () => '<div></div>' })) }); await tick();
+    render(Queue, { onclose: () => {}, options: createRawSnippet(() => ({ render: () => '<div></div>' })) }); await tick();
     const opener = document.querySelector<HTMLButtonElement>('.now-playing button')!;
     opener.focus();
     const onclose = vi.fn();
@@ -769,7 +825,7 @@ describe('review regressions', () => {
     dig.mood = 50; dig.energy = 50; dig.moodOn = false;
   });
   it('restores shortcut focus to the still-interactive Queue', async () => {
-    render(Queue, { onclose: () => {}, palette: '', options: createRawSnippet(() => ({ render: () => '<div></div>' })) });
+    render(Queue, { onclose: () => {}, options: createRawSnippet(() => ({ render: () => '<div></div>' })) });
     await tick();
     const opener = document.querySelector<HTMLButtonElement>('.now-playing button')!;
     opener.focus();
@@ -788,7 +844,7 @@ describe('review regressions', () => {
     const bar = document.createElement('div');
     const playback = document.createElement('button'); bar.append(playback); document.body.append(bar);
     try {
-      render(Queue, { onclose: () => {}, palette: '', options: createRawSnippet(() => ({ render: () => '<div></div>' })) });
+      render(Queue, { onclose: () => {}, options: createRawSnippet(() => ({ render: () => '<div></div>' })) });
       await tick();
       const overlay = document.querySelector<HTMLElement>('.now-playing')!;
       playback.focus(); expect(document.activeElement).toBe(playback);

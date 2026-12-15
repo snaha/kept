@@ -21,12 +21,53 @@ const evaluate = code => run('eval', code);
 const assert = (condition, message) => evaluate(`(() => { if (!(${condition})) throw new Error(${JSON.stringify(message)}); return 'PASS'; })()`);
 const button = name => `button[aria-label="${name}"]`;
 const capture = (size, name) => run('screenshot', path.join(output, `${size}-${name}.png`));
+// A two-row toolbar can cover the center of the first tile. Click the
+// exposed artwork, verifying that the cover itself receives the pointer.
+const openCover = (selector = '.tile-wrap:first-child .tile') => {
+  const [x, y] = JSON.parse(evaluate(`(() => {
+    const tile = document.querySelector('${selector}')
+    const rect = tile.getBoundingClientRect()
+    const top = Math.max(rect.top, document.querySelector('.browse').offsetHeight)
+    return [Math.round(rect.left + rect.width / 2), Math.round((top + rect.bottom) / 2)]
+  })()`))
+  run('mouse', 'move', String(x), String(y))
+  assert(`document.querySelector('${selector}').contains(document.elementFromPoint(${x},${y}))`, 'Exposed artwork must open the collection')
+  run('mouse', 'down')
+  run('mouse', 'up')
+}
 const clickBarBackground = () => {
   const [x, y] = JSON.parse(evaluate(`(() => { const r=document.querySelector('.bar-toggle').getBoundingClientRect(); return [r.left+8,r.top+r.height/2]; })()`));
   assert(`document.elementFromPoint(${x},${y})?.classList.contains('bar-toggle')`, 'The left edge of the playback bar must reach its full-width background target');
   run('mouse', 'move', String(x), String(y));
   run('mouse', 'down'); run('mouse', 'up');
 };
+const DOCK_BREAKPOINT = 1000
+const DOCK_WIDTH = 360
+const BAR_MAX_WIDTH = 1080
+const checkBarWidths = available => {
+  const width = Math.min(available, BAR_MAX_WIDTH)
+  assert(`['.browse', '.bar'].every(selector => {
+    const rect = document.querySelector(selector).getBoundingClientRect()
+    return rect.width === ${width} && rect.left === ${(available - width) / 2}
+  })`, 'Both bars must be centered within the library and respect the shared width limit')
+}
+const SEARCH_MAX_WIDTH = 960
+const SEARCH_FIELD_HEIGHT = 44
+const checkSearchLayout = () => {
+  assert(`(() => {
+    const rect = selector => document.querySelector(selector).getBoundingClientRect()
+    const field = rect('.browse-search')
+    const type = rect('.collection-filter .library-select-field')
+    const close = rect('.close-search')
+    const header = rect('.results header')
+    const bar = rect('.browse')
+    return bar.width <= ${SEARCH_MAX_WIDTH} && field.height === ${SEARCH_FIELD_HEIGHT}
+      && field.height === type.height && field.height === close.height
+      && field.top === close.top && (field.top === type.top || type.top > field.bottom)
+      && field.left === header.left && close.right === header.right && header.top >= bar.bottom
+      && getComputedStyle(document.querySelector('.browse-search')).borderRadius === getComputedStyle(document.querySelector('.collection-filter .library-select-field')).borderRadius
+  })()`, 'Search controls and results must share edges, field heights and corner radii without covering the count')
+}
 const results = [];
 try {
   const viewports = [[1920,1080], [1440,900], [1024,768], [390,844]].filter(([width, height]) => !process.env.MUSIC_AUDIT_VIEWPORT || process.env.MUSIC_AUDIT_VIEWPORT === `${width}x${height}`);
@@ -40,6 +81,21 @@ try {
     assert(`document.querySelector('[aria-label="Sort library"]').value==='Artist name'`, 'Library must open sorted by artist');
     run('mouse', 'move', '0', '0');
     run('wait', '200');
+    assert(`document.querySelector('.library-controls').scrollWidth <= document.querySelector('.library-controls').clientWidth &&
+      document.querySelector('.sort-direction').getBoundingClientRect().right <= innerWidth`, 'Sort direction must be visible without horizontal scrolling')
+    checkBarWidths(width)
+    capture(size, 'library')
+    const openField = label => {
+      const field = `input[aria-label="${label}"]`
+      run('click', field)
+      run('wait', '--fn', `document.querySelector('${field}').ariaExpanded==='true' && !!document.querySelector('.library-select-menu[data-state=open] [role=option]')`)
+      assert(`document.activeElement.matches('${field}') && document.activeElement.value===''`, `Clicking ${label} must open the list ready to type`)
+    }
+    for (const label of ['Show music', 'Collection type', 'Sort library']) {
+      openField(label)
+      run('press', 'Escape')
+      run('wait', '--fn', `!document.querySelector('.library-select-menu')`)
+    }
     assert(`getComputedStyle(document.querySelector('.tile-info')).opacity === '0'`, 'Details must be hidden initially');
     evaluate('document.activeElement?.blur()');
     run('mouse', 'move', String(width / 2), String(height / 2));
@@ -47,42 +103,51 @@ try {
     run('hover', '.tile-wrap:first-child');
     run('wait', '200');
     assert(`getComputedStyle(document.querySelector('.tile-info')).opacity === '1'`, 'Hover must reveal details');
+    capture(size, 'card-hover')
     assert(`(() => { const el=document.querySelector('.tile-play button'); const r=el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)); })()`, 'Artwork must not obscure the separate play action');
     run('mouse', 'move', '0', '0');
-    run('focus', '.tile-wrap:first-child .tile-play button');
-    run('wait', '200');
-    assert(`getComputedStyle(document.querySelector('.tile-info')).opacity === '1'`, 'Keyboard focus must reveal details');
+    run('focus', '.tile-wrap:first-child .tile-play button')
+    run('wait', '--fn', `document.querySelector('.browse').getBoundingClientRect().bottom <= document.activeElement.getBoundingClientRect().top`)
+    run('wait', '--fn', `document.querySelector('.tile-wrap:first-child').matches(':focus-within') && getComputedStyle(document.querySelector('.tile-info')).opacity === '1'`)
     capture(size, 'card-focus');
     evaluate('document.activeElement?.blur()');
     run('mouse', 'move', String(width / 2), String(height / 2));
     run('wait', '3200');
-    run('click', '.tile-wrap:first-child .tile');
+    openCover()
     run('wait', '.album-view');
     assert(`!window.__auditCommands.some(c=>c[0]==='play') && document.querySelector('.album-view .detail-cover')`, 'Cover must open album details without starting playback');
-    capture(size, 'album-details');
+    capture(size, 'album-details')
+    run('fill', '[aria-label="Search tracks"]', 'no-such-song')
+    run('click', '.album-view .notice button')
+    assert(`document.activeElement.ariaLabel==='Search tracks' && document.querySelector('.album-view .track-row')`, 'Clearing the track filter restores rows and input focus')
     run('click', button('Back to music'));
     for (const shortcut of ['/', 'Control+k']) {
-      run('click', '.tile-wrap:first-child .tile');
+      openCover()
       run('wait', '.album-view');
       run('press', shortcut);
       assert(`!document.querySelector('.album-view') && document.activeElement.getAttribute('aria-label')==='Search library'`, 'Search shortcuts must close album details before focusing the library');
       run('press', 'Escape');
     }
-    run('click', '.tile-wrap:first-child .tile');
+    openCover()
     run('wait', '.album-view');
-    run('press', 'q');
-    run('wait', '.now-playing');
-    run('press', 'Escape');
+    run('press', 'q')
+    run('wait', '.now-playing')
+    assert(`document.activeElement.ariaLabel==='Close now playing'`, 'Queue must take focus from album detail')
+    run('press', 'Escape')
     run('wait', '--fn', '!document.querySelector(".now-playing")');
     assert(`document.activeElement.classList.contains('bar-toggle')`, 'Details to Queue to Escape must restore playback focus after the details opener disappears');
-    run('hover', '.tile-wrap:first-child');
-    run('click', '.tile-wrap:first-child .tile-play button');
+    run('mouse', 'move', String(width / 2), String(height / 2))
+    run('wait', '--fn', `document.querySelector('.browse').classList.contains('hidden')`)
+    run('hover', '.tile-wrap:first-child')
+    run('click', '.tile-wrap:first-child .tile-play button')
     run('wait', '--fn', '!!document.querySelector(".tile-wrap.listening")');
     assert(`window.__auditCommands.some(c=>c[0]==='play') && document.querySelector('.tile-wrap.listening .listening')`, 'Separate play must start included tracks and show the listening icon');
     run('wait', '--fn', 'window.__auditAudio[0].readyState>=3 && window.__auditAudio[0].currentTime>.2 && window.__auditAudio[0].duration===180');
     run('click', '.bar .btns button[aria-label="Pause"]');
     run('wait', '--fn', '!!document.querySelector(".bar .btns button[aria-label=Play]")');
     assert(`!document.querySelector('.now-playing')`, 'Transport must control playback without opening the player');
+    assert(`document.querySelector('.bar .progress').getBoundingClientRect().width > 0`, 'Playing a track must expose seek')
+    capture(size, 'transport')
     run('focus', '.bar-toggle');
     clickBarBackground();
     run('wait', '.album-view');
@@ -106,7 +171,14 @@ try {
     assert(`document.activeElement.classList.contains('bar-toggle')`, 'Escape must close the album and restore its opening bar control');
     run('click', button('Queue and history'));
     run('wait', '.now-playing');
-    assert(`document.querySelector('.now-playing .detail-cover') !== null && !document.querySelector('.album-view')`, 'The Menu key must open now playing with large artwork');
+    assert(`document.querySelector('.now-playing .detail-cover') !== null && !document.querySelector('.album-view')`, 'The queue must show the current track artwork')
+    if (width >= DOCK_BREAKPOINT) {
+      run('wait', '--fn', `document.querySelector('.now-playing').getBoundingClientRect().left===innerWidth-${DOCK_WIDTH}`)
+      assert(`!document.querySelector('.scroll').inert && ['.scroll','.browse','.bar'].every(selector=>document.querySelector(selector).getBoundingClientRect().right<=innerWidth-${DOCK_WIDTH})`, 'The dock must leave the library and transport usable beside it')
+    } else {
+      assert(`document.querySelector('.scroll').inert && document.querySelector('.now-playing').getBoundingClientRect().bottom<=document.querySelector('.bar').getBoundingClientRect().top`, 'The phone queue must cover the library while leaving transport accessible')
+    }
+    checkBarWidths(width >= DOCK_BREAKPOINT ? width - DOCK_WIDTH : width)
     capture(size, 'now-playing');
     run('click', '.now-playing .song:first-child .track-menu');
     assert(`!!document.querySelector('.now-playing [popover]:popover-open')`, 'Track actions must open on demand');
@@ -152,6 +224,9 @@ try {
     run('fill', '[aria-label="Search listening history"]', 'no-such-song');
     run('wait', '400');
     assert(`!document.querySelector('.recent-song') && document.body.innerText.includes('No plays match')`, 'History search must show a useful no-match state');
+    run('click', '.now-playing .empty .clear-history')
+    run('wait', '.recent-song')
+    assert(`document.activeElement.ariaLabel==='Search listening history' && !document.activeElement.value`, 'Clearing a history filter must restore the search field')
     run('fill', '[aria-label="Search listening history"]', 'Included');
     run('wait', '400');
     assert(`document.querySelectorAll('.recent-song').length>=3`, 'History full-text search must restore matching plays');
@@ -202,6 +277,7 @@ try {
     run('click', '[role="option"]');
     run('wait', '.tile[aria-label^="Open Quiet evenings"]');
     assert(`document.querySelector('[aria-label="Collection type"]').value==='Playlists' && document.querySelector('.bar .meta').innerText===${playingBeforeViews}`, 'Switching to playlists must preserve playback');
+    assert(`document.querySelector('.playlist-title')?.innerText.includes('Quiet evenings')`, 'Playlists must show their name without hover')
     capture(size, 'playlists');
     run('fill', '[aria-label="Collection type"]', 'Albums');
     run('wait', '--fn', 'document.querySelectorAll("[role=option]").length === 1');
@@ -218,7 +294,8 @@ try {
     run('click', button('Choose toolbar mode'));
     assert(`!document.querySelector('[aria-label="Filter by artist"]')`, 'Secondary filters must be hidden initially');
     run('click', button('Library filters'));
-    run('fill', '[aria-label="Filter by artist"]', 'zzzz-no-artist');
+    openField('Filter by artist')
+    run('fill', '[aria-label="Filter by artist"]', 'zzzz-no-artist')
     run('wait', '100');
     assert(`document.querySelector('[aria-label="Filter by artist"]').getAttribute('aria-expanded')==='true' && document.body.innerText.includes('No matches')`, 'Typing must open no-match results');
     run('press', 'Escape');
@@ -310,26 +387,64 @@ try {
     run('mouse', 'move', String(width / 2), String(height / 2));
     run('wait', '3200');
     run('hover', '.tile-wrap:first-child');
-    run('click', '.tile-wrap:first-child .tile');
+    openCover()
     run('wait', '500');
     assert(`Array.from(document.querySelectorAll('section')).every(e=>e.scrollWidth<=e.clientWidth)`, 'Track details must not overflow');
     capture(size, 'track-details');
     run('click', button('Back to music'));
     run('wait', '500');
     run('press', '/');
-    run('fill', '[aria-label="Search library"]', 'Included song 1');
+    const librarySearch = '[aria-label="Search library"]'
+    run('fill', librarySearch, 'Album 010')
+    run('wait', '--fn', `document.querySelector('.matches strong')?.textContent==='1 album matching'`)
+    assert(`!document.querySelector('.results') && document.querySelectorAll('.tile').length===1 && document.querySelector('.tile').ariaLabel.includes('Album 010')`, 'Typing must filter the current wall in place')
+    capture(size, 'filtered-wall')
+    run('press', 'Enter')
+    run('wait', '.results .tile')
+    assert(`document.querySelector('${librarySearch}').value==='Album 010'`, 'Enter must extend the same query')
+    run('click', button('Back to filtered library'))
+    assert(`!document.querySelector('.results') && document.activeElement.matches('${librarySearch}') && document.activeElement.value==='Album 010'`, 'Closing extended search must return to the filtered wall with focus')
+    run('fill', librarySearch, 'Included song 1')
+    run('click', button('Search all music'))
     // The synthetic server's search also matches other songs once it answers: name the row instead of taking the first.
     const addSearched = button('Add Included song 1 with a longer title to queue');
     run('wait', addSearched);
+    run('wait', '250')
+    checkSearchLayout()
+    capture(size, 'search-songs')
+    if (width === viewports[0][0] && viewports.length > 1) {
+      const [phoneWidth, phoneHeight] = viewports.at(-1)
+      run('set', 'viewport', String(phoneWidth), String(phoneHeight))
+      run('wait', '250')
+      checkSearchLayout()
+      run('set', 'viewport', String(width), String(height))
+      run('wait', '250')
+      checkSearchLayout()
+    }
     const commandsBeforeAdd = run('eval', 'window.__auditCommands.length').trim();
     run('click', addSearched);
     assert(`window.__auditCommands.length===${commandsBeforeAdd}`, 'Catalog Add to queue must not start playback');
     run('wait', '.now-playing');
     assert(`document.querySelectorAll('.now-playing .song').length===3 && document.querySelector('.bar .btns button[aria-label="Play"]')`, `Catalog Add to queue must reveal the appended occurrence while playback stays paused; trace=${run('eval', 'JSON.stringify(window.__auditCommands)').trim()}`);
-    run('press', 'Escape');
+    capture(size, 'search-queue')
+    if (width >= DOCK_BREAKPOINT) {
+      run('press', '/')
+      assert(`document.querySelector('.now-playing.docked') && document.activeElement.matches('${librarySearch}')`, 'Search must be usable beside the queue')
+      run('focus', button('Close now playing'))
+    }
+    run('press', 'Escape')
+    assert(`!document.querySelector('.now-playing') && document.querySelector('.results')`, 'Closing queue must keep extended results')
     run('mouse', 'move', String(width / 2), '4');
     run('wait', '200');
-    run('fill', '[aria-label="Search result type"]', 'Songs');
+    openField('Search result type')
+    run('wait', '250')
+    assert(`(() => {
+      const field = document.querySelector('.collection-filter .library-select-field').getBoundingClientRect()
+      const menu = document.querySelector('.library-select-menu').getBoundingClientRect()
+      return Math.abs(field.left - menu.left) <= 1 && Math.abs(field.right - menu.right) <= 1
+    })()`, 'The open result menu must line up with the whole field, including the chevron')
+    capture(size, 'search-menu')
+    run('fill', '[aria-label="Search result type"]', 'Songs')
     run('wait', '--fn', 'document.querySelectorAll("[role=option]").length === 1');
     run('click', '[role="option"]');
     assert(`document.querySelector('[aria-label="Song results"]') && !document.querySelector('[aria-label="Albums results"]')`, 'Catalog result-type selection must narrow the results');
@@ -357,6 +472,46 @@ try {
     run('wait', '3200');
     assert(`getComputedStyle(document.querySelector('.browse')).opacity==='1'`, 'Resting over chrome must keep it visible');
     capture(size, 'hover-chrome');
+    if (width >= DOCK_BREAKPOINT) {
+      // Measure the collection independently of the wall's pointer parallax.
+      evaluate(`(() => {
+        window.__tileTop = tile => tile.getBoundingClientRect().top -
+          new DOMMatrix(getComputedStyle(document.querySelector('.grid')).transform).m42
+        const tile = [...document.querySelectorAll('.grid .tile')].find(tile => window.__tileTop(tile) + tile.offsetHeight > 0)
+        window.__anchorId = tile.dataset.collectionId
+        window.__anchorY = window.__tileTop(tile)
+      })()`)
+      const checkAnchor = action => {
+        run('wait', '450')
+        assert(`[...document.querySelectorAll('.grid .tile')].some(tile =>
+          tile.dataset.collectionId === window.__anchorId && Math.abs(window.__tileTop(tile) - window.__anchorY) <= 2)`,
+          action + ' must preserve the visible collection and its vertical position')
+      }
+      run('click', button('Dig into your music'))
+      checkAnchor('Opening Dig')
+      run('click', button('Dig into your music'))
+      checkAnchor('Closing Dig')
+      run('press', 'q')
+      run('wait', '.now-playing.docked')
+      checkAnchor('Docking the queue')
+      run('press', '/')
+      openField('Show music')
+      const phone = viewports.find(([w]) => w < DOCK_BREAKPOINT)
+      if (phone) {
+        run('set', 'viewport', ...phone.map(String))
+        run('wait', '.now-playing.artwork-view')
+        run('wait', '350')
+        assert(`!document.querySelector('.library-select-menu') && document.activeElement.matches('${button('Close now playing')}')`,
+          'Expanding the dock must close the covered dropdown and transfer focus to the queue')
+        capture(size, 'queue-after-resize')
+        run('set', 'viewport', String(width), String(height))
+        run('wait', '.now-playing.docked')
+        run('wait', '350')
+      } else run('press', 'Escape')
+      run('click', button('Close now playing'))
+      checkAnchor('Closing the queue')
+      run('press', '/')
+    }
     run('focus', '[aria-label="Search library"]');
     run('mouse', 'move', String(width / 2), String(height / 2));
     run('wait', '3200');
@@ -372,26 +527,31 @@ try {
     assert(`!document.querySelector('.browse').classList.contains('hidden')`, 'Scrolling back to the top must reveal the toolbar');
     run('wait', '2100');
     assert(`document.querySelector('.browse').classList.contains('hidden')`, 'Scroll reveal must settle back to the unobstructed wall');
-    run('mouse', 'move', String(width / 2), '35');
-    run('wait', '350');
-    run('focus', button('Library'));
+    const firstInset = `document.querySelector('.tile-wrap').getBoundingClientRect().top-document.querySelector('.scroll').getBoundingClientRect().top-new DOMMatrix(getComputedStyle(document.querySelector('.grid')).transform).m42`
+    assert(`Math.abs((${firstInset})-parseFloat(getComputedStyle(document.querySelector('.grid')).rowGap))<1`, 'Hidden toolbar must leave only the regular tile gap')
+    capture(size, 'collapsed-toolbar')
+    run('mouse', 'move', String(width / 2), '35')
+    run('wait', '350')
+    assert(`!document.querySelector('.browse').classList.contains('hidden') && Math.abs((${firstInset})-parseFloat(getComputedStyle(document.querySelector('.grid')).rowGap))<1 && document.querySelector('.scroll').scrollTop===0`, 'Returning toolbar must overlay the first row without shifting the wall')
+    capture(size, 'overlay-toolbar')
+    run('focus', button('Library'))
     const commandsBeforeModes = run('eval', 'window.__auditCommands.length').trim();
     run('press', 'Tab');
     assert(`document.activeElement.getAttribute('aria-label')==='Library filters' && window.__auditCommands.length===${commandsBeforeModes}`, 'Tab must navigate toolbar choices without changing playback');
     run('press', 'Enter');
     assert(`!!document.querySelector('[aria-label="Filter by artist"]')`, 'Keyboard must activate toolbar modes');
     run('press', 'Escape');
-    run('press', 'Escape');
+    run('press', 'Escape')
     run('mouse', 'move', String(width / 2), '4');
     run('fill', '[aria-label="Collection type"]', 'Playlists');
     run('wait', '--fn', 'document.querySelectorAll("[role=option]").length === 1');
     run('click', '[role="option"]');
-    run('click', '.tile[aria-label^="Open Quiet evenings"]');
+    openCover('.tile[aria-label^="Open Quiet evenings"]')
     run('wait', '--fn', 'document.querySelectorAll(".album-view .track-row").length===3');
     run('click', '.album-view [aria-label="Shuffle"]');
     assert(`document.querySelector('.album-view [aria-label="Shuffle"]').getAttribute('aria-pressed')==='true'`, 'The album Shuffle toggle must press');
     run('click', button('Back to music'));
-    run('click', '.tile[aria-label^="Open Quiet evenings"]');
+    openCover('.tile[aria-label^="Open Quiet evenings"]')
     run('wait', '--fn', 'document.querySelectorAll(".album-view .track-row").length===3');
     assert(`document.querySelector('.album-view [aria-label="Shuffle"]').getAttribute('aria-pressed')==='true'`, 'Shuffle must be the player order, kept across closing and reopening the album');
     run('click', '.album-view [aria-label="Shuffle"]');
@@ -406,7 +566,13 @@ try {
     run('click', '.album-view .track-row:nth-child(3) .track');
     run('wait', '--fn', 'window.__auditAudio[0].paused');
     assert(`document.querySelector('.album-view .track-row:nth-child(3).current .track').getAttribute('aria-label').startsWith('Play ')`, 'Selecting the current occurrence again must pause it');
-    capture(size, 'playlist-duplicate-occurrence');
+    capture(size, 'playlist-duplicate-occurrence')
+    run('click', button('Back to music'))
+    run('click', button('Queue and history'))
+    run('wait', '.now-playing')
+    clickBarBackground()
+    run('wait', '.album-view .track-row:nth-child(3).current')
+    assert(`document.querySelector('.album-view h1').textContent.includes('Quiet evenings') && !document.querySelector('.now-playing') && window.__auditAudio[0].paused`, 'Playback bar must replace the queue with its source playlist and keep the paused occurrence')
     run('click', '.album-view .track-row:nth-child(2) .track-add');
     run('wait', '--fn', 'document.querySelectorAll(".now-playing .song").length===4');
     assert(`window.__auditAudio[0].paused`, 'Per-track Add to queue must append the song without starting playback');
@@ -465,6 +631,11 @@ try {
       assert(`window.__auditCommands.filter(command => command[0] === 'play').length === 1 && !document.querySelector('.browse').classList.contains('hidden')`, 'One completed touch must start playback once, then reveal chrome')
       capture(size, 'touch-first-play')
     }
+    run('reload')
+    run('wait', '.tile-wrap')
+    run('click', button('Dig songs from current view'))
+    run('wait', '.bar .btns button[aria-label="Pause"]')
+    assert(`window.__auditCommands.filter(command => command[0] === 'play').length === 1 && !!document.querySelector('.bar .meta')`, 'Dig from an empty queue must start one track')
     results.push({ size, status: 'passed' });
     console.log(`${size}: passed`);
   }

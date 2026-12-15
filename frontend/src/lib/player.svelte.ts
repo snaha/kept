@@ -219,7 +219,10 @@ export function enqueue(tracks: Track[], { revealQueue = true } = {}) {
   if (remote.send) { remote.send({ type: 'command', name: 'queue', tracks }); return queueVersion; }
   if (player.order === 'random') { randomGrid = undefined; cancelRandomLookup(); player.order = 'normal'; }
   appendToSession(tracks, queueVersion);
-  if (revealQueue) player.queueOpen = true;
+  if (revealQueue) {
+    player.queueTab = 'queue'
+    player.queueOpen = true
+  }
   return queueVersion;
 }
 function shuffleEntries() {
