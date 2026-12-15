@@ -2,20 +2,20 @@
 // Pure: the tag values, the file name and the folder names in, candidates out. Every repair is a rule
 // that holds for any library ("a web address is not part of an artist's name"), never a value learned
 // from one. Types: tag-repair.d.ts.
-import { cleanTitle, norm, parseFileName, sameArtist } from './reconstruct-match.js'
+import { cleanTitle, isVarious, norm, parseFileName, sameArtist } from './reconstruct-match.js'
 
 export const REPAIR_SOURCE_ID = 'kept-rules'
 export const REPAIR_LABEL = 'Kept rules'
 // Rules whose answer is suggested track by track and never taken with a whole album at once: a case is how someone
 // chose to write a name, which one file's name does not settle for an album.
-const PER_TRACK = new Set(['case-from-file'])
+const PER_TRACK = new Set(['case-from-file', 'split-title:act'])
 // How sure each rule is. A rule that removes something that cannot be part of a name is near certain;
 // one that has to choose where a name ends is less so. A file's name that writes the same words as a shouted tag
 // in another case had the case right in every measured instance: all of the tagging lab's, and 17 of 17 in a
 // private 149-track collection whose own titles were shouted (docs/tagging-lab.md, step 6); 0.8 sits below that
 // count's lower 95% bound (0.82), and never changed a title or an act that was right. One collection is weak evidence
 // for every library, so the value is provisional, and the rule acts track by track (PER_TRACK).
-export const REPAIR_CONFIDENCE = Object.freeze({ website: 0.85, 'track-number': 0.75, 'artist-prefix': 0.8, 'split-title': 0.6, 'case-from-file': 0.8 })
+export const REPAIR_CONFIDENCE = Object.freeze({ website: 0.85, 'track-number': 0.75, 'artist-prefix': 0.8, 'split-title': 0.6, 'split-title:act': 0.8, 'case-from-file': 0.8 })
 
 // A value that names nothing: what servers and rippers write when they know nothing.
 const PLACEHOLDER = /^\s*(?:\[?(?:unknown|untitled|no title|unknown (?:artist|album|title))\]?|(?:audio ?)?track ?\d{1,3}|piste ?\d{1,3}|titel ?\d{1,3})\s*$/i
@@ -70,10 +70,11 @@ export function dashAmbiguous(stem, stems) {
   return others.length < PATTERN_FILES || others.filter(other => DASH.test(other)).length / others.length < PATTERN_SHARE
 }
 
-// info: { title, artist, track?, file, siblings: [titles of the folder's files, this one included] }.
-// Returns [{ field, value, rule, confidence }]. A rule that has to guess where a name ends acts only when
-// something else agrees: the file's own name, or the same pattern across the folder.
-export function repairCandidates({ title = '', artist = '', track, file = '', siblings = [] }) {
+// info: { title, artist, albumartist?, track?, file, siblings: [titles of the folder's files, this one included],
+// acts: [the folder's other files' artists], stems: [the folder's other file names, numbers and extensions off] }.
+// Returns [{ field, value, rule, confidence }]. A rule that has to guess where a name ends acts only when something
+// else agrees: the file's own name, the same pattern across the folder, or the folder's tags naming the act it reads.
+export function repairCandidates({ title = '', artist = '', albumartist = '', track, file = '', siblings = [], acts = [], stems = [] }) {
   const out = []
   const add = (field, value, rule) => {
     const text = typeof value === 'string' ? value.trim() : ''
@@ -108,7 +109,19 @@ export function repairCandidates({ title = '', artist = '', track, file = '', si
     const rest = tail.join(' - ')
     const pattern = share(text => DASH.test(text)) >= PATTERN_SHARE
     if (sameArtist(head, artist) && (named(rest) || share(text => sameArtist(text.split(DASH)[0], artist) && DASH.test(text)) >= PATTERN_SHARE)) add('title', rest, 'artist-prefix')
-    else if (isJunk(artist) && (named(rest) || pattern)) { add('title', rest, 'split-title'); add('artist', head, 'split-title') }
+    else if (isJunk(artist)) {
+      // With no artist, the act it reads is confirmed when the album artist is that act, or most of the folder's other
+      // artists are (more than half): written the same, case aside ('Home' is not 'Home and Away', nor 'U.P.' 'Up'), and never junk or
+      // a compilation's 'Various Artists'. One sibling of a compilation proves nothing.
+      const exact = other => typeof other === 'string' && !isJunk(other) && !isVarious(other) && other.trim().toLowerCase() === head.trim().toLowerCase()
+      const credited = acts.filter(other => !isJunk(other))
+      const credits = !isJunk(head) && (exact(albumartist) || (credited.length >= PATTERN_FILES && credited.filter(exact).length / credited.length > PATTERN_SHARE))
+      // A file named with the whole tag reads 'Act - Title' only in a folder whose other names start with the act: in
+      // one named by title alone, its name says the title is the whole tag ('Velo - Reprise').
+      const layout = stems.length >= PATTERN_FILES && stems.filter(other => DASH.test(other) && exact(other.split(DASH)[0])).length / stems.length > PATTERN_SHARE
+      const confirmed = credits && (!ends(title) || (norm(stem) === norm(title) && layout))
+      if (confirmed) { add('title', rest, 'split-title:act'); add('artist', head, 'split-title:act') } else if (named(rest) || pattern) { add('title', rest, 'split-title'); add('artist', head, 'split-title') }
+    }
   }
   // One candidate per field and value, the surest rule's.
   const best = new Map()

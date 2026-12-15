@@ -164,3 +164,35 @@ test("a blank mark stands only over the server's stand-in: a title that is one o
   assert.deepEqual(marks({ title: 'Sun', artist: 'Velo' }), [true, undefined], "another copy's name, and a written artist")
   assert.deepEqual(marks({ title: 'Sun Rise', artist: '' }), [undefined, true], 'a title from another copy, a provider or the user')
 })
+
+test("with no artist, a title's 'Act - ' is split off when the album artist or most of the folder's artists are that act", () => {
+  const split = info => repairCandidates({ title: 'Velo - Kite', artist: '', file: '/m/Dawn/03 Kite and more.mp3', ...info }).map(item => [item.field, item.value, item.rule, item.confidence, item.bulk])
+  const confirmed = [['title', 'Kite', 'split-title:act', 0.8, false], ['artist', 'Velo', 'split-title:act', 0.8, false]]
+  assert.deepEqual(split({ albumartist: 'Velo' }), confirmed)
+  assert.deepEqual(split({ acts: ['velo', 'Velo', 'Ida'] }), confirmed, "most of the folder's artists, case aside")
+  assert.deepEqual(split({ acts: ['Velo', 'Ida', 'Oslo'] }), [], "one sibling of a compilation")
+  assert.deepEqual(split({ acts: ['Velo', 'Velo', 'Ida', 'Oslo'] }), [], 'half is not most')
+  assert.deepEqual(split({ title: 'Home and Away - Reprise', albumartist: 'Home' }), [], 'a partial credit')
+  assert.deepEqual(split({ title: 'Up - Reprise', albumartist: 'U.P.' }), [], 'punctuation is part of a name')
+  assert.deepEqual(split({ title: 'Track 1 - Reprise', acts: ['Track 1', 'Track 1', 'Track 1'] }), [], 'junk names no act')
+  assert.deepEqual(split({ title: 'Various Artists - Kite', albumartist: 'Various Artists' }), [], 'nor does a compilation')
+  assert.deepEqual(split({ artist: 'Ida', albumartist: 'Velo' }), [], 'a track with an artist of its own keeps its title')
+  // A file named with the whole tag: in a folder named by title alone, the name says the title is the whole tag.
+  const whole = stems => split({ title: 'Velo - Reprise', albumartist: 'Velo', file: '/m/Dawn/03 - Velo - Reprise.mp3', stems })
+  assert.deepEqual(whole(['Kite', 'Moss', 'Fern']), [])
+  assert.deepEqual(whole(['Velo - Kite', 'Velo - Moss', 'Fern', 'Dawn']), [], 'half the names are no layout')
+  assert.deepEqual(whole(['Velo - Kite', 'Velo - Moss', 'Velo - Fern']).map(item => item[1]), ['Reprise', 'Velo'], 'a folder named Act - Title reads it so')
+  assert.ok(!compareField([{ value: 'Velo - Kite', sourceId: 'local', label: 'File tags', confidence: 0.6, basis: 'file-tags' }, { value: 'Kite', sourceId: 'tagsmith', label: 'Kept rules', confidence: 0.8, basis: 'tagsmith', bulk: false }], 'Velo - Kite').confident, 'never with a whole album')
+})
+
+test("through the local source, the folder's other artists confirm the act a title starts with", async () => {
+  const { folderCandidates } = await import('./tagsmith-suggest.js')
+  const library = { classify: () => ({ class: 'album', stats: { identified: 0 } }), plan: () => ({ decisions: [] }), categorize: () => ({}), relPath: (roots, file) => file, propose: () => ({ files: [] }) }
+  const files = [['Kite', 'Velo'], ['Moss', 'Velo'], ['Fern', 'Velo'], ['Velo - Sun', '']].map(([title, artist], index) => ({ path: `/m/Dawn/0${index + 1} track.mp3`, tags: { title, artist, track: '' }, extra: {}, raw: {}, duration: 0, pictures: [] }))
+  const local = folderCandidates(library, '/m/Dawn', files).get('/m/Dawn/04 track.mp3')
+  assert.deepEqual(local.filter(item => item.rule === 'split-title:act').map(item => [item.field, item.value]), [['title', 'Sun'], ['artist', 'Velo']])
+  // Named with the whole tag, in a folder whose names start with the act.
+  const named = files.map((info, index) => ({ ...info, path: `/m/Dawn/0${index + 1} - Velo - ${['Kite', 'Moss', 'Fern', 'Sun'][index]}.mp3` }))
+  const read = folderCandidates(library, '/m/Dawn', named).get('/m/Dawn/04 - Velo - Sun.mp3')
+  assert.deepEqual(read.filter(item => item.rule === 'split-title:act').map(item => item.value), ['Sun', 'Velo'])
+})

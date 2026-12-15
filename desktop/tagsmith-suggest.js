@@ -73,7 +73,7 @@ export function folderCandidates(library, dir, files) {
   return new Map(files.map((info, index) => [info.path, [
     ...tagsmithCandidates(proposals.get(info.path), { ambiguous: dashAmbiguous(stems[index], stems) }),
     ...[
-      ...repairCandidates({ title: info.tags.title, artist: info.tags.artist, track: info.tags.track || undefined, file: info.path, siblings }),
+      ...repairCandidates({ title: info.tags.title, artist: info.tags.artist, albumartist: info.tags.albumartist, track: info.tags.track || undefined, file: info.path, siblings, acts: artists.filter((_, other) => other !== index), stems: stems.filter((_, other) => other !== index) }),
       ...template[index],
       ...albumCandidates({ artist: info.tags.artist, albumartist: info.tags.albumartist, dir, others: artists.filter((_, other) => other !== index), file: info.path, title: info.tags.title }),
     ].map(({ field, value, confidence, rule, bulk, checked }) => ({ field, value, confidence, rule, ...bulk === undefined ? {} : { bulk }, ...checked === undefined ? {} : { checked }, basis: TAGSMITH_BASIS, label: REPAIR_LABEL })),
