@@ -6,11 +6,13 @@ import { session } from './api.svelte'
 import { library, pick, setMode, songsOf, tileIdOf, watchCatalog } from './library.svelte'
 import { catalogSearch, disposeCatalogSearch, moreCatalogSearch, startCatalogSearch } from './catalog-search.svelte'
 import { catalogSource, primePlayback, setCatalogEnabled } from './catalog-source.svelte'
-import { collectionPlayback, disposePlayback, player } from './player.svelte'
+import { collectionPlayback, disposePlayback, enqueue, play, player } from './player.svelte'
+import { watchQueueMetadata } from './queue-metadata.svelte'
+import Queue from './Queue.svelte'
 import { resolveTrackPlayback } from './playback-ref'
 import { albumPlays, catalog, metadata, saveMetadata, syncDecisions, loadCatalog } from './discovery.svelte'
 import { activity, loadActivity, resetActivity, undoActivity } from './activity.svelte'
-import { createCatalogBridge, createFakeCatalogService, type CatalogBridge, type CatalogService, type ScanFile } from './catalog'
+import { createCatalogBridge, createFakeCatalogService, type CatalogBridge, type CatalogService, type ScanFile, type SuggestedTrack } from './catalog'
 import type { JobsStatus } from './jobs.svelte'
 import AlbumReview from './album-review.svelte'
 import ActivityPanel from './activity-panel.svelte'
@@ -499,6 +501,79 @@ describe('reviewing an album', () => {
     await openMenu()
     expect(item()).toBeUndefined()
   })
+
+  it('names the reviewed track as the list shows it after its title is corrected', async () => {
+    install(); jobs(0)
+    const stop = watchCatalog()
+    await setMode('albums')
+    const tracks = await songsOf(tileOf('Record'))
+    render(CollectionDetails, { tile: tileOf('Record'), onclose: () => {} })
+    const heading = () => document.querySelector('section[aria-label^="Details of the track"] h3')?.textContent
+    const opener = await vi.waitFor(() => { const button = document.querySelector<HTMLButtonElement>('[aria-label="Details and suggestions for Second"]'); expect(button).toBeTruthy(); return button! })
+    opener.click()
+    await vi.waitFor(() => expect(heading()).toBe('Track details: Second'))
+    // What the user is typing in the review stays, with focus, through the refresh.
+    const own = document.querySelector<HTMLInputElement>('section[aria-label^="Details of the track"] fieldset[data-field=artist] input[type=text]')!
+    own.focus(); own.value = 'Band Two'; own.dispatchEvent(new Event('input', { bubbles: true })); await tick()
+    await bridge.applyTrackReview({ assetId: tracks[1].rawId, values: { title: 'Second (Live)' } })
+    changed()
+    await vi.waitFor(() => expect(heading()).toBe('Track details: Second (Live)'), REFRESH_WAIT)
+    const after = document.querySelector<HTMLInputElement>('section[aria-label^="Details of the track"] fieldset[data-field=artist] input[type=text]')!
+    expect([after.value, document.activeElement]).toEqual(['Band Two', after])
+    stop()
+  })
+
+  it('lets Escape in a track review and in the album-wide summary close only them, and leaves focus the user moved alone', async () => {
+    let offered = true, answer = () => {}, suggested: SuggestedTrack[] = []
+    install({
+      albumSuggestions: async ({ albumId }) => ({ albumId, complete: true, tracks: offered ? suggested : [] }),
+      applyAlbumSuggestions: async ({ changeId }) => { await new Promise<void>(resolve => { answer = resolve }); offered = false; return { applied: true, changeId: changeId!, changes: 1, tracks: 1, skipped: 0 } },
+    }); jobs(0)
+    await setMode('albums')
+    const tracks = await songsOf(tileOf('Record'))
+    suggested = [{ assetId: tracks[1].rawId, title: 'Second', changes: [{ field: 'title', from: 'Second', to: 'Second (Live)', by: ['MusicBrainz'] }] }]
+    const close = vi.fn()
+    render(CollectionDetails, { tile: tileOf('Record'), onclose: close })
+    const escape = (target: Element) => target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    const trackReview = () => document.querySelector('section[aria-label^="Details of the track"]')
+
+    // A typed value is dropped first, then the review closes and gives focus back to its row. The album stays.
+    const details = await vi.waitFor(() => { const opener = document.querySelector<HTMLButtonElement>('[aria-label="Details and suggestions for Second"]'); expect(opener).toBeTruthy(); return opener! })
+    details.click()
+    const own = await vi.waitFor(() => { const text = trackReview()?.querySelector<HTMLInputElement>('fieldset[data-field=title] input[type=text]'); expect(text).toBeTruthy(); return text! })
+    own.focus(); own.value = 'Mine'; own.dispatchEvent(new Event('input', { bubbles: true })); await tick()
+    // The album menu lies over the review: Escape closes it first, and the draft stays.
+    const menu = document.querySelector<HTMLButtonElement>('[aria-label="Album menu"]')!
+    menu.click(); await tick()
+    escape(document.querySelector('#album-actions button')!); await tick()
+    expect([document.querySelector('#album-actions'), own.value, !!trackReview(), document.activeElement]).toEqual([null, 'Mine', true, menu])
+    own.focus()
+    escape(own); await tick()
+    expect([own.value, !!trackReview(), close.mock.calls.length]).toEqual(['', true, 0])
+    escape(own); await tick()
+    expect([trackReview(), document.activeElement, close.mock.calls.length]).toEqual([null, details, 0])
+
+    // Escape in the album-wide summary closes the summary, not the album's details.
+    document.querySelector<HTMLButtonElement>('[aria-label="Album menu"]')!.click(); await tick()
+    ;[...document.querySelectorAll<HTMLButtonElement>('#album-actions button')].find(entry => entry.textContent === 'Album details & changes')!.click()
+    const toggle = await vi.waitFor(() => { const button = document.querySelector<HTMLButtonElement>('.suggest .toggle'); expect(button?.disabled).toBe(false); return button! })
+    toggle.click(); await tick()
+    const accept = document.querySelector<HTMLButtonElement>('.suggest .go')!
+    accept.focus(); escape(accept); await tick()
+    expect([document.querySelector('.suggest .summary'), !!document.querySelector('.suggest'), document.activeElement, close.mock.calls.length]).toEqual([null, true, toggle, 0])
+
+    // While it is saved the user moves on to another control: focus stays there once nothing is left to accept.
+    toggle.click(); await tick()
+    document.querySelector<HTMLButtonElement>('.suggest .go')!.click()
+    const back = document.querySelector<HTMLButtonElement>('[aria-label="Back to music"]')!
+    back.focus()
+    // Focus the user took elsewhere is theirs, also once it has fallen back to the page.
+    back.blur()
+    answer()
+    await vi.waitFor(() => expect(toggle.disabled).toBe(true))
+    await tick()
+    expect([document.activeElement, close.mock.calls.length]).toEqual([document.body, 0])
+  })
 })
 
 describe('the activity list', () => {
@@ -550,5 +625,129 @@ describe('the activity list', () => {
     await loadActivity()
     await undoActivity('repair-1', 0)
     expect([activity.entries[0].operations?.map(item => item.undone), activity.error]).toEqual([[false, false], 'This was changed again since, so it was left as it is.'])
+  })
+})
+
+describe('a corrected title already in the queue', () => {
+  it('is shown in place by the queue and the now-playing entry, and again after an undo, without touching ids, order or the audio', async () => {
+    install(); jobs(0)
+    await setMode('albums')
+    const tile = tileOf('Record'), tracks = await songsOf(tile)
+    await play(tracks.map(track => ({ ...track, playbackOrigin: tile })), 1)
+    await vi.waitFor(() => expect(player.playing).toBe(true))
+    const stop = watchQueueMetadata()
+    render(Queue, { onclose: () => {}, options: (() => {}) as never })
+    await tick()
+    const entries = () => player.queue.map(entry => [entry.queueEntryId, entry.id, entry.catalogRef])
+    const before = entries(), audios = TestAudio.made.length, main = TestAudio.made.find(audio => !audio.paused)!, src = main.src
+    const names = () => [...document.querySelectorAll('.song .t')].map(item => item.firstChild?.textContent)
+    expect(names()).toEqual(['First', 'Second'])
+
+    const { assetId } = (await bridge.catalogAlbum({ albumId: tile.rawId })).album!.tracks[1]
+    expect(assetId).toBe(tracks[1].rawId)
+    const applied = await bridge.applyTrackReview({ assetId, values: { title: 'Second (Remastered)', artist: 'Band Two' }, changeId: 'change:queue-1' })
+    expect(applied.applied).toBe(true)
+    changed()
+    await vi.waitFor(() => expect(names()).toEqual(['First', 'Second (Remastered)']), REFRESH_WAIT)
+    expect([player.song?.title, player.song?.artist]).toEqual(['Second (Remastered)', 'Band Two'])
+    // Only the text changed: entry IDs, catalog refs, order, the current occurrence and the audio are as they were.
+    expect([entries(), player.index, player.playing, TestAudio.made.length, main.src, main.paused]).toEqual([before, 1, true, audios, src, false])
+
+    expect(await bridge.undo({ id: 'change:queue-1' })).toEqual({ status: 'undone' })
+    changed()
+    await vi.waitFor(() => expect(names()).toEqual(['First', 'Second']), REFRESH_WAIT)
+    expect([entries(), player.index, player.song?.artist, main.paused]).toEqual([before, 1, 'Band', false])
+    stop()
+  })
+
+  it('shows the corrected title on a catalog track that joins the queue later with the old one', async () => {
+    install(); jobs(0)
+    await setMode('albums')
+    const tile = tileOf('Record'), tracks = await songsOf(tile)
+    await play([{ ...tracks[0], playbackOrigin: tile }], 0)
+    const stop = watchQueueMetadata()
+    await bridge.applyTrackReview({ assetId: tracks[1].rawId, values: { title: 'Second (Remastered)' } })
+    changed()
+    await new Promise(resolve => setTimeout(resolve, SAVE_DELAY * 2))
+    // A phone whose album view is older than the correction adds the track as it knew it.
+    enqueue([{ ...tracks[1], playbackOrigin: tile }], { revealQueue: false })
+    const added = player.queue[1].queueEntryId
+    expect(player.queue[1].title).toBe('Second')
+    await vi.waitFor(() => expect(player.queue.map(entry => entry.title)).toEqual(['First', 'Second (Remastered)']), REFRESH_WAIT)
+    expect(player.queue[1].queueEntryId).toBe(added)
+    stop()
+  })
+
+  it('writes nothing from an album read that a newer catalog change overtook', async () => {
+    const reads: { release: () => void }[] = []
+    let holding = false
+    // The read takes what the catalog says when it is asked, and answers when the test lets it.
+    const read = vi.fn(async (request: { albumId: string }) => {
+      const answer = await bridge.catalogAlbum(request)
+      if (holding) await new Promise<void>(resolve => { reads.push({ release: resolve }) })
+      return answer
+    })
+    install({ catalogAlbum: read }); jobs(0)
+    await setMode('albums')
+    const tile = tileOf('Record'), tracks = await songsOf(tile)
+    await play(tracks.map(track => ({ ...track, playbackOrigin: tile })), 0)
+    const stop = watchQueueMetadata()
+    await new Promise(resolve => setTimeout(resolve, SAVE_DELAY * 2))
+    holding = true
+    await bridge.applyTrackReview({ assetId: tracks[0].rawId, values: { title: 'Older' } })
+    changed()
+    await vi.waitFor(() => expect(reads).toHaveLength(1), REFRESH_WAIT)
+    holding = false
+    await bridge.applyTrackReview({ assetId: tracks[0].rawId, values: { title: 'Newer' } })
+    changed()
+    // The older read answers before the refresh for the newer change has started: it is not shown.
+    reads[0].release()
+    await tick(); await tick()
+    expect(player.queue[0].title).toBe('First')
+    await vi.waitFor(() => expect(player.queue[0].title).toBe('Newer'), REFRESH_WAIT)
+    stop()
+  })
+
+  it('asks for no more albums once disposed, even when the read it was waiting on fails', async () => {
+    let fail = () => {}, watching = false
+    const asked: string[] = []
+    // Only the watcher's reads are counted; the first of them fails when the test says so.
+    const read = vi.fn(async (request: { albumId: string }) => {
+      if (watching) {
+        asked.push(request.albumId)
+        if (asked.length === 1) await new Promise<void>((_, reject) => { fail = () => reject(new Error('offline')) })
+      }
+      return bridge.catalogAlbum(request)
+    })
+    install({ catalogAlbum: read }); jobs(0)
+    await setMode('albums')
+    const record = tileOf('Record'), other = tileOf('Another')
+    await play([...(await songsOf(record)).map(track => ({ ...track, playbackOrigin: record })), ...(await songsOf(other)).map(track => ({ ...track, playbackOrigin: other }))], 0)
+    watching = true
+    const stop = watchQueueMetadata()
+    await vi.waitFor(() => expect(asked).toHaveLength(1), REFRESH_WAIT)
+    stop()
+    fail()
+    await new Promise(resolve => setTimeout(resolve, SAVE_DELAY))
+    expect(asked).toHaveLength(1)
+  })
+
+  it('keeps what the queue shows when the album cannot be read, and stops watching when disposed', async () => {
+    const read = vi.fn(bridge.catalogAlbum)
+    install({ catalogAlbum: read }); jobs(0)
+    await setMode('albums')
+    const tile = tileOf('Record'), tracks = await songsOf(tile)
+    await play(tracks.map(track => ({ ...track, playbackOrigin: tile })), 0)
+    const stop = watchQueueMetadata()
+    read.mockRejectedValueOnce(new Error('offline'))
+    changed()
+    await new Promise(resolve => setTimeout(resolve, SAVE_DELAY * 2))
+    expect(player.queue.map(entry => entry.title)).toEqual(['First', 'Second'])
+    stop()
+    const asked = read.mock.calls.length
+    await bridge.applyTrackReview({ assetId: tracks[0].rawId, values: { title: 'Changed' } })
+    changed()
+    await new Promise(resolve => setTimeout(resolve, SAVE_DELAY * 2))
+    expect([read.mock.calls.length, player.queue[0].title]).toEqual([asked, 'First'])
   })
 })

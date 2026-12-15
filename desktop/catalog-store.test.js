@@ -114,6 +114,7 @@ test('upgrading a legacy catalog keeps its streams until ingest can replace them
     ALTER TABLE album_tracks DROP COLUMN scan_numbering;
     ALTER TABLE file_hashes DROP COLUMN file_version;
     DROP INDEX search_rows_artist;
+    DROP TABLE suggestion_cache;
     DELETE FROM catalog_meta WHERE key='projection_format';
     PRAGMA user_version=${LEGACY_LOCATION_SCHEMA};
   `)
@@ -197,4 +198,22 @@ test('the scanner remembers and prunes file hashes per source', t => {
   store.call('storeFileHashes', { sourceId: folder.id, entries: [entry('one', T2)], prune: true })
   assert.deepEqual(store.call('fileHashes', { sourceId: folder.id }), { entries: [entry('one', T2)] })
   assert.throws(() => store.call('fileHashes', { sourceId: 'folder-none' }), /^Error: unknown-source:/)
+})
+
+test('a catalog saved before suggestions kept the album they read gains the column and keeps its answers', t => {
+  const directory = temporary()
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const file = path.join(directory, 'library.sqlite')
+  new CatalogStore(file).close()
+  const raw = new DatabaseSync(file)
+  raw.exec(`
+    ALTER TABLE suggestion_cache DROP COLUMN album;
+    INSERT INTO suggestion_cache(asset_id, source_id, query, candidates, fetched_at, issued) VALUES('asset:old', 'musicbrainz', 'q', '[]', ${T1}, ${T1});
+    PRAGMA user_version=${CATALOG_SCHEMA_VERSION - 1};
+  `)
+  raw.close()
+  const store = new CatalogStore(file)
+  t.after(() => store.close())
+  assert.equal(store.schemaVersion(), CATALOG_SCHEMA_VERSION)
+  assert.deepEqual(store.all('SELECT asset_id, album FROM suggestion_cache').map(row => ({ ...row })), [{ asset_id: 'asset:old', album: null }])
 })

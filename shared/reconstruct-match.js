@@ -13,7 +13,7 @@ const NUMBER_WEIGHT = 0.15
 // A signal that is absent on either side neither helps nor hurts.
 const NEUTRAL = 0.5
 // Seconds: two lengths this close are the same take, and from DURATION_VETO on they are another one.
-const DURATION_SAME = 3
+export const DURATION_SAME = 3
 const DURATION_VETO = 30
 const MS_PER_SECOND = 1000
 // Below this title similarity two tracks are never paired, whatever their length and number say.
@@ -111,10 +111,25 @@ export function similarity(a, b, cut = false) {
   const head = 1 - levenshtein(short, long.slice(0, short.length)) / short.length
   return head >= PREFIX_SIMILARITY ? Math.max(PREFIX_SIMILARITY, whole) : whole
 }
+// A lower bound of the edit distance between two keys, cheap to work out: the letters one has that the other lacks.
+// Counted in UTF-16 units, as the edit distance is, so the bound holds for any string.
+function letterDistance(x, y) {
+  const counts = new Map()
+  for (let index = 0; index < x.length; index++) counts.set(x.charCodeAt(index), (counts.get(x.charCodeAt(index)) ?? 0) + 1)
+  for (let index = 0; index < y.length; index++) counts.set(y.charCodeAt(index), (counts.get(y.charCodeAt(index)) ?? 0) - 1)
+  let more = 0, fewer = 0
+  for (const count of counts.values()) { if (count > 0) more += count; else fewer -= count }
+  return Math.max(more, fewer)
+}
+const SAME_ARTIST_SIMILARITY = NAME_SIMILARITY + (1 - NAME_SIMILARITY) / 2
 // The same act, however the tag spells or extends it: 'GlassOrchard', 'Glass Orchard', 'Glass Orchard feat. Ivo Brandt'.
+// Names whose letters alone set them too far apart are not compared letter by letter (the answer is the same).
 export function sameArtist(a, b) {
   if (!known(a) || !known(b)) return false
-  return squash(a) === squash(b) || similarity(a, b) >= NAME_SIMILARITY + (1 - NAME_SIMILARITY) / 2 || squash(primaryCredit(a)) === squash(primaryCredit(b))
+  const x = squash(a), y = squash(b)
+  if (x === y) return true
+  const near = x && y && 1 - letterDistance(x, y) / Math.max(x.length, y.length) >= SAME_ARTIST_SIMILARITY
+  return (near && similarity(a, b) >= SAME_ARTIST_SIMILARITY) || squash(primaryCredit(a)) === squash(primaryCredit(b))
 }
 
 // Minimum-cost assignment of rows to columns (Hungarian, O(n^3)). cost is square.
@@ -202,7 +217,7 @@ export function assignTracks(locals, slots) {
 
 export const releaseSlots = release => release.media.flatMap(medium => medium.tracks.map(track => ({
   disc: medium.position, position: track.position, title: track.title, recordingId: track.recordingId,
-  duration: track.length > 0 ? track.length / MS_PER_SECOND : undefined,
+  duration: track.length > 0 ? track.length / MS_PER_SECOND : undefined, artist: track.artist,
 })))
 
 // How well a release holds an album-sized set of local tracks, and whether the policy accepts it.

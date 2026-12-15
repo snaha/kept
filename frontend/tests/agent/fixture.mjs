@@ -67,6 +67,8 @@ export const bootstrap = (controlAudit = false) => {
 
 // A stand-in for the desktop catalog bridge over the fixture's synthetic albums, installed with ?catalog=bridge.
 // It holds field provenance, locks and one route-authored change set in memory; no catalog is stored.
+// The track review's sources are faked here: file tags and Navidrome repeat the fixture's title, while
+// "MusicBrainz" and "File name" are invented values, so that the first track of every album has a disagreement.
 export const catalogStandIn = () => {
   const w = window;
   if (!new URLSearchParams(location.search).has('catalog')) return;
@@ -81,12 +83,19 @@ export const catalogStandIn = () => {
   })));
   const shape = album => { const o = state.overrides[album.id] ?? {}; return { ...album, ...Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.value])) }; };
   const sorted = (items, sort) => [...items].sort((a, b) => sort === 'title' ? a.title.localeCompare(b.title) : sort === 'added' ? b.addedAt - a.addedAt : (a.artist ?? '').localeCompare(b.artist ?? '') || a.title.localeCompare(b.title));
-  const tracksOf = album => [1, 2].map(n => ({ id: `occ-${album.id}-${n}`, albumId: album.id, assetId: `asset-${album.id}-${n}`, position: n, track: n, duration: 180, availability: 'available', title: `Catalog song ${album.id.replace(/^album:album-/, '')} take ${n}`, artist: album.artist, links: [{ sourceId: 'navidrome', externalId: `song-${album.id.replace(/^album:album-/, '')}-${n}` }] }));
+  const listeners = new Set(), changed = () => { state.version++; for (const listener of [...listeners]) listener(); };
+  // Track fields the user set: asset ID -> field -> value. trackChanges are their receipts, newest first.
+  const trackFields = {}, trackChanges = [];
+  const tracksOf = album => [1, 2].map(n => ({ id: `occ-${album.id}-${n}`, albumId: album.id, assetId: `asset-${album.id}-${n}`, position: n, track: n, duration: 180, availability: 'available', title: `Catalog song ${album.id.replace(/^album:album-/, '')} take ${n}`, artist: album.artist, links: [{ sourceId: 'navidrome', externalId: `song-${album.id.replace(/^album:album-/, '')}-${n}` }] }))
+    .map(track => ({ ...track, ...trackFields[track.assetId] }));
+  const MB_SURE = 0.9, NAME_SURE = 0.5, TAGS_SURE = 0.6;
+  const trackOf = async assetId => { const [, albumId, n] = /^asset-(album:album-\d+)-(\d)$/.exec(assetId) ?? []; const album = (await load()).map(shape).find(a => a.id === albumId); return album && { album, n: Number(n), tags: { title: `Catalog song ${albumId.replace(/^album:album-/, '')} take ${n}`, artist: album.artist } }; };
+  const applyTrack = (change, undo, only, onlyAsset) => { for (const op of change.operations) { const assetId = op.assetId ?? change.assetId; if (op.undone !== !undo || (only && op.field !== only) || (onlyAsset && assetId !== onlyAsset)) continue; const fields = trackFields[assetId] ??= {}; if (undo && op.before === op.tags) delete fields[op.field]; else fields[op.field] = undo ? op.before : op.after; op.undone = undo; } changed(); };
   const words = q => q.toLowerCase().split(/\s+/).filter(Boolean);
   w.musicCatalog = {
     // ?estimates=on gives every album an anchor and an estimated energy, the way the analysed library does.
     albums: async () => ({ albums: estimates ? Object.fromEntries((await load()).map(a => [a.links[0].externalId, { albumId: a.id, favorite: false, availability: 'available', traits: {} }])) : {} }), setTrait: async () => ({ applied: true }), setFavorite: async () => ({ applied: true }), migrate: async () => ({ migrated: [], pending: [] }),
-    consent: async () => ({}), setConsent: async () => ({}), tool: async () => ({}), onChange: () => () => {},
+    consent: async () => ({}), setConsent: async () => ({}), tool: async () => ({}), onChange: listener => { listeners.add(listener); return () => listeners.delete(listener); },
     estimatedTraits: async () => ({ albums: estimates ? Object.fromEntries((await load()).map((a, i) => [a.id, { energy: { value: (i * ENERGY_STEP) % PERCENT } }])) : {} }),
     // ?similar=sound answers with the next albums as sound neighbours, ?similar=listening with an album that is not analysed yet.
     similarAlbums: async ({ albumId }) => {
@@ -116,9 +125,51 @@ export const catalogStandIn = () => {
     },
     setField: async ({ albumId, field, value }) => { if (state.locks[albumId]?.[field] === 'kept') {} (state.overrides[albumId] ??= {})[field] = { value }; state.version++; return { applied: true }; },
     lockField: async ({ albumId, field, locked }) => { (state.locks[albumId] ??= {})[field] = locked; state.version++; return { applied: true }; },
-    undoField: async ({ albumId, field }) => { delete state.overrides[albumId]?.[field]; state.version++; return { status: 'undone' }; },
-    activity: async () => ({ total: 1, entries: [{ id: 'change-route-1', at: state.route.at, actor: 'kept', route: 'Release lookup', summary: 'Release lookup set the year of Album 002', undone: state.route.undone, undoable: !state.route.undone, operations: [{ index: 0, label: 'Year', before: '1972', after: '1984', undone: state.route.undone }] }] }),
-    undo: async () => { state.route.undone = true; state.version++; return { status: 'undone' }; },
+    undoField: async ({ albumId, assetId, field }) => {
+      if (assetId !== undefined) { const change = trackChanges.find(c => c.operations.some(op => (op.assetId ?? c.assetId) === assetId && op.field === field && !op.undone)); if (!change) return { status: 'blocked', reason: 'nothing-to-undo', blockedBy: [] }; applyTrack(change, true, field, assetId); return { status: 'undone' }; }
+      delete state.overrides[albumId]?.[field]; state.version++; return { status: 'undone' };
+    },
+    trackReview: async ({ assetId }) => {
+      const track = await trackOf(assetId);
+      if (!track) return { assetId, fields: [], complete: true };
+      const set = trackFields[assetId] ?? {}, file = (value, confidence = TAGS_SURE) => [{ value, sourceId: 'folder-a', label: 'File tags', confidence, basis: 'file-tags' }, { value, sourceId: 'navidrome', label: 'Navidrome', confidence, basis: 'file-tags' }];
+      const offered = {
+        title: [...file(track.tags.title), { value: track.n === 1 ? track.tags.title.replace(/^Catalog song (\d+) take 1$/, 'Catalog Song $1 (Take 1)') : track.tags.title, sourceId: 'musicbrainz', label: 'MusicBrainz', confidence: MB_SURE }, { value: track.tags.title, sourceId: 'tagsmith-filename', label: 'File name', confidence: NAME_SURE }],
+        artist: [...file(track.tags.artist), { value: track.tags.artist, sourceId: 'musicbrainz', label: 'MusicBrainz', confidence: MB_SURE }],
+      };
+      return { assetId, albumId: track.album.id, complete: true, fields: ['title', 'artist'].map(field => ({ field, value: set[field] ?? track.tags[field], origin: set[field] === undefined ? 'tags' : 'user', undoable: set[field] !== undefined, candidates: [...offered[field], ...(set[field] === undefined ? [] : [{ value: set[field], sourceId: 'user', label: 'You', confidence: 1 }])] })) };
+    },
+    applyTrackReview: async ({ assetId, values, changeId }) => {
+      const track = await trackOf(assetId), set = trackFields[assetId] ?? {};
+      const operations = Object.entries(values).filter(([field, value]) => value.trim() !== (set[field] ?? track.tags[field])).map(([field, value]) => ({ field, before: set[field] ?? track.tags[field], after: value.trim(), tags: track.tags[field], undone: true }));
+      if (!operations.length) return { applied: false, reason: 'unchanged' };
+      const change = { id: changeId ?? `change-track-${trackChanges.length + 1}`, at: Date.now(), assetId, summary: `Reviewed the details of ${set.title ?? track.tags.title}`, operations };
+      trackChanges.unshift(change); applyTrack(change, false);
+      return { applied: true, changeId: change.id, fields: operations.map(op => op.field) };
+    },
+    // Album-wide accept: the tracks whose MusicBrainz title differs from the one shown and that the user has not set.
+    albumSuggestions: async ({ albumId }) => {
+      const album = (await load()).map(shape).find(a => a.id === albumId);
+      const tracks = [];
+      for (const track of album ? tracksOf(album) : []) {
+        const set = trackFields[track.assetId] ?? {}, review = (await w.musicCatalog.trackReview({ assetId: track.assetId })).fields.find(f => f.field === 'title');
+        const best = review.candidates.find(c => c.sourceId === 'musicbrainz');
+        if (set.title === undefined && best && best.value !== review.value) tracks.push({ assetId: track.assetId, title: review.value, changes: [{ field: 'title', from: review.value, to: best.value, by: ['MusicBrainz'] }] });
+      }
+      return { albumId, tracks, complete: true };
+    },
+    applyAlbumSuggestions: async ({ albumId, items, changeId }) => {
+      const sent = trackChanges.find(c => c.id === changeId);
+      const operations = [];
+      for (const { assetId, field, value } of items) { const track = await trackOf(assetId), set = trackFields[assetId] ?? {}; if (track && set[field] === undefined && value !== track.tags[field]) operations.push({ assetId, field, before: track.tags[field], after: value, tags: track.tags[field], undone: true }); }
+      if (!operations.length) return sent ? { applied: true, changeId, changes: sent.operations.length, tracks: new Set(sent.operations.map(op => op.assetId)).size, skipped: 0 } : { applied: false, reason: 'unchanged' };
+      const change = { id: changeId ?? `change-track-${trackChanges.length + 1}`, at: Date.now(), summary: 'Accepted suggested details for an album', operations };
+      trackChanges.unshift(change);
+      applyTrack(change, false);
+      return { applied: true, changeId: change.id, changes: operations.length, tracks: new Set(operations.map(op => op.assetId)).size, skipped: items.length - operations.length };
+    },
+    activity: async () => ({ total: 1 + trackChanges.length, entries: [...trackChanges.map(c => ({ id: c.id, at: c.at, actor: 'you', summary: c.summary, undone: c.operations.every(op => op.undone), undoable: c.operations.some(op => !op.undone), operations: c.operations.map((op, index) => ({ index, label: op.field === 'title' ? 'Title' : 'Artist', before: op.before, after: op.after, undone: op.undone })) })), { id: 'change-route-1', at: state.route.at, actor: 'kept', route: 'Release lookup', summary: 'Release lookup set the year of Album 002', undone: state.route.undone, undoable: !state.route.undone, operations: [{ index: 0, label: 'Year', before: '1972', after: '1984', undone: state.route.undone }] }] }),
+    undo: async ({ id }) => { const change = trackChanges.find(c => c.id === id); if (change) applyTrack(change, true); else { state.route.undone = true; state.version++; } return { status: 'undone' }; },
   };
 };
 

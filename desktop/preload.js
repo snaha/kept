@@ -54,10 +54,20 @@ contextBridge.exposeInMainWorld('musicCatalog', {
   setField: request => catalogCall('set-field', request),
   lockField: request => catalogCall('lock-field', request),
   undoField: request => catalogCall('undo-field', request),
+  trackReview: request => catalogCall('track-review', request),
+  applyTrackReview: request => catalogCall('apply-track-review', request),
+  albumSuggestions: request => catalogCall('album-suggestions', request),
+  applyAlbumSuggestions: request => catalogCall('apply-album-suggestions', request),
   onChange: callback => {
     const listener = () => callback()
     ipcRenderer.on('catalog:changed', listener)
     return () => ipcRenderer.removeListener('catalog:changed', listener)
+  },
+  // A kept suggestion for one track changed. Nothing else did: only an open review of it needs to look again.
+  onSuggestionsChange: callback => {
+    const listener = (_event, change) => { if (typeof change?.assetId === 'string') callback(change.assetId) }
+    ipcRenderer.on('catalog:suggestions-changed', listener)
+    return () => ipcRenderer.removeListener('catalog:suggestions-changed', listener)
   },
 })
 

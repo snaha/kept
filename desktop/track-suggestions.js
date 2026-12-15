@@ -1,0 +1,58 @@
+import { folderSourceId } from './catalog-ingest.js'
+import { planSuggestions } from '../shared/suggestion-sources.js'
+
+// The main-process side of the track review's live sources: the hook the catalog bridge calls
+// (kept answers at once, stale or missing ones asked again in the background), and the `suggest`
+// job class pieces (what a job is handed, how its answer is kept).
+//
+// Background work goes through the job queue (docs/kept/a2.md), so it waits for playback and runs
+// in a low-priority process. A suggestion is never an observation: it is kept in suggestion_cache and
+// only offered next to the stored values.
+
+export const SUGGEST_CLASS = 'suggest'
+// Above the reconstruction ladder: the user asked for this one by opening a track.
+export const SUGGEST_PRIORITY = 10
+const SUBJECT_SEPARATOR = '|'
+
+export const suggestionSubject = (assetId, sourceId) => `${assetId}${SUBJECT_SEPARATOR}${sourceId}`
+
+// What a job is handed when it starts: the track as it is now, and the consent as it is now.
+// A track whose title or artist changed since the job was queued answers the new question.
+export async function prepareSuggestion(job, store, appVersion) {
+  const context = await store.suggestionContext({ assetId: job.payload.assetId, sourceId: job.payload.sourceId })
+  return { ...job.payload, ...context, appVersion }
+}
+
+// A stale answer throws, so the queue retries the job and it asks the question as it is now.
+// The result names the question it answered: the track as it was when the job started.
+export async function commitSuggestion(job, result, store, now = Date.now) {
+  if (!result?.candidates) return { status: 'skipped' }
+  const stored = await store.storeSuggestions({ assetId: job.payload.assetId, sourceId: job.payload.sourceId, query: result.query, candidates: result.candidates, fetchedAt: now(), issued: job.payload.issued, places: result.places, album: result.album })
+  if (stored.status === 'stale') throw new Error('The track changed while its suggestions were being fetched')
+  return stored
+}
+
+// store: the catalog store. enqueue: worker.enqueue. folders: the music folders now.
+// An answer that changed is announced with onChanged, so an open review replaces its options in place.
+export function createTrackSuggestions({ store, enqueue, folders = () => [], now = Date.now }) {
+  let lastIssued = 0
+  // Strictly increasing, so two refreshes asked for in one millisecond still have an order.
+  const issue = () => (lastIssued = Math.max(now(), lastIssued + 1))
+  return {
+    // The hook of createCatalogBridge: { candidates, refreshing }. Never waits for a service.
+    async suggestions({ assetId, fields }) {
+      const { entries, online } = await store.suggestionCache({ assetId })
+      const { served, due, query } = planSuggestions({ entries, fields, now: now(), online })
+      let refreshing = false
+      if (due.length) {
+        const roots = Object.fromEntries(folders().map(folder => [folderSourceId(folder), folder]))
+        const issued = issue()
+        try {
+          await enqueue(due.map(sourceId => ({ class: SUGGEST_CLASS, subject: suggestionSubject(assetId, sourceId), priority: SUGGEST_PRIORITY, payload: { assetId, sourceId, query, issued, roots } })))
+          refreshing = true
+        } catch { /* the kept answers are still shown */ }
+      }
+      return { candidates: served, refreshing }
+    },
+  }
+}

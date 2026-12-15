@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { validateCatalogChange } from '../shared/catalog-rules.js'
 import { LADDER_POLICY, MUSICBRAINZ_SOURCE, ACOUSTID_SOURCE, ROUTES, ROUTE_STATUSES, runLadder } from '../shared/reconstruct.js'
-import { PAIR_MARGIN, assignTracks, chooseRelease, cleanTitle, discOfTitle, evaluateRelease, hungarian, parseFileName, sameArtist, similarity } from '../shared/reconstruct-match.js'
+import { NAME_SIMILARITY, PAIR_MARGIN, assignTracks, chooseRelease, cleanTitle, discOfTitle, evaluateRelease, hungarian, known, parseFileName, primaryCredit, sameArtist, similarity, squash } from '../shared/reconstruct-match.js'
 import { MIN_INTERVAL_MS, cacheOf, createMusicBrainz, reduceRelease } from './musicbrainz.js'
 
 const SECOND = 1000
@@ -51,6 +51,10 @@ test('text keys compare names the way people type them', () => {
   assert.ok(sameArtist('Glass Orchard', 'GlassOrchard'))
   assert.ok(sameArtist('Glass Orchard feat. Ivo Brandt', 'Glass Orchard'))
   assert.ok(!sameArtist('DJ Kestrel', 'Mara Vale'))
+  // The cheap bound before the edit distance never changes an answer, whatever the string, a lone surrogate included.
+  const unpruned = (a, b) => known(a) && known(b) && (squash(a) === squash(b) || similarity(a, b) >= NAME_SIMILARITY + (1 - NAME_SIMILARITY) / 2 || squash(primaryCredit(a)) === squash(primaryCredit(b)))
+  const pairs = [['!!!!!!!!\u{1F600}', '!!!!!!!!\ud83d!\ude00'], ['Velo', 'Vel0'], ['Glass Orchard', 'Glas Orchard'], ['Mara Vale', 'Mara Vale feat. Ida'], ['Ida', 'Oslo'], ['Ångström', 'Angstrom']]
+  for (const [a, b] of pairs) assert.equal(sameArtist(a, b), unpruned(a, b), `${a} / ${b}`)
   assert.ok(similarity('Where The Tide Turns', 'Where The Tide Turns So Slow?', true) >= 0.9)
   assert.equal(cleanTitle('Lanternlight.mp3'), 'Lanternlight')
   assert.equal(cleanTitle('Lanternlight'), undefined)

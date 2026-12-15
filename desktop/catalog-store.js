@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { JOB_METHODS, JOB_MIGRATION, JobQueue } from './job-queue.js'
 import { RECONSTRUCT_METHODS, RECONSTRUCT_MIGRATION, ReconstructStore } from './reconstruct-store.js'
+import { SUGGESTION_ALBUM_MIGRATION, SUGGESTION_METHODS, SUGGESTION_MIGRATION, SuggestionStore } from './suggestion-store.js'
 import { MAX_PLAYBACK_LINKS } from '../shared/catalog-bridge.js'
 import {
   APPROVING_CLASSES, CONSENT_KEYS, TRAIT_FIELD_PREFIX, TRAIT_NAMES, USER_SOURCE, USER_SOURCE_ID, catalogError, isCatalogId,
@@ -20,13 +21,13 @@ export const DEFAULT_ALBUM_PAGE = 50
 export const MAX_ALBUM_PAGE = 500
 export const CATALOG_METHODS = Object.freeze([
   'registerSource', 'listSources', 'ingestScan', 'linkProvider', 'resolveProviderId', 'recordObservation',
-  'recordUserDecision', 'getAlbum', 'getAsset', 'listAlbums', 'getConsent', 'setConsent',
+  'recordUserDecision', 'getAlbum', 'getAsset', 'listObservations', 'listAlbums', 'getConsent', 'setConsent',
   'commitChangeSet', 'undoChangeSet', 'undoField', 'getChangeSet', 'listChangeSets',
   'listCatalogAlbums', 'getCatalogAlbum', 'searchCatalog', 'getPlaybackLinks', 'rebuildProjections', 'verifyProjections',
 ])
 // Not part of CatalogService: the scanner's memory of which file had which payload hash.
 // analysisCandidates is the analyser's view of the assets.
-export const STORE_METHODS = Object.freeze([...CATALOG_METHODS, 'fileHashes', 'storeFileHashes', 'analysisCandidates', ...JOB_METHODS, ...RECONSTRUCT_METHODS])
+export const STORE_METHODS = Object.freeze([...CATALOG_METHODS, 'fileHashes', 'storeFileHashes', 'analysisCandidates', ...JOB_METHODS, ...RECONSTRUCT_METHODS, ...SUGGESTION_METHODS])
 export const MAX_CANDIDATE_PAGE = 500
 
 // Entry n takes the schema from version n to n + 1. Never edit a released entry: add one.
@@ -86,7 +87,9 @@ RECONSTRUCT_MIGRATION,
 `, `
   ALTER TABLE locations ADD COLUMN legacy_playback INTEGER NOT NULL DEFAULT 0;
   UPDATE locations SET legacy_playback=1 WHERE provider_source_id IS NULL AND provider_track_id IS NULL;
-`]
+`,
+// What the sources outside the catalog suggested for a track (suggestion-store.js). Never observations.
+SUGGESTION_MIGRATION, SUGGESTION_ALBUM_MIGRATION]
 export const CATALOG_SCHEMA_VERSION = MIGRATIONS.length
 
 const SUBJECT_KINDS = ['album', 'asset']
@@ -146,6 +149,7 @@ export class CatalogStore {
     this.ledger = createLedger(this)
     this.jobs = new JobQueue(this)
     this.reconstruct = new ReconstructStore(this)
+    this.suggestions = new SuggestionStore(this)
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;')
     this.migrate()
     this.run('INSERT OR IGNORE INTO sources(id, kind, label, evidence_class, licence, analysis_allowed, network) VALUES(?,?,?,?,?,?,?)',
@@ -176,7 +180,7 @@ export class CatalogStore {
   call(method, request) {
     if (!STORE_METHODS.includes(method)) throw new Error('Unknown catalog operation')
     const input = request === undefined ? undefined : plain(request)
-    const owner = JOB_METHODS.includes(method) ? this.jobs : RECONSTRUCT_METHODS.includes(method) ? this.reconstruct : this
+    const owner = JOB_METHODS.includes(method) ? this.jobs : RECONSTRUCT_METHODS.includes(method) ? this.reconstruct : SUGGESTION_METHODS.includes(method) ? this.suggestions : this
     return plain(owner[method](input) ?? {})
   }
   close() { this.db.close() }
@@ -474,13 +478,14 @@ export class CatalogStore {
         return { assetIds: [], albumIds: [], conflicts: [] }
       }
       const known = snapshot.complete ? this.all('SELECT path, asset_id FROM locations WHERE source_id=? AND availability<>?', source.id, 'missing') : []
-      const seen = new Set(), groups = new Map(), assetIds = [], tagged = [], changed = new Set()
+      const seen = new Set(), groups = new Map(), assetIds = [], tagged = [], changed = new Set(), relocated = new Set()
       for (const file of snapshot.files) {
         const assetId = `asset:${file.contentHash}:${file.size}`
-        tagged.push({ assetId, tags: file.tags })
+        tagged.push({ assetId, tags: file.tags, path: file.path, track: file.track })
         // A changed asset, duration, location or stream ID can change the projection.
         const located = this.get('SELECT asset_id, availability, provider_source_id, provider_track_id, legacy_playback, seen_at FROM locations WHERE source_id=? AND path=?', source.id, file.path)
-        if (located && located.asset_id !== assetId) this.touch({ kind: 'asset', id: located.asset_id })
+        if (located && located.asset_id !== assetId) { this.touch({ kind: 'asset', id: located.asset_id }); relocated.add(located.asset_id) }
+        if (!located || located.asset_id !== assetId || located.availability !== 'available') relocated.add(assetId)
         const stored = this.run(`INSERT INTO assets(id, content_hash, size, duration) VALUES(?,?,?,?)
           ON CONFLICT(id) DO UPDATE SET duration=excluded.duration WHERE excluded.duration IS NOT NULL AND duration IS NOT excluded.duration`,
         assetId, file.contentHash, file.size, file.duration)
@@ -503,7 +508,9 @@ export class CatalogStore {
         if (seen.has(path)) continue
         this.run('UPDATE locations SET availability=? WHERE source_id=? AND path=?', 'missing', source.id, path)
         this.touch({ kind: 'asset', id: assetId })
+        relocated.add(assetId)
       }
+      this.suggestions.forgetLocal(relocated)
       const conflicts = []
       const albumIds = provider ? this.anchor(provider, snapshot.observedAt, groups, conflicts) : []
       for (const { subject, field, value } of tagObservations(tagged, assetId => this.albumOf(assetId))) this.observeTag(source, subject, field, value, snapshot.observedAt)
@@ -576,6 +583,10 @@ export class CatalogStore {
   getAsset(request) {
     const row = typeof request?.assetId === 'string' ? this.get('SELECT * FROM assets WHERE id=?', request.assetId) : undefined
     return { asset: row && this.assetView(row) }
+  }
+  listObservations(request) {
+    const subject = this.requireSubject(request?.subject)
+    return { observations: this.all('SELECT * FROM observations WHERE subject_kind=? AND subject_id=? ORDER BY seq', subject.kind, subject.id).map(observationOf) }
   }
   getPlaybackLinks(request) {
     const ids = request?.assetIds

@@ -128,6 +128,7 @@ export async function mainHarness({ setupComplete = false, migrationError, launc
       export function createLibraryService({ onCatalogChange }) {
         state.publishRepair = onCatalogChange
         return { hashJobs: { prefetch: async () => {}, hash: async () => { throw new Error('No audio in this fixture') } },
+          suggest: { async interrupt() {} },
           reconstruct: { async enqueuePending() {}, async interrupt() { state.interruptedAfter = state.catalogs[0].calls.at(-1) } },
           async start() {}, async stop() {}, async status() { return { mode: 'idle', classes: {} } }, reportPlayback() {}, playbackEnded() {},
           async analyse() {}, async pauseAnalysis(paused) { state.pauses.push(paused) }, async analysisCoverage() { return { tracks: 0 } },

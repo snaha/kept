@@ -102,6 +102,22 @@ describe('control host', () => {
     expect(FakeSocket.all.length).toBe(2);
     stop();
   });
+  it('sends a title corrected in place to the phone without changing the queue entry', async () => {
+    const stop = startControlHost(url => new FakeSocket(url) as unknown as WebSocket)
+    desktop.status = ready(HOST_PORT); await tick()
+    const socket = FakeSocket.all[0]
+    socket.open()
+    socket.receive({ type: 'command', name: 'queue', tracks: [track] })
+    await tick()
+    const [entry] = player.queue
+    entry.title = 'Song (Remastered)'; entry.artist = 'Band Two'
+    await tick()
+    const part = socket.sent.at(-1) as { type: string; part: string; complete: boolean }
+    expect(part).toMatchObject({ type: 'queue', complete: true })
+    expect((JSON.parse(part.part) as Track[]).map(sent => [sent.queueEntryId, sent.title, sent.artist])).toEqual([[entry.queueEntryId, 'Song (Remastered)', 'Band Two']])
+    stop()
+  })
+
   it('addresses duplicate queue occurrences by identity and ignores stale queue edits', () => {
     player.queue = [
       { ...track, queueEntryId: 'first' },

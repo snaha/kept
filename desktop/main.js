@@ -16,6 +16,7 @@ import { migrateStorage } from './storage-migration.js';
 import { normalizeMusicFolders, prepareMusicRoot, profileMusicFolders } from './music-folders.js';
 import { CATALOG_BRIDGE_METHODS, CATALOG_CHANGING_OPERATIONS, createCatalogBridge, validateCatalogBridgeRequest } from '../shared/catalog-bridge.js'
 import { createLibraryService } from './library-service.js'
+import { createTrackSuggestions } from './track-suggestions.js'
 import { ResourcePolicy } from './resource-policy.js'
 import { createLanCatalog, createLanShare, LAN_PREFIX } from './lan-catalog.js'
 import { createToolRunner } from '../shared/tool-runner.js'
@@ -254,6 +255,8 @@ app.whenReady().then(async () => {
     tools: toolRunner,
     estimates: createEstimatedTraits({ features: featureDatabase.store, method }),
     soundSimilarity: createSoundSimilarity({ catalog: catalogDatabase.service, features: featureDatabase.store, method }),
+    // What MusicBrainz and Tagsmith say about a track: kept answers at once, the rest fetched by background jobs that wait for playback.
+    suggestions: createTrackSuggestions({ store: catalogDatabase.store, enqueue: jobs => library.worker.enqueue(jobs), folders: () => profileMusicFolders(config) }).suggestions,
   })
   lanCatalog = createLanCatalog({ bridge: catalogBridge, sharePassword: () => st?.sharePassword, shareAddresses })
   // An unplugged drive keeps its albums and tags: they are shown as unavailable, never dropped.
@@ -267,7 +270,7 @@ app.whenReady().then(async () => {
       if (CATALOG_CHANGING_OPERATIONS.includes(operation) && (value.status === 'undone' || value.applied)) for (const win of BrowserWindow.getAllWindows()) win.webContents.send('catalog:changed')
       if (operation === 'set-consent') {
         // Running jobs must drop their saved permission and reread the cluster.
-        if (request.consent === 'online-lookups' && request.value === 'denied') await library.reconstruct.interrupt()
+        if (request.consent === 'online-lookups' && request.value === 'denied') await Promise.all([library.reconstruct.interrupt(), library.suggest.interrupt()])
         void queueReconstruction()
       }
       return { value }
@@ -290,6 +293,7 @@ app.whenReady().then(async () => {
     store: catalogDatabase.store, fork: electronFork, policy, appVersion: app.getVersion(), analysis,
     onProgress: status => sendToWindows('jobs:changed', status),
     onCatalogChange: broadcastRepairs,
+    onSuggestionsChange: assetId => { if (!shuttingDown) sendToWindows('catalog:suggestions-changed', { assetId }) },
     onError: error => console.error('Kept jobs:', error.message),
   })
   // The user can pause sound analysis; the choice lasts across launches. The queue is kept while paused.

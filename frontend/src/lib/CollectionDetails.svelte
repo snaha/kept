@@ -11,6 +11,8 @@
   import CollectionPlayback from './CollectionPlayback.svelte';
   import AlbumTraits from './AlbumTraits.svelte';
   import AlbumReview from './album-review.svelte';
+  import TrackReview from './track-review.svelte';
+  import AlbumSuggestions from './album-suggestions.svelte';
   import SimilarLane from './similar-lane.svelte';
   import { closeSimilar, findSimilarAlbums, similar, similarAvailable } from './similar-albums.svelte';
   import { isVirtualCollection } from './virtual-catalog';
@@ -71,16 +73,33 @@
     if (event.key !== 'Escape' || event.defaultPrevented) return
     event.preventDefault()
     event.stopPropagation()
-    if (preferences) preferences = false
-    else if (reviewing) reviewing = false
-    else if (actions) {
+    // The menu lies over the panels: it closes first, and a draft under it stays.
+    if (actions) {
       actions = false
-      document.querySelector<HTMLButtonElement>('[aria-label="Album menu"]')?.focus()
-    } else if (query) query = ''
+      menuTrigger?.focus({ preventScroll: true })
+    } else if (preferences) preferences = false
+    else if (reviewing) reviewing = false
+    else if (reviewedTrack) closeTrackReview()
+    else if (query) query = ''
     else onclose()
   }
   // Provenance, corrections and undo exist for albums of the library's own catalog, in the desktop app.
   const reviewable = $derived(tile.kind === 'album' && isVirtualCollection(tile) && typeof window.musicCatalog?.albumReview === 'function');
+  // One track at a time is compared with what the sources say. The button that opened it gets focus back.
+  const trackReviewable = $derived(reviewable && typeof window.musicCatalog?.trackReview === 'function');
+  let reviewedTrack = $state<Track>(), reviewOpener: HTMLButtonElement | undefined;
+  function reviewTrack(track: Track, opener: HTMLButtonElement) {
+    const same = reviewedTrack?.id === track.id;
+    reviewedTrack = same ? undefined : track; reviewOpener = same ? undefined : opener; reviewing = false;
+  }
+  // A refresh replaces the track rows: the open review names the track as the list shows it now. Only its
+  // asset ID and title are handed on, so a refresh that leaves them as they were does not start the review over.
+  const reviewedNow = $derived(reviewedTrack && (tracks.find(track => track.id === reviewedTrack?.id) ?? reviewedTrack));
+  const reviewedAsset = $derived(reviewedNow?.rawId), reviewedTitle = $derived(reviewedNow?.title ?? '');
+  function closeTrackReview() { reviewedTrack = undefined; (reviewOpener?.isConnected ? reviewOpener : menuTrigger)?.focus({ preventScroll: true }); reviewOpener = undefined; }
+  // Another album closes it. A background refresh hands over the same album again and leaves it open.
+  const reviewedAlbum = $derived(tile.id);
+  $effect(() => { reviewedAlbum; untrack(() => { reviewedTrack = undefined; reviewOpener = undefined; }); });
   // "More like this" is offered for albums of the library's own catalog, in the desktop app.
   const similarOffered = $derived(tile.kind === 'album' && isVirtualCollection(tile) && similarAvailable());
   const similarShown = $derived(similarOffered && similar.albumId === tile.rawId && similar.status !== 'idle');
@@ -100,7 +119,7 @@
             <button role="menuitem" disabled={!tracks.some(track => track.available)} onclick={() => { void addCollection(tile); actions = false; }}>Add to queue</button>
             <button role="menuitem" onclick={() => { preferences = !preferences; actions = false; }}>Album preferences &amp; Dig tags</button>
             {#if similarOffered}<button role="menuitem" onclick={() => { actions = false; menuTrigger?.focus({ preventScroll: true }); void findSimilarAlbums(tile); }}>More like this</button>{/if}
-            {#if reviewable}<button role="menuitem" onclick={() => { reviewing = !reviewing; actions = false; menuTrigger?.focus({ preventScroll: true }); }}>Album details &amp; changes</button>{/if}
+            {#if reviewable}<button role="menuitem" onclick={() => { reviewing = !reviewing; reviewedTrack = undefined; actions = false; menuTrigger?.focus({ preventScroll: true }); }}>Album details &amp; changes</button>{/if}
             {#if session.admin}<button role="menuitem" onclick={() => openOverlay('share')}>Share</button>{/if}
             <button role="menuitem" onclick={() => openOverlay('visualizer')}>Visualizer</button>
           </div>{/if}
@@ -116,7 +135,8 @@
           if (event.currentTarget.getAttribute('src') === coverImage.url) coverImage = { ...coverImage, failed: true };
         }} />
       {:else}<div class="no-art detail-cover" role="img" aria-label="Artwork unavailable for {tile.title}">{tile.title}</div>{/if}
-      {#if reviewing && reviewable}<AlbumReview albumId={tile.rawId} title={tile.title} />{/if}
+      {#if reviewing && reviewable}<AlbumReview albumId={tile.rawId} title={tile.title} />{#if trackReviewable}<AlbumSuggestions albumId={tile.rawId} title={tile.title} />{/if}{/if}
+      {#if reviewedAsset && trackReviewable}<TrackReview assetId={reviewedAsset} title={reviewedTitle} onclose={closeTrackReview} />{/if}
       {#if preferences}<AlbumTraits {tile} />{/if}
     </div>
   {/snippet}
@@ -150,6 +170,7 @@
             <span class="track-name">{track.title}{#if track.artist && (tile.kind === 'playlist' || track.artist !== tile.sub)}<span class="track-artist"> · {track.artist}</span>{/if}{#if !track.available}<span class="unavailable"> · Unavailable</span>{/if}</span>
             <span class="duration">{fmt(track.duration)}</span>
           </button>
+          {#if trackReviewable && track.catalogRef?.kind === 'asset'}<button class="track-add" aria-pressed={reviewedTrack?.id === track.id} aria-label="Details and suggestions for {track.title}" title="Details & suggestions" onclick={event => reviewTrack(track, event.currentTarget)}><Icon name="info" size={16} /></button>{/if}
           <button class="track-add" disabled={!track.available} aria-label="Add {track.title} to queue" title="Add to queue" onclick={() => enqueue([{ ...track, playbackOrigin: tile }])}><Icon name="plus" size={16} /></button>
         </div>
       {/each}
@@ -197,7 +218,7 @@
   .track-name { min-width: 0; font-size: 16px; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .track-artist, .unavailable { color: var(--play-muted); }
   .duration { color: var(--play-text); font-size: 16px; line-height: 24px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .track-add { display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; padding: 0; border: 0; border-radius: 10px; background: transparent; }
-  .track-add:hover { background: var(--play-line); }
+  .track-add:hover, .track-add[aria-pressed=true] { background: var(--play-line); }
   .album-count { margin: 32px 0 0; font-size: 14px; line-height: 20px; }
   .notice button { min-height: 44px; padding: 8px 12px; color: var(--play-text); font: inherit; background: transparent; border: 1px solid var(--play-line); border-radius: var(--ui-radius); cursor: pointer; }
   .notice button:hover { background: var(--play-line); }
