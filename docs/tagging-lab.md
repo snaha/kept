@@ -9,7 +9,9 @@ only a final check, reported as totals.
 `desktop/tagging-lab/` builds what the track review would show for every track, with the app's own code
 (the music server's reading of the tags, the automatic title cleanup, the local suggestion source and
 `compareField`), and scores it against the truth. A fresh library is assumed: values a user already set are
-not modelled.
+not modelled. Copies of one recording in different folders are one catalog asset, as the audio hash makes them, and
+are named by the catalog's own projection over all of them (`tagObservations`, scanned in path order); each copy's
+damage is still judged on its own tags. A real library run groups copies by the app's own audio hash.
 
 - `generate.js` invents albums, multi-disc albums, compilations, loose folders and folders of copies from
   made-up syllables, names the files in one of several layouts and damages the tags. Clean folders are the
@@ -18,6 +20,16 @@ not modelled.
 - **dev** is the split the tagger's author looks at. **holdout** comes from `sealed/holdout.js`, written by
   a reviewer who does not work on the tagger (in this project, Codex). The author of a tagger change does not
   read that file; it is only run. When a reviewer judges the holdout has leaked into the tagger, they replace it.
+- **clean** is the negative control: a library nobody damaged, in dev and holdout layouts alike, drawn from its
+  own stream. Every change there is a false change.
+- Every library is also reviewed scanned the other way round (files in reverse order, copies in reverse order):
+  a field whose outcome changes is **unstable**. Today copies of a recording are named by whichever the scan lists
+  last, so the order shows. The local source sorts a folder's files itself, so within a folder the reversal
+  changes nothing; it exercises the order of copies across folders.
+- Read, not gated: where each recoverable field that is not fixed is lost (**absent**: no option is the truth;
+  **outranked**: another value is suggested or ranked first; **unsure**: the truth ranks first but is not
+  suggested), and what each rule's changes came to (fixed, wrong, miscased, partial, false), with the rule named.
+  Absent means the next step must generate candidates; unsure means it must choose them.
 - `score.js` judges each title and artist by what the user ends up with by accepting what Kept suggests,
   against what the catalog showed before Kept changed anything:
 
@@ -32,22 +44,29 @@ not modelled.
 | false | healthy fields changed, automatically or by a suggestion, per 100 healthy (case-only in brackets) | never up |
 | noise | wrong options shown next to the value, per 100 fields | not much up |
 | ece | gap between the stated confidence of the top new option and how often it is right (with its sample size) | down |
+| unstable | fields whose outcome depends on the order a scan lists files in, per 100 fields | never up |
 
 ## The loop
 
 1. Branch from the last kept step. Make one change, in the shared code the app runs.
-2. `node tagging-lab/run.js --compare tagging-lab/baseline.json` (seconds). Both runs use the same seeds and
-   generator version, or the comparison refuses. **KEEP** when a split gains a point of fix, fixAll or offer
-   and no split loses any of them, wrong, miscased or false rise by more than 0.5 per 100, noise by more than
-   5 per 100, or ece by more than 0.05.
-3. Check other seeds (`--seeds 11,12,13`) so the gain is not one library's luck, and read the damage and
-   evidence tables for what is still unsolved.
-4. Locally, a real library: `node tagging-lab/run.js --library <folder> --key <answer-key.json>`, totals only.
-   The answer key and the library stay out of the repository.
-5. Kept: `--write-baseline tagging-lab/baseline.json` in the same commit; `tagging-lab.test.js` applies the same
+2. `node tagging-lab/run.js --compare tagging-lab/baseline.json` (seconds, seeds 1–5). Both runs use the same
+   seeds and generator version, or the comparison refuses. **KEEP** when a split gains a point of fix, fixAll or
+   offer and the gain holds across libraries (at least three seeds measured on both sides, and the mean of the
+   per-seed gains less two standard errors stays above zero), and no split loses any of them, wrong, miscased or false rise by more than 0.5 per 100, noise by more
+   than 5 per 100, unstable rises at all, or ece by more than 0.05.
+3. Check other seeds (`--seeds 11,12,13`) so the gain is not one library's luck, and read the funnel, the damage,
+   evidence and rule tables for what is still unsolved.
+4. Locally, a real library: `node tagging-lab/run.js --library <folder> [--key <answer-key.json>]`, totals only.
+   The answer key and the library stay out of the repository. Three measurements: `checked` against the answer
+   key; `real-clean`, every track whose title and artist say something taken as right, so any change there is
+   false; `self-damage`, those tags damaged in memory the way dev is damaged (three times), so the repair meets
+   the library's own layouts. Both take what is written as right, which is not always the truth.
+5. Every synthetic run is a look at the holdout. Looks are logged, uncommitted, in `fixtures/local/`, and the run
+   warns past 40 looks at one holdout: then the reviewer writes a fresh one. Decide a change before looking.
+6. Kept: `--write-baseline tagging-lab/baseline.json` in the same commit; `tagging-lab.test.js` applies the same
    rule in CI, so a later change cannot fall behind. Skipped: the branch stays as a record, and the next step
    builds on the last kept one.
-6. Codex validates the step (tests, measurements, a review of the change) before it is kept, and adds a line
+7. Codex validates the step (tests, measurements, a review of the change) before it is kept, and adds a line
    to the log below.
 
 Rules that keep it honest: never add a rule for one track of a real library; new damage seen in the wild goes
@@ -55,9 +74,20 @@ into `generate.js` with invented names before it is fixed; the holdout is never 
 
 ## Log
 
+Generator 5, seeds 1–5, copies as one asset. Real library: a private 149-track collection (19 checked fields).
+
+| Step | Branch | dev fix / offer / wrong / false / unstable | holdout fix / offer / wrong / false / unstable | real self-damage fix / wrong; real-clean false | Verdict |
+|---|---|---|---|---|---|
+| Lab v2 baseline (steps 1 and 3) | `feat/tagging-lab-v2` | 56.4% / 83.2% / 1.07 / 0.11 / 1.45 | 16.3% / 16.3% / 1.43 / 0.04 / 1.89 | 55.8% / 0.91; 0.37 | Checked 4 of 19, 0 wrong. Funnel: dev 752 absent, 303 outranked, 899 unsure; holdout 4697 absent, 1 unsure. Of the wrong changes, all but two come from naming a recording by a copy |
+
+### Archived: generator 4, seeds 1–3, each file on its own
+
 | Step | Branch | dev fix / offer / wrong / false | holdout fix / offer / wrong / false | Verdict |
 |---|---|---|---|---|
 | Baseline | `feat/tagging-lab` | 9.6% / 37.2% / 0 / 0 | 0% / 0.1% / 0 / 0 | — |
 | 1. Junk tags and file-based repairs | `feat/tagging-junk-tags` | 51.0% / 77.6% / 0 / 0 | 11.4% / 11.5% / 0.05 / 0 | KEEP; seeds 11–13 KEEP; real library fixes 1 → 4 of 19, 0 wrong. A repair needs corroboration from the file name, the track tag or a pattern in at least three other files of the folder (a file never backs itself). Everything read from the files is one witness. An underscore rule was dropped (0 right, 70 wrong on the holdout) |
 | 2. Measured confidence per rule | `feat/tagging-evidence-confidence` | 51.0% / 77.6% / 0 / 0 | 11.4% / 11.5% / 0.05 / 0 | SKIP, kept as a record: no fix gained once a blank title (shown as its file name) stopped counting as junk; see that branch |
 | 3. The act from the album | `feat/tagging-whole-album` | 58.1% / 84.6% / 0 / 0 | 15.9% / 15.9% / 0.05 / 0 | KEEP; seeds 11–13 KEEP (dev +7.4, holdout +4.8, holdout wrong down); real library unchanged (4 of 19). A missing artist takes the album-artist tag unless the other files contradict it, or the act more than any other and at least half of three or more other files agree on; a folder name only corroborates, as whole words. Below SUGGEST_FROM, so never taken album-wide. Partial (act without an unwritten guest): 0.59 dev, 0 holdout per 100 |
+| Copies modelled as one asset (lab change on `feat/tagging-library-duplicates`) | — | 58.1% / 84.6% / 1.14 / 0.09 | 15.9% / 15.9% / 1.41 / 0.02 | New baseline for step 5: the projection today names a recording by whichever copy a scan lists last, so a poor copy renames its well-tagged original |
+| 4. Titles read by the folder's file-name pattern | `feat/tagging-tiny-parser` | 65.9% / 95.8% / 0 / 0 | 15.9% / 16.2% / 0.05 / 0 | SKIP by the calibration gate only (seeds 11–13 ece +0.052), as it is under-confident; see that branch |
+| 5. Copies named by their best-tagged file | `feat/tagging-library-duplicates` | 58.0% / 84.6% / 1.46 / 0.02 | 15.9% / 15.9% / 1.44 / 0 | SKIP: stable naming, but no repair reads one copy to clean another; see that branch |

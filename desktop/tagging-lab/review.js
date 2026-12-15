@@ -25,30 +25,37 @@ export function fileInfo({ file, tags, duration }) {
 }
 
 // What the catalog shows for a file before Kept changes anything (raw), what it shows after Kept's automatic
-// title cleanup (shown), and the candidates its own sources give.
-function catalogView(info) {
-  const title = info.tags.title.trim() || stem(info.path), artist = info.tags.artist.trim() || UNKNOWN_ARTIST
-  const raw = { title, artist }, shown = { title, artist }
+// title cleanup (shown), and the candidates its own sources give. asset: the title and artist the catalog projects
+// for the file's recording when copies of it lie elsewhere (catalog-projection.js tagObservations), which it shows
+// and its sources report instead of this file's own tags; raw stays this file's, as when it was the one scanned.
+function catalogView(info, asset) {
+  const own = { title: info.tags.title.trim() || stem(info.path), artist: info.tags.artist.trim() || UNKNOWN_ARTIST }
+  const title = asset ? asset.title?.trim() || stem(info.path) : own.title, artist = asset ? asset.artist?.trim() || UNKNOWN_ARTIST : own.artist
+  const raw = own, shown = { title, artist }, named = { title, artist }
   const candidates = { title: [{ ...FILE_TAGS, value: title }], artist: [{ ...FILE_TAGS, value: artist }] }
   const cleaned = cleanTitle(title)
   if (cleaned) { shown.title = cleaned; candidates.title.push({ ...KEPT, value: cleaned }) }
-  return { raw, shown, candidates }
+  return { raw, named, shown, candidates }
 }
 
 // tagsmith: Tagsmith's read-only entry. infos: FileInfo of one folder. Returns, per file path,
-// { raw, shown: { title, artist }, fields: { title: compareField(...), artist: ... } }.
+// { raw, named, shown: { title, artist }, fields: { title: compareField(...), artist: ... } }: named is what the catalog
+// names the recording before the cleanup, which is raw unless copies of it lie elsewhere.
 // Not modelled: values a user or an earlier repair already set through the ledger (a fresh library).
 // files: how many audio files the folder holds, read or not, which decides whether it is too large.
-export function reviewFolder(tagsmith, dir, infos, files = infos.length) {
+// assets: per file path, its recording's projected { title, artist } when the recording has copies elsewhere.
+export function reviewFolder(tagsmith, dir, infos, files = infos.length, assets = new Map()) {
   const local = folderCandidates(tagsmith, dir, eligibleFiles(infos, files))
   const reviews = new Map()
   for (const info of infos) {
-    const { raw, shown, candidates } = catalogView(info)
+    const { raw, named, shown, candidates } = catalogView(info, assets.get(info.path))
+    // The lab names each candidate by its rule too, so its changes can be counted per rule; the label is not scored.
     for (const candidate of local.get(info.path) ?? []) {
-      candidates[candidate.field]?.push({ ...candidate, sourceId: TAGSMITH_SOURCE_ID, label: candidate.label ?? 'Tagsmith' })
+      const label = candidate.label ?? 'Tagsmith'
+      candidates[candidate.field]?.push({ ...candidate, sourceId: TAGSMITH_SOURCE_ID, label: candidate.rule ? `${label}: ${candidate.rule}` : label })
     }
     const fields = Object.fromEntries(REVIEW_FIELDS.map(field => [field, compareField(candidates[field], shown[field])]))
-    reviews.set(info.path, { raw, shown, fields })
+    reviews.set(info.path, { raw, named, shown, fields })
   }
   return reviews
 }

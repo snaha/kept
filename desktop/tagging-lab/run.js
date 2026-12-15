@@ -4,20 +4,32 @@
 //   node tagging-lab/run.js --compare tagging-lab/baseline.json   deltas on the same seeds and a keep or skip verdict
 //   node tagging-lab/run.js --write-baseline tagging-lab/baseline.json
 //   node tagging-lab/run.js --seeds 11,12,13 --albums 150         other libraries, to check a gain is not one library's luck
-//   node tagging-lab/run.js --library <folder> --key <answer-key.json>   a real library, local only
+//   node tagging-lab/run.js --library <folder> [--key <answer-key.json>]   a real library, local only
 //
 // A real library prints totals only: no names, paths or tags. Its answer key lists the tracks someone
-// checked, { tracks: { 'relative/path.mp3': { title?, artist? } } }; every other track counts as unknown,
-// and only how often Kept changes something there is reported.
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
+// checked, { tracks: { 'relative/path.mp3': { title?, artist? } } } (split checked); every other track counts as
+// unknown, and only how often Kept changes something there is reported. Without a key it is still measured two ways:
+// real-clean takes every track whose title and artist say something as right and counts what Kept changes there;
+// self-damage damages those tags in memory the way the dev library is damaged and scores the repair, so the
+// library's own layouts are tested. Both score reproducing what was written, which is not always the truth.
+//
+// Every synthetic run is a look at the holdout: it is logged, uncommitted, in fixtures/local/, and a warning is
+// printed past HOLDOUT_LOOK_BUDGET looks at one holdout. Decide a change before looking, not after.
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { GENERATOR_VERSION, generateLibrary } from './generate.js'
-import { REVIEW_FIELDS, fileInfo, reviewFolder } from './review.js'
+import { hashAudioPayload } from '../audio-payload.js'
+import { tagObservations } from '../../shared/catalog-projection.js'
+import { isJunk } from '../../shared/tag-repair.js'
+import { DAMAGES, GENERATOR_VERSION, devDamage, evidenceOf, generateLibrary, random, tools } from './generate.js'
+import { REVIEW_FIELDS, UNKNOWN_ARTIST, fileInfo, reviewFolder } from './review.js'
 import { OFFER_TOP, score } from './score.js'
 
 const AUDIO = /\.(mp3|flac|m4a|ogg|opus|wma|wav|aac|aiff|ape|wv)$/i
-export const DEFAULT_SEEDS = [1, 2, 3]
+export const DEFAULT_SEEDS = [1, 2, 3, 4, 5]
 export const DEFAULT_ALBUMS = 100
 // Better: a share up by this much. Worse: a share down by LOSS, a rate per 100 up by HARM_PER_100,
 // noise up by HARM_NOISE per 100 fields, or calibration off by HARM_ECE more.
@@ -26,26 +38,77 @@ export const LOSS = 0.002
 export const HARM_PER_100 = 0.5
 export const HARM_NOISE = 5
 export const HARM_ECE = 0.05
+// A gain must hold across libraries: the mean of the per-seed gains, less SPREAD standard errors, stays above zero.
+export const SPREAD = 2
+const MIN_PAIRED = 3
+// Outcomes may not depend on the order a scan lists files in: any rise is harm.
+export const HARM_UNSTABLE = 0
 const DIGITS = 1000
+const HOLDOUT_LOOK_BUDGET = 40
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+// One log for every worktree of the checkout, beside the main one's git directory.
+const commonRoot = () => {
+  try { return path.dirname(path.resolve(HERE, execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: HERE, encoding: 'utf8' }).trim())) } catch { return path.join(HERE, '../..') }
+}
+const LOOKS = path.join(commonRoot(), 'fixtures/local/tagging-lab-looks.jsonl')
+const FORWARD = 'forward', REVERSED = 'reversed'
+// Self-damage: how many damaged versions of a real library are scored, and how much of a folder is damaged.
+const SELF_SEEDS = [1, 2, 3]
+const SELF_STREAM = 104729
+const SELF_PARTIAL_SHARE = 0.3
+const SELF_PARTIAL_DAMAGE = 0.6
 
 // Tagsmith's sources as they are now, never an earlier build: a change to its rules must be what is measured.
 const loadTagsmith = () => import('../../tagsmith/src/read.ts')
 
+// The catalog holds copies of one recording (the same audio, tagged apart) as one asset and names it as the app's
+// projection does from all of them, scanned in path order or its reverse. tracks: [{ file, recording, tags }].
+// Returns, per file of a recording with copies, that { title, artist }.
+export function copyNames(tracks, order = FORWARD) {
+  const count = new Map()
+  for (const track of tracks) count.set(track.recording, (count.get(track.recording) ?? 0) + 1)
+  const copied = tracks.filter(track => count.get(track.recording) > 1).sort((a, b) => (a.file < b.file ? -1 : 1))
+  if (order === REVERSED) copied.reverse()
+  const scanned = copied.map(({ file, recording, tags }) => ({ assetId: recording, path: file, tags: { title: tags.title, artist: tags.artist, album: tags.album, albumArtist: tags.albumartist, year: Number(tags.year) || undefined } }))
+  const named = new Map()
+  for (const { subject, field, value } of tagObservations(scanned, () => undefined)) named.set(subject.id, { ...named.get(subject.id), [field]: value })
+  return new Map(copied.map(track => [track.file, named.get(track.recording) ?? {}]))
+}
+
+const outcome = (review, field) => review.fields[field].suggested ?? review.shown[field]
+
+// Every folder reviewed with its files in scan order, or the same library scanned the other way round.
+// folders: [{ dir, files, tracks: [{ file, recording, info }] }]. Returns reviews by file path.
+function reviewLibrary(tagsmith, folders, order) {
+  const assets = copyNames(folders.flatMap(folder => folder.tracks.map(({ file, recording, info }) => ({ file, recording, tags: info.tags }))), order)
+  const reviews = new Map()
+  for (const folder of folders) {
+    const infos = folder.tracks.map(track => track.info)
+    for (const [file, review] of reviewFolder(tagsmith, folder.dir, order === REVERSED ? infos.reverse() : infos, folder.files, assets)) reviews.set(file, review)
+  }
+  return reviews
+}
+
+// Records for one library: each track's fields, judged, and whether scanning the other way round changes them.
+// folders as reviewLibrary takes them, each track with { truth, damaged, evidence } and folder with its split.
+function libraryRecords(tagsmith, folders) {
+  const forward = reviewLibrary(tagsmith, folders, FORWARD), reversed = reviewLibrary(tagsmith, folders, REVERSED)
+  return folders.flatMap(folder => folder.tracks.flatMap(track => REVIEW_FIELDS.map(field => {
+    const review = forward.get(track.file)
+    return { split: folder.split, field, truth: track.truth[field], raw: review.raw[field], named: review.named[field], shown: review.shown[field], comparison: review.fields[field], damage: track.damaged?.[field], evidence: track.evidence?.[field], unstable: outcome(review, field) !== outcome(reversed.get(track.file), field) }
+  })))
+}
+
 export async function scoreSynthetic({ seeds = DEFAULT_SEEDS, albums = DEFAULT_ALBUMS } = {}) {
   const tagsmith = await loadTagsmith()
-  const records = []
+  const records = [], bySeed = {}
   for (const seed of seeds) {
-    for (const folder of generateLibrary({ seed, albums }).folders) {
-      const reviews = reviewFolder(tagsmith, folder.dir, folder.tracks.map(fileInfo))
-      for (const track of folder.tracks) {
-        const { raw, shown, fields } = reviews.get(track.file)
-        for (const field of REVIEW_FIELDS) {
-          records.push({ split: folder.split, field, truth: track.truth[field], raw: raw[field], shown: shown[field], comparison: fields[field], damage: track.damaged[field], evidence: track.evidence[field] })
-        }
-      }
-    }
+    const folders = generateLibrary({ seed, albums }).folders.map(folder => ({ ...folder, files: folder.tracks.length, tracks: folder.tracks.map(track => ({ ...track, info: fileInfo(track) })) }))
+    const seeded = libraryRecords(tagsmith, folders)
+    bySeed[seed] = score(seeded).splits
+    records.push(...seeded)
   }
-  return { config: { generator: GENERATOR_VERSION, seeds, albums, offerTop: OFFER_TOP }, ...score(records) }
+  return { config: { generator: GENERATOR_VERSION, seeds, albums, offerTop: OFFER_TOP }, ...score(records), bySeed }
 }
 
 function audioFolders(root) {
@@ -79,28 +142,74 @@ export function answerFinder(tracks, files) {
   }
 }
 
+// A title and artist that say something are taken as right: neither junk nor dressed as a file name.
+const ADORNED = /^\s*\d{1,3}\s*[-–._)]|\.(?:mp3|flac|m4a|ogg|opus|wav)\s*$/i
+const intact = tags => !isJunk(tags.title) && !isJunk(tags.artist) && tags.artist.trim() !== UNKNOWN_ARTIST && !ADORNED.test(tags.title)
+
+// The library as reviewLibrary takes it: tags read by Tagsmith, copies found by the app's own audio hash.
+async function readLibrary(tagsmith, library) {
+  const folders = []
+  for (const [dir, files] of audioFolders(library)) {
+    const tracks = []
+    for (const file of files) {
+      try { tracks.push({ file, info: await tagsmith.readTags(file), recording: (await hashAudioPayload(file)).contentHash }) } catch { /* unreadable: left out */ }
+    }
+    // The app counts the folder's audio files before reading them, unreadable ones included.
+    folders.push({ dir, files: files.length, tracks })
+  }
+  return folders
+}
+
+// The library with its intact tags damaged in memory, as the dev library is damaged. Returns folders split
+// self-damage, each intact track with truth, damaged and evidence; the others are unknown.
+function selfDamaged(library, folders, seed) {
+  return folders.map((folder, index) => {
+    const t = tools(random(seed * SELF_STREAM + index))
+    const harm = t.pick(DAMAGES), partial = harm !== 'clean' && t.chance(SELF_PARTIAL_SHARE)
+    const tracks = folder.tracks.map((track, number) => {
+      const tags = { ...track.info.tags }
+      if (!intact(tags)) return { ...track, tags, truth: {} }
+      const truth = { title: tags.title, artist: tags.artist }, here = harm === 'mixed' ? t.pick(DAMAGES.filter(item => item !== 'clean' && item !== 'mixed')) : harm
+      const touched = !partial || t.chance(SELF_PARTIAL_DAMAGE) ? devDamage(here, tags, t, Number(tags.track) || number + 1) : []
+      return { ...track, info: { ...track.info, tags }, tags, truth, damaged: Object.fromEntries(touched.map(field => [field, here])) }
+    })
+    // Evidence is read against the folder's path inside the library, not where the library lies.
+    const relative = { dir: path.relative(library, folder.dir) }
+    // Every readable sibling's tags, as the repair reads them, but never the track itself.
+    for (const track of tracks) if (track.truth.title) track.evidence = evidenceOf({ ...track, file: path.relative(library, track.file) }, relative, tracks.filter(other => other !== track))
+    return { ...folder, split: 'self-damage', tracks }
+  })
+}
+
 export async function scoreLibrary({ library, key }) {
   const tagsmith = await loadTagsmith()
-  const folders = audioFolders(library)
-  const answerFor = answerFinder(JSON.parse(readFileSync(key, 'utf8')).tracks, [...folders.values()].flat().map(file => path.relative(library, file)))
-  const records = []
-  for (const [dir, files] of folders) {
-    const infos = []
-    for (const file of files) { try { infos.push(await tagsmith.readTags(file)) } catch { /* unreadable: left out */ } }
-    // The app counts the folder's audio files before reading them, unreadable ones included.
-    const reviews = reviewFolder(tagsmith, dir, infos, files.length)
-    for (const info of infos) {
-      const answer = answerFor(path.relative(library, info.path)), { raw, shown, fields } = reviews.get(info.path)
-      for (const field of REVIEW_FIELDS) {
-        // A real library has no generator to say where the truth survives: every checked field counts as recoverable.
-        records.push({ split: answer ? 'checked' : 'unchecked', field, truth: answer?.[field], raw: raw[field], shown: shown[field], comparison: fields[field], evidence: ['answer-key'] })
-      }
-    }
-  }
-  return score(records)
+  const folders = await readLibrary(tagsmith, library)
+  const answerFor = key ? answerFinder(JSON.parse(readFileSync(key, 'utf8')).tracks, folders.flatMap(folder => folder.tracks.map(track => path.relative(library, track.file)))) : () => undefined
+  // A real library has no generator to say where the truth survives: every checked field counts as recoverable.
+  const checked = folders.map(folder => ({ ...folder, split: 'checked', tracks: folder.tracks.map(track => {
+    const answer = answerFor(path.relative(library, track.file))
+    return { ...track, truth: answer ?? {}, evidence: { title: ['answer-key'], artist: ['answer-key'] } }
+  }) }))
+  const clean = folders.map(folder => ({ ...folder, split: 'real-clean', tracks: folder.tracks.map(track => ({ ...track, truth: intact(track.info.tags) ? { title: track.info.tags.title, artist: track.info.tags.artist } : {} })) }))
+  const records = [...(key ? libraryRecords(tagsmith, checked) : []), ...libraryRecords(tagsmith, clean)]
+  for (const seed of SELF_SEEDS) records.push(...libraryRecords(tagsmith, selfDamaged(library, folders, seed)))
+  const copies = new Map()
+  for (const folder of folders) for (const track of folder.tracks) copies.set(track.recording, (copies.get(track.recording) ?? 0) + 1)
+  return { ...score(records), library: { folders: folders.length, files: folders.reduce((sum, folder) => sum + folder.tracks.length, 0), copied: [...copies.values()].filter(count => count > 1).length } }
 }
 
 const sameConfig = (a, b) => JSON.stringify(a ?? {}) === JSON.stringify(b ?? {})
+
+// The lower bound of a gain over libraries: the per-seed gains' mean less SPREAD standard errors. Undefined when
+// fewer than MIN_PAIRED seeds were measured on both sides, which is too little to keep a change on.
+export function pairedLow(base, next, split, name) {
+  const seeds = Object.keys(next.bySeed ?? {}).filter(seed => base.bySeed?.[seed]?.[split] && next.bySeed[seed][split])
+  if (seeds.length < MIN_PAIRED) return undefined
+  const gains = seeds.map(seed => (next.bySeed[seed][split][name] ?? 0) - (base.bySeed[seed][split][name] ?? 0))
+  const mean = gains.reduce((sum, gain) => sum + gain, 0) / gains.length
+  const variance = gains.reduce((sum, gain) => sum + (gain - mean) ** 2, 0) / (gains.length - 1)
+  return mean - SPREAD * Math.sqrt(variance / gains.length)
+}
 
 // Keep a change when some split improves and no split gets worse. The same rule guards CI.
 export function verdict(base, next) {
@@ -110,16 +219,21 @@ export function verdict(base, next) {
   for (const split of Object.keys(next.splits)) {
     const a = base.splits[split], b = next.splits[split]
     if (!a) continue
-    const delta = name => Math.round(((b[name] ?? 0) - (a[name] ?? 0)) * DIGITS) / DIGITS
-    const row = { split }
-    for (const name of ['fix', 'fixAll', 'offer', 'wrong100', 'partial100', 'miscased100', 'false100', 'noise100', 'ece']) row[name] = delta(name)
+    // Gates read the exact change; the row shows it rounded.
+    const change = {}, row = { split }
+    for (const name of ['fix', 'fixAll', 'offer', 'wrong100', 'partial100', 'miscased100', 'false100', 'noise100', 'unstable100', 'ece']) {
+      change[name] = (b[name] ?? 0) - (a[name] ?? 0)
+      row[name] = Math.round(change[name] * DIGITS) / DIGITS
+    }
     rows.push(row)
-    if (row.fix >= GAIN || row.offer >= GAIN || row.fixAll >= GAIN) better = true
-    for (const name of ['fix', 'fixAll', 'offer']) if (row[name] <= -LOSS) reasons.push(`${split} ${name} ${row[name]}`)
-    for (const name of ['wrong100', 'miscased100', 'false100']) if (row[name] > HARM_PER_100) reasons.push(`${split} ${name} +${row[name]}`)
-    if (row.noise100 > HARM_NOISE) reasons.push(`${split} noise100 +${row.noise100}`)
+    const holds = name => pairedLow(base, next, split, name) > 0
+    if (['fix', 'offer', 'fixAll'].some(name => change[name] >= GAIN && holds(name))) better = true
+    if (change.unstable100 > HARM_UNSTABLE) reasons.push(`${split} unstable100 +${row.unstable100}`)
+    for (const name of ['fix', 'fixAll', 'offer']) if (change[name] <= -LOSS) reasons.push(`${split} ${name} ${row[name]}`)
+    for (const name of ['wrong100', 'miscased100', 'false100']) if (change[name] > HARM_PER_100) reasons.push(`${split} ${name} +${row[name]}`)
+    if (change.noise100 > HARM_NOISE) reasons.push(`${split} noise100 +${row.noise100}`)
     // Calibration with nothing measured on one side is not compared.
-    if (a.eceN && b.eceN && row.ece > HARM_ECE) reasons.push(`${split} ece +${row.ece}`)
+    if (a.eceN && b.eceN && change.ece > HARM_ECE) reasons.push(`${split} ece +${row.ece}`)
   }
   const worse = reasons.length > 0
   return { keep: better && !worse, better, worse, reasons, rows }
@@ -128,11 +242,13 @@ export function verdict(base, next) {
 function print(result) {
   const percent = value => `${(value * 100).toFixed(1)}%`
   const rate = value => value.toFixed(2).padStart(6)
-  console.log('split      damaged  recoverable  fix     fixAll  offer   wrong  partial  miscased  false (case)  noise   ece (n)')
+  console.log('split        damaged  recoverable  fix     fixAll  offer   wrong  partial  miscased  false (case)  noise  unstable  ece (n)')
   for (const [split, s] of Object.entries(result.splits)) {
-    console.log(`${split.padEnd(10)} ${String(s.damaged).padStart(7)}  ${String(s.recoverable).padStart(11)}  ${percent(s.fix).padStart(6)}  ${percent(s.fixAll).padStart(6)}  ${percent(s.offer).padStart(6)}  ${rate(s.wrong100)}  ${rate(s.partial100 ?? 0)}   ${rate(s.miscased100)}  ${rate(s.false100)} (${s.falseCosmetic})  ${rate(s.noise100)}  ${s.ece === undefined ? '-' : s.ece.toFixed(3)} (${s.eceN})${s.unknown ? `  unknown fields changed: ${s.unknownChanged} (${s.unknownCosmetic} case-only)` : ''}`)
+    console.log(`${split.padEnd(12)} ${String(s.damaged).padStart(7)}  ${String(s.recoverable).padStart(11)}  ${percent(s.fix).padStart(6)}  ${percent(s.fixAll).padStart(6)}  ${percent(s.offer).padStart(6)}  ${rate(s.wrong100)}  ${rate(s.partial100 ?? 0)}   ${rate(s.miscased100)}  ${rate(s.false100)} (${s.falseCosmetic})  ${rate(s.noise100)}  ${rate(s.unstable100 ?? 0)}  ${s.ece === undefined ? '-' : s.ece.toFixed(3)} (${s.eceN})${s.unknown ? `  unknown fields changed: ${s.unknownChanged} (${s.unknownCosmetic} case-only)` : ''}`)
   }
-  console.log('(wrong, partial, miscased, false: per 100 damaged or healthy fields; noise: wrong options per 100 fields)')
+  console.log('(wrong, partial, miscased, false: per 100 damaged or healthy fields; noise: wrong options per 100 fields; unstable: per 100 fields)')
+  console.log('\nrecoverable fields not fixed:')
+  for (const [split, s] of Object.entries(result.splits)) if (s.recoverable) console.log(`  ${split.padEnd(12)} absent ${s.absent}  outranked ${s.outranked}  unsure ${s.unsure}  (of ${s.recoverable - s.fixed})`)
   for (const [title, table] of [['damage', result.damage], ['evidence', result.evidence]]) {
     for (const [split, classes] of Object.entries(table ?? {})) {
       // The holdout's damage is sealed: its names are not shown to whoever reads this output.
@@ -143,16 +259,40 @@ function print(result) {
       }
     }
   }
+  for (const [split, rules] of Object.entries(result.rules ?? {})) {
+    console.log(`\n${split} changes by rule:`.padEnd(62) + 'changes  fixed  wrong  miscased  partial  false')
+    for (const [rule, c] of Object.entries(rules).sort((a, b) => b[1].changes - a[1].changes)) {
+      console.log(`  ${rule.slice(0, 58).padEnd(58)} ${String(c.changes).padStart(7)}  ${String(c.fixed).padStart(5)}  ${String(c.wrong).padStart(5)}  ${String(c.miscased).padStart(8)}  ${String(c.partial).padStart(7)}  ${String(c.falseChanges).padStart(5)}`)
+    }
+  }
+}
+
+// One more look at the holdout, logged where it is never committed. Returns how many this holdout has had.
+function logLook(seeds) {
+  const holdout = createHash('sha256').update(readFileSync(path.join(HERE, 'sealed/holdout.js'))).digest('hex').slice(0, DIGITS.toString().length + 1)
+  let head = 'unknown'
+  try { head = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: HERE, encoding: 'utf8' }).trim() } catch { /* not a checkout */ }
+  try {
+    mkdirSync(path.dirname(LOOKS), { recursive: true })
+    appendFileSync(LOOKS, `${JSON.stringify({ at: new Date().toISOString(), head, seeds, holdout })}\n`)
+    return readFileSync(LOOKS, 'utf8').split('\n').filter(line => line && JSON.parse(line).holdout === holdout).length
+  } catch { return undefined /* a read-only checkout: the look is not logged */ }
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const { values } = parseArgs({ options: { seeds: { type: 'string' }, albums: { type: 'string' }, library: { type: 'string' }, key: { type: 'string' }, compare: { type: 'string' }, json: { type: 'string' }, 'write-baseline': { type: 'string' }, quiet: { type: 'boolean' } } })
-  const result = values.library ? await scoreLibrary({ library: values.library, key: values.key })
+  // A real library's failure is reported without its message, which can hold a path or a tag.
+  const result = values.library ? await scoreLibrary({ library: values.library, key: values.key }).catch(error => { console.error(`library run failed: ${error?.code ?? error?.name ?? 'error'}`); process.exit(1) })
     : await scoreSynthetic({ seeds: values.seeds ? values.seeds.split(',').map(Number) : DEFAULT_SEEDS, albums: Number(values.albums ?? DEFAULT_ALBUMS) })
-  print(values.library || values.quiet ? { splits: result.splits } : result)
+  if (values.library) console.log(`library: ${result.library.files} files in ${result.library.folders} folders, ${result.library.copied} recordings with copies`)
+  print(values.quiet ? { splits: result.splits } : result)
+  if (!values.library) {
+    const looks = logLook(result.config.seeds)
+    console.log(`\nholdout looks: ${looks ?? 'not logged'}${looks > HOLDOUT_LOOK_BUDGET ? ` (past the budget of ${HOLDOUT_LOOK_BUDGET}: ask the reviewer for a fresh holdout)` : ''}`)
+  }
   // The holdout's damage names stay sealed in what is written too.
   if (values.json) writeFileSync(values.json, `${JSON.stringify({ ...result, damage: { ...result.damage, holdout: undefined } }, null, 2)}\n`)
-  if (values['write-baseline']) writeFileSync(values['write-baseline'], `${JSON.stringify({ config: result.config, splits: result.splits }, null, 2)}\n`)
+  if (values['write-baseline']) writeFileSync(values['write-baseline'], `${JSON.stringify({ config: result.config, splits: result.splits, bySeed: result.bySeed }, null, 2)}\n`)
   if (values.compare) {
     const { keep, reasons, rows } = verdict(JSON.parse(readFileSync(values.compare, 'utf8')), result)
     console.log('\nchange against the baseline')

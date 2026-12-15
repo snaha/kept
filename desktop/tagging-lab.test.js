@@ -2,11 +2,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { LAYOUTS, generateLibrary, writes } from './tagging-lab/generate.js'
-import { answerFinder, scoreSynthetic, verdict } from './tagging-lab/run.js'
+import { answerFinder, copyNames, pairedLow, scoreSynthetic, verdict } from './tagging-lab/run.js'
 import { judge } from './tagging-lab/score.js'
 
 const option = (value, confidence, current = false) => ({ value, confidence, current, sources: [], witnesses: 1 })
 const comparison = (suggested, options) => ({ suggested, options, agreement: 'disagree' })
+// A run measured alike on three libraries, so a gain holds across them.
+const PAIRED_SEEDS = [1, 2, 3]
+const seededAlike = run => ({ ...run, bySeed: Object.fromEntries(PAIRED_SEEDS.map(seed => [seed, run.splits])) })
 
 test('the lab library is the same for a seed and keeps the holdout layouts out of development', () => {
   const a = generateLibrary({ seed: 3, albums: 20 }), b = generateLibrary({ seed: 3, albums: 20 })
@@ -58,15 +61,52 @@ test('the act without a guest no file names is partial where the act was missing
 })
 
 test('a change is kept only when something improves and nothing gets worse, on the same libraries', () => {
-  const run = values => ({ config: { seeds: [1] }, splits: { dev: { fix: 0.2, fixAll: 0.1, offer: 0.3, wrong100: 1, miscased100: 0, false100: 1, noise100: 10, ece: 0.2, eceN: 50, ...values } } })
+  const run = values => seededAlike({ config: { seeds: [1] }, splits: { dev: { fix: 0.2, fixAll: 0.1, offer: 0.3, wrong100: 1, miscased100: 0, false100: 1, noise100: 10, ece: 0.2, eceN: 50, ...values } } })
   assert.equal(verdict(run(), run({ fix: 0.3 })).keep, true)
   assert.equal(verdict(run(), run({ fix: 0.3, false100: 2 })).keep, false)
   assert.equal(verdict(run(), run({ offer: 0.5, fix: 0.19 })).keep, false, 'more offers do not make up for fewer fixes')
   assert.equal(verdict(run(), run({ fix: 0.3, miscased100: 1 })).keep, false)
   assert.equal(verdict(run(), run({ fix: 0.3, noise100: 20 })).keep, false)
   assert.equal(verdict(run(), run()).keep, false)
+  assert.equal(verdict(run(), { ...run({ fix: 0.3 }), bySeed: undefined }).keep, false, 'one library is too little to keep a change on')
   assert.equal(verdict(run({ ece: undefined, eceN: 0 }), run({ fix: 0.3, ece: 0.6 })).keep, true, 'nothing to compare calibration with')
   assert.throws(() => verdict(run(), { ...run(), config: { seeds: [2] } }), /Not comparable/)
+})
+
+test('a recoverable field that is not fixed is lost for one reason, and each change is put down to what made it', () => {
+  const lost = (suggested, options) => judge({ field: 'title', truth: 'Dawn Song', raw: 'Track 3', shown: 'Track 3', comparison: comparison(suggested, options), evidence: ['file-name'] })
+  assert.equal(lost(undefined, [option('Track 3', 0.6, true), option('Dawn', 0.4)]).loss, 'absent')
+  assert.equal(lost(undefined, [option('Dawn Song', 0.7), option('Track 3', 0.6, true)]).loss, 'unsure')
+  assert.equal(lost(undefined, [option('Track 3', 0.6, true), option('Dawn Song', 0.5)]).loss, 'outranked', 'the value shown ranks above the truth')
+  assert.equal(lost('Dawn', [option('Dawn', 0.8), option('Dawn Song', 0.7)]).loss, 'outranked')
+  assert.equal(lost('Dawn Song', [option('Dawn Song', 0.8)]).loss, undefined, 'a fix is not lost')
+  const rule = { value: 'Dawn Song', confidence: 0.8, current: false, witnesses: 1, sources: [{ id: 'local', label: 'File tags' }, { id: 'tagsmith', label: 'Kept rules: track-number' }] }
+  assert.equal(lost('Dawn Song', [rule]).by, 'Kept rules: track-number')
+  const shownOnly = record => judge({ field: 'title', truth: 'Dawn Song', raw: 'Track 3', comparison: comparison(undefined, [option(record.shown, 0.6, true)]), evidence: ['file-name'], ...record })
+  assert.equal(shownOnly({ named: 'Dawn Song', shown: 'Dawn Song' }).by, 'named from a copy', 'the catalog showed a copy\'s name')
+  assert.equal(shownOnly({ named: 'Dawn Song.mp3', shown: 'Dawn Song' }).by, 'automatic cleanup')
+})
+
+test('a gain counts only when it holds across the libraries of every seed', () => {
+  const seeded = fixes => ({ config: { seeds: fixes.map((_, index) => index) }, splits: { dev: { fix: fixes.reduce((sum, fix) => sum + fix, 0) / fixes.length, fixAll: 0, offer: 0, wrong100: 0, miscased100: 0, false100: 0, noise100: 0 } }, bySeed: Object.fromEntries(fixes.map((fix, index) => [index, { dev: { fix } }])) })
+  const base = seeded([0.5, 0.5, 0.5, 0.5, 0.5])
+  assert.equal(verdict(base, seeded([0.52, 0.53, 0.52, 0.53, 0.52])).keep, true)
+  assert.ok(pairedLow(base, seeded([0.52, 0.53, 0.52, 0.53, 0.52]), 'dev', 'fix') > 0)
+  assert.equal(verdict(base, seeded([0.6, 0.49, 0.49, 0.5, 0.49])).keep, false, 'one lucky library is not a gain')
+  assert.equal(pairedLow(seeded([0.5, 0.5]), seeded([0.6, 0.6]), 'dev', 'fix'), undefined, 'too few seeds to tell')
+})
+
+test('the order a scan lists copies in names a recording today, which the lab counts as unstable', () => {
+  const tracks = [{ file: 'A/01.mp3', recording: 'r', tags: { title: 'Kite', artist: 'Velo' } }, { file: 'B/x.mp3', recording: 'r', tags: { title: 'Track 1', artist: '' } }, { file: 'C/y.mp3', recording: 's', tags: { title: 'Moss', artist: 'Velo' } }]
+  assert.notDeepEqual(copyNames(tracks, 'forward').get('A/01.mp3'), copyNames(tracks, 'reversed').get('A/01.mp3'))
+  assert.equal(copyNames(tracks).has('C/y.mp3'), false, 'a recording with no copies keeps its own tags')
+})
+
+test('the clean library is damaged nowhere and uses both families of layouts', () => {
+  const clean = generateLibrary({ seed: 2, albums: 30 }).folders.filter(folder => folder.split === 'clean')
+  assert.ok(clean.length >= 30)
+  assert.ok(clean.every(folder => folder.damage === 'clean' && folder.tracks.every(track => !Object.keys(track.damaged).length && track.tags.title === track.truth.title)))
+  assert.ok(clean.some(folder => LAYOUTS.includes(folder.layout)) && clean.some(folder => !LAYOUTS.includes(folder.layout)))
 })
 
 test('an answer key entry belongs to one file only', () => {

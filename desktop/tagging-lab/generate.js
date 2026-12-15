@@ -8,7 +8,7 @@
 import { HOLDOUT_DAMAGES, HOLDOUT_LAYOUTS, holdoutDamage, holdoutFileName } from './sealed/holdout.js'
 
 // Bump when the library a seed gives changes: a baseline from another version is not comparable.
-export const GENERATOR_VERSION = 4
+export const GENERATOR_VERSION = 5
 const SYLLABLES = ['ka', 'ver', 'lo', 'min', 'dra', 'sel', 'tor', 'pha', 'ny', 'quo', 'bel', 'zor', 'ith', 'mar', 'eon', 'vas', 'tri', 'lu', 'ost', 'cal', 'fen', 'rho', 'dax', 'wen', 'ul', 'bri', 'sko', 'yo', 'nim', 'gar']
 const UNIT = 2 ** 32
 const PAD = 2
@@ -36,6 +36,10 @@ const TITLE_TAILS = ['Reprise', 'Live', 'Part Two', 'Interlude', 'Outro']
 const MAX_LEADING_NUMBER = 99
 
 export const SPLITS = ['dev', 'holdout']
+// The negative control: a library nobody damaged, in dev and holdout layouts alike, where every change is false.
+// It draws from its own stream, so the dev and holdout libraries of a seed stay as they were.
+export const CLEAN = 'clean'
+const CLEAN_STREAM = 7919
 // File-name layouts of the dev split. track: the file name says nothing but a number.
 export const LAYOUTS = ['nn-title', 'nn.title', 'artist-title', 'nn-artist-title', 'title', 'track']
 // Damage done to the tags of a dev folder. clean folders are the controls: any change there is a false change.
@@ -57,7 +61,7 @@ export function random(seed) {
   }
 }
 
-function tools(rand) {
+export function tools(rand) {
   const int = (low, high) => low + Math.floor(rand() * (high - low + 1))
   const pick = list => list[Math.floor(rand() * list.length)]
   const chance = share => rand() < share
@@ -93,7 +97,7 @@ function devFileName(layout, { artist, title, number }) {
 }
 
 // What one kind of damage does to one track's tags. Returns the fields it touched.
-function devDamage(kind, tags, { pick, chance }, number) {
+export function devDamage(kind, tags, { pick, chance }, number) {
   switch (kind) {
     case 'empty-tags': tags.title = ''; if (chance(EVEN)) tags.artist = ''; return tags.artist ? ['title'] : ['title', 'artist']
     case 'track-placeholder': tags.title = `Track ${number}`; return ['title']
@@ -115,7 +119,7 @@ export function writes(text, truth) {
 }
 
 // Where a field's truth can still be read once the tags are damaged. An empty list: only an outside source could know.
-function evidenceOf(track, folder, siblings) {
+export function evidenceOf(track, folder, siblings) {
   const stem = track.file.split('/').pop().replace(/\.[^.]+$/, '')
   return Object.fromEntries(['title', 'artist'].map(field => {
     const truth = track.truth[field], kinds = []
@@ -130,10 +134,11 @@ function evidenceOf(track, folder, siblings) {
 // One folder or, for a multi-disc album, one folder per disc.
 function folders(split, t, root) {
   const kind = t.pick(KINDS)
-  const layouts = split === 'dev' ? LAYOUTS : HOLDOUT_LAYOUTS
+  const family = split === CLEAN ? t.pick(SPLITS) : split
+  const layouts = family === 'dev' ? LAYOUTS : HOLDOUT_LAYOUTS
   const layout = kind === 'dump' ? t.pick(layouts.filter(name => name !== 'track')) : t.pick(layouts)
-  const harm = t.pick(split === 'dev' ? DAMAGES : HOLDOUT_DAMAGES)
-  const name = split === 'dev' ? devFileName : holdoutFileName
+  const harm = split === CLEAN ? 'clean' : t.pick(split === 'dev' ? DAMAGES : HOLDOUT_DAMAGES)
+  const name = family === 'dev' ? devFileName : holdoutFileName
   const albumArtist = t.artist(), album = t.words(1, 3)
   // Folders are named by people: an act written in capitals is often not, in its folder.
   const folderArtist = albumArtist === albumArtist.toUpperCase() && t.chance(EVEN) ? albumArtist[0] + albumArtist.slice(1).toLowerCase() : albumArtist
@@ -160,7 +165,7 @@ function folders(split, t, root) {
         albumartist: kind === 'compilation' ? 'Various Artists' : numbered ? albumArtist : '',
       }
       const here = harm === 'mixed' ? t.pick(DAMAGES.filter(item => item !== 'clean' && item !== 'mixed')) : harm
-      const doDamage = split === 'dev' ? devDamage : holdoutDamage
+      const doDamage = split === 'holdout' ? holdoutDamage : devDamage
       const touched = !partial || t.chance(PARTIAL_DAMAGE) ? doDamage(here, tags, t, number) : []
       const extension = t.chance(FLAC_SHARE) ? 'flac' : 'mp3'
       tracks.push({
@@ -201,6 +206,8 @@ export function generateLibrary({ seed = 1, albums = 100, root = '/lab' } = {}) 
     for (let n = 0; n < albums; n++) made.push(...folders(split, t, `${root}/${seed}/${split}`))
     all.push(...made, ...duplicates(split, t, `${root}/${seed}/${split}`, made))
   }
+  const t = tools(random(seed * SPLITS.length + CLEAN_STREAM))
+  for (let n = 0; n < albums; n++) all.push(...folders(CLEAN, t, `${root}/${seed}/${CLEAN}`))
   return { version: GENERATOR_VERSION, seed, folders: all }
 }
 
