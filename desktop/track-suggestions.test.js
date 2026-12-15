@@ -6,7 +6,7 @@ import path from 'node:path'
 import { CatalogStore, STORE_METHODS } from './catalog-store.js'
 import { createMusicBrainz, reduceRecordingMatches } from './musicbrainz.js'
 import { candidatesForFile } from './tagsmith-suggest.js'
-import suggestJob, { localAnswers } from './jobs/suggest-job.js'
+import suggestJob, { forgetAlbumReleases, keptAlbumReleases, localAnswers } from './jobs/suggest-job.js'
 import { SUGGEST_CLASS, commitSuggestion, createTrackSuggestions, prepareSuggestion, suggestionSubject } from './track-suggestions.js'
 import { createLibraryJobClasses } from './library-job-classes.js'
 import { createCatalogBridge } from '../shared/catalog-bridge.js'
@@ -319,4 +319,92 @@ test('a local answer keeps the name of the rule that gave it, through the cache 
   assert.equal((await ask(env)).candidates[0].bulk, false, 'an inference stays out of album-wide accept after the cache')
   await assert.rejects(answer(env, TAGSMITH_SOURCE_ID, [{ ...repair, bulk: 'no' }]), /invalid-request/)
   await assert.rejects(answer(env, TAGSMITH_SOURCE_ID, [{ ...repair, label: 'x'.repeat(500) }]), /invalid-request/)
+})
+
+// An album of four invented tracks, the last a placeholder, and a release that names it.
+const ALBUM_TRACKS = [['Harbour Lights', 214], ['Low Tide', 187], ['Kite', 244], ['Track 4', 173]]
+const PLACEHOLDER = `asset:hash-3:${SIZE}`
+const MS = 1000
+function fileAlbum(env) {
+  const file = { size: SIZE, providerAlbumId: 'nd-album', tags: { artist: FIELDS.artist, album: 'Tidewater' } }
+  env.raw.ingestScan({
+    sourceId: FOLDER.id, providerSourceId: NAVIDROME.id, observedAt: T0 + 1, rootAvailable: true, complete: true,
+    files: ALBUM_TRACKS.map(([title, duration], index) => ({ ...file, path: `Tidewater/0${index + 1}.flac`, contentHash: `hash-${index}`, duration, track: index + 1, providerTrackId: `nd-track-${index}`, tags: { ...file.tags, title } })),
+  })
+}
+const releaseNaming = (fetched = []) => ({
+  async searchReleases(query) { fetched.push(query); return ['r1'] },
+  async release() {
+    return { id: 'r1', title: 'Tidewater', artist: FIELDS.artist, media: [{ position: 1, tracks: [...ALBUM_TRACKS.slice(0, 3).map(([title, duration], index) => ({ position: index + 1, title, length: duration * MS })), { position: 4, title: 'Fern', length: ALBUM_TRACKS[3][1] * MS }] }] }
+  },
+})
+const prepared = env => prepareSuggestion({ payload: { assetId: PLACEHOLDER, sourceId: MUSICBRAINZ_SOURCE_ID, issued: env.now() } }, env.store, 'test')
+
+test("a track is prepared with its album as the catalog shows it, and a placeholder is asked about by that album", async t => {
+  forgetAlbumReleases()
+  const env = open(t)
+  fileAlbum(env)
+  const payload = await prepared(env)
+  assert.deepEqual([payload.album.title, payload.album.artist], ['Tidewater', FIELDS.artist])
+  assert.deepEqual(payload.album.tracks.map(track => [track.title, track.track]), ALBUM_TRACKS.map(([title], index) => [title, index + 1]))
+  const fetched = []
+  const result = await suggestJob({ payload: { ...payload, online: true }, musicbrainz: releaseNaming(fetched) })
+  assert.deepEqual(result.candidates.map(item => [item.field, item.value]), [['title', 'Fern']])
+  assert.deepEqual(fetched, [{ title: 'Tidewater', artist: FIELDS.artist }])
+  assert.deepEqual(await suggestJob({ payload: { ...payload, online: false }, musicbrainz: releaseNaming(fetched) }), { skipped: 'not-permitted' })
+  await suggestJob({ payload: { ...payload, online: true }, musicbrainz: releaseNaming(fetched) })
+  assert.equal(fetched.length, 1, "the album's next placeholder does not ask again")
+})
+
+test('an answer read by an album is dropped once the album reads otherwise, before or after it is kept', async t => {
+  forgetAlbumReleases()
+  const env = open(t)
+  fileAlbum(env)
+  const job = { payload: { assetId: PLACEHOLDER, sourceId: MUSICBRAINZ_SOURCE_ID, issued: env.now() } }
+  const read = await suggestJob({ payload: { ...await prepared(env), online: true }, musicbrainz: releaseNaming() })
+  const cached = async () => (await env.store.suggestionCache({ assetId: PLACEHOLDER })).entries.map(entry => entry.sourceId)
+  let edits = 0
+  const retitle = async (id, title) => env.raw.commitChangeSet({ id: `change:album-${++edits}`, author: { kind: 'user' }, committedAt: env.now() + 1, operations: [{ kind: 'set-field', subject: { kind: 'asset', id }, field: 'title', value: title }] })
+  assert.equal((await commitSuggestion(job, read, env.store, env.now)).status, 'stored')
+  assert.deepEqual(await cached(), [MUSICBRAINZ_SOURCE_ID])
+  await retitle(`asset:hash-1:${SIZE}`, 'Low Tide (Live)')
+  assert.deepEqual(await cached(), [], 'a witness renamed')
+  const late = await suggestJob({ payload: { ...await prepared(env), online: true }, musicbrainz: releaseNaming() })
+  await retitle(`asset:hash-2:${SIZE}`, 'Kite (Live)')
+  await assert.rejects(commitSuggestion({ payload: { ...job.payload, issued: env.now() + 2 } }, late, env.store, env.now), /changed/)
+})
+
+test("an album's shared search is stopped only when every job waiting on it has gone", async t => {
+  forgetAlbumReleases()
+  const env = open(t)
+  fileAlbum(env)
+  const payload = { ...await prepared(env), online: true }
+  let release
+  const slow = {
+    searchReleases: () => new Promise(resolve => { release = () => resolve(['r1']) }),
+    release: releaseNaming().release,
+  }
+  const first = new AbortController(), second = new AbortController()
+  const firstJob = suggestJob({ payload, musicbrainz: slow, signal: first.signal })
+  const secondJob = suggestJob({ payload, musicbrainz: slow, signal: second.signal })
+  first.abort(new Error('first gone'))
+  await assert.rejects(firstJob, /first gone/)
+  release()
+  assert.deepEqual((await secondJob).candidates.map(item => item.value), ['Fern'], "the first job's leaving did not stop the second's search")
+  forgetAlbumReleases()
+  let searching
+  const hanging = signal => { searching = signal; return { searchReleases: () => new Promise(() => {}), release: releaseNaming().release } }
+  const one = new AbortController(), two = new AbortController()
+  const waits = [one, two].map(controller => keptAlbumReleases(hanging, payload.album, controller.signal))
+  one.abort(new Error('one gone'))
+  assert.equal(searching.aborted, false, 'another job still waits')
+  two.abort(new Error('two gone'))
+  assert.equal(searching.aborted, true, 'nobody waits: the search stops')
+  await assert.rejects(waits[0], /one gone/)
+  await assert.rejects(waits[1], /two gone/)
+  let asked = 0
+  const answering = () => ({ searchReleases: async () => { asked += 1; return ['r1'] }, release: releaseNaming().release })
+  assert.equal((await keptAlbumReleases(answering, payload.album, new AbortController().signal)).length, 1, 'a job right after asks again')
+  assert.equal(asked, 1)
+  forgetAlbumReleases()
 })

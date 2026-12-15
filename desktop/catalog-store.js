@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { JOB_METHODS, JOB_MIGRATION, JobQueue } from './job-queue.js'
 import { RECONSTRUCT_METHODS, RECONSTRUCT_MIGRATION, ReconstructStore } from './reconstruct-store.js'
-import { SUGGESTION_METHODS, SUGGESTION_MIGRATION, SuggestionStore } from './suggestion-store.js'
+import { SUGGESTION_ALBUM_MIGRATION, SUGGESTION_METHODS, SUGGESTION_MIGRATION, SuggestionStore } from './suggestion-store.js'
 import { MAX_PLAYBACK_LINKS } from '../shared/catalog-bridge.js'
 import {
   APPROVING_CLASSES, CONSENT_KEYS, TRAIT_FIELD_PREFIX, TRAIT_NAMES, USER_SOURCE, USER_SOURCE_ID, catalogError, isCatalogId,
@@ -89,7 +89,7 @@ RECONSTRUCT_MIGRATION,
   UPDATE locations SET legacy_playback=1 WHERE provider_source_id IS NULL AND provider_track_id IS NULL;
 `,
 // What the sources outside the catalog suggested for a track (suggestion-store.js). Never observations.
-SUGGESTION_MIGRATION]
+SUGGESTION_MIGRATION, SUGGESTION_ALBUM_MIGRATION]
 export const CATALOG_SCHEMA_VERSION = MIGRATIONS.length
 
 const SUBJECT_KINDS = ['album', 'asset']

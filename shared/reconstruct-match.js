@@ -13,7 +13,7 @@ const NUMBER_WEIGHT = 0.15
 // A signal that is absent on either side neither helps nor hurts.
 const NEUTRAL = 0.5
 // Seconds: two lengths this close are the same take, and from DURATION_VETO on they are another one.
-const DURATION_SAME = 3
+export const DURATION_SAME = 3
 const DURATION_VETO = 30
 const MS_PER_SECOND = 1000
 // Below this title similarity two tracks are never paired, whatever their length and number say.

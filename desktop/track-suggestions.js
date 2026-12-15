@@ -27,7 +27,7 @@ export async function prepareSuggestion(job, store, appVersion) {
 // The result names the question it answered: the track as it was when the job started.
 export async function commitSuggestion(job, result, store, now = Date.now) {
   if (!result?.candidates) return { status: 'skipped' }
-  const stored = await store.storeSuggestions({ assetId: job.payload.assetId, sourceId: job.payload.sourceId, query: result.query, candidates: result.candidates, fetchedAt: now(), issued: job.payload.issued, places: result.places })
+  const stored = await store.storeSuggestions({ assetId: job.payload.assetId, sourceId: job.payload.sourceId, query: result.query, candidates: result.candidates, fetchedAt: now(), issued: job.payload.issued, places: result.places, album: result.album })
   if (stored.status === 'stale') throw new Error('The track changed while its suggestions were being fetched')
   return stored
 }

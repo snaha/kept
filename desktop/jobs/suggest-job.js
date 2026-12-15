@@ -2,6 +2,7 @@ import path from 'node:path'
 import { MUSICBRAINZ_SOURCE_ID } from '../../shared/reconstruct.js'
 import { TAGSMITH_SOURCE_ID, musicbrainzCandidates, pooledCandidates } from '../../shared/suggestion-sources.js'
 import { createMusicBrainz } from '../musicbrainz.js'
+import { RELEASE_LOOKUPS, albumKey, albumQuery, albumReleases, releaseCandidates, wantsRelease } from '../../shared/release-suggestions.js'
 import { candidatesForFile } from '../tagsmith-suggest.js'
 
 // The local answers for a recording, read in each of its files' folders (read: a file to its answers, or undefined
@@ -15,19 +16,77 @@ export async function localAnswers(files, read) {
   return lists.length ? pooledCandidates(lists) : undefined
 }
 
-// One source's answer for one track: payload { sourceId, title, artist, duration, online, roots, location, copies, places, appVersion },
+// The releases found by album, kept in this process a short while so an album's placeholders, asked about one after
+// another, send its question once. A failed search is not kept. Only asked for, and so only used, with consent.
+// The search is its own: each job waits on it with its own signal, and it is stopped when every job waiting has gone.
+const ALBUM_KEEP_MS = 10 * 60 * 1000
+const ALBUM_KEEP_LIMIT = 50
+const albumReleasesKept = new Map()
+// provider: a signal to the provider that asks with it.
+export function keptAlbumReleases(provider, album, signal, now = Date.now()) {
+  const key = albumQuery(album)
+  const kept = albumReleasesKept.get(key)
+  if (kept && (kept.pending || now - kept.at < ALBUM_KEEP_MS)) return waitFor(kept, signal)
+  const controller = new AbortController()
+  const entry = { key, at: now, controller, waiting: 0, pending: true }
+  entry.releases = albumReleases(provider(controller.signal), album)
+  entry.releases.then(() => { entry.pending = false }, () => {
+    entry.pending = false
+    if (albumReleasesKept.get(key) === entry) albumReleasesKept.delete(key)
+  })
+  albumReleasesKept.delete(key)
+  albumReleasesKept.set(key, entry)
+  while (albumReleasesKept.size > ALBUM_KEEP_LIMIT) albumReleasesKept.delete(albumReleasesKept.keys().next().value)
+  return waitFor(entry, signal)
+}
+
+// A job with no signal waits until the search ends, and keeps it going.
+function waitFor(entry, signal = new AbortController().signal) {
+  if (!entry.pending) return entry.releases
+  if (signal.aborted) return Promise.reject(signal.reason)
+  entry.waiting += 1
+  return new Promise((resolve, reject) => {
+    let done = false
+    const finish = () => { done = true; entry.waiting -= 1; signal.removeEventListener('abort', leave) }
+    const leave = () => {
+      if (done) return
+      finish()
+      if (entry.waiting === 0 && entry.pending) {
+        // Stopped because nobody waits: not kept, so a job that comes next asks again.
+        entry.controller.abort(signal.reason)
+        if (albumReleasesKept.get(entry.key) === entry) albumReleasesKept.delete(entry.key)
+      }
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', leave, { once: true })
+    entry.releases.then(value => { if (!done) { finish(); resolve(value) } }, error => { if (!done) { finish(); reject(error) } })
+  })
+}
+export const forgetAlbumReleases = () => albumReleasesKept.clear()
+
+// One source's answer for one track: payload { assetId, sourceId, title, artist, duration, online, roots, location, copies, places, album, appVersion },
 // prepared by the main process when the job is claimed (track-suggestions.js). It shares the
 // reconstruction's process, the only one that opens a socket, so MusicBrainz sees one request a
-// second from Kept, whoever asks. Result: { query, candidates } to keep, or { skipped } to keep nothing.
-// What leaves this computer: the title and the artist, to MusicBrainz, and only when allowed.
+// second from Kept, whoever asks. Result: { query, candidates } to keep, with album (albumKey) when its album was
+// read, or { skipped } to keep nothing.
+// What leaves this computer: the title and the artist, to MusicBrainz, and only when allowed; for a track whose
+// title says nothing, its album's title and artist instead.
 export const SUGGESTION_REQUEST_BUDGET = 2
+// By album: the release search (its exact and its fuzzy spelling) and the releases it names.
+export const ALBUM_REQUEST_BUDGET = SUGGESTION_REQUEST_BUDGET + RELEASE_LOOKUPS
 
 export default async ctx => {
-  const { sourceId, title, artist, duration, online, roots = {}, location, copies = [], appVersion, query } = ctx.payload
+  const { sourceId, title, artist, duration, online, roots = {}, location, copies = [], appVersion, query, album, assetId } = ctx.payload
   if (sourceId === MUSICBRAINZ_SOURCE_ID) {
     if (!online) return { skipped: 'not-permitted' }
+    // A track whose title says nothing is asked about by its album, where the album can tell its release.
+    const own = { id: assetId, title, artist, duration, ...album?.tracks.find(track => track.id === assetId) }
+    if (wantsRelease(album, own)) {
+      const provider = signal => ctx.musicbrainz ?? createMusicBrainz({ appVersion, signal, budget: ALBUM_REQUEST_BUDGET })
+      return { query, candidates: releaseCandidates(album, own, await keptAlbumReleases(provider, album, ctx.signal)), album: albumKey(album) }
+    }
     if (!title || !artist) return { skipped: 'no-query' }
-    const provider = createMusicBrainz({ appVersion, signal: ctx.signal, budget: SUGGESTION_REQUEST_BUDGET })
+    const provider = ctx.musicbrainz ?? createMusicBrainz({ appVersion, signal: ctx.signal, budget: SUGGESTION_REQUEST_BUDGET })
     return { query, candidates: musicbrainzCandidates(await provider.matchRecordings({ title, artist }), { duration }) }
   }
   if (sourceId === TAGSMITH_SOURCE_ID) {

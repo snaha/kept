@@ -4,6 +4,7 @@
 //   node tagging-lab/run.js --compare tagging-lab/baseline.json   deltas on the same seeds and a keep or skip verdict
 //   node tagging-lab/run.js --write-baseline tagging-lab/baseline.json
 //   node tagging-lab/run.js --seeds 11,12,13 --albums 150         other libraries, to check a gain is not one library's luck
+//   node tagging-lab/run.js --online                                with MusicBrainz allowed: the lab's invented one
 //   node tagging-lab/run.js --without album-artist,album-consensus  the same without some rules, against a baseline:
 //                                                                  what a rule earns, by what is lost without it
 //   node tagging-lab/run.js --library <folder> [--key <answer-key.json>]   a real library, local only
@@ -28,7 +29,10 @@ import { tagObservations } from '../../shared/catalog-projection.js'
 import { MAX_COPIES, byPlace, trackNumber } from '../../shared/suggestion-sources.js'
 import { isJunk } from '../../shared/tag-repair.js'
 import { DAMAGES, GENERATOR_VERSION, devDamage, evidenceOf, generateLibrary, random, tools } from './generate.js'
-import { REVIEW_FIELDS, UNKNOWN_ARTIST, fileInfo, localCandidates, reviewFolder } from './review.js'
+import { REVIEW_FIELDS, UNKNOWN_ARTIST, catalogShown, fileInfo, localCandidates, reviewFolder } from './review.js'
+import { inventedProvider } from './provider.js'
+import { createMusicBrainz } from '../musicbrainz.js'
+import { albumReleaseCandidates, wantsRelease } from '../../shared/release-suggestions.js'
 import { OFFER_TOP, score } from './score.js'
 
 const AUDIO = /\.(mp3|flac|m4a|ogg|opus|wma|wav|aac|aiff|ape|wv)$/i
@@ -108,37 +112,63 @@ function localAnswers(tagsmith, folders) {
   return { byFolder, copies }
 }
 
-function reviewLibrary(tagsmith, folders, order, { byFolder, copies } = localAnswers(tagsmith, folders), without = []) {
+function reviewLibrary(tagsmith, folders, order, { byFolder, copies } = localAnswers(tagsmith, folders), options = {}) {
   const assets = copyNames(folders.flatMap(folder => folder.tracks.map(({ file, recording, info }) => ({ file, recording, tags: info.tags }))), order)
   const reviews = new Map()
   for (const folder of folders) {
     const infos = folder.tracks.map(track => track.info)
-    for (const [file, review] of reviewFolder(tagsmith, folder.dir, order === REVERSED ? infos.reverse() : infos, folder.files, assets, copies, byFolder.get(folder.dir), without)) reviews.set(file, review)
+    for (const [file, review] of reviewFolder(tagsmith, folder.dir, order === REVERSED ? infos.reverse() : infos, folder.files, assets, copies, byFolder.get(folder.dir), options)) reviews.set(file, review)
   }
   return reviews
 }
 
 // Records for one library: each track's fields, judged, and whether scanning the other way round changes them.
 // folders as reviewLibrary takes them, each track with { truth, damaged, evidence } and folder with its split.
-function libraryRecords(tagsmith, folders, without = []) {
+function libraryRecords(tagsmith, folders, options = {}) {
   const answers = localAnswers(tagsmith, folders)
-  const forward = reviewLibrary(tagsmith, folders, FORWARD, answers, without), reversed = reviewLibrary(tagsmith, folders, REVERSED, answers, without)
+  const forward = reviewLibrary(tagsmith, folders, FORWARD, answers, options), reversed = reviewLibrary(tagsmith, folders, REVERSED, answers, options)
   return folders.flatMap(folder => folder.tracks.flatMap(track => REVIEW_FIELDS.map(field => {
     const review = forward.get(track.file)
     return { split: folder.split, field, truth: track.truth[field], raw: review.raw[field], named: review.named[field], shown: review.shown[field], comparison: review.fields[field], damage: track.damaged?.[field], evidence: track.evidence?.[field], unstable: outcome(review, field) !== outcome(reversed.get(track.file), field) }
   })))
 }
 
-export async function scoreSynthetic({ seeds = DEFAULT_SEEDS, albums = DEFAULT_ALBUMS, without = [] } = {}) {
+// Each folder as the catalog shows it as one album: its most common album tag and album artist, and its tracks.
+function albumOf(folder) {
+  const common = values => { const counts = new Map(); for (const value of values.filter(item => !isJunk(item))) counts.set(value, (counts.get(value) ?? 0) + 1); return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] }
+  const tracks = folder.tracks.map(track => ({ id: track.file, ...catalogShown(track.info), duration: track.duration ?? track.info.duration, track: trackNumber(track.info.tags.track), disc: trackNumber(track.info.tags.disc) }))
+  return { title: common(folder.tracks.map(track => track.info.tags.album)), artist: common(folder.tracks.map(track => track.info.tags.albumartist)) ?? common(tracks.map(track => track.artist)), tracks }
+}
+
+// MusicBrainz's answers by album for every track the app would ask about, from a provider (the lab's invented one).
+// asked: counts what was asked and answered, when given.
+async function onlineAnswers(provider, folders, asked = { tracks: 0, answered: 0 }) {
+  const answers = new Map()
+  for (const folder of folders) {
+    const album = albumOf(folder)
+    for (const own of album.tracks) {
+      if (!wantsRelease(album, own)) continue
+      const candidates = await albumReleaseCandidates(provider, album, own)
+      answers.set(own.id, candidates)
+      asked.tracks += 1
+      if (candidates.length) asked.answered += 1
+    }
+  }
+  return answers
+}
+
+// online: ask the lab's invented MusicBrainz, as the app does when the user allows it.
+export async function scoreSynthetic({ seeds = DEFAULT_SEEDS, albums = DEFAULT_ALBUMS, without = [], online = false } = {}) {
   const tagsmith = await loadTagsmith()
   const records = [], bySeed = {}
   for (const seed of seeds) {
     const folders = generateLibrary({ seed, albums }).folders.map(folder => ({ ...folder, files: folder.tracks.length, tracks: folder.tracks.map(track => ({ ...track, info: fileInfo(track) })) }))
-    const seeded = libraryRecords(tagsmith, folders, without)
+    const answers = online ? await onlineAnswers(inventedProvider(folders, seed), folders) : new Map()
+    const seeded = libraryRecords(tagsmith, folders, { without, online: answers })
     bySeed[seed] = score(seeded).splits
     records.push(...seeded)
   }
-  return { config: { generator: GENERATOR_VERSION, seeds, albums, offerTop: OFFER_TOP }, ...score(records), bySeed }
+  return { config: { generator: GENERATOR_VERSION, seeds, albums, offerTop: OFFER_TOP, ...online ? { online: true } : {} }, ...score(records), bySeed }
 }
 
 function audioFolders(root) {
@@ -211,8 +241,17 @@ function selfDamaged(library, folders, seed) {
   })
 }
 
-export async function scoreLibrary({ library, key }) {
+// The most requests a real library's online run may send: one album search and a few releases per album, at
+// MusicBrainz's rate of one a second.
+const LIBRARY_REQUEST_BUDGET = 200
+
+// online: ask MusicBrainz itself by album, as the app does when the user allows it. What it answers is kept in memory
+// for the run only, and only counts are reported.
+export async function scoreLibrary({ library, key, online = false }) {
   const tagsmith = await loadTagsmith()
+  const provider = online ? createMusicBrainz({ budget: LIBRARY_REQUEST_BUDGET }) : undefined
+  const asked = { tracks: 0, answered: 0 }
+  const recordsOf = async folders => libraryRecords(tagsmith, folders, { online: provider ? await onlineAnswers(provider, folders, asked) : new Map() })
   const folders = await readLibrary(tagsmith, library)
   const answerFor = key ? answerFinder(JSON.parse(readFileSync(key, 'utf8')).tracks, folders.flatMap(folder => folder.tracks.map(track => path.relative(library, track.file)))) : () => undefined
   // A real library has no generator to say where the truth survives: every checked field counts as recoverable.
@@ -221,14 +260,17 @@ export async function scoreLibrary({ library, key }) {
     return { ...track, truth: answer ?? {}, evidence: { title: ['answer-key'], artist: ['answer-key'] } }
   }) }))
   const clean = folders.map(folder => ({ ...folder, split: 'real-clean', tracks: folder.tracks.map(track => ({ ...track, truth: intact(track.info.tags) ? { title: track.info.tags.title, artist: track.info.tags.artist } : {} })) }))
-  const records = [...(key ? libraryRecords(tagsmith, checked) : []), ...libraryRecords(tagsmith, clean)]
-  for (const seed of SELF_SEEDS) records.push(...libraryRecords(tagsmith, selfDamaged(library, folders, seed)))
+  const records = [...(key ? await recordsOf(checked) : []), ...await recordsOf(clean)]
+  for (const seed of SELF_SEEDS) records.push(...await recordsOf(selfDamaged(library, folders, seed)))
   const copies = new Map()
   for (const folder of folders) for (const track of folder.tracks) copies.set(track.recording, (copies.get(track.recording) ?? 0) + 1)
-  return { ...score(records), library: { folders: folders.length, files: folders.reduce((sum, folder) => sum + folder.tracks.length, 0), copied: [...copies.values()].filter(count => count > 1).length } }
+  return { ...score(records), library: { folders: folders.length, files: folders.reduce((sum, folder) => sum + folder.tracks.length, 0), copied: [...copies.values()].filter(count => count > 1).length, ...provider ? { asked, requests: provider.requests() } : {} } }
 }
 
-const sameConfig = (a, b) => JSON.stringify(a ?? {}) === JSON.stringify(b ?? {})
+// The same libraries, measured the same way. Whether MusicBrainz was allowed is not compared: a change that asks it
+// is measured against what the tagger did without it.
+const libraries = ({ online, ...config } = {}) => config
+const sameConfig = (a, b) => JSON.stringify(libraries(a)) === JSON.stringify(libraries(b))
 
 // The lower bound of a gain over libraries: the per-seed gains' mean less SPREAD standard errors. Undefined when
 // fewer than MIN_PAIRED seeds were measured on both sides, which is too little to keep a change on.
@@ -318,11 +360,12 @@ function logLook(seeds) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const { values } = parseArgs({ options: { seeds: { type: 'string' }, albums: { type: 'string' }, library: { type: 'string' }, key: { type: 'string' }, compare: { type: 'string' }, json: { type: 'string' }, 'write-baseline': { type: 'string' }, quiet: { type: 'boolean' }, without: { type: 'string' } } })
+  const { values } = parseArgs({ options: { seeds: { type: 'string' }, albums: { type: 'string' }, library: { type: 'string' }, key: { type: 'string' }, compare: { type: 'string' }, json: { type: 'string' }, 'write-baseline': { type: 'string' }, quiet: { type: 'boolean' }, without: { type: 'string' }, online: { type: 'boolean' } } })
   // A real library's failure is reported without its message, which can hold a path or a tag.
-  const result = values.library ? await scoreLibrary({ library: values.library, key: values.key }).catch(error => { console.error(`library run failed: ${error?.code ?? error?.name ?? 'error'}`); process.exit(1) })
-    : await scoreSynthetic({ seeds: values.seeds ? values.seeds.split(',').map(Number) : DEFAULT_SEEDS, albums: Number(values.albums ?? DEFAULT_ALBUMS), without: values.without ? values.without.split(',') : [] })
+  const result = values.library ? await scoreLibrary({ library: values.library, key: values.key, online: values.online }).catch(error => { console.error(`library run failed: ${error?.code ?? error?.name ?? 'error'}`); process.exit(1) })
+    : await scoreSynthetic({ seeds: values.seeds ? values.seeds.split(',').map(Number) : DEFAULT_SEEDS, albums: Number(values.albums ?? DEFAULT_ALBUMS), without: values.without ? values.without.split(',') : [], online: values.online })
   if (values.library) console.log(`library: ${result.library.files} files in ${result.library.folders} folders, ${result.library.copied} recordings with copies`)
+  if (result.library?.asked) console.log(`by album: ${result.library.asked.tracks} tracks asked, ${result.library.asked.answered} answered, ${result.library.requests} requests`)
   print(values.quiet ? { splits: result.splits } : result)
   if (!values.library) {
     const looks = logLook(result.config.seeds)

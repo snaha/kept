@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { GRAMMARS, TRANSFER, generateLibrary, writes } from './tagging-lab/generate.js'
 import { answerFinder, copyNames, pairedLow, scoreSynthetic, verdict } from './tagging-lab/run.js'
 import { judge } from './tagging-lab/score.js'
+import { inventedProvider } from './tagging-lab/provider.js'
 
 const option = (value, confidence, current = false) => ({ value, confidence, current, sources: [], witnesses: 1 })
 // Whether a layout's name was drawn from a family's grammar: its order of parts and its separators.
@@ -166,4 +167,21 @@ test('the tagger does not fall behind the recorded baseline', async () => {
   const baseline = JSON.parse(readFileSync(new URL('./tagging-lab/baseline.json', import.meta.url), 'utf8'))
   const { worse, reasons } = verdict(baseline, await scoreSynthetic({ seeds: baseline.config.seeds, albums: baseline.config.albums }))
   assert.equal(worse, false, reasons.join(', '))
+})
+
+test("the lab's invented MusicBrainz knows albums by their truth, imperfectly, and searches as the real one does", async () => {
+  const { folders } = generateLibrary({ seed: 1, albums: 100 })
+  const provider = inventedProvider(folders, 1)
+  const albums = new Set(folders.filter(folder => !['dump', 'copies'].includes(folder.kind) && folder.tracks[0]?.truth.album).map(folder => `${folder.split}\n${folder.tracks[0].truth.album}\n${folder.tracks[0].tags.albumartist}`))
+  const groups = new Map()
+  for (const release of provider.releases) groups.set(release.releaseGroupId, [...groups.get(release.releaseGroupId) ?? [], release])
+  const found = [...groups.values()].filter(group => folders.some(folder => folder.tracks[0]?.truth.album === group[0].title && folder.tracks[0]?.tags.albumartist === group[0].artist))
+  assert.ok(found.length < albums.size, 'some albums are missing')
+  assert.ok(found.some(group => group.length > 1), 'some have another edition')
+  const lengths = provider.releases.flatMap(release => release.media.flatMap(medium => medium.tracks.map(track => track.length % 1000)))
+  assert.ok(lengths.some(Boolean), 'lengths are not exact')
+  const [release] = provider.releases
+  assert.ok((await provider.searchReleases({ title: release.title, artist: release.artist })).includes(release.id))
+  assert.deepEqual(await provider.searchReleases({ title: release.title, artist: 'Nobody Here' }), [])
+  assert.deepEqual(inventedProvider(folders, 1).releases, provider.releases, 'a seed is one world')
 })

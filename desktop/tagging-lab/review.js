@@ -6,6 +6,7 @@ import path from 'node:path'
 import { DEFAULT_CONFIDENCE, FILE_TAGS_BASIS } from '../../shared/catalog-bridge.js'
 import { compareField } from '../../shared/field-comparison.js'
 import { cleanTitle } from '../../shared/reconstruct-match.js'
+import { MUSICBRAINZ_SOURCE_ID } from '../../shared/reconstruct.js'
 import { TAGSMITH_SOURCE_ID, pooledCandidates } from '../../shared/suggestion-sources.js'
 import { eligibleFiles, folderCandidates } from '../tagsmith-suggest.js'
 
@@ -47,9 +48,12 @@ function catalogView(info, asset) {
 // copies: per file path of a recording with copies, the local answer lists its one review pools (in place of the
 // file's own).
 export const localCandidates = (tagsmith, dir, infos, files = infos.length) => folderCandidates(tagsmith, dir, eligibleFiles(infos, files))
+// What the catalog shows for a file of its own: its title and artist as the music server reads them, cleaned.
+export const catalogShown = info => catalogView(info).shown
 // local: the folder's local answers when they were read already.
 // without: rule names whose candidates are left out, to measure what a rule earns by what is lost without it.
-export function reviewFolder(tagsmith, dir, infos, files = infos.length, assets = new Map(), copies = new Map(), local = localCandidates(tagsmith, dir, infos, files), without = []) {
+// online: per file path, MusicBrainz's candidates, when the user allows it to be asked.
+export function reviewFolder(tagsmith, dir, infos, files = infos.length, assets = new Map(), copies = new Map(), local = localCandidates(tagsmith, dir, infos, files), { without = [], online = new Map() } = {}) {
   const reviews = new Map()
   for (const info of infos) {
     const { raw, named, shown, candidates } = catalogView(info, assets.get(info.path))
@@ -60,6 +64,7 @@ export function reviewFolder(tagsmith, dir, infos, files = infos.length, assets 
       const label = candidate.label ?? 'Tagsmith'
       candidates[candidate.field]?.push({ ...candidate, sourceId: TAGSMITH_SOURCE_ID, label: candidate.rule ? `${label}: ${candidate.rule}` : label })
     }
+    for (const candidate of online.get(info.path) ?? []) candidates[candidate.field]?.push({ ...candidate, sourceId: MUSICBRAINZ_SOURCE_ID, label: 'MusicBrainz' })
     const fields = Object.fromEntries(REVIEW_FIELDS.map(field => [field, compareField(candidates[field], shown[field])]))
     reviews.set(info.path, { raw, named, shown, fields })
   }
