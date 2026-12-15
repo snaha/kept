@@ -61,7 +61,7 @@ test('the act without a guest no file names is partial where the act was missing
 })
 
 test('a change is kept only when something improves and nothing gets worse, on the same libraries', () => {
-  const run = values => seededAlike({ config: { seeds: [1] }, splits: { dev: { fix: 0.2, fixAll: 0.1, offer: 0.3, wrong100: 1, miscased100: 0, false100: 1, noise100: 10, ece: 0.2, eceN: 50, ...values } } })
+  const run = values => seededAlike({ config: { seeds: [1] }, splits: { dev: { fix: 0.2, fixAll: 0.1, offer: 0.3, wrong100: 1, miscased100: 0, false100: 1, noise100: 10, ece: 0.2, eceOver: 0.1, eceN: 50, ...values } } })
   assert.equal(verdict(run(), run({ fix: 0.3 })).keep, true)
   assert.equal(verdict(run(), run({ fix: 0.3, false100: 2 })).keep, false)
   assert.equal(verdict(run(), run({ offer: 0.5, fix: 0.19 })).keep, false, 'more offers do not make up for fewer fixes')
@@ -69,7 +69,7 @@ test('a change is kept only when something improves and nothing gets worse, on t
   assert.equal(verdict(run(), run({ fix: 0.3, noise100: 20 })).keep, false)
   assert.equal(verdict(run(), run()).keep, false)
   assert.equal(verdict(run(), { ...run({ fix: 0.3 }), bySeed: undefined }).keep, false, 'one library is too little to keep a change on')
-  assert.equal(verdict(run({ ece: undefined, eceN: 0 }), run({ fix: 0.3, ece: 0.6 })).keep, true, 'nothing to compare calibration with')
+  assert.equal(verdict(run({ ece: undefined, eceOver: undefined, eceN: 0 }), run({ fix: 0.3, ece: 0.6, eceOver: 0.6 })).keep, true, 'nothing to compare calibration with')
   assert.throws(() => verdict(run(), { ...run(), config: { seeds: [2] } }), /Not comparable/)
 })
 
@@ -85,6 +85,21 @@ test('a recoverable field that is not fixed is lost for one reason, and each cha
   const shownOnly = record => judge({ field: 'title', truth: 'Dawn Song', raw: 'Track 3', comparison: comparison(undefined, [option(record.shown, 0.6, true)]), evidence: ['file-name'], ...record })
   assert.equal(shownOnly({ named: 'Dawn Song', shown: 'Dawn Song' }).by, 'named from a copy', 'the catalog showed a copy\'s name')
   assert.equal(shownOnly({ named: 'Dawn Song.mp3', shown: 'Dawn Song' }).by, 'automatic cleanup')
+})
+
+test('only over-confidence is harm, and a change can be kept for being safer at a bounded cost', () => {
+  const run = values => seededAlike({ config: { seeds: [1] }, splits: { dev: { fix: 0.5, fixAll: 0.4, offer: 0.6, fixed: 500, fixedAll: 500, wrong: 20, miscased: 0, falseChanges: 0, wrong100: 2, miscased100: 0, false100: 0, noise100: 1, harm100: 1, bulkMiss100: 0, ece: 0.2, eceOver: 0.02, eceN: 100, ...values } } })
+  assert.equal(verdict(run(), run({ fix: 0.6, ece: 0.3, eceOver: 0.02 })).keep, true, 'more under-confidence is no harm')
+  assert.equal(verdict(run(), run({ fix: 0.6, eceOver: 0.1 })).keep, false)
+  assert.equal(verdict(run(), run({ fix: 0.6, bulkMiss100: 1 })).keep, false, 'a wrong album-wide accept is harm')
+  const safer = run({ fix: 0.498, fixed: 498, wrong: 10, wrong100: 1, harm100: 0.5 })
+  assert.deepEqual([verdict(run(), safer).keep, verdict(run(), safer).route], [true, 'safety'])
+  assert.equal(verdict(run(), run({ fix: 0.49, fixed: 490, wrong: 10, wrong100: 1, harm100: 0.5 })).keep, false, 'too many fixes lost')
+  assert.equal(verdict(run(), run({ fix: 0.498, fixed: 494, wrong: 10, wrong100: 1, harm100: 0.5 })).keep, false, 'a lost fix needs two harms avoided')
+  assert.equal(verdict(run(), run({ fix: 0.498, fixed: 498, wrong: 19, wrong100: 1.9, harm100: 0.95 })).keep, false, 'too little safer')
+  const twoSplits = (dev, clean) => seededAlike({ config: { seeds: [1] }, splits: { dev: run(dev).splits.dev, clean: { ...run().splits.dev, ...clean } } })
+  assert.equal(verdict(twoSplits({}, {}), twoSplits({ fix: 0.498, fixed: 498, wrong: 10, wrong100: 1, harm100: 0.5 }, { falseChanges: 5, false100: 0.4, harm100: 1.2 })).keep, false, 'harm moved to another split is not safer')
+  assert.equal(verdict(run(), run({ fixed: 500, fixAll: 0.398, fixedAll: 480, wrong: 10, wrong100: 1, harm100: 0.5 })).keep, false, 'fixes lost outside the recoverable ones are paid for too')
 })
 
 test('a gain counts only when it holds across the libraries of every seed', () => {

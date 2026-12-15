@@ -244,5 +244,8 @@ test('a local answer keeps the name of the rule that gave it, through the cache 
   await answer(env, TAGSMITH_SOURCE_ID, [repair, { field: 'title', value: 'Harbour', confidence: 0.6, basis: TAGSMITH_BASIS }])
   const { candidates } = await ask(env)
   assert.deepEqual(candidates.map(item => [item.value, item.label]), [['Harbour Lights', 'Kept rules'], ['Harbour', 'Tagsmith']])
+  await answer(env, TAGSMITH_SOURCE_ID, [{ ...repair, bulk: false }])
+  assert.equal((await ask(env)).candidates[0].bulk, false, 'an inference stays out of album-wide accept after the cache')
+  await assert.rejects(answer(env, TAGSMITH_SOURCE_ID, [{ ...repair, bulk: 'no' }]), /invalid-request/)
   await assert.rejects(answer(env, TAGSMITH_SOURCE_ID, [{ ...repair, label: 'x'.repeat(500) }]), /invalid-request/)
 })

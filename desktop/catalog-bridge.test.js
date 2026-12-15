@@ -197,6 +197,18 @@ test('a track is reviewed against its sources, and what the user picks is one ch
   ]) assert.throws(() => validateCatalogBridgeRequest(method, args), /Invalid catalog request/)
 })
 
+test('an inference kept out of album-wide accept is still suggested on its track', async () => {
+  const { service, blueId } = await library()
+  const SURE = 0.9
+  const suggestions = async () => [{ field: 'title', value: 'Velo Kite', sourceId: 'tagsmith', label: 'Kept rules', confidence: SURE, basis: 'local-files', bulk: false }]
+  const bridge = createCatalogBridge(service, { now: () => T2, suggestions })
+  const [assetId] = (await bridge.catalogAlbum({ albumId: blueId })).album.tracks.map(track => track.assetId)
+  const title = field(await bridge.trackReview({ assetId }), 'title')
+  assert.equal(title.candidates.find(item => item.value === 'Velo Kite').bulk, false)
+  assert.deepEqual(['suggested', 'confident'].map(key => compareField(title.candidates, title.value)[key]), ['Velo Kite', false])
+  assert.deepEqual((await bridge.albumSuggestions({ albumId: blueId })).tracks, [])
+})
+
 test('an album accepts every suggested field as one change set, leaving hand-set values and tracks without suggestions alone', async () => {
   const { service, blueId } = await library()
   const MB_SURE = 0.9, WEAK = 0.3

@@ -38,6 +38,15 @@ export const LOSS = 0.002
 export const HARM_PER_100 = 0.5
 export const HARM_NOISE = 5
 export const HARM_ECE = 0.05
+// Calibration is compared only where both sides measured at least this many top options.
+const MIN_CALIBRATED = 30
+// A change kept only for being safer: harm (wrong, miscased, false) per 100 known fields falls by SAFETY_GAIN in a
+// split, the fall holds across libraries, and harm rises in no split; no fix, fixAll or offer falls by more than
+// SAFETY_LOSS; and every fix lost (recoverable or not) is paid for by SAFETY_RATIO harms avoided in its split, so it
+// beats abstaining everywhere.
+export const SAFETY_GAIN = 0.25
+export const SAFETY_LOSS = 0.005
+export const SAFETY_RATIO = 2
 // A gain must hold across libraries: the mean of the per-seed gains, less SPREAD standard errors, stays above zero.
 export const SPREAD = 2
 const MIN_PAIRED = 3
@@ -211,17 +220,18 @@ export function pairedLow(base, next, split, name) {
   return mean - SPREAD * Math.sqrt(variance / gains.length)
 }
 
-// Keep a change when some split improves and no split gets worse. The same rule guards CI.
+// Keep a change when some split improves and no split gets worse (route gain), or when it only makes Kept safer at
+// a bounded cost in fixes (route safety). The same rule guards CI.
 export function verdict(base, next) {
   if (!sameConfig(base.config, next.config)) throw new Error(`Not comparable: the baseline was measured on ${JSON.stringify(base.config)}, this run on ${JSON.stringify(next.config)}`)
-  const rows = [], reasons = []
-  let better = false
+  const rows = [], reasons = [], losses = []
+  let better = false, safer = false, affordable = true, level = true
   for (const split of Object.keys(next.splits)) {
     const a = base.splits[split], b = next.splits[split]
     if (!a) continue
     // Gates read the exact change; the row shows it rounded.
     const change = {}, row = { split }
-    for (const name of ['fix', 'fixAll', 'offer', 'wrong100', 'partial100', 'miscased100', 'false100', 'noise100', 'unstable100', 'ece']) {
+    for (const name of ['fix', 'fixAll', 'offer', 'wrong100', 'partial100', 'miscased100', 'false100', 'noise100', 'unstable100', 'bulkMiss100', 'harm100', 'ece', 'eceOver']) {
       change[name] = (b[name] ?? 0) - (a[name] ?? 0)
       row[name] = Math.round(change[name] * DIGITS) / DIGITS
     }
@@ -229,14 +239,21 @@ export function verdict(base, next) {
     const holds = name => pairedLow(base, next, split, name) > 0
     if (['fix', 'offer', 'fixAll'].some(name => change[name] >= GAIN && holds(name))) better = true
     if (change.unstable100 > HARM_UNSTABLE) reasons.push(`${split} unstable100 +${row.unstable100}`)
-    for (const name of ['fix', 'fixAll', 'offer']) if (change[name] <= -LOSS) reasons.push(`${split} ${name} ${row[name]}`)
-    for (const name of ['wrong100', 'miscased100', 'false100']) if (change[name] > HARM_PER_100) reasons.push(`${split} ${name} +${row[name]}`)
+    for (const name of ['fix', 'fixAll', 'offer']) if (change[name] <= -LOSS) losses.push(`${split} ${name} ${row[name]}`)
+    for (const name of ['wrong100', 'miscased100', 'false100', 'bulkMiss100']) if (change[name] > HARM_PER_100) reasons.push(`${split} ${name} +${row[name]}`)
     if (change.noise100 > HARM_NOISE) reasons.push(`${split} noise100 +${row.noise100}`)
-    // Calibration with nothing measured on one side is not compared.
-    if (a.eceN && b.eceN && change.ece > HARM_ECE) reasons.push(`${split} ece +${row.ece}`)
+    // Calibration with too little measured on one side is not compared; only over-confidence is harm.
+    if (a.eceN >= MIN_CALIBRATED && b.eceN >= MIN_CALIBRATED && change.eceOver > HARM_ECE) reasons.push(`${split} eceOver +${row.eceOver}`)
+    // The safety route: harm falls in some split, holding across libraries, and rises in none.
+    if (-change.harm100 >= SAFETY_GAIN && pairedLow(next, base, split, 'harm100') > 0) safer = true
+    if (change.harm100 > 0) level = false
+    const avoided = (a.wrong + a.miscased + a.falseChanges) - (b.wrong + b.miscased + b.falseChanges)
+    const lost = Math.max((a.fixed ?? 0) - (b.fixed ?? 0), (a.fixedAll ?? 0) - (b.fixedAll ?? 0))
+    if (['fix', 'fixAll', 'offer'].some(name => change[name] < -SAFETY_LOSS) || lost > Math.max(0, avoided) / SAFETY_RATIO) affordable = false
   }
-  const worse = reasons.length > 0
-  return { keep: better && !worse, better, worse, reasons, rows }
+  const worse = reasons.length + losses.length > 0
+  const route = !reasons.length && better && !losses.length ? 'gain' : !reasons.length && safer && level && affordable ? 'safety' : undefined
+  return { keep: route !== undefined, route, better, safer, worse, reasons: [...reasons, ...losses], rows }
 }
 
 function print(result) {
@@ -294,9 +311,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (values.json) writeFileSync(values.json, `${JSON.stringify({ ...result, damage: { ...result.damage, holdout: undefined } }, null, 2)}\n`)
   if (values['write-baseline']) writeFileSync(values['write-baseline'], `${JSON.stringify({ config: result.config, splits: result.splits, bySeed: result.bySeed }, null, 2)}\n`)
   if (values.compare) {
-    const { keep, reasons, rows } = verdict(JSON.parse(readFileSync(values.compare, 'utf8')), result)
+    const { keep, route, reasons, rows } = verdict(JSON.parse(readFileSync(values.compare, 'utf8')), result)
     console.log('\nchange against the baseline')
     for (const { split, ...row } of rows) console.log(`  ${split.padEnd(10)} ${Object.entries(row).map(([name, value]) => `${name} ${value}`).join('  ')}`)
-    console.log(keep ? '\nverdict: KEEP' : `\nverdict: SKIP${reasons.length ? ` (${reasons.join(', ')})` : ' (no split improved)'}`)
+    console.log(keep ? `\nverdict: KEEP (${route})` : `\nverdict: SKIP${reasons.length ? ` (${reasons.join(', ')})` : ' (no split improved)'}`)
   }
 }

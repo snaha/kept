@@ -394,7 +394,7 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
         })
         for (const item of offered) {
           if (isObject(item) && item.field === field && isTagText(item.value) && isCatalogId(item.sourceId) && isConfidence(item.confidence)) {
-            candidates.push({ value: item.value, sourceId: item.sourceId, label: typeof item.label === 'string' ? item.label : item.sourceId, confidence: item.confidence, basis: typeof item.basis === 'string' ? item.basis : undefined })
+            candidates.push({ value: item.value, sourceId: item.sourceId, label: typeof item.label === 'string' ? item.label : item.sourceId, confidence: item.confidence, basis: typeof item.basis === 'string' ? item.basis : undefined, ...item.bulk === false ? { bulk: false } : {} })
           }
         }
         const { origin, by } = value === undefined ? {} : await originOf(current, kinds)

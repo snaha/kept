@@ -54,7 +54,8 @@ export function albumCandidates({ artist, albumartist, dir = '', others = [], fi
   const named = value => folders.some(part => ` ${norm(part)} `.includes(` ${norm(value)} `))
   const read = (rule, value) => {
     const backed = named(value), stated = ALBUM_CONFIDENCE[rule] + (backed ? FOLDER_BACKING : 0)
-    return { field: 'artist', value, rule: backed ? `${rule}+folder` : rule, confidence: Math.min(SUGGEST_FROM - BELOW_ALBUM, Math.round(stated * DIGITS) / DIGITS) }
+    // An inference from the other tracks: however it is corroborated, it never decides a whole album.
+    return { field: 'artist', value, rule: backed ? `${rule}+folder` : rule, confidence: Math.min(SUGGEST_FROM - BELOW_ALBUM, Math.round(stated * DIGITS) / DIGITS), bulk: false }
   }
   // The album-artist tag is the act only when the other files do not say otherwise: a label or a conductor there is not.
   const spoken = others.filter(said)

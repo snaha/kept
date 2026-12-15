@@ -105,6 +105,18 @@ test('a suggestion made only because it replaces junk is not taken with a whole 
   assert.equal(compareField([junk, { value: 'Dawn Song', sourceId: 'kept', label: 'Kept rules', confidence: 0.8 }], 'Track 3').confident, true)
 })
 
+test('an inference marked so is suggested at its own confidence but never decides a whole album', () => {
+  const junk = { value: 'Track 3', sourceId: 'local', label: 'File tags', confidence: 0.6, basis: 'file-tags' }
+  const inferred = { value: 'Velo Marquee', sourceId: 'tagsmith', label: 'Kept rules', confidence: 0.9, basis: 'local-files', bulk: false }
+  assert.deepEqual(['suggested', 'confident'].map(key => compareField([junk, inferred], 'Track 3')[key]), ['Velo Marquee', false])
+  const read = { ...inferred, sourceId: 'musicbrainz', label: 'MusicBrainz', basis: 'musicbrainz', confidence: 0.8, bulk: undefined }
+  assert.equal(compareField([junk, inferred, read], 'Track 3').confident, true, 'another witness that may decide an album can')
+  assert.equal(compareField([junk, inferred, { ...read, confidence: 0.5 }], 'Track 3').confident, false, 'the inference does not lift a weaker one over the bar')
+  const rival = { value: 'Velo', sourceId: 'navidrome', label: 'Navidrome', basis: 'navidrome', confidence: 0.85 }
+  const lifted = compareField([junk, inferred, read, rival], 'Track 3')
+  assert.deepEqual([lifted.suggested, lifted.confident], ['Velo Marquee', false], 'nor does it decide which of two album-worthy values wins')
+})
+
 test('replacing junk costs Tagsmith nothing; overriding a real tag still does', () => {
   const [overJunk] = tagsmithCandidates([{ field: 'title', from: 'Track 3', to: 'Dawn Song', source: 'filename' }])
   const [overTag] = tagsmithCandidates([{ field: 'title', from: 'Dusk', to: 'Dawn Song', source: 'filename' }])

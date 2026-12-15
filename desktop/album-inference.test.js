@@ -9,6 +9,7 @@ test('a missing artist is the album artist, surer when the folder names the act 
   assert.deepEqual(values(albumCandidates({ artist: '', albumartist: 'Velo Marquee', dir: '/m/Mixed/Dawn' })), [['Velo Marquee', 'album-artist']])
   const [named] = albumCandidates({ artist: '[Unknown Artist]', albumartist: 'Velo Marquee', dir: '/m/Velo Marquee/Dawn' })
   assert.deepEqual([named.rule, named.confidence], ['album-artist+folder', Math.round((ALBUM_CONFIDENCE['album-artist'] + FOLDER_BACKING) * 100) / 100])
+  assert.equal(named.bulk, false, 'an inference from the other tracks never decides a whole album')
   assert.equal(albumCandidates({ artist: '', albumartist: 'Mus', dir: '/m/Music/Dawn' })[0].rule, 'album-artist', "'Music' does not name 'Mus'")
   assert.deepEqual(albumCandidates({ artist: 'Ida Quell', albumartist: 'Velo Marquee' }), [], 'an artist someone wrote stays')
 })

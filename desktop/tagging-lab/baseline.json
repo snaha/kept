@@ -14,6 +14,8 @@
   "splits": {
     "dev": {
       "fields": 12770,
+      "bulk": 798,
+      "bulkMiss": 0,
       "unstable": 185,
       "absent": 752,
       "outranked": 303,
@@ -43,7 +45,10 @@
       "false100": 0.106171201061712,
       "noise100": 4.259984338292874,
       "unstable100": 1.4487079091620987,
-      "ece": 0.179,
+      "bulkMiss100": 0,
+      "harm100": 0.5638214565387627,
+      "ece": 0.17889883374015342,
+      "eceOver": 0.004610794684024948,
       "eceN": 3687,
       "buckets": [
         {
@@ -74,6 +79,8 @@
     },
     "holdout": {
       "fields": 13148,
+      "bulk": 506,
+      "bulkMiss": 2,
       "unstable": 249,
       "absent": 4697,
       "outranked": 0,
@@ -103,7 +110,10 @@
       "false100": 0.04280211157083749,
       "noise100": 0.34986309704898083,
       "unstable100": 1.8938241557651354,
-      "ece": 0.23,
+      "bulkMiss100": 0.3952569169960474,
+      "harm100": 0.8062062671128689,
+      "ece": 0.22972636815920736,
+      "eceOver": 0.011442786069651741,
       "eceN": 804,
       "buckets": [
         {
@@ -134,6 +144,8 @@
     },
     "clean": {
       "fields": 12012,
+      "bulk": 0,
+      "bulkMiss": 0,
       "unstable": 0,
       "absent": 0,
       "outranked": 0,
@@ -163,7 +175,10 @@
       "false100": 0,
       "noise100": 0.008325008325008324,
       "unstable100": 0,
+      "bulkMiss100": 0,
+      "harm100": 0,
       "ece": 0.7,
+      "eceOver": 0.7,
       "eceN": 1,
       "buckets": [
         {
@@ -179,6 +194,8 @@
     "1": {
       "dev": {
         "fields": 2382,
+        "bulk": 146,
+        "bulkMiss": 0,
         "unstable": 37,
         "absent": 124,
         "outranked": 40,
@@ -208,7 +225,10 @@
         "false100": 0.0678886625933469,
         "noise100": 4.114189756507137,
         "unstable100": 1.5533165407220824,
-        "ece": 0.189,
+        "bulkMiss100": 0,
+        "harm100": 0.6297229219143577,
+        "ece": 0.18882896764252893,
+        "eceOver": 0.007627118644067799,
         "eceN": 649,
         "buckets": [
           {
@@ -239,6 +259,8 @@
       },
       "holdout": {
         "fields": 2628,
+        "bulk": 81,
+        "bulkMiss": 1,
         "unstable": 57,
         "absent": 1010,
         "outranked": 0,
@@ -268,7 +290,10 @@
         "false100": 0.07686395080707148,
         "noise100": 0.4185692541856925,
         "unstable100": 2.1689497716894977,
-        "ece": 0.255,
+        "bulkMiss100": 1.2345679012345678,
+        "harm100": 1.2557077625570776,
+        "ece": 0.25502793296089304,
+        "eceOver": 0.012569832402234637,
         "eceN": 179,
         "buckets": [
           {
@@ -293,6 +318,8 @@
       },
       "clean": {
         "fields": 2310,
+        "bulk": 0,
+        "bulkMiss": 0,
         "unstable": 0,
         "absent": 0,
         "outranked": 0,
@@ -322,7 +349,10 @@
         "false100": 0,
         "noise100": 0.04329004329004329,
         "unstable100": 0,
+        "bulkMiss100": 0,
+        "harm100": 0,
         "ece": 0.7,
+        "eceOver": 0.7,
         "eceN": 1,
         "buckets": [
           {
@@ -337,6 +367,8 @@
     "2": {
       "dev": {
         "fields": 2602,
+        "bulk": 171,
+        "bulkMiss": 0,
         "unstable": 34,
         "absent": 154,
         "outranked": 48,
@@ -366,7 +398,10 @@
         "false100": 0.20161290322580644,
         "noise100": 3.4588777863182165,
         "unstable100": 1.3066871637202153,
-        "ece": 0.202,
+        "bulkMiss100": 0,
+        "harm100": 0.6917755572636434,
+        "ece": 0.2016774193548419,
+        "eceOver": 0.0034838709677419357,
         "eceN": 775,
         "buckets": [
           {
@@ -397,6 +432,8 @@
       },
       "holdout": {
         "fields": 2720,
+        "bulk": 166,
+        "bulkMiss": 0,
         "unstable": 41,
         "absent": 943,
         "outranked": 0,
@@ -426,7 +463,10 @@
         "false100": 0,
         "noise100": 0.3676470588235294,
         "unstable100": 1.5073529411764706,
-        "ece": 0.198,
+        "bulkMiss100": 0,
+        "harm100": 0.5147058823529411,
+        "ece": 0.19825870646766294,
+        "eceOver": 0.011194029850746268,
         "eceN": 201,
         "buckets": [
           {
@@ -451,6 +491,8 @@
       },
       "clean": {
         "fields": 2440,
+        "bulk": 0,
+        "bulkMiss": 0,
         "unstable": 0,
         "absent": 0,
         "outranked": 0,
@@ -480,6 +522,8 @@
         "false100": 0,
         "noise100": 0,
         "unstable100": 0,
+        "bulkMiss100": 0,
+        "harm100": 0,
         "eceN": 0,
         "buckets": []
       }
@@ -487,6 +531,8 @@
     "3": {
       "dev": {
         "fields": 2598,
+        "bulk": 152,
+        "bulkMiss": 0,
         "unstable": 34,
         "absent": 125,
         "outranked": 100,
@@ -516,7 +562,10 @@
         "false100": 0,
         "noise100": 5.0423402617398,
         "unstable100": 1.308698999230177,
-        "ece": 0.169,
+        "bulkMiss100": 0,
+        "harm100": 0.4618937644341801,
+        "ece": 0.16881443298969354,
+        "eceOver": 0.0057989690721649495,
         "eceN": 776,
         "buckets": [
           {
@@ -547,6 +596,8 @@
       },
       "holdout": {
         "fields": 2620,
+        "bulk": 82,
+        "bulkMiss": 1,
         "unstable": 51,
         "absent": 1036,
         "outranked": 0,
@@ -576,7 +627,10 @@
         "false100": 0,
         "noise100": 0.38167938931297707,
         "unstable100": 1.9465648854961832,
-        "ece": 0.229,
+        "bulkMiss100": 1.2195121951219512,
+        "harm100": 0.7633587786259541,
+        "ece": 0.22879999999999967,
+        "eceOver": 0.017200000000000003,
         "eceN": 125,
         "buckets": [
           {
@@ -601,6 +655,8 @@
       },
       "clean": {
         "fields": 2526,
+        "bulk": 0,
+        "bulkMiss": 0,
         "unstable": 0,
         "absent": 0,
         "outranked": 0,
@@ -630,6 +686,8 @@
         "false100": 0,
         "noise100": 0,
         "unstable100": 0,
+        "bulkMiss100": 0,
+        "harm100": 0,
         "eceN": 0,
         "buckets": []
       }
@@ -637,6 +695,8 @@
     "4": {
       "dev": {
         "fields": 2602,
+        "bulk": 159,
+        "bulkMiss": 0,
         "unstable": 39,
         "absent": 184,
         "outranked": 70,
@@ -666,7 +726,10 @@
         "false100": 0.2626395272488509,
         "noise100": 4.2659492697924675,
         "unstable100": 1.498847040737894,
-        "ece": 0.17,
+        "bulkMiss100": 0,
+        "harm100": 0.5380476556495004,
+        "ece": 0.1695026178010504,
+        "eceOver": 0.002356020942408377,
         "eceN": 764,
         "buckets": [
           {
@@ -697,6 +760,8 @@
       },
       "holdout": {
         "fields": 2466,
+        "bulk": 114,
+        "bulkMiss": 0,
         "unstable": 54,
         "absent": 845,
         "outranked": 0,
@@ -726,7 +791,10 @@
         "false100": 0,
         "noise100": 0.40551500405515,
         "unstable100": 2.18978102189781,
-        "ece": 0.226,
+        "bulkMiss100": 0,
+        "harm100": 0.8110300081103,
+        "ece": 0.22643678160919478,
+        "eceOver": 0.012068965517241377,
         "eceN": 174,
         "buckets": [
           {
@@ -757,6 +825,8 @@
       },
       "clean": {
         "fields": 2370,
+        "bulk": 0,
+        "bulkMiss": 0,
         "unstable": 0,
         "absent": 0,
         "outranked": 0,
@@ -786,6 +856,8 @@
         "false100": 0,
         "noise100": 0,
         "unstable100": 0,
+        "bulkMiss100": 0,
+        "harm100": 0,
         "eceN": 0,
         "buckets": []
       }
@@ -793,6 +865,8 @@
     "5": {
       "dev": {
         "fields": 2586,
+        "bulk": 170,
+        "bulkMiss": 0,
         "unstable": 41,
         "absent": 165,
         "outranked": 45,
@@ -822,7 +896,10 @@
         "false100": 0,
         "noise100": 4.408352668213457,
         "unstable100": 1.585460170146945,
-        "ece": 0.166,
+        "bulkMiss100": 0,
+        "harm100": 0.502706883217324,
+        "ece": 0.1663208852005558,
+        "eceOver": 0.00421853388658368,
         "eceN": 723,
         "buckets": [
           {
@@ -853,6 +930,8 @@
       },
       "holdout": {
         "fields": 2714,
+        "bulk": 63,
+        "bulkMiss": 0,
         "unstable": 46,
         "absent": 863,
         "outranked": 0,
@@ -882,7 +961,10 @@
         "false100": 0.1299545159194282,
         "noise100": 0.18422991893883567,
         "unstable100": 1.694915254237288,
-        "ece": 0.25,
+        "bulkMiss100": 0,
+        "harm100": 0.7000736919675755,
+        "ece": 0.2495999999999994,
+        "eceOver": 0.0035999999999999995,
         "eceN": 125,
         "buckets": [
           {
@@ -907,6 +989,8 @@
       },
       "clean": {
         "fields": 2366,
+        "bulk": 0,
+        "bulkMiss": 0,
         "unstable": 0,
         "absent": 0,
         "outranked": 0,
@@ -936,6 +1020,8 @@
         "false100": 0,
         "noise100": 0,
         "unstable100": 0,
+        "bulkMiss100": 0,
+        "harm100": 0,
         "eceN": 0,
         "buckets": []
       }

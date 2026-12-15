@@ -71,6 +71,6 @@ export function folderCandidates(library, dir, files) {
     ...[
       ...repairCandidates({ title: info.tags.title, artist: info.tags.artist, track: info.tags.track || undefined, file: info.path, siblings }),
       ...albumCandidates({ artist: info.tags.artist, albumartist: info.tags.albumartist, dir, others: artists.filter((_, other) => other !== index), file: info.path, title: info.tags.title }),
-    ].map(({ field, value, confidence, rule }) => ({ field, value, confidence, rule, basis: TAGSMITH_BASIS, label: REPAIR_LABEL })),
+    ].map(({ field, value, confidence, rule, bulk }) => ({ field, value, confidence, rule, ...bulk === undefined ? {} : { bulk }, basis: TAGSMITH_BASIS, label: REPAIR_LABEL })),
   ]]))
 }

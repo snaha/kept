@@ -44,6 +44,9 @@ damage is still judged on its own tags. A real library run groups copies by the 
 | false | healthy fields changed, automatically or by a suggestion, per 100 healthy (case-only in brackets) | never up |
 | noise | wrong options shown next to the value, per 100 fields | not much up |
 | ece | gap between the stated confidence of the top new option and how often it is right (with its sample size) | down |
+| eceOver | the same, counting only where it is surer than it is right | never up |
+| bulkMiss | suggestions sure enough for album-wide accept that are not the truth, per 100 such suggestions | never up |
+| harm | wrong, miscased and false changes together, per 100 known fields | down |
 | unstable | fields whose outcome depends on the order a scan lists files in, per 100 fields | never up |
 
 ## The loop
@@ -52,8 +55,15 @@ damage is still judged on its own tags. A real library run groups copies by the 
 2. `node tagging-lab/run.js --compare tagging-lab/baseline.json` (seconds, seeds 1–5). Both runs use the same
    seeds and generator version, or the comparison refuses. **KEEP** when a split gains a point of fix, fixAll or
    offer and the gain holds across libraries (at least three seeds measured on both sides, and the mean of the
-   per-seed gains less two standard errors stays above zero), and no split loses any of them, wrong, miscased or false rise by more than 0.5 per 100, noise by more
-   than 5 per 100, unstable rises at all, or ece by more than 0.05.
+   per-seed gains less two standard errors stays above zero), and no split loses any of them, wrong, miscased,
+   false or bulkMiss rise by more than 0.5 per 100, noise by more than 5 per 100, unstable rises at all, or
+   eceOver by more than 0.05 (with at least 30 options measured on both sides). Under-confidence is not gated: it
+   costs fixes, which are counted. Route **safety**: a change that only makes Kept safer is kept when harm falls
+   by 0.25 per 100 in a split, the fall holds across libraries and harm rises in no split, nothing else gets worse,
+   no fix, fixAll or offer falls by more than half a point, and every fix lost (recoverable or not) is paid for by
+   two harms avoided in its split.
+   A rule states how likely its value is; `bulk: false` keeps an inference out of album-wide accept, so no rule
+   understates its confidence to stay out of it. This policy was fixed before any skipped step was measured again.
 3. Check other seeds (`--seeds 11,12,13`) so the gain is not one library's luck, and read the funnel, the damage,
    evidence and rule tables for what is still unsolved.
 4. Locally, a real library: `node tagging-lab/run.js --library <folder> [--key <answer-key.json>]`, totals only.
@@ -79,6 +89,7 @@ Generator 5, seeds 1–5, copies as one asset. Real library: a private 149-track
 | Step | Branch | dev fix / offer / wrong / false / unstable | holdout fix / offer / wrong / false / unstable | real self-damage fix / wrong; real-clean false | Verdict |
 |---|---|---|---|---|---|
 | Lab v2 baseline (steps 1 and 3) | `feat/tagging-lab-v2` | 56.4% / 83.2% / 1.07 / 0.11 / 1.45 | 16.3% / 16.3% / 1.43 / 0.04 / 1.89 | 55.8% / 0.91; 0.37 | Checked 4 of 19, 0 wrong. Funnel: dev 752 absent, 303 outranked, 899 unsure; holdout 4697 absent, 1 unsure. Of the wrong changes, all but two come from naming a recording by a copy |
+| Keep policy: only over-confidence is harm, a safety route, `bulk: false` | `feat/tagging-policy` | unchanged | unchanged | unchanged | No outcome changes (measures and the gate only) |
 
 ### Archived: generator 4, seeds 1–3, each file on its own
 

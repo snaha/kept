@@ -14,7 +14,10 @@
 //   is not written anywhere a local source could read it)
 // - false/100: healthy fields whose outcome changed, per 100 healthy (case-only ones counted apart)
 // - noise/100: wrong options offered next to what is shown, per 100 known fields
-// - ece: the gap between the confidence of the top new option and how often such options are right
+// - ece: the gap between the confidence of the top new option and how often such options are right; eceOver
+//   counts only where it is surer than it is right, which is the harm (under-confidence costs fixes, counted there)
+// - bulkMiss/100: suggestions sure enough for album-wide accept that are not the truth, per 100 such suggestions
+// - harm/100: wrong, miscased and false changes together, per 100 known fields
 // - unstable/100: fields whose outcome changes when the same library is scanned in another order, per 100 fields
 //
 // Read, not gated: where a recoverable field that is not fixed is lost (absent: no option is the truth; outranked:
@@ -72,11 +75,12 @@ export function judge({ field, truth, raw, named = raw, shown, comparison, evide
     cosmetic: changed && caseless(outcome) === caseless(raw),
     noise: known ? options.filter(option => !option.current && option.value !== truth).length : 0,
     top: top && known ? { confidence: top.confidence, right: top.value === truth } : undefined,
+    bulk: known && comparison.confident === true, bulkMiss: known && comparison.confident === true && suggested !== truth,
   }
 }
 
 function empty() {
-  return { fields: 0, unstable: 0, absent: 0, outranked: 0, unsure: 0, damaged: 0, recoverable: 0, fixed: 0, fixedAll: 0, offered: 0, wrong: 0, partial: 0, miscased: 0, healthy: 0, falseChanges: 0, falseCosmetic: 0, noise: 0, known: 0, unknown: 0, unknownChanged: 0, unknownCosmetic: 0, tops: [] }
+  return { fields: 0, bulk: 0, bulkMiss: 0, unstable: 0, absent: 0, outranked: 0, unsure: 0, damaged: 0, recoverable: 0, fixed: 0, fixedAll: 0, offered: 0, wrong: 0, partial: 0, miscased: 0, healthy: 0, falseChanges: 0, falseCosmetic: 0, noise: 0, known: 0, unknown: 0, unknownChanged: 0, unknownCosmetic: 0, tops: [] }
 }
 
 function add(totals, verdict) {
@@ -90,6 +94,8 @@ function add(totals, verdict) {
   }
   totals.known++
   totals.noise += verdict.noise
+  if (verdict.bulk) totals.bulk++
+  if (verdict.bulkMiss) totals.bulkMiss++
   if (verdict.damaged) {
     totals.damaged++
     if (verdict.fixed) totals.fixedAll++
@@ -111,8 +117,9 @@ export function calibration(tops) {
     const bucket = buckets[Math.min(BUCKETS - 1, Math.floor(confidence * BUCKETS))]
     bucket.n++; bucket.confidence += confidence; bucket.right += right ? 1 : 0
   }
-  const ece = tops.length ? round(buckets.reduce((sum, bucket) => sum + Math.abs(bucket.right - bucket.confidence), 0) / tops.length) : undefined
-  return { ece, eceN: tops.length, buckets: buckets.map((bucket, index) => ({ from: index / BUCKETS, n: bucket.n, right: bucket.right, confidence: bucket.n ? round(bucket.confidence / bucket.n) : 0 })).filter(bucket => bucket.n) }
+  // Unrounded: the gate reads it exactly, the report rounds it.
+  const gap = side => (tops.length ? buckets.reduce((sum, bucket) => sum + side(bucket.confidence - bucket.right), 0) / tops.length : undefined)
+  return { ece: gap(Math.abs), eceOver: gap(excess => Math.max(0, excess)), eceN: tops.length, buckets: buckets.map((bucket, index) => ({ from: index / BUCKETS, n: bucket.n, right: bucket.right, confidence: bucket.n ? round(bucket.confidence / bucket.n) : 0 })).filter(bucket => bucket.n) }
 }
 
 export function summarise(totals) {
@@ -124,7 +131,8 @@ export function summarise(totals) {
     fix: share(totals.fixed, totals.recoverable), fixAll: share(totals.fixedAll, totals.damaged), offer: share(totals.offered, totals.recoverable),
     wrong100: per100(totals.wrong, totals.damaged), partial100: per100(totals.partial, totals.damaged), miscased100: per100(totals.miscased, totals.damaged),
     false100: per100(totals.falseChanges, totals.healthy), noise100: per100(totals.noise, totals.known),
-    unstable100: per100(totals.unstable, totals.fields),
+    unstable100: per100(totals.unstable, totals.fields), bulkMiss100: per100(totals.bulkMiss, totals.bulk),
+    harm100: per100(totals.wrong + totals.miscased + totals.falseChanges, totals.known),
     ...calibration(tops),
   }
 }
