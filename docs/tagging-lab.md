@@ -58,3 +58,4 @@ into `generate.js` with invented names before it is fixed; the holdout is never 
 | Step | Branch | dev fix / offer / wrong / false | holdout fix / offer / wrong / false | Verdict |
 |---|---|---|---|---|
 | Baseline | `feat/tagging-lab` | 9.6% / 37.2% / 0 / 0 | 0% / 0.1% / 0 / 0 | — |
+| 1. Junk tags and file-based repairs | `feat/tagging-junk-tags` | 51.0% / 77.6% / 0 / 0 | 11.4% / 11.5% / 0.05 / 0 | KEEP; seeds 11–13 KEEP; real library fixes 1 → 4 of 19, 0 wrong. A repair needs corroboration from the file name, the track tag or a pattern in at least three other files of the folder (a file never backs itself). Everything read from the files is one witness. An underscore rule was dropped (0 right, 70 wrong on the holdout) |

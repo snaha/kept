@@ -6,8 +6,8 @@ import path from 'node:path'
 import { DEFAULT_CONFIDENCE, FILE_TAGS_BASIS } from '../../shared/catalog-bridge.js'
 import { compareField } from '../../shared/field-comparison.js'
 import { cleanTitle } from '../../shared/reconstruct-match.js'
-import { TAGSMITH_SOURCE_ID, tagsmithCandidates } from '../../shared/suggestion-sources.js'
-import { eligibleFiles, proposeForFolder } from '../tagsmith-suggest.js'
+import { TAGSMITH_SOURCE_ID } from '../../shared/suggestion-sources.js'
+import { eligibleFiles, folderCandidates } from '../tagsmith-suggest.js'
 
 export const REVIEW_FIELDS = ['title', 'artist']
 const TAG_FIELDS = ['title', 'artist', 'album', 'albumartist', 'track', 'disc', 'year', 'genre', 'compilation', 'mb_recordingid', 'mb_albumid', 'mb_releasegroupid']
@@ -40,12 +40,12 @@ function catalogView(info) {
 // Not modelled: values a user or an earlier repair already set through the ledger (a fresh library).
 // files: how many audio files the folder holds, read or not, which decides whether it is too large.
 export function reviewFolder(tagsmith, dir, infos, files = infos.length) {
-  const proposals = proposeForFolder(tagsmith, dir, eligibleFiles(infos, files))
+  const local = folderCandidates(tagsmith, dir, eligibleFiles(infos, files))
   const reviews = new Map()
   for (const info of infos) {
     const { raw, shown, candidates } = catalogView(info)
-    for (const candidate of tagsmithCandidates(proposals.get(info.path) ?? [])) {
-      candidates[candidate.field]?.push({ ...candidate, sourceId: TAGSMITH_SOURCE_ID, label: 'Tagsmith' })
+    for (const candidate of local.get(info.path) ?? []) {
+      candidates[candidate.field]?.push({ ...candidate, sourceId: TAGSMITH_SOURCE_ID, label: candidate.label ?? 'Tagsmith' })
     }
     const fields = Object.fromEntries(REVIEW_FIELDS.map(field => [field, compareField(candidates[field], shown[field])]))
     reviews.set(info.path, { raw, shown, fields })

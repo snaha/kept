@@ -1,0 +1,112 @@
+// Junk and damage in one file's title and artist, and the repairs that follow from the file itself.
+// Pure: the tag values, the file name and the folder names in, candidates out. Every repair is a rule
+// that holds for any library ("a web address is not part of an artist's name"), never a value learned
+// from one. Types: tag-repair.d.ts.
+import { cleanTitle, norm, parseFileName, sameArtist } from './reconstruct-match.js'
+
+export const REPAIR_SOURCE_ID = 'kept-rules'
+export const REPAIR_LABEL = 'Kept rules'
+// How sure each rule is. A rule that removes something that cannot be part of a name is near certain;
+// one that has to choose where a name ends is less so.
+export const REPAIR_CONFIDENCE = Object.freeze({ website: 0.85, 'track-number': 0.75, 'artist-prefix': 0.8, 'split-title': 0.6, 'case-from-file': 0.7 })
+
+// A value that names nothing: what servers and rippers write when they know nothing.
+const PLACEHOLDER = /^\s*(?:\[?(?:unknown|untitled|no title|unknown (?:artist|album|title))\]?|(?:audio ?)?track ?\d{1,3}|piste ?\d{1,3}|titel ?\d{1,3})\s*$/i
+// A web address. Some acts are named like one, so a bare one inside a name is left alone: only an address that
+// is the whole value, or one set apart by brackets or a dash, is junk.
+// An address reads as a site with www or http in front, or with a site's domain. Acts named like addresses use the
+// playful endings (.fm, .me, .am), so those are never taken for one, alone or beside other text.
+// The domain ending must end the host ('name.com.fm' ends in .fm), and a path stops at the bracket around it.
+const SITE = /(?:(?:https?:\/\/|www\.)[a-z0-9-]+(?:\.[a-z0-9-]+)+|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|ru|de|info|biz|to|tk|cc|ws|xyz|mobi))(?![a-z0-9.-])(?:\/[^\s)\]}]*)?/i
+const SITE_ONLY = new RegExp(`^\\s*${SITE.source}\\s*$`, 'i')
+const SITE_WRAPPED = new RegExp(`\\s*(?:[([{]\\s*${SITE.source}\\s*[)\\]}]|\\s[-–|~]\\s*${SITE.source}\\s*$|^\\s*${SITE.source}\\s*[-–|~]\\s)\\s*`, 'gi')
+const DASH = /\s+[-–]\s+/
+// A track number written into a title with a separator: '03 - Title', '03. Title', '(03) Title'. '99 Lanterns' is a title.
+const NUMBERED = /^\s*\(?(\d{1,3})\)?\s*[-–._)]\s*(\S.*)$/
+// A pattern is the folder's when at least this share of its other titles follows it, and there are at least
+// PATTERN_FILES of them: a file never corroborates itself, and one or two others prove nothing.
+export const PATTERN_SHARE = 0.5
+export const PATTERN_FILES = 3
+const MIN_CASE_LENGTH = 3
+
+// Junk: a value that says nothing, so it is no evidence for itself and replacing it loses nothing.
+export const isJunk = value => typeof value !== 'string' || !value.trim() || PLACEHOLDER.test(value) || SITE_ONLY.test(value)
+
+function withoutSite(value) {
+  const rest = value.replace(SITE_WRAPPED, ' ').replace(/\s+/g, ' ').trim()
+  return rest !== value.trim() && rest && !PLACEHOLDER.test(rest) ? rest : undefined
+}
+
+const shouting = value => value.length >= MIN_CASE_LENGTH && /\p{L}/u.test(value) && (value === value.toUpperCase() || value === value.toLowerCase())
+
+// The same words written another way in the file's name: the case to restore.
+function caseFromFile(value, sources) {
+  if (!shouting(value)) return undefined
+  const key = norm(value)
+  for (const source of sources) {
+    const text = String(source ?? '').replace(/_/g, ' ')
+    for (const part of [text, ...text.split(DASH)]) {
+      const candidate = part.trim()
+      if (candidate !== value && norm(candidate) === key && !shouting(candidate)) return candidate
+    }
+  }
+  return undefined
+}
+
+// A file name split on a dash that the folder's other names do not show as their pattern: the dash may be part of
+// the title, so what a rule reads off either side of it is a guess. A folder of one or two shows no pattern.
+// stems: the folder's file names, numbers and extensions off.
+export function dashAmbiguous(stem, stems) {
+  if (!DASH.test(stem)) return false
+  const others = stems.filter((other, index) => index !== stems.indexOf(stem))
+  return others.length < PATTERN_FILES || others.filter(other => DASH.test(other)).length / others.length < PATTERN_SHARE
+}
+
+// info: { title, artist, track?, file, siblings: [titles of the folder's files, this one included] }.
+// Returns [{ field, value, rule, confidence }]. A rule that has to guess where a name ends acts only when
+// something else agrees: the file's own name, or the same pattern across the folder.
+export function repairCandidates({ title = '', artist = '', track, file = '', siblings = [] }) {
+  const out = []
+  const add = (field, value, rule) => {
+    const text = typeof value === 'string' ? value.trim() : ''
+    if (text && !isJunk(text) && text !== (field === 'title' ? title : artist).trim()) out.push({ field, value: text, rule, confidence: REPAIR_CONFIDENCE[rule] })
+  }
+  const name = file.split('/').pop() ?? '', stem = parseFileName(name).stem
+  // The file's name has `text` as the title: it ends with it (after its number and any act), and does not also
+  // carry the whole tag, as a file named after a title that really holds a dash does.
+  const ends = text => norm(stem) === norm(text) || norm(stem).endsWith(` ${norm(text)}`)
+  const named = text => ends(text) && !ends(title)
+  // The folder's other titles: this file's own (its first occurrence) never counts towards its folder's pattern.
+  const others = siblings.filter((text, index) => index !== siblings.indexOf(title))
+  const share = test => (others.length >= PATTERN_FILES ? others.filter(test).length / others.length : 0)
+  for (const [field, value] of [['title', title], ['artist', artist]]) {
+    const site = withoutSite(value)
+    if (site) add(field, site, 'website')
+    // Folder names are typed by people and often cased their own way: only the file's name restores a case.
+    add(field, caseFromFile(value, [stem]), 'case-from-file')
+  }
+  // '03 - Title' in the title tag, when the number is the track's: its tag, its file name or the folder's pattern.
+  const numbered = NUMBERED.exec(cleanTitle(title) ?? title)
+  if (numbered) {
+    const number = Number(numbered[1]), fileNumber = parseFileName(name).track
+    // A number the track tag or the file name contradicts is not the track number: it belongs to the title.
+    const known = [track === undefined ? undefined : Number(track), fileNumber].filter(value => value !== undefined)
+    const backed = known.length ? known.every(value => value === number) : share(text => NUMBERED.test(text)) >= PATTERN_SHARE
+    if (backed) add('title', numbered[2], 'track-number')
+  }
+  // 'Artist - Title' in the title tag: when the file's name has the title alone, or the folder's titles all do this.
+  const [head, ...tail] = title.split(DASH)
+  if (tail.length && !/^\s*\d{1,3}\s*$/.test(head)) {
+    const rest = tail.join(' - ')
+    const pattern = share(text => DASH.test(text)) >= PATTERN_SHARE
+    if (sameArtist(head, artist) && (named(rest) || share(text => sameArtist(text.split(DASH)[0], artist) && DASH.test(text)) >= PATTERN_SHARE)) add('title', rest, 'artist-prefix')
+    else if (isJunk(artist) && (named(rest) || pattern)) { add('title', rest, 'split-title'); add('artist', head, 'split-title') }
+  }
+  // One candidate per field and value, the surest rule's.
+  const best = new Map()
+  for (const candidate of out) {
+    const key = `${candidate.field}\n${candidate.value}`
+    if (!(best.get(key)?.confidence >= candidate.confidence)) best.set(key, candidate)
+  }
+  return [...best.values()]
+}

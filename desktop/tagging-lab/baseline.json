@@ -14,9 +14,9 @@
       "fields": 7582,
       "damaged": 3075,
       "recoverable": 2625,
-      "fixed": 252,
-      "fixedAll": 252,
-      "offered": 976,
+      "fixed": 1339,
+      "fixedAll": 1339,
+      "offered": 2038,
       "wrong": 0,
       "partial": 0,
       "miscased": 0,
@@ -28,28 +28,40 @@
       "unknown": 0,
       "unknownChanged": 0,
       "unknownCosmetic": 0,
-      "fix": 0.096,
-      "fixAll": 0.08195121951219513,
-      "offer": 0.3718095238095238,
+      "fix": 0.510095238095238,
+      "fixAll": 0.4354471544715447,
+      "offer": 0.7763809523809524,
       "wrong100": 0,
       "partial100": 0,
       "miscased100": 0,
       "false100": 0,
       "noise100": 3.851226589290425,
-      "ece": 0.27,
-      "eceN": 1016,
+      "ece": 0.2,
+      "eceN": 2073,
       "buckets": [
         {
           "from": 0.4,
-          "n": 466,
-          "right": 446,
-          "confidence": 0.48
+          "n": 38,
+          "right": 3,
+          "confidence": 0.45
         },
         {
           "from": 0.6,
-          "n": 550,
-          "right": 278,
+          "n": 1083,
+          "right": 831,
           "confidence": 0.6
+        },
+        {
+          "from": 0.7,
+          "n": 526,
+          "right": 526,
+          "confidence": 0.711
+        },
+        {
+          "from": 0.8,
+          "n": 426,
+          "right": 426,
+          "confidence": 0.84
         }
       ]
     },
@@ -57,36 +69,48 @@
       "fields": 7968,
       "damaged": 3830,
       "recoverable": 3556,
-      "fixed": 0,
-      "fixedAll": 0,
-      "offered": 2,
-      "wrong": 0,
+      "fixed": 407,
+      "fixedAll": 407,
+      "offered": 409,
+      "wrong": 2,
       "partial": 0,
       "miscased": 0,
       "healthy": 4138,
       "falseChanges": 0,
       "falseCosmetic": 0,
-      "noise": 29,
+      "noise": 31,
       "known": 7968,
       "unknown": 0,
       "unknownChanged": 0,
       "unknownCosmetic": 0,
-      "fix": 0,
-      "fixAll": 0,
-      "offer": 0.0005624296962879641,
-      "wrong100": 0,
+      "fix": 0.11445444319460067,
+      "fixAll": 0.106266318537859,
+      "offer": 0.11501687289088863,
+      "wrong100": 0.05221932114882506,
       "partial100": 0,
       "miscased100": 0,
       "false100": 0,
-      "noise100": 0.3639558232931727,
-      "ece": 0.535,
-      "eceN": 31,
+      "noise100": 0.38905622489959835,
+      "ece": 0.208,
+      "eceN": 440,
       "buckets": [
         {
-          "from": 0.6,
+          "from": 0.4,
           "n": 31,
           "right": 2,
-          "confidence": 0.6
+          "confidence": 0.45
+        },
+        {
+          "from": 0.7,
+          "n": 203,
+          "right": 203,
+          "confidence": 0.75
+        },
+        {
+          "from": 0.8,
+          "n": 206,
+          "right": 204,
+          "confidence": 0.85
         }
       ]
     }

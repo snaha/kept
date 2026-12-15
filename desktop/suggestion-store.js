@@ -20,12 +20,15 @@ export const SUGGESTION_MIGRATION = `
 `
 
 const MAX_CANDIDATES = 20
+// A source's label or rule name: a short name, not text a source could fill the cache with.
+const MAX_NAME_LENGTH = 80
 const FIELDS = ['title', 'artist']
 const invalid = detail => new Error(`invalid-request: ${detail}`)
 const isTime = value => Number.isSafeInteger(value) && value > 0
 const isCandidate = item => item !== null && typeof item === 'object' && FIELDS.includes(item.field)
   && typeof item.value === 'string' && item.value.trim().length > 0 && item.value.length <= MAX_TAG_LENGTH
   && typeof item.confidence === 'number' && item.confidence >= 0 && item.confidence <= 1 && (item.basis === undefined || typeof item.basis === 'string')
+  && [item.label, item.rule].every(name => name === undefined || (typeof name === 'string' && name.length <= MAX_NAME_LENGTH))
 const text = field => (typeof field?.value === 'string' ? field.value : undefined)
 
 export class SuggestionStore {
@@ -68,7 +71,8 @@ export class SuggestionStore {
     const { assetId, sourceId, query, candidates, fetchedAt, issued } = request ?? {}
     if (!isCatalogId(assetId) || !sourceById(sourceId) || typeof query !== 'string' || !isTime(fetchedAt) || !isTime(issued)) throw invalid('suggestions')
     if (!Array.isArray(candidates) || candidates.length > MAX_CANDIDATES || !candidates.every(isCandidate)) throw invalid('candidates')
-    const reduced = candidates.map(({ field, value, confidence, basis }) => ({ field, value, confidence, ...basis === undefined ? {} : { basis } }))
+    // Who said it is kept with what was said, so the review names the right source.
+    const reduced = candidates.map(({ field, value, confidence, basis, label, rule }) => ({ field, value, confidence, ...basis === undefined ? {} : { basis }, ...label === undefined ? {} : { label }, ...rule === undefined ? {} : { rule } }))
     return this.store.transaction(() => {
       const asset = this.assetOf(assetId)
       if (!asset || suggestionQuery(this.shownOf(asset)) !== query) return { status: 'stale' }

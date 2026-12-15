@@ -20,6 +20,7 @@ export const MB_FAR_FACTOR: number
 export const MB_UNKNOWN_LENGTH_FACTOR: number
 export const TAGSMITH_RULE_CONFIDENCE: Readonly<Record<string, number>>
 export const TAGSMITH_OVERRIDE_FACTOR: number
+export const TAGSMITH_AMBIGUOUS_FACTOR: number
 export const TAGSMITH_BASIS: string
 export function suggestionQuery(fields: Partial<Record<TrackReviewField, string>> | undefined): string
 export function sourceById(id: string): SuggestionSource | undefined

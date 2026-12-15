@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { SUGGEST_FROM, compareField } from '../shared/field-comparison.js'
+import { tagsmithCandidates } from '../shared/suggestion-sources.js'
+import { USER_SOURCE_ID } from '../shared/catalog-rules.js'
+import { dashAmbiguous, isJunk, repairCandidates } from '../shared/tag-repair.js'
+
+const repaired = (input, field) => Object.fromEntries(repairCandidates(input).filter(item => item.field === field).map(item => [item.rule, item.value]))
+
+test('junk is what says nothing: placeholders, numbered tracks and bare web addresses', () => {
+  for (const value of ['', '  ', '[Unknown Artist]', 'Unknown', 'unknown album', 'Untitled', 'Track 7', 'track07', 'Audio Track 12', 'www.vexomusic.net']) assert.equal(isJunk(value), true, value)
+  for (const value of ['Dawn Song', 'Velo Marquee (www.vexomusic.net)', '311', 'Track Seven', 'The Unknowns', 'zorvel.fm', 'Velo@Night']) assert.equal(isJunk(value), false, value)
+})
+
+test('a web address is taken off a name, wherever it is stuck', () => {
+  assert.equal(repaired({ artist: 'Velo Marquee (www.vexomusic.net)' }, 'artist').website, 'Velo Marquee')
+  assert.equal(repaired({ artist: 'Velo Marquee - tunezora.com' }, 'artist').website, 'Velo Marquee')
+  assert.equal(repaired({ title: 'Dawn Song [mp3lodo.ru]' }, 'title').website, 'Dawn Song')
+  assert.deepEqual(repaired({ artist: 'www.vexomusic.net' }, 'artist'), {}, 'nothing is left to keep')
+  assert.deepEqual(repaired({ artist: 'zorvel.fm feat. Ida Quell' }, 'artist'), {}, 'an act named like an address keeps its name')
+})
+
+test('a track number in the title goes only when something says it is the track number', () => {
+  assert.equal(repaired({ title: '03 - Dawn Song', track: '3' }, 'title')['track-number'], 'Dawn Song')
+  assert.equal(repaired({ title: '03 - Dawn Song', file: '/m/03 Dawn Song.mp3' }, 'title')['track-number'], 'Dawn Song', 'the file name has the number')
+  assert.equal(repaired({ title: '03 - Dawn Song', track: '7' }, 'title')['track-number'], undefined)
+  assert.equal(repaired({ title: '03 - Dawn Song', file: '/m/Dawn Song.mp3' }, 'title')['track-number'], undefined, 'nothing backs the number')
+  assert.equal(repaired({ title: '99 Lanterns', file: '/m/99 Lanterns.mp3' }, 'title')['track-number'], undefined, 'a number that is part of a title')
+})
+
+test('an artist written before the title comes off when the file name or the folder agrees', () => {
+  assert.equal(repaired({ title: 'Velo Marquee - Dawn Song', artist: 'Velo Marquee', file: '/m/03 - Dawn Song.mp3' }, 'title')['artist-prefix'], 'Dawn Song')
+  const crammed = ['Velo Marquee - Dawn Song', 'Velo Marquee - Low Tide', 'Velo Marquee - Kite', 'Velo Marquee - Moss']
+  assert.equal(repaired({ title: crammed[0], artist: 'Velo Marquee', file: '/m/03.mp3', siblings: crammed }, 'title')['artist-prefix'], 'Dawn Song', 'the whole folder is written so')
+  assert.equal(repaired({ title: 'Velo - Live', artist: 'Velo', file: '/m/05 - Velo - Live.mp3', siblings: ['Velo - Live', 'Kite', 'Low Tide', 'Moss'] }, 'title')['artist-prefix'], undefined, 'a song named after its act')
+  assert.deepEqual(repairCandidates({ title: 'Velo Marquee - Dawn Song', artist: '', file: '/m/Dawn Song.mp3' }).map(item => [item.field, item.value]).sort(), [['artist', 'Velo Marquee'], ['title', 'Dawn Song']])
+  assert.deepEqual(repairCandidates({ title: 'Intro - Live', artist: '', file: '/m/07 - Intro - Live.mp3', siblings: ['Intro - Live', 'Kite', 'Low Tide', 'Moss'] }), [], 'one dashed title is not an act and a song')
+  assert.equal(repairCandidates({ title: '10 - Dawn Song', artist: '', file: '/m/Dawn Song.mp3' }).some(item => item.field === 'artist'), false, 'a number is not an act')
+})
+
+test('a dash only one file name has may be part of the title, and a folder of one shows no pattern', () => {
+  assert.equal(dashAmbiguous('Kite - Outro', ['Dawn Song', 'Kite - Outro', 'Low Tide', 'Moss']), true)
+  assert.equal(dashAmbiguous('Velo - Kite', ['Velo - Dawn Song', 'Velo - Kite', 'Ida Quell - Low Tide', 'Ida Quell - Moss']), false)
+  assert.equal(dashAmbiguous('Kite', ['Dawn Song', 'Kite']), false)
+  assert.equal(dashAmbiguous('Zyxom - Reprise', ['Zyxom - Reprise']), true)
+})
+
+test('a file never corroborates itself, and a number the file name contradicts stays in the title', () => {
+  assert.deepEqual(repairCandidates({ title: 'Zyqavo - Live', artist: 'Zyqavo', file: '/m/07 - Zyqavo - Live.mp3', siblings: ['Zyqavo - Live'] }), [])
+  assert.deepEqual(repairCandidates({ title: 'Zyqavo - Live', artist: 'Zyqavo', file: '/m/07 - Zyqavo - Live.mp3', siblings: ['Zyqavo - Live', 'Moss'] }), [])
+  assert.deepEqual(repairCandidates({ title: 'Zyqavo - Live', artist: 'Zyqavo', file: '/m/07 - Zyqavo - Live.mp3', siblings: ['Zyqavo - Live', 'Zyqavo - Rain'] }), [], 'one other file is no pattern')
+  assert.equal(repaired({ title: '94 - Zyxo', file: '/m/07 - 94 - Zyxo.mp3', siblings: ['94 - Zyxo', '01 - Kite', '02 - Moss', '03 - Fern'] }, 'title')['track-number'], undefined)
+  assert.equal(repaired({ title: '03 - Qyvex', track: '3', file: '/m/07 - 03 - Qyvex.mp3' }, 'title')['track-number'], undefined, 'the file name contradicts the track tag')
+})
+
+test('one file read two ways is one witness', async () => {
+  const { folderCandidates } = await import('./tagsmith-suggest.js')
+  const file = '/m/07 - Zyxom - Reprise.mp3'
+  const library = {
+    classify: () => ({ class: 'album', stats: { identified: 0 } }), plan: () => ({ decisions: [] }), categorize: () => ({}), relPath: () => '07 - Zyxom - Reprise.mp3',
+    propose: () => ({ files: [{ path: '07 - Zyxom - Reprise.mp3', changes: [{ field: 'artist', from: '', to: 'Zyxom', source: 'filename' }] }] }),
+  }
+  const candidates = folderCandidates(library, '/m', [{ path: file, tags: { title: 'Zyxom - Reprise', artist: '', track: '' }, extra: {}, raw: {}, duration: 0, pictures: [] }]).get(file)
+  const artist = candidates.filter(item => item.field === 'artist').map(item => ({ ...item, sourceId: 'tagsmith', label: item.label ?? 'Tagsmith' }))
+  const { options } = compareField([{ value: '[Unknown Artist]', sourceId: 'local', label: 'File tags', confidence: 0.6, basis: 'file-tags' }, ...artist], '[Unknown Artist]')
+  assert.ok(options[0].confidence < SUGGEST_FROM, `two readings of one file reached ${options[0].confidence}`)
+})
+
+test('an act named like an address keeps its name wherever it stands', () => {
+  assert.deepEqual(repaired({ artist: 'Qyzz.fm - Zyqavo' }, 'artist'), {})
+  assert.deepEqual(repaired({ artist: 'Zyqavo (qyzz.fm)' }, 'artist'), {})
+  assert.deepEqual(repaired({ artist: 'Zyqavo (qyzz.com.fm)' }, 'artist'), {}, 'the ending that counts is the last one')
+  assert.equal(repaired({ artist: 'Zyqavo [qyzz.com](Qvx)' }, 'artist').website, 'Zyqavo (Qvx)', 'an address stops at its bracket')
+  assert.equal(repaired({ title: 'Kite (qyzz.com/get/kite.mp3)' }, 'title').website, 'Kite')
+  assert.equal(repaired({ artist: 'Zyqavo (www.qyzz.fm)' }, 'artist').website, 'Zyqavo', 'www still marks a site')
+})
+
+test('the case is restored only from the same words written properly in the file name', () => {
+  assert.equal(repaired({ title: 'DAWN SONG', file: '/m/Velo/03 - Dawn Song.mp3' }, 'title')['case-from-file'], 'Dawn Song')
+  assert.equal(repaired({ title: 'DAWN SONG', file: '/m/Velo/03 - DAWN SONG.mp3' }, 'title')['case-from-file'], undefined)
+  assert.equal(repaired({ artist: 'VELMOR', file: '/m/Velmor/03 - Kite.mp3' }, 'artist')['case-from-file'], undefined, 'a folder name is not how an act writes itself')
+})
+
+test('junk is no witness, and over junk a value more likely right than not is suggested', () => {
+  const tags = { value: 'Track 3', sourceId: 'local', label: 'File tags', confidence: 0.6, basis: 'file-tags' }
+  const guess = { value: 'Dawn Song', sourceId: 'tagsmith', label: 'Tagsmith', confidence: 0.6 }
+  const { suggested, options } = compareField([tags, guess], 'Track 3')
+  assert.equal(suggested, 'Dawn Song')
+  assert.equal(options.find(option => option.value === 'Track 3').confidence, 0)
+  assert.equal(compareField([{ ...tags, value: 'Dusk' }, guess], 'Dusk').suggested, undefined, `over a real value the bar stays at ${SUGGEST_FROM}`)
+})
+
+test('what the user typed is never junk to them, and junk is no witness at all', () => {
+  const typed = { value: 'Untitled', sourceId: USER_SOURCE_ID, label: 'You', confidence: 1 }
+  const guess = { value: 'Dawn Song', sourceId: 'tagsmith', label: 'Tagsmith', confidence: 0.6 }
+  assert.equal(compareField([typed, guess], 'Untitled').suggested, undefined)
+  const both = compareField([{ value: 'Track 3', sourceId: 'local', label: 'File tags', confidence: 0.6, basis: 'file-tags' }, { value: 'Track 3', sourceId: 'navidrome', label: 'Navidrome', confidence: 0.6 }], 'Track 3')
+  assert.equal(both.options[0].witnesses, 0)
+  assert.equal(both.agreement, 'single')
+})
+
+test('a suggestion made only because it replaces junk is not taken with a whole album', () => {
+  const junk = { value: 'Track 3', sourceId: 'local', label: 'File tags', confidence: 0.6, basis: 'file-tags' }
+  assert.deepEqual(['suggested', 'confident'].map(key => compareField([junk, { value: 'Dawn Song', sourceId: 'tagsmith', label: 'Tagsmith', confidence: 0.6 }], 'Track 3')[key]), ['Dawn Song', false])
+  assert.equal(compareField([junk, { value: 'Dawn Song', sourceId: 'kept', label: 'Kept rules', confidence: 0.8 }], 'Track 3').confident, true)
+})
+
+test('replacing junk costs Tagsmith nothing; overriding a real tag still does', () => {
+  const [overJunk] = tagsmithCandidates([{ field: 'title', from: 'Track 3', to: 'Dawn Song', source: 'filename' }])
+  const [overTag] = tagsmithCandidates([{ field: 'title', from: 'Dusk', to: 'Dawn Song', source: 'filename' }])
+  assert.ok(overJunk.confidence > overTag.confidence)
+})

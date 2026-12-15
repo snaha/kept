@@ -22,7 +22,7 @@
     'changed-since': 'This was changed again since, so it was left as it is.',
     'nothing-to-undo': 'There is nothing left to undo.',
   } as const
-  const empty = (): Row[] => TRACK_REVIEW_FIELDS.map(field => ({ field, undoable: false, candidates: [], options: [], agreement: 'none' }))
+  const empty = (): Row[] => TRACK_REVIEW_FIELDS.map(field => ({ field, undoable: false, candidates: [], options: [], agreement: 'none', confident: false }))
 
   let rows = $state<Row[]>(empty())
   // Picks and typed text are the user's until applied or dropped. A background update never replaces them.

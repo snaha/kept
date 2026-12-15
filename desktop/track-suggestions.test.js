@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { CatalogStore, STORE_METHODS } from './catalog-store.js'
 import { createMusicBrainz, reduceRecordingMatches } from './musicbrainz.js'
-import { proposeForFile } from './tagsmith-suggest.js'
+import { candidatesForFile } from './tagsmith-suggest.js'
 import suggestJob from './jobs/suggest-job.js'
 import { SUGGEST_CLASS, commitSuggestion, createTrackSuggestions, prepareSuggestion, suggestionSubject } from './track-suggestions.js'
 import { createLibraryJobClasses } from './library-job-classes.js'
 import { createCatalogBridge } from '../shared/catalog-bridge.js'
 import {
-  MB_CONFIDENCE_CEILING, MB_FAR_FACTOR, MB_MAX_RECORDINGS, MB_MIN_SCORE, MB_UNKNOWN_LENGTH_FACTOR, MUSICBRAINZ_TTL_DAYS, TAGSMITH_OVERRIDE_FACTOR, TAGSMITH_RULE_CONFIDENCE, TAGSMITH_SOURCE_ID,
+  MB_CONFIDENCE_CEILING, MB_FAR_FACTOR, MB_MAX_RECORDINGS, MB_MIN_SCORE, MB_UNKNOWN_LENGTH_FACTOR, MUSICBRAINZ_TTL_DAYS, TAGSMITH_BASIS, TAGSMITH_OVERRIDE_FACTOR, TAGSMITH_RULE_CONFIDENCE, TAGSMITH_SOURCE_ID,
   durationFactor, musicbrainzCandidates, planSuggestions, suggestionQuery, tagsmithCandidates,
 } from '../shared/suggestion-sources.js'
 import { MUSICBRAINZ_SOURCE_ID } from '../shared/reconstruct.js'
@@ -74,14 +74,14 @@ test('tagsmith changes become candidates with a confidence per rule, and only ti
     { field: 'title', from: '', to: 'Offline Only', source: 'musicbrainz' },
   ])
   assert.deepEqual(candidates, [
-    { field: 'title', value: 'Harbour Lights', confidence: TAGSMITH_RULE_CONFIDENCE.filename, basis: 'tagsmith' },
-    { field: 'artist', value: 'The Band', confidence: Math.round(TAGSMITH_RULE_CONFIDENCE.rules * TAGSMITH_OVERRIDE_FACTOR * 100) / 100, basis: 'tagsmith' },
+    { field: 'title', value: 'Harbour Lights', confidence: TAGSMITH_RULE_CONFIDENCE.filename, basis: TAGSMITH_BASIS },
+    { field: 'artist', value: 'The Band', confidence: Math.round(TAGSMITH_RULE_CONFIDENCE.rules * TAGSMITH_OVERRIDE_FACTOR * 100) / 100, basis: TAGSMITH_BASIS },
   ])
 })
 
 test('tagsmith is asked for the one file, reading only its folder, and nothing when it is not there', async () => {
   const dir = path.join(tmpdir(), 'kept-no-such-folder')
-  assert.equal(await proposeForFile(path.join(dir, 'a.flac'), { tagsmith: {} }), undefined)
+  assert.equal(await candidatesForFile(path.join(dir, 'a.flac'), { tagsmith: {} }), undefined)
   const directory = mkdtempSync(path.join(tmpdir(), 'kept-tagsmith-'))
   try {
     const { writeFileSync } = await import('node:fs')
@@ -95,7 +95,7 @@ test('tagsmith is asked for the one file, reading only its folder, and nothing w
       propose: () => ({ files: [{ path: '01 - Harbour Lights.flac', changes: [{ field: 'title', from: '', to: 'Harbour Lights', source: 'filename' }] }] }),
     }
     const file = path.join(directory, '01 - Harbour Lights.flac')
-    assert.deepEqual(await proposeForFile(file, { tagsmith: library }), [{ field: 'title', from: '', to: 'Harbour Lights', source: 'filename' }])
+    assert.deepEqual(await candidatesForFile(file, { tagsmith: library }), [{ field: 'title', value: 'Harbour Lights', confidence: TAGSMITH_RULE_CONFIDENCE.filename, basis: TAGSMITH_BASIS }])
     assert.deepEqual(read, ['01 - Harbour Lights.flac'])
   } finally { rmSync(directory, { recursive: true, force: true }) }
 })
@@ -236,4 +236,13 @@ test('a changed suggestion tells only the review of that track, never the catalo
   await suggest.commit({ payload: { ...job.payload, issued: env.now() + 1 } }, result, env.store)
   assert.deepEqual(suggestionChanges, [env.assetId])
   assert.deepEqual(catalogChanges, [])
+})
+
+test('a local answer keeps the name of the rule that gave it, through the cache to the review', async t => {
+  const env = open(t)
+  const repair = { field: 'title', value: 'Harbour Lights', confidence: 0.75, basis: TAGSMITH_BASIS, label: 'Kept rules', rule: 'track-number' }
+  await answer(env, TAGSMITH_SOURCE_ID, [repair, { field: 'title', value: 'Harbour', confidence: 0.6, basis: TAGSMITH_BASIS }])
+  const { candidates } = await ask(env)
+  assert.deepEqual(candidates.map(item => [item.value, item.label]), [['Harbour Lights', 'Kept rules'], ['Harbour', 'Tagsmith']])
+  await assert.rejects(answer(env, TAGSMITH_SOURCE_ID, [{ ...repair, label: 'x'.repeat(500) }]), /invalid-request/)
 })

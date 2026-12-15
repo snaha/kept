@@ -7,8 +7,10 @@ export type FieldOption = { value: string; sources: FieldOptionSource[]; witness
 // 'agree': several witnesses, one value. 'single': one witness. 'disagree': more than one value.
 export type FieldAgreement = 'agree' | 'single' | 'disagree' | 'none'
 // suggested: the best option, when it is not what is shown and it is sure enough.
-export type FieldComparison = { options: FieldOption[]; agreement: FieldAgreement; suggested?: string }
+// confident: suggested, and sure enough to be taken with a whole album at once (SUGGEST_FROM).
+export type FieldComparison = { options: FieldOption[]; agreement: FieldAgreement; suggested?: string; confident: boolean }
 
 export const SUGGEST_FROM: number
+export const SUGGEST_OVER_JUNK: number
 export function candidateText(value: unknown): string
 export function compareField(candidates: FieldCandidate[], current?: string | number): FieldComparison

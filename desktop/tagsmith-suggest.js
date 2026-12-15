@@ -1,6 +1,9 @@
 import { readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { loadTagsmith } from './embedded-tags.js'
+import { TAGSMITH_BASIS, tagsmithCandidates } from '../shared/suggestion-sources.js'
+import { parseFileName } from '../shared/reconstruct-match.js'
+import { REPAIR_LABEL, dashAmbiguous, repairCandidates } from '../shared/tag-repair.js'
 
 // The local source of a track review: Tagsmith's no-network rules over the folder a file is in
 // (filename repair, the folder's album and artist, credits in a title), asked what it would change
@@ -15,10 +18,10 @@ const IDENTIFIED_SHARE = 0.6
 const AUDIO_EXTENSIONS = new Set(['mp3', 'flac', 'm4a', 'ogg', 'opus', 'wma', 'wav', 'aac', 'aiff', 'ape', 'wv'])
 const isAudio = name => !name.startsWith('.') && AUDIO_EXTENSIONS.has(path.extname(name).slice(1).toLowerCase())
 
-// tagsmith: the read-only entry (read.ts), injectable for tests. Resolves to the changes tagsmith
-// proposes for the file: [{ field, from, to, source }], or [] when it has nothing to say, and to
-// undefined when Tagsmith is not available or the file is not in a readable folder.
-export async function proposeForFile(file, { rest = async () => {}, tagsmith, signal } = {}) {
+// tagsmith: the read-only entry (read.ts), injectable for tests. Resolves to the local candidates for
+// the file (folderCandidates), or [] when there is nothing to say, and to undefined when Tagsmith is not
+// available or the file is not in a readable folder.
+export async function candidatesForFile(file, { rest = async () => {}, tagsmith, signal } = {}) {
   const library = tagsmith ?? await loadTagsmith()
   if (!library) return undefined
   const dir = path.dirname(file)
@@ -33,7 +36,7 @@ export async function proposeForFile(file, { rest = async () => {}, tagsmith, si
     try { files.push(await library.readTags(path.join(dir, name))) } catch { /* an unreadable file counts as absent */ }
   }
   if (!files.some(info => info.path === file)) return []
-  return proposeForFolder(library, dir, files).get(file) ?? []
+  return folderCandidates(library, dir, files).get(file) ?? []
 }
 
 // The files of a folder as the local source reads them: in name order, none at all for a dump this large.
@@ -52,4 +55,18 @@ export function proposeForFolder(library, dir, files) {
   const proposal = library.propose(inventory, library.categorize(inventory, decisions))
   const byRelative = new Map(proposal.files.map(plan => [plan.path, plan.changes]))
   return new Map(files.map(info => [info.path, byRelative.get(library.relPath(inventory.roots, info.path)) ?? []]))
+}
+
+// The local source's candidates for every file of one folder: Tagsmith's rules, and Kept's own repairs of
+// the file's title and artist (shared/tag-repair.js). Pure, shared with the tagging lab.
+// Map of absolute path -> [{ field, value, confidence, basis, label? }].
+export function folderCandidates(library, dir, files) {
+  const proposals = proposeForFolder(library, dir, files)
+  const siblings = files.map(info => info.tags.title)
+  const stems = files.map(info => parseFileName(path.basename(info.path)).stem)
+  return new Map(files.map((info, index) => [info.path, [
+    ...tagsmithCandidates(proposals.get(info.path), { ambiguous: dashAmbiguous(stems[index], stems) }),
+    ...repairCandidates({ title: info.tags.title, artist: info.tags.artist, track: info.tags.track || undefined, file: info.path, siblings })
+      .map(({ field, value, confidence, rule }) => ({ field, value, confidence, rule, basis: TAGSMITH_BASIS, label: REPAIR_LABEL })),
+  ]]))
 }

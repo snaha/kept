@@ -1,8 +1,8 @@
 import path from 'node:path'
 import { MUSICBRAINZ_SOURCE_ID } from '../../shared/reconstruct.js'
-import { TAGSMITH_SOURCE_ID, musicbrainzCandidates, tagsmithCandidates } from '../../shared/suggestion-sources.js'
+import { TAGSMITH_SOURCE_ID, musicbrainzCandidates } from '../../shared/suggestion-sources.js'
 import { createMusicBrainz } from '../musicbrainz.js'
-import { proposeForFile } from '../tagsmith-suggest.js'
+import { candidatesForFile } from '../tagsmith-suggest.js'
 
 // One source's answer for one track: payload { sourceId, title, artist, duration, online, roots, location, appVersion },
 // prepared by the main process when the job is claimed (track-suggestions.js). It shares the
@@ -22,8 +22,8 @@ export default async ctx => {
   if (sourceId === TAGSMITH_SOURCE_ID) {
     const root = location?.available ? roots[location.sourceId] : undefined
     if (!root) return { skipped: 'unavailable' }
-    const changes = await proposeForFile(path.join(root, ...location.path.split('/')), { rest: ctx.rest, signal: ctx.signal })
-    return changes === undefined ? { skipped: 'unavailable' } : { query, candidates: tagsmithCandidates(changes) }
+    const candidates = await candidatesForFile(path.join(root, ...location.path.split('/')), { rest: ctx.rest, signal: ctx.signal })
+    return candidates === undefined ? { skipped: 'unavailable' } : { query, candidates }
   }
   return { skipped: 'unknown-source' }
 }

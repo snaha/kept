@@ -3,6 +3,7 @@
 // tested without a network or a file. A suggestion is never an observation: it is offered next to
 // the stored values and the user decides.
 import { MUSICBRAINZ_SOURCE_ID } from './reconstruct.js'
+import { isJunk } from './tag-repair.js'
 
 export const TAGSMITH_SOURCE_ID = 'tagsmith'
 const MS_PER_DAY = 86400000
@@ -37,11 +38,14 @@ const CONFIDENCE_DIGITS = 100
 // answer key a person wrote, which a real library does not have. What it does say, per change, is
 // which rule made it, so the confidence is the rule's: reading a title off a file name is the
 // surest, the folder rules less, credits least. A rule that overrides a tag the file already has is
-// worth a fifth less than one that fills a blank. All stay below the "Suggested" mark.
+// worth a fifth less than one that fills a blank or replaces junk.
 export const TAGSMITH_RULE_CONFIDENCE = Object.freeze({ filename: 0.6, rules: 0.55, credits: 0.5 })
 export const TAGSMITH_OVERRIDE_FACTOR = 0.8
-// Tagsmith's candidates are one witness among themselves, apart from the file tags it was derived from.
-export const TAGSMITH_BASIS = 'tagsmith'
+// A file name that can be split more than one way (tag-repair.js dashAmbiguous): what Tagsmith read off it is a guess.
+export const TAGSMITH_AMBIGUOUS_FACTOR = 0.75
+// Everything read locally from a file (its name, its tags, its folder) is one witness, whichever rule or source
+// read it: a file's name and its tags are often written from each other, so two readings of them are not two proofs.
+export const TAGSMITH_BASIS = 'local-files'
 
 const round = value => Math.round(value * CONFIDENCE_DIGITS) / CONFIDENCE_DIGITS
 const isText = value => typeof value === 'string' && value.trim().length > 0
@@ -78,13 +82,14 @@ export function musicbrainzCandidates(matches, { duration } = {}) {
 }
 
 // A tagsmith plan for one file: its changes [{ field, from, to, source }]. Only the title and the
-// artist, only from the rules that need no network.
-export function tagsmithCandidates(changes) {
+// artist, only from the rules that need no network. ambiguous: the file's name can be split more than one way.
+export function tagsmithCandidates(changes, { ambiguous = false } = {}) {
   const best = new Map()
   for (const change of Array.isArray(changes) ? changes : []) {
     const base = TAGSMITH_RULE_CONFIDENCE[change?.source], value = squash(change?.to)
     if (base === undefined || !SUGGESTION_FIELDS.includes(change.field) || !isText(value)) continue
-    const confidence = round(isText(change.from) ? base * TAGSMITH_OVERRIDE_FACTOR : base)
+    const read = ambiguous && change.source === 'filename' ? base * TAGSMITH_AMBIGUOUS_FACTOR : base
+    const confidence = round(isText(change.from) && !isJunk(change.from) ? read * TAGSMITH_OVERRIDE_FACTOR : read)
     const key = `${change.field}\n${value}`
     if (!(best.get(key)?.confidence >= confidence)) best.set(key, { field: change.field, value, confidence, basis: TAGSMITH_BASIS })
   }
@@ -102,7 +107,7 @@ export function planSuggestions({ entries, fields, now, online }) {
   for (const source of SUGGESTION_SOURCES) {
     const entry = entries.find(item => item.sourceId === source.id)
     const current = entry !== undefined && entry.query === query
-    if (current) for (const candidate of entry.candidates) served.push({ ...candidate, sourceId: source.id, label: source.label })
+    if (current) for (const candidate of entry.candidates) served.push({ ...candidate, sourceId: source.id, label: typeof candidate.label === 'string' ? candidate.label : source.label })
     // MusicBrainz is asked with a title and an artist, and only with consent. Tagsmith reads the folder.
     const askable = source.online ? online && isText(fields?.title) && isText(fields?.artist) : true
     if (askable && (!current || isStale(entry, now))) due.push(source.id)

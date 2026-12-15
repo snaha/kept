@@ -1,7 +1,12 @@
 // How the sources compare on one field of one track, as pure functions. Types: field-comparison.d.ts.
+import { USER_SOURCE_ID } from './catalog-rules.js'
+import { isJunk } from './tag-repair.js'
 
 // A value the user did not set is suggested only when the sources behind it are this sure together.
 export const SUGGEST_FROM = 0.75
+// Over junk ("Track 3", "[Unknown Artist]") nothing is lost by a change, so a value more likely right than
+// not is worth suggesting for this one track. Accepting a whole album at once still takes SUGGEST_FROM (confident).
+export const SUGGEST_OVER_JUNK = 0.5
 const SPACES = /\s+/g
 
 // Two sources say the same when their text matches after Unicode and spacing are normalised.
@@ -11,7 +16,8 @@ export const candidateText = value => (value === undefined ? '' : String(value).
 // candidates: [{ value, sourceId, label, confidence, basis? }]. current: the value the catalog shows.
 // Sources that share a basis (the music server reads the same file tags) are one witness: they
 // are listed together and counted once. Witnesses that agree are combined as independent, so
-// two that are each 60% sure are 84% sure together.
+// two that are each 60% sure are 84% sure together. Junk is listed but is no witness: it says nothing.
+// What the user set is always a witness, whatever it says.
 export function compareField(candidates, current) {
   const grouped = new Map()
   for (const candidate of candidates) {
@@ -20,7 +26,8 @@ export function compareField(candidates, current) {
     const option = grouped.get(value) ?? { value, sources: [], witnesses: new Map() }
     const basis = candidate.basis ?? candidate.sourceId
     option.sources.push({ id: candidate.sourceId, label: candidate.label, confidence: candidate.confidence, basis: candidate.basis })
-    option.witnesses.set(basis, Math.max(option.witnesses.get(basis) ?? 0, candidate.confidence))
+    const says = candidate.sourceId === USER_SOURCE_ID || !isJunk(value)
+    if (says) option.witnesses.set(basis, Math.max(option.witnesses.get(basis) ?? 0, candidate.confidence))
     grouped.set(value, option)
   }
   const shown = candidateText(current)
@@ -30,6 +37,7 @@ export function compareField(candidates, current) {
   })).sort((a, b) => b.confidence - a.confidence || b.witnesses - a.witnesses || (a.value < b.value ? -1 : 1))
   const [best, next] = options
   const agreement = !best ? 'none' : next ? 'disagree' : best.witnesses > 1 ? 'agree' : 'single'
-  const suggested = best && !best.current && best.confidence >= SUGGEST_FROM && best.confidence > (next?.confidence ?? 0) ? best.value : undefined
-  return { options, agreement, suggested }
+  const bar = isJunk(shown) ? SUGGEST_OVER_JUNK : SUGGEST_FROM
+  const suggested = best && !best.current && best.confidence >= bar && best.confidence > (next?.confidence ?? 0) ? best.value : undefined
+  return { options, agreement, suggested, confident: suggested !== undefined && best.confidence >= SUGGEST_FROM }
 }

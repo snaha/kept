@@ -240,8 +240,9 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
   let bridge
   // Album-wide accept: what every track of an album would change to if its suggestions were taken.
   const albumAccept = {
-    // Per track, the fields that have a "Suggested" option as compareField defines it: never over a hand-set
-    // value, never one the sources are not sure of. Tracks with nothing to suggest are left out.
+    // Per track, the fields with a confident "Suggested" option (compareField): never over a hand-set value, never
+    // one the sources are not sure of, and never one suggested only because it replaces junk, which a person
+    // looks at track by track. Tracks with nothing to suggest are left out.
     async albumSuggestions({ albumId }) {
       const { album } = await service.getCatalogAlbum({ albumId })
       if (!album) return { albumId, tracks: [], complete: true }
@@ -256,8 +257,8 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
         const changes = []
         for (const row of reviews[index].fields) {
           if (row.origin === 'user') continue
-          const { suggested, options } = compareField(row.candidates, row.value)
-          if (suggested === undefined) continue
+          const { suggested, confident, options } = compareField(row.candidates, row.value)
+          if (!confident) continue
           changes.push({ field: row.field, from: row.value, to: suggested, by: options.find(option => option.value === suggested).sources.map(source => source.label) })
         }
         if (!changes.length || offered + changes.length > MAX_ALBUM_SUGGESTIONS) return
