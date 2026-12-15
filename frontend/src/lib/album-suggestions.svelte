@@ -11,11 +11,14 @@
   const LABELS: Record<TrackReviewField, string> = { title: 'Title', artist: 'Artist' }
   const CHECKING = 'Asking the sources…'
   const NONE = 'No suggestions for this album: nothing differs from what is shown, or the sources are not sure enough.'
+  const WAITING = 'No suggestions yet. The sources are still being asked, and any they find appear here.'
+  // Answers arrive one track at a time: the album is read again at most this often.
+  const RELOAD_MS = 500
   const LOAD_ERROR = 'The suggestions could not be loaded.'
   const SAVE_ERROR = 'That could not be saved. Nothing was changed.'
   const PARTIAL = 'Some services could not be asked, so there may be more suggestions later.'
 
-  let tracks = $state.raw<SuggestedTrack[]>([]), checking = $state(true), complete = $state(true)
+  let tracks = $state.raw<SuggestedTrack[]>([]), checking = $state(true), complete = $state(true), refreshing = $state(false)
   let open = $state(false), busy = $state(false), note = $state(''), failed = $state(false)
   let heading = $state<HTMLHeadingElement>(), trigger = $state<HTMLButtonElement>()
   // Every load takes a turn, and only the latest for the album on screen may change what is shown.
@@ -24,18 +27,20 @@
   // operation: only the latest owns the focus watch.
   let session = 0, operation = 0
 
-  const items = $derived<AlbumSuggestionItem[]>(tracks.flatMap(track => track.changes.map(change => ({ assetId: track.assetId, field: change.field, value: change.to }))))
+  const items = $derived<AlbumSuggestionItem[]>(tracks.flatMap(track => track.changes.map(change => ({ assetId: track.assetId, field: change.field, value: change.to, from: change.from }))))
   const count = $derived(items.length)
-  const reason = $derived(checking && !tracks.length ? CHECKING : !count ? NONE : '')
+  const reason = $derived(checking && !tracks.length ? CHECKING : !count ? (refreshing ? WAITING : NONE) : '')
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-  async function load() {
+  // quiet: a source answered. Under an open summary its answer waits until the summary closes.
+  async function load(quiet = false) {
     const bridge = window.musicCatalog, mine = ++turn, asked = albumId
     if (!bridge) return
     try {
       const found = await bridge.albumSuggestions({ albumId: asked })
       if (mine !== turn || asked !== albumId) return
-      tracks = found.tracks; complete = found.complete
+      if (quiet && open) { answered = true; return }
+      tracks = found.tracks; complete = found.complete; refreshing = found.refreshing === true
       if (failed && note === LOAD_ERROR) say('')
     } catch { if (mine === turn && !note) say(LOAD_ERROR, true) }
     if (mine === turn) checking = false
@@ -52,12 +57,21 @@
   $effect(() => {
     const asked = albumId
     untrack(() => {
-      if (asked !== shownFor) { shownFor = asked; session++; tracks = []; checking = true; complete = true; open = false; busy = false; note = ''; failed = false }
+      if (asked !== shownFor) { shownFor = asked; session++; tracks = []; checking = true; complete = true; refreshing = false; answered = false; open = false; busy = false; note = ''; failed = false }
       void load()
     })
     // A scan, a repair or an undo elsewhere: the list is replaced in place, and an open summary stays open.
-    return window.musicCatalog?.onChange(() => void load())
+    const unwatch = window.musicCatalog?.onChange(() => void load())
+    const unwatchSuggestions = window.musicCatalog?.onSuggestionsChange?.(() => { answered = true; reloadSoon() })
+    return () => { unwatch?.(); unwatchSuggestions?.(); clearTimeout(reloading); reloading = undefined }
   })
+  // A source answered for some track. An open summary is what the user is reading, so it waits until it closes.
+  let answered = $state(false), reloading: ReturnType<typeof setTimeout> | undefined
+  function reloadSoon() {
+    if (open || reloading !== undefined) return
+    reloading = setTimeout(() => { reloading = undefined; if (!open) { answered = false; void load(true) } }, RELOAD_MS)
+  }
+  $effect(() => { if (!open && answered) untrack(reloadSoon) })
 
   function say(text: string, error = false) { note = text; failed = error }
   // Where focus goes while an accept is saved. The listener is the panel's: it goes with the accept, or with the panel.
@@ -86,7 +100,7 @@
       const result = await bridge.applyAlbumSuggestions(request).catch(error => { if (started !== session) throw error; return bridge.applyAlbumSuggestions(request) })
       if (!result.applied) throw new Error(result.reason)
       if (started === session) {
-        const left = result.skipped ? ` ${plural(result.skipped, 'change was', 'changes were')} left as it is: set by hand since.` : ''
+        const left = result.skipped ? ` ${plural(result.skipped, 'change was', 'changes were')} left as it is: changed since you reviewed ${result.skipped === 1 ? 'it' : 'them'}.` : ''
         say(`${plural(result.changes, 'change', 'changes')} to ${plural(result.tracks, 'track', 'tracks')} saved as one change. One Undo in Settings, Activity brings back all of it. The files are untouched.${left}`)
         open = false
       }

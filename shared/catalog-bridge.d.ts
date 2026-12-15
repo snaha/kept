@@ -48,8 +48,9 @@ export type TrackReviewReceipt = { applied: true; changeId: string; fields: Trac
 export type SuggestedChange = { field: TrackReviewField; from?: string; to: string; by: string[] }
 export type SuggestedTrack = { assetId: string; title?: string; changes: SuggestedChange[] }
 // complete is false when a service that offers suggestions could not be asked for some track.
-export type AlbumSuggestions = { albumId: string; tracks: SuggestedTrack[]; complete: boolean }
-export type AlbumSuggestionItem = { assetId: string; field: TrackReviewField; value: string }
+export type AlbumSuggestions = { albumId: string; tracks: SuggestedTrack[]; complete: boolean; refreshing?: boolean }
+// from: the value the review showed. It is changed only while it is still the one shown.
+export type AlbumSuggestionItem = { assetId: string; field: TrackReviewField; value: string; from?: string }
 export type AlbumSuggestionsReceipt = { applied: true; changeId: string; changes: number; tracks: number; skipped: number } | { applied: false; reason: CommitRejection | 'unchanged' | 'unknown-album' | 'conflict' }
 export type UndoReceipt = { status: 'undone' } | { status: 'blocked'; reason: Extract<UndoResult, { status: 'blocked' }>['reason']; blockedBy: string[] }
 export type CatalogBridge = {

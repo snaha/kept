@@ -65,6 +65,18 @@ describe('reviewing a track against its sources', () => {
     expect(close).toHaveBeenCalledOnce()
   })
 
+  it('keeps a chosen suggestion in sight, as typed text, when its source no longer gives it', async () => {
+    let found: TrackSuggestion[] = [{ field: 'title', value: 'First (Live)', sourceId: 'musicbrainz', label: 'MusicBrainz', confidence: MB_SURE }]
+    const { changed } = await setup(async () => found)
+    await vi.waitFor(() => expect(options('title')).toHaveLength(2))
+    field('title').querySelector<HTMLInputElement>('.option input')!.click()
+    await vi.waitFor(() => expect(button('Apply').disabled).toBe(false))
+    found = []
+    changed()
+    await vi.waitFor(() => expect(options('title')).toHaveLength(1))
+    expect([field('title').querySelector<HTMLInputElement>('input[type=text]')!.value, button('Apply').disabled]).toEqual(['First (Live)', false])
+  })
+
   it('brings the end of the panel above the edge of a short view once the rows have arrived', async () => {
     // The view ends where the player bar starts: the panel is scrolled in its own view, and its end must clear that edge.
     const view = document.createElement('div')

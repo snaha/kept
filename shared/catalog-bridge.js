@@ -76,7 +76,9 @@ const isFieldValue = (field, value) => (field === 'year' ? isLimit(value, MAX_YE
 const isChangeId = value => value === undefined || isCatalogId(value)
 const isTagText = value => typeof value === 'string' && value.trim().length > 0 && value.length <= MAX_TAG_LENGTH
 const isTrackValues = values => isObject(values) && Object.keys(values).length > 0 && Object.entries(values).every(([field, value]) => TRACK_REVIEW_FIELDS.includes(field) && isTagText(value))
-const isSuggestionItem = item => isObject(item) && isCatalogId(item.assetId) && TRACK_REVIEW_FIELDS.includes(item.field) && isTagText(item.value)
+const SUGGESTION_ITEM_KEYS = ['assetId', 'field', 'value', 'from']
+const isSuggestionItem = item => isObject(item) && Object.keys(item).every(key => SUGGESTION_ITEM_KEYS.includes(key)) && isCatalogId(item.assetId) && TRACK_REVIEW_FIELDS.includes(item.field) && isTagText(item.value)
+  && (item.from === undefined || (typeof item.from === 'string' && item.from.length <= MAX_TAG_LENGTH))
 // One value per field of a track: two would be two operations on one field, and one Undo would bring back the other.
 const isOncePerField = items => new Set(items.map(item => `${item.assetId}\n${item.field}`)).size === items.length
 const isConfidence = value => typeof value === 'number' && value >= 0 && value <= 1
@@ -245,7 +247,7 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
     // looks at track by track. Tracks with nothing to suggest are left out.
     async albumSuggestions({ albumId }) {
       const { album } = await service.getCatalogAlbum({ albumId })
-      if (!album) return { albumId, tracks: [], complete: true }
+      if (!album) return { albumId, tracks: [], complete: true, refreshing: false }
       const reviews = []
       for (let at = 0; at < album.tracks.length; at += SUGGESTION_CONCURRENCY) {
         reviews.push(...await Promise.all(album.tracks.slice(at, at + SUGGESTION_CONCURRENCY).map(track => bridge.trackReview({ assetId: track.assetId }))))
@@ -265,24 +267,24 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
         offered += changes.length
         tracks.push({ assetId: track.assetId, title: textOf(track.title), changes })
       })
-      return { albumId, tracks, complete: reviews.every(review => review.complete) }
+      return { albumId, tracks, complete: reviews.every(review => review.complete), refreshing: reviews.some(review => review.refreshing === true) }
     },
     // The reviewed changes as one change set, so one Undo in Activity takes back all of it and each field can
-    // still be undone on its own. A value that was set by hand or already changed since the review is left alone.
+    // still be undone on its own. A value that was set by hand, or is no longer the one reviewed (from), is left alone.
     // The check and the commit are one decision: the commit names the catalog version the check read, and an
     // album that changed in between (a hand edit, a scan) is checked again.
     async applyAlbumSuggestions({ albumId, items, changeId }) {
-      const request = { kind: 'album', albumId, items: items.map(item => [item.assetId, item.field, item.value.trim()]) }
+      const request = { kind: 'album', albumId, items: items.map(item => [item.assetId, item.field, item.value.trim(), item.from]) }
       return once(changeId, request, async () => {
         for (let attempt = 0; attempt < ACCEPT_ATTEMPTS; attempt++) {
           const [{ album, version }, { sources }] = await Promise.all([service.getCatalogAlbum({ albumId }), service.listSources()])
           if (!album) return { applied: false, reason: 'unknown-album' }
           const kinds = new Map(sources.map(source => [source.id, source.kind])), ours = new Set(album.tracks.map(track => track.assetId)), operations = []
-          for (const { assetId, field, value } of items) {
+          for (const { assetId, field, value, from } of items) {
             const { asset } = ours.has(assetId) ? await service.getAsset({ assetId }) : {}
             const current = asset?.fields[field]
             const text = value.trim()
-            if (!asset || text === textOf(current?.value) || (current && (await originOf(current, kinds)).origin === 'user')) continue
+            if (!asset || textOf(current?.value) !== from || text === from || (current && (await originOf(current, kinds)).origin === 'user')) continue
             operations.push({ kind: 'set-field', subject: { kind: 'asset', id: assetId }, field, value: text })
           }
           if (!operations.length) return { applied: false, reason: 'unchanged' }

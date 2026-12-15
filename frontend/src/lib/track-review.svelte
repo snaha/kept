@@ -48,6 +48,8 @@
         const item = review.fields.find(candidate => candidate.field === field) ?? { field, undoable: false, candidates: [] }
         return { ...item, ...compareField(item.candidates, item.value) }
       })
+      // A chosen option its source no longer gives stays chosen, as the user's own text where they can see it.
+      for (const row of rows) { const pick = picks[row.field]; if (pick && !pick.own && !row.options.some(option => option.value === pick.value)) picks[row.field] = { own: true, value: pick.value } }
       refreshing = review.refreshing === true
       if (!fitted) { fitted = true; await tick(); if (mine === turn && panel && settledTop !== undefined && panel.getBoundingClientRect().top === settledTop) panel.scrollIntoView({ block: 'nearest' }) }
       if (!review.complete && !note) say(PARTIAL)

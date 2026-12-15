@@ -246,8 +246,8 @@ test('an album accepts every suggested field as one change set, leaving hand-set
   assert.equal(listed.complete, true)
   // A suggestion for the track the user set by hand is refused even if a stale review still names it.
   const items = [
-    { assetId: one, field: 'title', value: 'So What (Remastered)' }, { assetId: one, field: 'artist', value: 'Miles Davis Quintet' },
-    { assetId: two, field: 'title', value: 'All Blues (Mono)' },
+    { assetId: one, field: 'title', value: 'So What (Remastered)', from: 'So What' }, { assetId: one, field: 'artist', value: 'Miles Davis Quintet', from: 'Miles Davis' },
+    { assetId: two, field: 'title', value: 'All Blues (Mono)', from: 'All Blues (mine)' },
   ]
   const before = (await bridge.activity()).total
   const request = { albumId: blueId, items, changeId: 'change:album-1' }
@@ -270,15 +270,26 @@ test('an album accepts every suggested field as one change set, leaving hand-set
 
   // Tracks the album does not own, and an album that is not known, are not written.
   assert.deepEqual(await bridge.applyAlbumSuggestions({ albumId: blueId, items: [{ assetId: 'asset-none', field: 'title', value: 'x' }] }), { applied: false, reason: 'unchanged' })
-  assert.deepEqual(await bridge.albumSuggestions({ albumId: 'album-none' }), { albumId: 'album-none', tracks: [], complete: true })
+  assert.deepEqual(await bridge.albumSuggestions({ albumId: 'album-none' }), { albumId: 'album-none', tracks: [], complete: true, refreshing: false })
 
   assert.doesNotThrow(() => validateCatalogBridgeRequest('album-suggestions', [{ albumId: blueId }]))
   assert.doesNotThrow(() => validateCatalogBridgeRequest('apply-album-suggestions', [request]))
   for (const [method, args] of [
     ['album-suggestions', [{ albumId: '../x' }]], ['album-suggestions', [{ albumId: blueId, assetId: one }]], ['apply-album-suggestions', [{ albumId: blueId, items: [] }]],
     ['apply-album-suggestions', [{ albumId: blueId, items: [{ assetId: one, field: 'year', value: '1959' }] }]], ['apply-album-suggestions', [{ albumId: blueId, items: [{ assetId: one, field: 'title', value: '  ' }] }]],
+    ['apply-album-suggestions', [{ albumId: blueId, items: [{ ...items[0], note: 'x' }] }]], ['apply-album-suggestions', [{ albumId: blueId, items: [{ ...items[0], from: 1 }] }]],
     ['apply-album-suggestions', [{ items }]], ['apply-album-suggestions', [{ albumId: blueId, items, changeId: '../x' }]],
   ]) assert.throws(() => validateCatalogBridgeRequest(method, args), /Invalid catalog request/)
+})
+
+test('an album accept leaves alone a value that is no longer the one reviewed', async () => {
+  const { service, blueId } = await library()
+  let clock = T2
+  const bridge = createCatalogBridge(service, { now: () => ++clock })
+  const [one, two] = (await bridge.catalogAlbum({ albumId: blueId })).album.tracks.map(track => track.assetId)
+  const items = [{ assetId: one, field: 'title', value: 'Kite (Live)', from: 'Kite' }, { assetId: two, field: 'title', value: 'All Blues (Mono)', from: 'All Blues' }]
+  assert.deepEqual(await bridge.applyAlbumSuggestions({ albumId: blueId, items, changeId: 'change:album-old' }), { applied: true, changeId: 'change:album-old', changes: 1, tracks: 1, skipped: 1 })
+  assert.deepEqual((await bridge.catalogAlbum({ albumId: blueId })).album.tracks.map(track => track.title), ['So What', 'All Blues (Mono)'])
 })
 
 test('an album accept checks again when a hand edit lands while it is being checked, and leaves the hand edit alone', async () => {
@@ -293,7 +304,7 @@ test('an album accept checks again when a hand edit lands while it is being chec
   const bridge = createCatalogBridge(watched, { now: () => ++clock })
   const [one, two] = (await bridge.catalogAlbum({ albumId: blueId })).album.tracks.map(track => track.assetId)
   during = { when: two, edit: () => bridge.applyTrackReview({ assetId: one, values: { title: 'So What (mine)' } }) }
-  const items = [{ assetId: one, field: 'title', value: 'So What (Remastered)' }, { assetId: two, field: 'title', value: 'All Blues (Mono)' }]
+  const items = [{ assetId: one, field: 'title', value: 'So What (Remastered)', from: 'So What' }, { assetId: two, field: 'title', value: 'All Blues (Mono)', from: 'All Blues' }]
   assert.deepEqual(await bridge.applyAlbumSuggestions({ albumId: blueId, items, changeId: 'change:album-race' }), { applied: true, changeId: 'change:album-race', changes: 1, tracks: 1, skipped: 1 })
   assert.equal(during, undefined)
   assert.deepEqual((await bridge.catalogAlbum({ albumId: blueId })).album.tracks.map(track => track.title), ['So What (mine)', 'All Blues (Mono)'])

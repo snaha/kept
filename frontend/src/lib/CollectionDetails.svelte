@@ -73,13 +73,14 @@
     if (event.key !== 'Escape' || event.defaultPrevented) return
     event.preventDefault()
     event.stopPropagation()
-    if (preferences) preferences = false
+    // The menu lies over the panels: it closes first, and a draft under it stays.
+    if (actions) {
+      actions = false
+      menuTrigger?.focus({ preventScroll: true })
+    } else if (preferences) preferences = false
     else if (reviewing) reviewing = false
     else if (reviewedTrack) closeTrackReview()
-    else if (actions) {
-      actions = false
-      document.querySelector<HTMLButtonElement>('[aria-label="Album menu"]')?.focus()
-    } else if (query) query = ''
+    else if (query) query = ''
     else onclose()
   }
   // Provenance, corrections and undo exist for albums of the library's own catalog, in the desktop app.

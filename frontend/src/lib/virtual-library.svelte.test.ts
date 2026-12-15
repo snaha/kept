@@ -542,6 +542,12 @@ describe('reviewing an album', () => {
     details.click()
     const own = await vi.waitFor(() => { const text = trackReview()?.querySelector<HTMLInputElement>('fieldset[data-field=title] input[type=text]'); expect(text).toBeTruthy(); return text! })
     own.focus(); own.value = 'Mine'; own.dispatchEvent(new Event('input', { bubbles: true })); await tick()
+    // The album menu lies over the review: Escape closes it first, and the draft stays.
+    const menu = document.querySelector<HTMLButtonElement>('[aria-label="Album menu"]')!
+    menu.click(); await tick()
+    escape(document.querySelector('#album-actions button')!); await tick()
+    expect([document.querySelector('#album-actions'), own.value, !!trackReview(), document.activeElement]).toEqual([null, 'Mine', true, menu])
+    own.focus()
     escape(own); await tick()
     expect([own.value, !!trackReview(), close.mock.calls.length]).toEqual(['', true, 0])
     escape(own); await tick()
