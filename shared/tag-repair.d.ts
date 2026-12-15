@@ -1,6 +1,6 @@
 export declare const REPAIR_SOURCE_ID: 'kept-rules'
 export declare const REPAIR_LABEL: 'Kept rules'
-export type RepairRule = 'website' | 'track-number' | 'artist-prefix' | 'split-title' | 'split-title:act' | 'case-from-file'
+export type RepairRule = 'website' | 'quality-tag' | 'track-number' | 'artist-prefix' | 'split-title' | 'split-title:act' | 'case-from-file'
 export declare const REPAIR_CONFIDENCE: Readonly<Record<RepairRule, number>>
 export declare const PATTERN_SHARE: number
 export declare const PATTERN_FILES: number

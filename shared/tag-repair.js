@@ -15,7 +15,7 @@ const PER_TRACK = new Set(['case-from-file', 'split-title:act'])
 // private 149-track collection whose own titles were shouted (docs/tagging-lab.md, step 6); 0.8 sits below that
 // count's lower 95% bound (0.82), and never changed a title or an act that was right. One collection is weak evidence
 // for every library, so the value is provisional, and the rule acts track by track (PER_TRACK).
-export const REPAIR_CONFIDENCE = Object.freeze({ website: 0.85, 'track-number': 0.75, 'artist-prefix': 0.8, 'split-title': 0.6, 'split-title:act': 0.8, 'case-from-file': 0.8 })
+export const REPAIR_CONFIDENCE = Object.freeze({ website: 0.85, 'quality-tag': 0.85, 'track-number': 0.75, 'artist-prefix': 0.8, 'split-title': 0.6, 'split-title:act': 0.8, 'case-from-file': 0.8 })
 
 // A value that names nothing: what servers and rippers write when they know nothing.
 const PLACEHOLDER = /^\s*(?:\[?(?:unknown|untitled|no title|unknown (?:artist|album|title))\]?|(?:audio ?)?track ?\d{1,3}|piste ?\d{1,3}|titel ?\d{1,3})\s*$/i
@@ -30,6 +30,12 @@ const SITE_WRAPPED = new RegExp(`\\s*(?:[([{]\\s*${SITE.source}\\s*[)\\]}]|\\s[-
 const DASH = /\s+[-–]\s+/
 // A track number written into a title with a separator: '03 - Title', '03. Title', '(03) Title'. '99 Lanterns' is a title.
 const NUMBERED = /^\s*\(?(\d{1,3})\)?\s*[-–._)]\s*(\S.*)$/
+// '03 Title' with a space alone: a number written with a leading zero, as a track number is and a title's own
+// seldom is ('7 Rings', '99 Lanterns'), and only when it is the track's, by its tag or its file name.
+const SPACED_NUMBER = /^\s*(0\d{1,2})\s+(\S.*)$/
+// A quality tag at the end of a title ('[320kbps]', '(128 kbps)', '[FLAC]'): what the file is, never what the
+// recording is called. Words a title may carry as its own ('[V2]', '(16 Bit)') are not among them.
+const QUALITY_TAG = /\s*[[({]\s*(?:\d{2,3}\s*kbps|flac|mp3|aac|alac|ogg|opus|wav|lossless|[cv]br)\s*[\])}]\s*$/i
 // A pattern is the folder's when at least this share of its other titles follows it, and there are at least
 // PATTERN_FILES of them: a file never corroborates itself, and one or two others prove nothing.
 export const PATTERN_SHARE = 0.5
@@ -94,15 +100,28 @@ export function repairCandidates({ title = '', artist = '', albumartist = '', tr
     // Folder names are typed by people and often cased their own way: only the file's name restores a case.
     add(field, caseFromFile(value, [stem]), 'case-from-file')
   }
+  // '[320kbps]' and the like, as many as end the title, are taken off first: a track number before them goes in the
+  // same answer, so one candidate cleans the title whole.
+  let unqualified = title
+  while (QUALITY_TAG.test(unqualified)) unqualified = unqualified.replace(QUALITY_TAG, '')
+  const base = cleanTitle(unqualified) ?? unqualified
   // '03 - Title' in the title tag, when the number is the track's: its tag, its file name or the folder's pattern.
-  const numbered = NUMBERED.exec(cleanTitle(title) ?? title)
+  const numbered = NUMBERED.exec(base)
+  let renumbered
   if (numbered) {
     const number = Number(numbered[1]), fileNumber = parseFileName(name).track
     // A number the track tag or the file name contradicts is not the track number: it belongs to the title.
     const known = [track === undefined ? undefined : Number(track), fileNumber].filter(value => value !== undefined)
     const backed = known.length ? known.every(value => value === number) : share(text => NUMBERED.test(text)) >= PATTERN_SHARE
-    if (backed) add('title', numbered[2], 'track-number')
+    if (backed) renumbered = numbered[2]
+  } else {
+    // The track's own number: its tag's when it has one, else its file name's.
+    const own = track === undefined ? parseFileName(name).track : Number(track)
+    const spaced = SPACED_NUMBER.exec(base)
+    if (spaced && own === Number(spaced[1])) renumbered = spaced[2]
   }
+  if (renumbered !== undefined) add('title', renumbered, 'track-number')
+  else if (unqualified !== title) add('title', unqualified, 'quality-tag')
   // 'Artist - Title' in the title tag: when the file's name has the title alone, or the folder's titles all do this.
   const [head, ...tail] = title.split(DASH)
   if (tail.length && !/^\s*\d{1,3}\s*$/.test(head)) {
