@@ -37,16 +37,15 @@
 :root[data-components=coss] .browse .view-tabs button[aria-selected=true] { background: #303030; color: var(--ui-text); box-shadow: 0 1px 2px #0000001a; }
 :root[data-components=coss] .browse .view-tabs button:hover { background: #ffffff0a; }
 :root[data-components=coss] .browse .view-tabs button[aria-selected=true]:hover { background: #383838; }
-:root[data-components=coss] :is(.browse input[type=search], .body input[type=text], .library-select-field) {
+:root[data-components=coss] :is(.browse-search, .body input[type=text], .library-select-field) {
   box-sizing: border-box; min-height: 32px; background: #ffffff07; color: var(--ui-text); border: 1px solid var(--coss-input); border-radius: 8px;
   box-shadow: var(--coss-input-shadow); font: 14px/20px var(--ui-font); transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
 }
 :root[data-components=coss] :is(.browse input[type=search], .body input[type=text]) { padding: 5px 11px; caret-color: var(--ui-text); }
 :root[data-components=coss] .library-select-field input { height: 30px; padding: 5px 11px; font: 14px/20px var(--ui-font); }
-:root[data-components=coss] .library-select-field button { height: 30px; }
+
 :root[data-components=coss] :is(.browse input[type=search], .body input[type=text], .library-select-field input)::placeholder { color: #939393; opacity: 1; }
-:root[data-components=coss] :is(.browse input[type=search], .body input[type=text]):focus-visible,
-:root[data-components=coss] .library-select-field:focus-within { outline: none; border-color: var(--coss-ring); box-shadow: 0 0 0 3px #7373733d; }
+:root[data-components=coss] .body input[type=text]:focus-visible { outline: none; border-color: var(--coss-ring); box-shadow: 0 0 0 3px #7373733d; }
 :root[data-components=coss] :is(.cn-button[data-slot=button], .browse button, .controls button, .body summary, .body input[type=checkbox]):focus-visible { outline: 2px solid #a3a3a3; outline-offset: 2px; }
 :root[data-components=coss] .library-select-menu { padding: 4px; border-color: var(--ui-border); background: var(--coss-popover); border-radius: 10px; box-shadow: 0 4px 12px #00000033; font-size: 14px; }
 :root[data-components=coss] .library-select-item { min-height: 32px; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; }
@@ -73,13 +72,13 @@
 :root[data-components=coss] .hint kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--coss-input); border-radius: 4px; background: #ffffff0a; font-size: 12px; line-height: 20px; }
 @media (max-width: 700px), (pointer: coarse) {
   :root[data-components=coss] :is(.cn-button[data-slot=button], .browse .view-tabs button, .controls .opt, .library-select-item, .library-select-field input, .library-select-field button, .panel.right .handle) { min-height: 44px; }
-  :root[data-components=coss] :is(.browse input[type=search], .body input[type=text], .library-select-field) { min-height: 44px; font-size: 16px; }
+  :root[data-components=coss] :is(.browse-search, .body input[type=text], .library-select-field) { min-height: 44px; font-size: 16px; }
   :root[data-components=coss] .library-select-field input { font-size: 16px; height: 42px; }
   :root[data-components=coss] .panel.right .handle { width: 44px; }
   :root[data-components=coss] [data-slot=slider-thumb] { width: 20px; height: 20px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  :root[data-components=coss] :is(.cn-button[data-slot=button], .browse input[type=search], .body input[type=text], .library-select-field) { transition: none; }
+  :root[data-components=coss] :is(.cn-button[data-slot=button], .browse-search, .body input[type=text], .library-select-field) { transition: none; }
   :root[data-components=coss] [data-slot=slider]:active [data-slot=slider-thumb] { transform: none; }
 }
 

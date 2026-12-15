@@ -4,6 +4,7 @@
   import { library, MODES, pick, setMode, tileIdOf } from './lib/library.svelte';
   import { next, player, prev, toggle } from './lib/player.svelte';
   import { initSpotify } from './lib/spotify.svelte';
+  import { wideQueue } from './lib/queue-layout'
   import Bar from './lib/Bar.svelte';
   import Login from './lib/Login.svelte';
   import { startRuntime } from './lib/runtime';
@@ -56,7 +57,10 @@
   let searchReturn: HTMLElement | null = null;
   async function focusSearch() {
     library.details = undefined;
-    player.view = ''; player.queueOpen = false; player.shortcutsOpen = false; wake();
+    if (!wideQueue.current) player.queueOpen = false
+    player.view = ''
+    player.shortcutsOpen = false
+    wake()
     toolbar.mode = 'library'; toolbar.selecting = false;
     await tick();
     // closing details has restored focus to its opener by now
@@ -140,7 +144,7 @@
         <div><dt><kbd>/</kbd> <kbd>⌘ / Ctrl K</kbd></dt><dd>Search library</dd></div>
         {#if assistantAvailable()}<div><dt><kbd>⌘ / Ctrl J</kbd></dt><dd>Ask for music in words</dd></div>{/if}
         <div><dt><kbd>L</kbd></dt><dd>Show playing album in library</dd></div>
-        <div><dt><kbd>Q</kbd></dt><dd>Open / close player</dd></div>
+        <div><dt><kbd>Q</kbd></dt><dd>Open / close queue</dd></div>
         <div><dt><kbd>S</kbd></dt><dd>Settings</dd></div>
         <div><dt><kbd>V</kbd> <kbd>⌘ / Ctrl T</kbd></dt><dd>Open / close the visualizer</dd></div>
         <div><dt><kbd>Esc</kbd></dt><dd>Close the active view or menu</dd></div>

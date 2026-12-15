@@ -3,7 +3,7 @@ import { render, cleanup } from 'vitest-browser-svelte'
 import { tick } from 'svelte'
 import AssistantBar from './assistant-bar.svelte'
 import AssistantSettings from './assistant-settings.svelte'
-import { assistant, openAssistant, type AssistantChange, type AssistantReply, type AssistantStatus } from './assistant.svelte'
+import { assistant, closeAssistant, openAssistant, type AssistantChange, type AssistantReply, type AssistantStatus } from './assistant.svelte'
 import { tracksByOccurrence } from './catalog-source.svelte'
 import type { Track } from './music'
 import { player } from './player.svelte'
@@ -59,6 +59,24 @@ describe('prompt bar', () => {
     render(AssistantBar); openAssistant(); await settle()
     expect(document.querySelector('.assistant-bar')!.textContent).toContain('no model yet')
     expect(document.querySelector('.assistant-bar input')).toBeNull()
+  })
+
+  it('ignores a delayed close event when the prompt is open again', async () => {
+    render(AssistantBar)
+    openAssistant()
+    await tick()
+    const dialog = document.querySelector<HTMLDialogElement>('.assistant-bar')!
+    closeAssistant()
+    await tick()
+    expect(dialog.open).toBe(false)
+    openAssistant()
+    await tick()
+    type('something calm')
+    dialog.dispatchEvent(new Event('close'))
+    await tick()
+    expect(dialog.open).toBe(true)
+    expect(assistant.open).toBe(true)
+    expect(assistant.request).toBe('something calm')
   })
 
   it('keeps the bar open with the message and the typed request when the call fails', async () => {

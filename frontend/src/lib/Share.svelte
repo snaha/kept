@@ -20,19 +20,23 @@
   const QR_WIDTH = 640
   onDestroy(() => controller.abort())
   const encode = (url: string) => QRCode.toDataURL(url, { width: QR_WIDTH, margin: 1, color: { dark: '#eeeeee', light: '#141414' } })
-  shareLinks(controller.signal)
-    .then(async links => {
-      const [library, control] = await Promise.all([encode(links.library), links.control && encode(links.control)])
-      if (controller.signal.aborted) return
-      const url = new URL(links.library)
-      const server = new URL(new URLSearchParams(url.hash.slice(1)).get('s')!)
-      localHttp = url.protocol === 'http:' || server.protocol === 'http:'
-      codes = { library, control }
-      mode = control ? 'control' : 'library'
-    })
-    .catch((cause: unknown) => {
-      if (!controller.signal.aborted) error = cause instanceof Error ? cause.message : 'Sharing failed. Try again.'
-    })
+  function loadCodes() {
+    error = ''
+    return shareLinks(controller.signal)
+      .then(async links => {
+        const [library, control] = await Promise.all([encode(links.library), links.control && encode(links.control)])
+        if (controller.signal.aborted) return
+        const url = new URL(links.library)
+        const server = new URL(new URLSearchParams(url.hash.slice(1)).get('s')!)
+        localHttp = url.protocol === 'http:' || server.protocol === 'http:'
+        codes = { library, control }
+        mode = control ? 'control' : 'library'
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) error = cause instanceof Error ? cause.message : 'Sharing failed. Try again.'
+      })
+  }
+  void loadCodes()
   function select(next: ShareMode) { mode = next; requestAnimationFrame(() => document.getElementById(`share-tab-${next}`)?.focus()); }
 </script>
 
@@ -54,11 +58,15 @@
       {#if localHttp}<p class="note">Use a trusted home network or Tailscale. HTTP is not encrypted on ordinary Wi-Fi.</p>{/if}
     {:else if error}
       <p class="note" role="alert">{error}</p>
+      <button class="retry" onclick={loadCodes}>Retry sharing</button>
+    {:else}
+      <p class="note" role="status">Preparing share code…</p>
     {/if}
   </div>
 </Drawer>
 
 <style>
+  .retry { padding: 8px 14px; min-height: 44px; font: inherit; border-radius: var(--ui-radius); color: var(--ui-text); border: 1px solid var(--ui-border); background: var(--ui-muted); cursor: pointer; }
   .body { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(16 * var(--s)); padding: calc(24 * var(--s)); }
   /* the app's white on dark: text tone squares on the background's darkest tone, framed like the panels. Phone cameras
      read inverted codes; some older scanner apps don't. The quiet zone is one module instead of the spec's four:

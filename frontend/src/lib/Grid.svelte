@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { wideQueue } from './queue-layout'
   import { keyboardScope } from './keyboard';
   import { onDestroy, onMount, untrack, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -78,6 +79,64 @@
   let searchInput: HTMLInputElement
   let searchKind = $state('all');
   const searching = $derived(!!query.trim());
+  let extended = $state(false)
+  let wallTop = 0
+  let filteredTop = 0
+  const otherMatches = $derived.by(() => {
+    const songs = catalogSearch.tracks.length + catalogSearch.spotifyTracks.length
+    const others = catalogSearch.collections.filter(tile => tile.kind === (library.mode === 'albums' ? 'playlist' : 'album')).length
+    const collection = library.mode === 'albums' ? 'playlist' : 'album'
+    return [[songs, 'song'], [catalogSearch.artists.length, 'artist'], [others, collection]]
+      .filter(([count]) => count)
+      .map(([count, label]) => `${count}${catalogSearch.moreLocal && label !== 'playlist' ? '+' : ''} ${label}${count === 1 ? '' : 's'}`)
+      .join(' · ')
+  })
+  function extendSearch() {
+    if (!searching || extended) return
+    filteredTop = scroller.scrollTop
+    extended = true
+    searchKind = 'all'
+    toolbar.mode = 'library'
+    toolbar.selecting = false
+    scroller.scrollTo({ top: 0 })
+    searchInput.focus({ preventScroll: true })
+  }
+  async function restoreWall(top: number) {
+    const mine = navigationGeneration
+    await tick()
+    if (mine !== navigationGeneration || extended || !scroller) return
+    scroller.scrollTo({ top, behavior: 'instant' })
+    scrollTop = scroller.scrollTop
+  }
+  function collapseSearch() {
+    extended = false
+    searchKind = 'all'
+    searchInput.focus({ preventScroll: true })
+    void restoreWall(filteredTop)
+  }
+  function updateQuery(value: string) {
+    if (!searching && value.trim()) wallTop = scroller.scrollTop
+    query = value
+    filteredTop = 0
+    filterChanged()
+    if (!value.trim()) {
+      extended = false
+      searchKind = 'all'
+      void restoreWall(wallTop)
+    }
+  }
+  function searchKeys(event: KeyboardEvent) {
+    if (event.isComposing) return
+    if (event.key === 'Enter' && searching && !extended) {
+      event.preventDefault()
+      extendSearch()
+    } else if (event.key === 'Escape' && query) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (extended) collapseSearch()
+      else updateQuery('')
+    }
+  }
   const searchAccount = $derived(JSON.stringify([session.base, session.username]));
   const catalogRevision = $derived(library.revision);
   $effect(() => {
@@ -97,7 +156,8 @@
   let favoritesOnly = $state(false);
   // the album view stays under the visualizer, as the expanded player does
   $effect(() => { if (player.queueOpen) library.details = undefined; }); // share and the visualizer open over the album, it stays underneath
-  const covered = $derived(!!library.details || player.queueOpen);
+  const docked = $derived(player.queueOpen && wideQueue.current)
+  const covered = $derived(!!library.details || (player.queueOpen && !docked))
   const currentDetails = $derived.by(() => { const selected = library.details; return selected ? library.tiles.find(tile => tile.id === selected.id) || selected : null; });
   const filtersOpen = $derived(toolbar.mode === 'filters');
   let discoveryId = $state('');
@@ -130,29 +190,34 @@
       randomSeed, showFilter, favoritesOnly, coversOnly, dig.moodOn, dig.mood, dig.energy, dig.familiarity, dig.acoustic, dig.vocal]),
   }));
   const shown = $derived(view.collections);
-  onMount(() => registerBrowseSource(() => searching ? catalogSearch.collections : view.collections));
+  onMount(() => registerBrowseSource(() => extended ? catalogSearch.collections : view.collections));
   onMount(followJobs);
-  function filterChanged() { cancelReveal(); previousBrowse = undefined; revealMessage = ''; scrollTop = 0; library.details = undefined; player.queueOpen = false; player.view = ''; scroller?.scrollTo({ top: 0 }); }
+  function filterChanged() { cancelReveal(); previousBrowse = undefined; revealMessage = ''; scrollTop = 0; library.details = undefined; player.view = ''; scroller?.scrollTo({ top: 0 }); }
   function changeMode(mode: Mode) { artistFilter = ''; favoritesOnly = false; filterChanged(); void setMode(mode); }
   function changeSource() { artistFilter = ''; filterChanged(); }
-  function resetFilters() { query = ''; artistFilter = ''; library.source = 'all'; sort = DEFAULT_SORT; sortDirection = 1; showFilter = 'all'; favoritesOnly = false; coversOnly = false; resetDig(); filterChanged(); }
+  function resetFilters() { extended = false; query = ''; artistFilter = ''; library.source = 'all'; sort = DEFAULT_SORT; sortDirection = 1; showFilter = 'all'; favoritesOnly = false; coversOnly = false; resetDig(); filterChanged(); }
 
   let viewportWidth = $state(innerWidth), viewportHeight = $state(innerHeight), scrollTop = $state(0);
-  const pixelGap = $derived(Math.max(0.2, gap * (viewportWidth + (innerWidth - viewportWidth)) / 3312));
-  const effectiveCols = $derived(Math.min(cols, Math.max(1, Math.floor(viewportWidth / 140))));
+  // The transient toolbar floats above the wall. Only persistent panels
+  // reserve space, so their controls never cover filtered results.
+  const wallInset = $derived(searching || dig.open || toolbar.mode !== 'library' ? filterHeight : 0)
+  const pixelGap = $derived(Math.max(0.2, gap * innerWidth / 3312));
+  const MIN_TILE_WIDTH = 140
+  const preferredCols = $derived(docked ? Math.round(cols * viewportWidth / innerWidth) : cols)
+  const effectiveCols = $derived(Math.max(1, Math.min(preferredCols, Math.floor(viewportWidth / MIN_TILE_WIDTH))))
   const rowStep = $derived(Math.max(1, (viewportWidth - pixelGap * (effectiveCols + 1)) / effectiveCols + pixelGap));
   const totalRows = $derived(Math.ceil(shown.length / effectiveCols));
   // a bounded window of rows is mounted: a couple of viewports each side so a fling lands on mounted rows, while the
   // cover warming below primes the cache far beyond it. Mounting more makes every scroll step and warmed update dearer
   const BUFFER_VIEWPORTS = 2;
   const bufferRows = $derived(Math.ceil(BUFFER_VIEWPORTS * viewportHeight / rowStep));
-  const firstRow = $derived(Math.max(0, Math.min(totalRows, Math.floor((scrollTop - filterHeight - pixelGap) / rowStep) - bufferRows)));
-  const lastRow = $derived(Math.min(totalRows, Math.ceil((scrollTop + viewportHeight - filterHeight) / rowStep) + bufferRows));
+  const firstRow = $derived(Math.max(0, Math.min(totalRows, Math.floor((scrollTop - wallInset - pixelGap) / rowStep) - bufferRows)));
+  const lastRow = $derived(Math.min(totalRows, Math.ceil((scrollTop + viewportHeight - wallInset) / rowStep) + bufferRows));
   const visibleTiles = $derived(shown.slice(firstRow * effectiveCols, lastRow * effectiveCols));
   // Covers near the viewport load at once; the rest get their src only once warmed into the cache,
   // nearest to the current scroll position first, so a fling meets loaded images instead of a queue.
   const NEAR_VIEWPORTS = 1, WARM_PARALLEL = 6;
-  const centerRow = $derived((scrollTop - filterHeight + viewportHeight / 2) / rowStep);
+  const centerRow = $derived((scrollTop - wallInset + viewportHeight / 2) / rowStep);
   const near = (index: number) => index < 0 || Math.abs(Math.floor(index / effectiveCols) - centerRow) <= NEAR_VIEWPORTS * viewportHeight / rowStep;
   // One pool of WARM_PARALLEL loads outlives list changes: a new list only replaces the queue, a load already in flight
   // finishes and counts for every list (a cover is the same cover), and no URL is loaded twice. Unmount releases them:
@@ -191,6 +256,7 @@
     top: number
     dig: typeof dig
     search: ReturnType<typeof captureCatalogSearch>
+    extended: boolean
     searchKind: string
     flowId: string
   }
@@ -211,7 +277,7 @@
     navigationFrame = requestAnimationFrame(() => {
       if (mine !== navigationGeneration || activeId !== id) return
       if (browseLayout === 'flow' && coverFlow?.reveal(id)) return
-      scroller.scrollTo({ top: Math.max(0, filterHeight + pixelGap + Math.floor(index / effectiveCols) * rowStep + rowStep / 2 - viewportHeight / 2), behavior: 'instant' })
+      scroller.scrollTo({ top: Math.max(0, wallInset + pixelGap + Math.floor(index / effectiveCols) * rowStep + rowStep / 2 - viewportHeight / 2), behavior: 'instant' })
       scrollTop = scroller.scrollTop
       navigationFrame = requestAnimationFrame(() => {
         if (mine !== navigationGeneration) return
@@ -231,9 +297,10 @@
       previousBrowse ??= {
         mode: library.mode, source: library.source, query, artist: artistFilter,
         show: showFilter, favorites: favoritesOnly, covers: coversOnly, sort,
-        top: scroller.scrollTop, dig: { ...dig }, search: captureCatalogSearch(), searchKind, flowId,
+        top: scroller.scrollTop, dig: { ...dig }, search: captureCatalogSearch(), extended, searchKind, flowId,
       }
       query = ''
+      extended = false
       artistFilter = ''
       showFilter = 'all'
       favoritesOnly = false
@@ -256,6 +323,7 @@
     if (changedMode) await setMode(saved.mode)
     if (mine !== navigationGeneration) return
     query = saved.query
+    extended = saved.extended
     searchKind = saved.searchKind
     flowId = saved.flowId
     restoreCatalogSearch(saved.search)
@@ -311,12 +379,17 @@
   let leaveTimer: ReturnType<typeof setTimeout> | undefined;
   // The Share drawer owns the screen: the pointer at the top does not pull the header over it.
   const nearTop = $derived(pointerNearTop && player.view !== 'share');
-  const barShown = $derived(dig.open || toolbar.selecting || toolbar.mode !== 'library' || controlsFocused || !!rightView || overBrowse || scrollRevealed || (!touch && pointerObserved && nearTop) || (!hidden && !player.topHidden && (touch || nearTop)));
+  const barShown = $derived(searching || dig.open || toolbar.selecting || toolbar.mode !== 'library' || controlsFocused || !!rightView || overBrowse || scrollRevealed || (!touch && pointerObserved && nearTop) || (!hidden && !player.topHidden && (touch || nearTop)));
   $effect(() => { if (!barShown) toolbar.selecting = false; });
   $effect(() => { document.documentElement.style.setProperty('--topbar', `${filterHeight}px`); });
   $effect(() => { document.documentElement.style.setProperty('--browsebar', `${barShown && !library.details ? filterHeight : 0}px`); });
-  $effect(() => { document.documentElement.style.setProperty('--sidebar', '0px'); });
+
   function chromeFocus(target: EventTarget | null) {
+    if (target instanceof Element && target.matches('.grid .tile-play button:focus-visible')) {
+      overBrowse = false
+      pointerNearTop = false
+      scrollRevealed = false
+    }
     controlsFocused = target instanceof Element && !!target.closest('.browse, .library-select-menu') && target.matches(':focus-visible');
     if (target instanceof Element && target.matches('[aria-label="Search library"]')) { library.details = undefined; toolbar.mode = 'library'; }
   }
@@ -330,7 +403,9 @@
     if (e.pointerType !== 'touch') {
       touch = false;
       pointerObserved = true;
-      const near = e.clientY <= (barShown ? filterHeight + 28 : 48);
+      // Moving onto an exposed transport must not summon the menu over it.
+      const overPlay = e.target instanceof Element && e.target.closest('.tile-play')
+      const near = !overPlay && e.clientY <= (barShown ? filterHeight + 28 : 48)
       if (near) { clearTimeout(leaveTimer); leaveTimer = undefined; pointerNearTop = true; }
       else if (!leaveTimer && pointerNearTop) leaveTimer = setTimeout(() => { pointerNearTop = false; leaveTimer = undefined; }, 220);
     }
@@ -349,21 +424,24 @@
   }
 </script>
 
-<div class="browse" inert={covered} class:hidden={!barShown} class:selecting={toolbar.selecting}
+<div class="browse library-bar" inert={covered} class:docked class:extended class:hidden={!barShown} class:selecting={toolbar.selecting}
   onpointerenter={event => (overBrowse = event.pointerType === 'mouse')} onpointerleave={() => (overBrowse = false)} bind:clientHeight={filterHeight} role="region" aria-label="Library toolbar">
   <div class="compact-bar">
-    <label class="browse-search"><Icon name="search" /><input type="search" aria-label="Search library" placeholder="Search albums, songs, artists…" maxlength="500" bind:this={searchInput} bind:value={query} oninput={filterChanged} onkeydown={event => { if (event.key === 'Escape' && query) { event.preventDefault(); event.stopPropagation(); query = ''; filterChanged(); } }} aria-keyshortcuts="/ Control+k Meta+k" autocomplete="off" spellcheck="false" /></label>
-    <button class="dig-trigger" disabled={searching} title={searching ? 'Clear search to use Dig' : undefined} aria-label="Dig into your music" aria-expanded={dig.open} aria-controls="dig-controls" class:selected={dig.open || digActive()} onclick={() => { dig.open = !dig.open; toolbar.mode = 'library'; toolbar.selecting = false; }}><Icon name="dig" /><span>Dig{digActive() ? ` · ${shown.length}` : ''}</span></button>
+    {#if !extended}<button class="dig-trigger" disabled={searching} title={searching ? 'Clear search to use Dig' : undefined} aria-label="Dig into your music" aria-expanded={dig.open} aria-controls="dig-controls" class:selected={dig.open || digActive()} onclick={() => { dig.open = !dig.open; toolbar.mode = 'library'; toolbar.selecting = false; }}><Icon name="dig" /><span>Dig{digActive() ? ` · ${shown.length}` : ''}</span></button>{/if}
+    <label class="browse-search"><Icon name="search" /><input type="search" aria-label="Search library" placeholder={extended ? 'Search all music' : library.mode === 'albums' ? 'Filter albums' : 'Filter playlists'} maxlength="500" bind:this={searchInput} value={query} oninput={event => updateQuery(event.currentTarget.value)} onkeydown={searchKeys} aria-keyshortcuts="/ Control+k Meta+k" autocomplete="off" spellcheck="false" /></label>
     <div class="library-controls" role="group" aria-label="Library filters and sorting">
-    {#if searching}
+    {#if extended}
       <div class="collection-filter"><LibrarySelect label="Search result type" bind:value={searchKind} onchange={() => scroller?.scrollTo({ top: 0 })} options={[{ value: 'all', label: 'All results' }, { value: 'song', label: 'Songs' }, { value: 'album', label: 'Albums' }, { value: 'artist', label: 'Artists' }, { value: 'playlist', label: 'Playlists' }]} /></div>
     {:else}
-    <div class="collection-filter"><LibrarySelect label="Collection type" bind:value={collectionMode} onchange={() => { showFilter = 'all'; changeMode(collectionMode as Mode); }} options={[{ value: 'albums', label: 'Albums' }, { value: 'playlists', label: 'Playlists' }]} /></div>
     <div class="show-filter"><LibrarySelect label="Show music" bind:value={showFilter} onchange={filterChanged} options={[{ value: 'all', label: 'All music' }, { value: 'favorites', label: 'Favorites' }, { value: 'mood', label: 'Tagged for Dig' }, ...genres.map(genre => ({ value: `genre:${genre}`, label: genre }))]} /></div>
+    <div class="collection-filter"><LibrarySelect label="Collection type" bind:value={collectionMode} onchange={() => { showFilter = 'all'; changeMode(collectionMode as Mode); }} options={[{ value: 'albums', label: 'Albums' }, { value: 'playlists', label: 'Playlists' }]} /></div>
     <div class="sort-filter"><LibrarySelect label="Sort library" bind:value={sort} onchange={sortChanged} options={[{ value: 'title', label: 'Album title' }, { value: 'artist', label: 'Artist name' }, { value: 'year', label: 'Release year' }, { value: 'plays', label: 'Number of plays' }, { value: 'color', label: 'Cover color' }, { value: 'random', label: 'Random order' }, { value: 'recent', label: 'Recently added' }, { value: 'library', label: 'Library order' }]} /></div>
     <button class="sort-direction icon-button" aria-label="Reverse sort order" aria-pressed={sortDirection === -1} disabled={sort === 'random'} title="Reverse sort order" onclick={() => { sortDirection *= -1; applySort(); }}><Icon name="sort" /></button>
     {/if}
     </div>
+    {#if extended}
+      <button class="icon-button close-search" aria-label="Back to filtered library" onclick={collapseSearch}><Icon name="back" />Back</button>
+    {:else}
     {#if browseLayout === 'grid'}<label class="inline-size"><Icon name="display" /><Slider type="single" min={1} max={10} step={1} value={11 - cols} onValueChange={resizeGrid} aria-label="Grid size" /></label>{/if}
     <div class="bar-modes" class:expanded={toolbar.selecting}>
       <button class="icon-button" aria-label="Choose toolbar mode" aria-expanded={toolbar.selecting} aria-controls="toolbar-mode-options" title="Display options" onclick={() => (toolbar.selecting = !toolbar.selecting)}><Icon name="filter" /></button>
@@ -376,15 +454,23 @@
     {#if assistantAvailable()}<button class="icon-button assistant-trigger" aria-label="Ask for music" title="Ask for music (⌘ or Ctrl J)" aria-keyshortcuts="Control+j Meta+j" onclick={event => openAssistant(event.currentTarget)}><Icon name="assistant" /></button>{/if}
     <ControlSwitch />
     <button class="icon-button settings-trigger" aria-label="Settings" aria-pressed={player.view === 'settings'} title="Settings" onclick={() => open('settings')}><Icon name="settings" /></button>
+    {/if}
   </div>
+  {#if searching && !extended}
+    <div class="matches">
+      <strong>{shown.length} {library.mode === 'albums' ? (shown.length === 1 ? 'album' : 'albums') : (shown.length === 1 ? 'playlist' : 'playlists')} matching</strong>
+      <span role="status">{otherMatches ? `Also ${otherMatches}` : catalogSearch.loading || catalogSearch.spotifyLoading ? 'Searching…' : ''}</span>
+      <button onclick={extendSearch} aria-label="Search all music" aria-keyshortcuts="Enter">Search all music <kbd aria-hidden="true">↵</kbd></button>
+    </div>
+  {/if}
   {#if dig.open && !searching}<DigPanel matches={shown.length} total={sourceTiles.length} {tagged} {estimated} onrandom={discover} />{/if}
   {#if toolbar.mode !== 'library'}
     <div class="secondary-controls"><button class="icon-button" aria-label="Back to library" onclick={() => { toolbar.mode = 'library'; toolbar.selecting = false; }}><Icon name="back" /></button>
     {#if filtersOpen}
       <div class="filter-tray">
-        {#if !searching && library.mode === 'albums'}<LibrarySelect label="Filter by artist" bind:value={artistFilter} onchange={filterChanged} options={[{ value: '', label: 'All artists' }, ...artists.map(name => ({ value: name, label: name }))]} />{/if}
+        {#if !extended && library.mode === 'albums'}<LibrarySelect label="Filter by artist" bind:value={artistFilter} onchange={filterChanged} options={[{ value: '', label: 'All artists' }, ...artists.map(name => ({ value: name, label: name }))]} />{/if}
         <Button variant="ghost" size="sm" onclick={resetFilters}><Icon name="reset" /> Reset filters</Button>
-        <span class="library-count">{searching ? 'Search covers every collection type' : `${shown.length} of ${sourceTiles.length} ${library.mode}`}</span>
+        <span class="library-count">{`${shown.length} of ${sourceTiles.length} ${library.mode}`}</span>
       </div>
     {:else if toolbar.mode === 'layout'}
       <div class="controls">
@@ -407,12 +493,21 @@
 
 {#snippet collectionCard(t: Tile, index = -1)}
       {@const playback = collectionPlayback(t)}
-      <div class="tile-wrap" class:coverless={!t.cover} class:discovered={t.id === discoveryId} class:current={playback.current} class:listening={playback.listening}>
-        <button class="tile" class:glossy-sleeve={gloss && !!t.cover} class:active={playback.listening} data-collection-id={t.id} onclick={() => { cancelReveal(); library.details = t; player.queueOpen = false; player.view = ''; }} aria-label="Open {t.title} — {t.sub}" aria-current={playback.current ? 'true' : undefined}>
-          {#if t.cover && (warmed.has(t.cover) || near(index))}<img src={t.cover} alt="" draggable="false" onload={() => warmed.add(t.cover)} />{/if}
+      <div class="tile-wrap" class:playlist={t.kind === 'playlist'} class:coverless={!t.cover} class:discovered={t.id === discoveryId} class:current={playback.current} class:listening={playback.listening}>
+        <button class="tile" title="{t.title} — {t.sub}" class:glossy-sleeve={gloss && !!t.cover && (!extended || t.kind === 'playlist')} class:active={playback.listening} data-collection-id={t.id} onclick={() => { cancelReveal(); library.details = t; player.queueOpen = false; player.view = ''; }} aria-label="Open {t.title} — {t.sub}" aria-current={playback.current ? 'true' : undefined}>
+          {#if extended && t.kind !== 'playlist'}
+            <span class="result-art" class:glossy-sleeve={gloss && !!t.cover}>
+              {#if t.cover}<img src={t.cover} alt="" draggable="false" loading="lazy" />{/if}
+            </span>
+            <span class="tile-info"><span class="tile-title">{t.title}<small>{t.sub}</small></span></span>
+          {:else if t.cover && (warmed.has(t.cover) || near(index))}<img src={t.cover} alt="" draggable="false" onload={() => warmed.add(t.cover)} />{/if}
         </button>
         <div class="tile-play"><CollectionPlayback collection={t} compact onplay={() => { if (!t.available) library.details = t; else pick(t); }} /></div>
-        <div class="tile-info"><span class="tile-title">{t.title}<small>{t.sub}</small></span></div>
+        {#if t.kind === 'playlist'}
+          <span class="playlist-title" aria-hidden="true">{t.title}</span>
+        {:else if !extended}
+          <div class="tile-info"><span class="tile-title">{t.title}<small>{t.sub}</small></span></div>
+        {/if}
       </div>
 {/snippet}
 
@@ -427,6 +522,11 @@
     showPlayingAlbum()
     return
   }
+  if (e.key === 'Escape' && !e.defaultPrevented && extended && !library.details && !player.view && !player.queueOpen && !player.visOpen && !player.shortcutsOpen) {
+    e.preventDefault()
+    collapseSearch()
+    return
+  }
   if (e.key !== 'Escape'  || e.defaultPrevented || player.view || player.queueOpen || player.visOpen) return;
   if (library.details) library.details = undefined;
   else if (dig.open) { dig.open = false; document.querySelector<HTMLButtonElement>('[aria-label="Dig into your music"]')?.focus(); }
@@ -439,18 +539,23 @@
 
 <!-- the material sits on the cards' layer so it scrolls and drifts with them, or on the fixed viewport behind them -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="scroll" inert={covered} class:fill={!bg.tile} class:m-vinyl={!bg.scroll && bg.material === 'vinyl'} class:m-grille={!bg.scroll && bg.material === 'grille'}
+<div class="scroll" class:extended inert={covered} class:fill={!bg.tile} class:m-vinyl={!bg.scroll && bg.material === 'vinyl'} class:m-grille={!bg.scroll && bg.material === 'grille'}
   class:m-fabric={!bg.scroll && bg.material === 'fabric'} class:m-custom={!bg.scroll && (bg.material === 'custom' || bg.material === 'noise')} style:--custom={bg.material === 'noise' ? `url("${noiseBackground}")` : bg.custom ? `url("${bg.custom}")` : 'none'} {onscroll} onpointerdown={cancelReveal} onwheel={(e) => { cancelReveal(); if (e.deltaY < 0 && scrollTop <= 4) revealAtTop(); }} bind:this={scroller} bind:clientWidth={viewportWidth} bind:clientHeight={viewportHeight}>
-  {#if searching}
-    <CatalogSearch bind:kind={searchKind} top={filterHeight} cols={effectiveCols} gap={pixelGap} card={collectionCard}
-      onclear={() => { query = ''; filterChanged(); }}
-      onartist={artist => { query = ''; filterChanged(); onpick(artist); }} />
+  {#if extended}
+    <CatalogSearch bind:kind={searchKind} top={filterHeight} card={collectionCard}
+      onclear={() => { updateQuery(''); searchInput.focus({ preventScroll: true }) }}
+      onartist={artist => { updateQuery(''); onpick(artist); }} />
+  {:else if searching && !shown.length && !library.loading && !library.artistLoading}
+    <div class="no-filter-results" style:padding-top="{filterHeight}px">
+      <p role="status">No {library.mode === 'albums' ? 'albums' : 'playlists'} match in this view.</p>
+      <button onclick={() => { updateQuery(''); searchInput.focus({ preventScroll: true }) }}>Clear filter</button>
+    </div>
   {:else if browseLayout === 'flow'}
     <CoverFlow {gloss} bind:this={coverFlow} tiles={shown} top={filterHeight} bind:selectedId={flowId} onplay={pick} onopen={tile => { cancelReveal(); library.details = tile; player.queueOpen = false; player.view = '' }} />
   {:else}
   <div class="grid" class:m-vinyl={bg.scroll && bg.material === 'vinyl'} class:m-grille={bg.scroll && bg.material === 'grille'}
     class:m-fabric={bg.scroll && bg.material === 'fabric'} class:m-custom={bg.scroll && (bg.material === 'custom' || bg.material === 'noise')} style:--cols={effectiveCols} style:--gap="max(0.2px, calc({gap} * var(--u)))"
-    style:padding-top="{filterHeight + pixelGap + firstRow * rowStep}px" style:padding-bottom="calc(var(--botbar, 60px) + {pixelGap + (totalRows - lastRow) * rowStep}px)"
+    style:padding-top="{wallInset + pixelGap + firstRow * rowStep}px" style:padding-bottom="calc(var(--botbar, 60px) + {pixelGap + (totalRows - lastRow) * rowStep}px)"
     style:transform="translate3d({drift.current.x * -8}px, {drift.current.y * -6}px, 0)">
     {#each visibleTiles as t, i (t.id)}
       {@render collectionCard(t, firstRow * effectiveCols + i)}
@@ -486,13 +591,13 @@
 
 <style>
   .scroll {
-    --u: calc(100vw / 3312); position: fixed; inset: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: #333 #000; scrollbar-gutter: stable both-edges;
+    --u: calc(100vw / 3312); position: fixed; inset: 0 var(--sidebar, 0px) 0 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: #333 #000; scrollbar-gutter: stable both-edges;
     /* built-in materials: each is grain + a structure + the same two diagonal light bands */
     --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.09 0'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23n)'/%3E%3C/svg%3E") 0 0 / 200px 200px;
     --sheen: repeating-linear-gradient(105deg, #fff0 0, #ffffff0a 160px, #ffffff16 270px, #ffffff0a 380px, #fff0 520px,
         #fff0 780px, #ffffff0a 920px, #ffffff16 1030px, #ffffff0a 1140px, #fff0 1300px, #fff0 1400px);
   }
-  .grid { display: grid; grid-template-columns: repeat(var(--cols), 1fr); gap: var(--gap); padding: calc(var(--topbar, 52px) + var(--gap)) var(--gap) calc(var(--botbar, 60px) + var(--gap)); min-height: 100%; box-sizing: border-box; will-change: transform; }
+  .grid { display: grid; align-content: start; grid-template-columns: repeat(var(--cols), 1fr); gap: var(--gap); padding-inline: var(--gap); min-height: 100%; box-sizing: border-box; will-change: transform; }
   /* custom: the imported image as authored, repeated at its own size or stretched to cover */
   .m-custom { background: var(--custom) center / auto repeat #000; }
   .fill .m-custom, .fill.m-custom { background-size: cover; background-repeat: no-repeat; }
@@ -519,29 +624,49 @@
       linear-gradient(#141414, #0e0e0e);
   }
 
-  .browse { position: fixed; inset: 0 0 auto; z-index: 6; color: var(--ui-text); background: var(--ui-surface); border-bottom: 1px solid var(--ui-border); font: 12px/1.4 var(--ui-font); transition: transform 180ms ease-out, opacity 140ms ease-out; }
+  .browse { border-radius: 0 0 var(--bar-corner) var(--bar-corner); position: fixed; inset: 0 var(--sidebar, 0px) auto 0; z-index: 6; color: var(--ui-text); background: var(--ui-surface); border-bottom: 1px solid var(--ui-border); font: 12px/1.4 var(--ui-font); will-change: transform; }
+  .matches { display: flex; align-items: center; gap: 12px; padding: 6px 12px 8px; border-top: 1px solid var(--ui-border); font-size: 13px; }
+  .browse .matches button:focus-visible { outline-offset: -2px; }
+  .matches span { margin-left: auto; color: var(--ui-text-muted); }
+  .browse .matches button { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 8px; background: var(--ui-muted); border-radius: var(--ui-radius); }
+  .browse .matches button:hover { background: color-mix(in srgb, var(--ui-accent) 18%, var(--ui-muted)); }
+  .browse .matches button { font-weight: 600; color: var(--ui-accent); }
+  kbd { font: inherit; border: 1px solid var(--ui-border); padding: 0 4px; border-radius: 4px; }
+  .scroll.extended { background: var(--ui-surface); scrollbar-gutter: auto; }
+  .browse.extended { --bar-max-width: var(--search-width); }
+  .extended .compact-bar { --field-height: 44px; padding: 12px var(--search-gutter); gap: 8px; font-size: 16px; }
+  .extended .close-search { display: flex; justify-content: center; gap: 6px; flex-basis: auto; width: auto; min-height: 44px; padding-inline: 8px; border-radius: var(--ui-radius); }
+  .extended .browse-search input::-webkit-search-cancel-button { display: none; }
+  .extended .collection-filter { max-width: 160px; }
+  :global(:root) .compact-bar .browse-search, :global(:root) .compact-bar :global(.library-select-field) {
+    box-sizing: border-box;
+    height: var(--field-height);
+    border-radius: var(--ui-radius);
+  }
+  :global(:root) .compact-bar :global(.library-select-field :is(input, button)) { height: 100%; min-height: 0; font: inherit; }
   .browse.hidden { opacity: 0; transform: translateY(-100%); pointer-events: none; }
-  .compact-bar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; min-height: 52px; box-sizing: border-box; }
+  .compact-bar { --field-height: 34px; display: flex; align-items: center; gap: 8px; padding: 6px 8px; min-height: 48px; font-size: 14px; box-sizing: border-box; }
   .browse button { font: inherit; color: inherit; cursor: pointer; border: 0; background: transparent; border-radius: 4px; }
   .browse button:hover { background: var(--ui-muted); } .browse button:disabled { opacity: .4; cursor: default; }
   .browse :is(input, button):focus-visible { outline: 2px solid var(--ui-text); outline-offset: 2px; }
-  .browse-search { display: flex; align-items: center; gap: 7px; padding: 0 9px; min-width: 110px; flex: 1; background: var(--ui-muted); border: 1px solid var(--ui-border); border-radius: 4px; }
+  .browse-search { display: flex; align-items: center; gap: 7px; padding: 0 9px; min-width: 80px; flex: 1.15; background: var(--ui-muted); border: 1px solid var(--ui-border); border-radius: 4px; }
   .browse-search :global(svg) { width: 16px; height: 16px; }
   .browse-search input { width: 100%; min-width: 0; min-height: 32px; padding: 6px 0; border: 0; color: inherit; background: transparent; font: inherit; }
   :global(:root) .browse .browse-search input[type=search] { border: 0; border-radius: 0; background: transparent; box-shadow: none; padding: 6px 0; }
   :global(:root) .browse .browse-search input[type=search]::placeholder { color: var(--ui-text-muted); opacity: 1; }
   :global(:root) .browse .browse-search input[type=search]:focus-visible { outline: none; }
-  .browse-search:focus-within { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+
   .dig-trigger { display: flex; gap: 5px; align-items: center; min-height: 34px; padding: 5px 9px; white-space: nowrap; }
   .dig-trigger.selected { background: var(--ui-muted); }
-  .compact-bar :global(.library-select-field) { width: 145px; min-width: 110px; border-radius: 4px; }
+  .show-filter, .sort-filter, .collection-filter { flex: 1; min-width: 0; }
+  .collection-filter:only-child { flex: 0 1 240px; }
+  .compact-bar :global(.library-select-field) { width: 100%; min-width: 0; box-sizing: border-box; }
   .library-controls { display: contents; }
-  .collection-filter :global(.library-select-field) { width: 105px; min-width: 90px; }
-  .compact-bar :global(.library-select-field input) { height: 32px; padding: 6px 8px; font-size: 12px; }
+  .compact-bar :global(.library-select-field input) { padding: 6px 8px; font-size: inherit; }
   .icon-button { display: grid; place-items: center; flex: 0 0 34px; width: 34px; min-height: 34px; padding: 0; }
   .inline-size { display: flex; align-items: center; gap: 8px; flex: 0 0 140px; } .inline-size :global(svg) { width: 16px; height: 16px; } .inline-size :global([data-slot=slider]) { width: 100%; min-width: 70px; }
   .bar-modes { position: relative; }
-  .mode-options { position: absolute; top: calc(100% + 8px); right: 0; width: 180px; padding: 6px; display: flex; flex-direction: column; background: var(--ui-surface); box-shadow: 0 10px 25px #0005; border-radius: 4px; opacity: 0; visibility: hidden; pointer-events: none; }
+  .mode-options { position: absolute; top: calc(100% + 6px); right: 0; width: 180px; padding: 6px; display: flex; flex-direction: column; background: var(--ui-surface); box-shadow: var(--menu-shadow); border: 1px solid var(--ui-border); border-radius: var(--ui-radius); opacity: 0; visibility: hidden; pointer-events: none; }
   .expanded .mode-options { opacity: 1; visibility: visible; pointer-events: auto; }
   .mode-options button { min-height: 40px; padding: 8px 12px; text-align: left; } .mode-options button[aria-pressed=true] { background: var(--ui-muted); }
   .secondary-controls { display: flex; gap: 12px; align-items: center; padding: 8px 14px; border-top: 1px solid var(--ui-border); }
@@ -551,40 +676,101 @@
   .group { display: flex; flex-wrap: wrap; gap: 6px; } .group button { padding: 8px 12px; min-height: 36px; } .group button.on { background: var(--ui-muted); }
   .color-status { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 6px 14px; color: var(--ui-text-muted); border-top: 1px solid var(--ui-border); }
   .color-status button { color: var(--ui-text); min-height: 32px; padding: 4px 8px; text-decoration: underline; text-underline-offset: 3px; }
-  /* --edge is the outline from Figma, drawn outside the cover: 2px with a glow on hover, 8px on a 200px tile (scaled with it) while playing */
+  /* --edge is the outline from Figma, drawn outside the cover: 2px on hover, 8px on a 200px tile (scaled with it) while playing */
   .tile-wrap { position: relative; isolation: isolate; aspect-ratio: 1; min-width: 0; container-type: inline-size; --edge: 2px; }
   .tile-wrap.listening { --edge: clamp(3px, 4cqw, 8px); }
   .tile-wrap:hover, .tile-wrap:focus-within, .tile-wrap.listening { z-index: 1; } /* the outline spills over the neighbours */
   .tile-wrap::after { content: ''; position: absolute; z-index: 4; inset: calc(-1 * var(--edge)); border: var(--edge) solid #fafafa; border-radius: calc(2px + var(--edge)); pointer-events: none; opacity: 0; }
   .tile-wrap:hover::after, .tile-wrap:focus-within::after, .tile-wrap.listening::after { opacity: 1; }
-  .tile-wrap:not(.listening):hover::after, .tile-wrap:not(.listening):focus-within::after { box-shadow: 0 0 16px 4px #ffffff80; }
+  @media (prefers-reduced-motion: no-preference) {
+    .browse { transition: transform 280ms cubic-bezier(.32, .06, .24, 1), opacity 90ms ease-out; }
+    .browse.hidden { transition-delay: 0ms, 170ms; }
+    .tile-wrap::after, .tile-play { transition: opacity 120ms ease-out; }
+
+  }
   .tile { all: unset; display: block; cursor: pointer; position: relative; width: 100%; height: 100%; overflow: hidden; background: #191919; border-radius: 2px; box-shadow: 0 3px 6px #0004; }
+  .playlist .tile { background: repeating-linear-gradient(45deg, #303570 0 2px, #525caa 2px 4px); }
+  .playlist-title {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    box-sizing: border-box; width: max-content; max-width: 88%; padding: 8px 12px;
+    background: #b6c8ff; color: #141733; pointer-events: none;
+    text-align: center; font: 600 clamp(12px, 8cqw, 18px)/1.25 var(--ui-font);
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+    overflow: hidden; overflow-wrap: anywhere;
+  }
   .tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .tile:focus-visible { outline: 2px solid white; outline-offset: 3px; }
-  .tile-play { position: absolute; z-index: 3; top: 6px; right: 8px; opacity: 0; pointer-events: none; }
+  .tile-play { position: absolute; z-index: 3; top: 8px; right: 8px; opacity: 0; pointer-events: none; }
   .tile-wrap:hover .tile-play, .tile-wrap:focus-within .tile-play, .tile-wrap.current .tile-play { opacity: 1; pointer-events: auto; }
   .tile-info { position: absolute; z-index: 2; bottom: 0; left: 0; right: 0; min-height: 50%; box-sizing: border-box; padding: 30px 8px 8px; display: flex; align-items: flex-end; gap: 8px; background: linear-gradient(transparent, #000000b3); color: #fafafa; pointer-events: none; opacity: 0; transition: opacity 120ms ease-out; font: 14px/1.43 var(--ui-font); }
   .tile-wrap:hover .tile-info, .tile-wrap:focus-within .tile-info, .discovered .tile-info, .coverless .tile-info { opacity: 1; }
   .tile-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; } .tile-title small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: inherit; font-weight: 400; }
   .discovered { outline: 2px solid var(--ui-text); outline-offset: 3px; }
-  .empty-library { position: fixed; inset: 35% 10% auto; text-align: center; color: var(--ui-text); font: 16px/1.5 var(--ui-font); }
+  .no-filter-results { display: grid; justify-items: center; gap: 8px; margin: 24px auto; font: 14px/1.5 var(--ui-font); color: var(--ui-text); }
+  .no-filter-results p { margin: 0; padding: 8px 12px; border-radius: var(--ui-radius); background: var(--ui-surface); }
+  .no-filter-results button { cursor: pointer; min-height: 44px; padding: 8px 14px; background: var(--ui-accent); color: #111; border: 0; border-radius: var(--ui-radius); font: inherit; }
+  .empty-library { position: fixed; inset: 35% calc(10% + var(--sidebar, 0px)) auto 10%; text-align: center; color: var(--ui-text); font: 16px/1.5 var(--ui-font); }
   .empty-library p + p { color: var(--ui-text-muted); font-size: 13px; } .empty-library button { color: inherit; background: var(--ui-surface); border: 1px solid var(--ui-border); border-radius: 4px; padding: 10px 14px; cursor: pointer; font: inherit; margin: 4px; }
   .empty-library h2 { margin: 0 0 12px; font-size: 24px; font-weight: 600; letter-spacing: -.025em; }
   .empty-library button { min-height: 44px; }
   .empty-library button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 3px; }
   .library-status, .scan { position: fixed; left: 16px; bottom: 90px; max-width: min(650px, calc(100vw - 32px)); padding: 8px 12px; box-sizing: border-box; color: var(--ui-text); background: var(--ui-surface); z-index: 3; font: 12px/1.5 var(--ui-font); }
-  @media (max-width: 1100px) { .inline-size { flex-basis: 100px; } .compact-bar { gap: 5px; padding-inline: 10px; } .compact-bar :global(.library-select-field) { width: 120px; min-width: 100px; } .collection-filter :global(.library-select-field) { width: 95px; min-width: 85px; } }
+  @media (max-width: 1460px) {
+    .docked .inline-size { display: none; }
+  }
+  @media (max-width: 1260px) {
+    .docked .compact-bar { flex-wrap: wrap; }
+    .docked .library-controls { order: 1; flex: 1 0 100%; display: flex; align-items: center; gap: 6px; }
+    .docked.extended .library-controls { flex: 0 1 160px; order: 0; }
+  }
+  @media (max-width: 1100px) {
+    .inline-size { display: none; }
+    .compact-bar { gap: 6px; font-size: 13px; }
+  }
+  @media (max-width: 900px) {
+    .compact-bar { flex-wrap: wrap; padding: 8px 12px; }
+    .compact-bar { --field-height: 44px; }
+    .icon-button, .dig-trigger { min-width: 44px; min-height: 44px; }
+    .library-controls { order: 1; flex: 1 0 100%; display: flex; align-items: center; gap: 6px; }
+    .extended .collection-filter { max-width: none; }
+    .extended .library-controls { flex: 0 1 152px; order: 0; }
+    .sort-direction { flex: 0 0 44px; }
+    .compact-bar :global(.control-switch) { order: 2; flex: 1 0 auto; justify-content: center; }
+    .collection-filter:only-child { flex: 1; }
+  }
   @media (max-width: 700px) {
-    .compact-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto; gap: 6px; padding: 8px 10px; }
-    .browse-search { grid-column: 1; grid-row: 1; } .dig-trigger { grid-column: 2; grid-row: 1; min-height: 44px; }
-    .assistant-trigger { grid-column: 3; grid-row: 1; } .bar-modes { grid-column: 4; grid-row: 1; } .settings-trigger { grid-column: 5; grid-row: 1; }
-    .library-controls { grid-column: 1 / -1; grid-row: 2; display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--ui-border) transparent; padding: 2px 0 5px; }
-    .collection-filter { flex: 0 0 100px; } .show-filter, .sort-filter { flex: 0 0 128px; } .sort-direction { flex: 0 0 44px; } .inline-size { display: none; }
-    .compact-bar :global(.library-select-field) { width: 100%; min-width: 0; box-sizing: border-box; } .compact-bar :global(.library-select-field input) { height: 40px; }
-    .browse-search input { min-height: 40px; } .icon-button { min-width: 44px; min-height: 44px; } .sort-direction { width: 44px; }
+    .compact-bar { font-size: 12px; }
+    .matches { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; font-size: 12px; }
+    .browse .matches button:focus-visible { outline-offset: -2px; }
+  .matches span { margin: 0; }
+    .browse .matches button { grid-column: 2; grid-row: 1 / 3; min-height: 44px; }
+
+
+    .dig-trigger { justify-content: center; }
+    .dig-trigger span { display: none; }
+    .collection-filter { flex: .9; }
+    .sort-filter { flex: 1.1; }
+    .compact-bar :global(.library-select-field input) { padding-inline: 6px 0; }
     .secondary-controls { align-items: flex-start; } .filter-tray, .controls { gap: 10px; } .filter-tray :global(.library-select-field) { flex: 1; min-width: 150px; width: auto; } .slider-control { min-width: 0; width: 100%; } .library-count { margin: 0; }
     .mode-options { right: -40px; } .color-status { font-size: 11px; flex-wrap: wrap; justify-content: flex-start; }
     .tile-info { font-size: 11px; }
+  }
+  @media (max-width: 460px) {
+    .extended .library-controls { flex: 1 0 100%; order: 1; }
+    .extended .compact-bar :global(.library-select-field input) { padding-inline: 10px; }
+    .extended .compact-bar :global(.library-select-field button) { flex-basis: 40px; }
+  }
+  /* Search captions sit below the sleeve. The wall retains its full-bleed artwork. */
+  .extended .tile-wrap:not(.playlist) { aspect-ratio: auto; align-self: start; }
+  .extended .tile-wrap:not(.playlist) .tile { height: auto; background: transparent; box-shadow: none; }
+  .result-art { position: relative; display: block; aspect-ratio: 1; background: #191919; overflow: hidden; border-radius: 2px; }
+  .result-art img { position: absolute; inset: 0; }
+  .extended .tile-info { position: static; opacity: 1; padding: 8px 0 2px; min-height: 0; background: none; font-size: 13px; }
+  .extended .tile-title small { color: var(--ui-text-muted); font-size: 12px; }
+  .extended .tile-wrap:not(.playlist)::after { bottom: auto; aspect-ratio: 1; }
+  @media (hover: none) {
+    .grid .tile-wrap:not(.playlist) .tile-info { opacity: 1; min-height: 0; padding: 20px 6px 6px; background: linear-gradient(transparent, #000e); }
+    @container (max-width: 115px) { .grid .tile-title small { display: none; } }
   }
   @media (hover: none) { .tile-play { opacity: 1; pointer-events: auto; } }
   @media (prefers-reduced-motion: reduce) { .browse, .browse.hidden, .tile-info { transition: none; transform: none; } }

@@ -23,7 +23,13 @@
     if (!assistant.open && dialog.open) dialog.close()
   })
   onDestroy(disposeAssistant)
-  function closed() { cancelAssistant(); closeAssistant(); restoreAssistantFocus() }
+  function closed(event: Event) {
+    // A native close event can arrive after the prompt was reopened or replaced.
+    if (!dialog?.isConnected || event.target !== dialog || dialog.open) return
+    cancelAssistant()
+    closeAssistant()
+    restoreAssistantFocus()
+  }
   function openSettings() { closeAssistant(); player.viewFrom = 'right'; player.view = 'settings' }
   function submit(event: SubmitEvent) { event.preventDefault(); void askAssistant(assistant.request) }
   function contain(event: KeyboardEvent) {
@@ -55,7 +61,7 @@
     </div>
   {:else}
     <form onsubmit={submit}>
-      <input bind:this={input} bind:value={assistant.request} type="text" aria-label="What would you like to hear?" placeholder="Something calm I haven't played much" maxlength="500" autocomplete="off" spellcheck="false" />
+      <input bind:this={input} bind:value={assistant.request} type="text" aria-label="What would you like to hear?" placeholder="Play something calm" maxlength="500" autocomplete="off" spellcheck="false" />
       {#if assistant.busy}<Button type="button" variant="outline" onclick={cancelAssistant}>Cancel</Button>{:else}<Button type="submit" disabled={!assistant.request.trim()}>Ask</Button>{/if}
     </form>
     <p class="status" role="status">{assistant.busy ? 'Choosing music…' : ''}</p>
@@ -100,9 +106,10 @@
   .close { display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: var(--ui-radius); background: transparent; color: var(--ui-text-muted); cursor: pointer; }
   .close:hover { background: var(--ui-muted); color: var(--ui-text); }
   .close svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-  .close:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+  .close:focus-visible, summary:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
   form { display: flex; gap: 8px; }
   input { flex: 1; min-width: 0; box-sizing: border-box; min-height: 44px; padding: 8px 12px; border: 1px solid var(--ui-border); border-radius: var(--ui-radius); background: var(--ui-muted); color: var(--ui-text); font: inherit; caret-color: var(--ui-accent); }
+  input:focus-visible { border-color: var(--ui-accent); outline: none; }
   input::placeholder { color: var(--ui-text-muted); opacity: 1; }
   form :global([data-slot="button"]), .actions :global([data-slot="button"]), .setup :global([data-slot="button"]) { min-height: 44px; }
   .status { min-height: 1.5em; margin: 6px 0 0; color: var(--ui-text-muted); }
@@ -121,6 +128,10 @@
   summary { min-height: 40px; display: flex; align-items: center; color: var(--ui-text-muted); cursor: pointer; }
   .steps { margin: 0 0 4px; padding-left: 18px; color: var(--ui-text-muted); font-size: 13px; }
   .steps .failed { color: #ffb8ad; }
-  @media (max-width: 600px) { .assistant-bar { margin-top: 8px; padding: 14px; } form { flex-wrap: wrap; } form :global([data-slot="button"]) { flex: 1; } }
+  @media (max-width: 600px) {
+    .assistant-bar { margin-top: 12px; padding: 12px; }
+    .close { width: 44px; height: 44px; }
+    input { font-size: 16px; }
+  }
   @media (prefers-reduced-motion: reduce) { .stale { transition: none; } }
 </style>

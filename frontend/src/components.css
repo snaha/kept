@@ -24,10 +24,29 @@
 @media (prefers-reduced-motion: reduce) { .cn-button[data-slot=button] { transition: none; } }
 .library-select-field { display: flex; align-items: center; min-width: 135px; width: 180px; border: 1px solid var(--ui-border); border-radius: var(--ui-radius); background: var(--ui-muted); }
 .library-select-field input { flex: 1; min-width: 0; width: 100%; box-sizing: border-box; background: transparent !important; border: 0 !important; color: var(--ui-text); padding: 8px 10px; font: inherit; outline: none; }
-.library-select-field:focus-within { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
-.library-select-field button { flex: 0 0 28px; padding: 5px; border: 0; background: transparent; color: var(--ui-text); cursor: pointer; }
-.library-select-menu { z-index: 100; width: max(230px, var(--bits-combobox-anchor-width)); max-width: min(380px, calc(100vw - 24px)); max-height: min(360px, var(--bits-combobox-content-available-height)); overflow-y: auto; background: var(--ui-surface); color: var(--ui-text); border: 1px solid var(--ui-border); border-radius: var(--ui-radius); padding: 5px; box-shadow: 0 12px 36px #0009; font: 14px/1.4 system-ui; }
-.library-select-item { display: flex; justify-content: space-between; gap: 12px; padding: 9px 10px; border-radius: 5px; cursor: pointer; }
+/* Focus stays inside the same silhouette as the adjacent controls. */
+:root .browse-search:focus-within, :root .library-select-field:has(input:focus) {
+  border-color: var(--ui-accent);
+  outline: none;
+}
+@media (forced-colors: active) {
+  :root .browse-search:focus-within, :root .library-select-field:has(input:focus) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+input[type=search]::-webkit-search-cancel-button {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+  background: currentColor;
+  opacity: .75;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath stroke='black' stroke-width='1.5' d='M3 3l10 10M13 3L3 13'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.library-select-field button { display: grid; place-items: center; align-self: stretch; flex: 0 0 28px; padding: 0; border: 0; background: transparent; color: var(--ui-text); cursor: pointer; }
+.library-select-menu { z-index: 100; box-sizing: border-box; width: max(152px, var(--bits-combobox-anchor-width)); max-width: calc(100vw - 24px); overflow-wrap: anywhere; max-height: min(360px, var(--bits-combobox-content-available-height)); overflow-y: auto; background: var(--ui-surface); color: var(--ui-text); border: 1px solid var(--ui-border); border-radius: var(--ui-radius); padding: 5px; box-shadow: var(--menu-shadow); font: 14px/1.4 var(--ui-font); }
+.library-select-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 10px; border-radius: 5px; cursor: pointer; }
 .library-select-item[data-highlighted] { background: var(--ui-muted); outline: none; }
 .library-select-item[data-selected] { color: var(--ui-accent); }
 .library-select-note, .library-select-more { padding: 10px; color: #aaa; font: inherit; }
@@ -42,7 +61,7 @@
 @media (max-width: 700px) {
   .browse .library-select-field { min-width: 0; width: 100%; }
   .browse .library-select-field input { font-size: 12px; padding: 6px; }
-  .browse .library-select-field button { flex-basis: 20px; }
+  .browse .library-select-field button { flex-basis: 24px; }
   .browse .library-details { width: min(320px, calc(100vw - 40px)); }
   .controls .grid-size { flex-wrap: wrap; justify-content: center; height: auto; }
   .controls .grid-size-track { width: 140px; }
@@ -57,17 +76,83 @@
 .library-select-field input::placeholder { color: var(--ui-text-muted); opacity: 1; }
 .library-select-menu, .component-panel { scrollbar-width: thin; scrollbar-color: var(--ui-border) var(--ui-surface); }
 
+/* The wall and transport share a quiet frame around the artwork. */
+:root {
+  --ui-chrome: #0d0d0d;
+  --menu-shadow: 0 10px 28px #0006;
+  --ui-ease: cubic-bezier(.16, 1, .3, 1);
+}
+:root[data-components=studio] .browse {
+  --ui-surface: var(--ui-chrome);
+  --ui-border: #ffffff20;
+  --ui-muted: #222;
+}
+:root[data-components=studio] .compact-bar :is(.library-select-field, .browse-search) {
+  background: var(--ui-surface);
+  border-radius: var(--ui-radius);
+}
+:root[data-components=studio] .library-select-menu {
+  --ui-surface: #222;
+  --ui-muted: #353535;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .browse button, .library-select-field, .browse-search {
+    transition: background-color 120ms ease-out, border-color 120ms ease-out;
+  }
+
+}
+
 /* Controls settle quickly; position and value changes stay synchronous. */
 [data-slot=slider-thumb] { transition: transform 140ms cubic-bezier(.16,1,.3,1), background-color 120ms; }
 [data-slot=slider]:hover [data-slot=slider-thumb], [data-slot=slider-thumb]:focus-visible { transform: scale(1.18); }
 [data-slot=slider]:active [data-slot=slider-thumb] { transform: scale(1.3); background: var(--ui-accent); }
 .library-select-menu { transform-origin: var(--bits-combobox-content-transform-origin, top center); }
-.library-select-menu[data-state=open] { animation: select-arrive 180ms cubic-bezier(.16,1,.3,1); }
+.library-select-menu[data-state=open] { animation: select-arrive 160ms var(--ui-ease); }
+.library-select-menu[data-side=top] { --menu-offset: 4px; }
+.library-select-field:hover, .browse-search:hover { border-color: color-mix(in srgb, var(--ui-text) 32%, transparent); }
+.library-select-field button svg { transition: transform 140ms var(--ui-ease); }
+.library-select-field:has(input[aria-expanded=true]) button svg { transform: rotate(180deg); }
+:where(.album-view, .bar, .now-playing, .results, .settings-dialog, .browse, .menu-panel) button:enabled:active {
+  filter: brightness(.82);
+}
+:where(.mode-options, .menu-panel, .action-menu, .queue-actions) button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .action-menu, .bar-modes.expanded .mode-options, .queue-actions:popover-open {
+    animation: select-arrive 160ms var(--ui-ease);
+  }
+  :where(.album-view, .bar, .now-playing, .results, .settings-dialog, .menu-panel) button:not(.tile) {
+    transition: background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .library-select-field button svg { transition: none; }
+}
 .library-select-menu[data-state=closed] { animation: select-leave 100ms ease-in; pointer-events: none; }
-@keyframes select-arrive { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes select-arrive { from { opacity: 0; transform: translateY(var(--menu-offset, -4px)); } to { opacity: 1; transform: none; } }
 @keyframes select-leave { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-3px) scale(.99); } }
 @media (prefers-reduced-motion: reduce) {
   [data-slot=slider-thumb] { transition: background-color 80ms; }
   [data-slot=slider]:is(:hover, :active) [data-slot=slider-thumb], [data-slot=slider-thumb]:focus-visible { transform: none; }
   .library-select-menu[data-state] { animation: none; }
+}
+
+/* The queue and library share one viewport. Only the library reserves the bar. */
+:root { --queue-width: 360px; --sidebar: 0px; }
+:root:has(.now-playing.docked) { --sidebar: var(--queue-width); }
+
+:root {
+  --search-width: 960px;
+  --search-gutter: clamp(12px, 2.5vw, 24px);
+}
+
+/* Fixed bars share the space left of the dock. Round only exposed corners. */
+.library-bar {
+  --bar-max-width: 1080px;
+  --bar-corner: clamp(0px, (100vw - var(--sidebar) - var(--bar-max-width)) / 2, 12px);
+  box-sizing: border-box;
+  max-width: var(--bar-max-width);
+  margin-inline: auto;
 }

@@ -4,4 +4,4 @@
     		<feDistantLight azimuth="3" elevation="150"></feDistantLight>
   	</feSpecularLighting>
   
-</filter></defs><rect width="700" height="700" fill="#1f1f1f"></rect><rect width="700" height="700" fill="#b7b7b7" filter="url(#nnnoise-filter)"></rect></svg>
+</filter></defs><rect width="700" height="700" fill="#222222"></rect><rect width="700" height="700" fill="#b7b7b7" opacity=".16" filter="url(#nnnoise-filter)"></rect></svg>

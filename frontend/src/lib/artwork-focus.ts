@@ -38,7 +38,10 @@ export function restoreFocusOnClose(node: HTMLElement, previous: HTMLElement | n
     if (active !== document.body && !node.contains(active)) return;
     // Wait for the owner's template to remove inert from the covered view.
     queueMicrotask(() => {
-      if (document.querySelector('dialog[open]')) return;
+      if (document.querySelector('dialog[open]')) return
+      // The dock replaces album detail but leaves the wall focusable.
+      // Let the new queue own focus before the album can restore its tile.
+      if (node.id === 'album-view' && document.getElementById('player-view')) return
       if (document.activeElement !== document.body && !node.contains(document.activeElement)) return;
       const target = previous?.isConnected && previous !== document.body && previous !== document.documentElement && !previous.closest('[inert]') && isElementVisible(previous)
         ? previous : document.querySelector<HTMLElement>('.bar-toggle');

@@ -18,7 +18,14 @@ const click = (role, selector) => run(role, 'click', selector)
 const playing = 'window.__auditAudio.some(audio => !audio.paused)'
 const paused = 'window.__auditAudio.every(audio => audio.paused)'
 const reveal = role => run(role, 'mouse', 'move', '100', '4')
-const playFirst = role => { run(role, 'hover', '.tile-wrap:first-child'); click(role, '.tile-wrap:first-child .tile-play button') }
+const playFirst = role => {
+  // Leave the destination controls so the overlay clears the top row.
+  const [x, y] = JSON.parse(evaluate(role, '[innerWidth / 2, innerHeight / 2]'))
+  run(role, 'mouse', 'move', String(x), String(y))
+  wait(role, 'document.querySelector(".browse").classList.contains("hidden")')
+  run(role, 'hover', '.tile-wrap:first-child')
+  click(role, '.tile-wrap:first-child .tile-play button')
+}
 let result = { status: 'running' }
 try {
   run('host', 'open', base)

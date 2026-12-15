@@ -32,5 +32,9 @@
     .album-art { flex-shrink: 0; overflow: visible; padding: 0 16px; }
     .album-content { flex-shrink: 0; overflow: visible; scrollbar-gutter: auto; padding: 0 16px 32px; }
   }
+  @media (prefers-reduced-motion: no-preference) {
+    .album-view { animation: album-arrive 180ms var(--ui-ease); }
+    @keyframes album-arrive { from { opacity: .8; transform: translateY(6px); } }
+  }
   @media (prefers-reduced-motion: reduce) { .album-view { transition: none; } }
 </style>

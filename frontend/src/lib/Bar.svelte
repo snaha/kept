@@ -5,6 +5,7 @@
   import { session } from './api.svelte';
   import { jumpRandom, next, prev, player, seek, setOrder, setVolume, toggle, type Order } from './player.svelte';
   import { grid, library, tileIdOf } from './library.svelte';
+  import { browseCollections } from './browse-source'
   import Queue from './Queue.svelte';
   import { artworkPalette, fallbackPalette } from './artwork-palette';
   let palette = $state(fallbackPalette);
@@ -56,22 +57,27 @@
   const playingAlbum = $derived.by(() => {
     const song = player.song
     if (!song) return undefined
-    const origin = song.playbackOrigin
+    const origin = song.playbackOrigin ?? song.albumInfo
     const shown = tileIdOf(origin?.id ?? song.albumId)
     const existing = library.tiles.find(tile => tile.id === shown)
     if (existing) return existing
     if (origin) return { sub: song.artist ?? '', count: 0, available: true, ...origin }
     const prefix = 'local:album:'
-    if (!song.albumId?.startsWith(prefix)) return undefined
+    if (song.source !== 'local' || !song.albumId?.startsWith(prefix)) return undefined
     return {
       id: song.albumId, rawId: song.albumId.slice(prefix.length), source: 'local' as const,
       kind: 'album' as const, title: song.album || 'Album', sub: song.artist ?? '',
       cover: song.cover, count: 0, available: song.available,
     }
   })
+  const showingCollection = $derived(!!playingAlbum && library.details?.id === playingAlbum.id)
+  const barLabel = $derived(playingAlbum
+    ? `${showingCollection ? 'Close' : 'Show'} ${playingAlbum.kind} · ${playingAlbum.title}`
+    : player.song ? 'Collection unavailable' : 'Nothing playing')
   function showAlbum() {
-    if (!playingAlbum) { revealPlayer(); return }
-    if (library.details?.id === playingAlbum?.id) {
+    // Only the queue key toggles the sidebar, even while metadata is loading.
+    if (!playingAlbum) return
+    if (showingCollection) {
       library.details = undefined
       return
     }
@@ -82,6 +88,13 @@
   $effect(() => { if (!player.queueOpen) menu = false; });
   function share() { player.viewFrom = 'bottom'; player.queueOpen = false; player.view = player.view === 'share' ? '' : 'share'; menu = false; }
   function visualize() { player.visOpen = true; menu = false; }
+  const discover = $derived(!player.song && !player.queue.length)
+  const canDiscover = $derived(!player.requesting && !player.randomRequesting &&
+    browseCollections(library.tiles).some(tile => tile.available))
+  function playOrDiscover() {
+    if (discover) jumpRandom(grid, { replaceScope: true })
+    else void toggle()
+  }
   const volume = $derived(player.volume);
   const volumeSupported = true;
   let rememberedLocal = 100;
@@ -92,7 +105,7 @@
 
 {#if session.api}
   <div class="playback-world" style={palette}>
-  {#if player.queueOpen}<Queue {palette} onclose={() => (player.queueOpen = false)}>
+  {#if player.queueOpen}<Queue onclose={() => (player.queueOpen = false)}>
     {#snippet options()}
       <button class="detail-icon" bind:this={key} onclick={() => { if (menu) menu = false; else void openMenu(); }} onkeydown={e => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); void openMenu(e.key === 'ArrowUp'); } }} aria-label="Playback options" aria-haspopup="menu" aria-expanded={menu} aria-controls="playback-options"><Icon name="more" /></button>
     {/snippet}
@@ -128,8 +141,9 @@
       {#if player.error}<button onclick={() => { player.viewFrom = 'right'; player.view = 'settings'; }}>Settings</button><button onclick={() => (player.error = '')} aria-label="Dismiss playback message">×</button>{/if}
     </div>
   {/if}
-  <div class="bar" class:hidden={hidden && !player.song && !player.queueOpen && !player.view && !menu && !player.pending && !player.error} class:lit={player.queueOpen || !!player.view || menu || !!library.details} bind:clientHeight={barHeight} role="group" aria-label="Playback bar">
-    <button class="bar-toggle" onclick={showAlbum} aria-label={!playingAlbum ? 'Open queue' : library.details && library.details.id === playingAlbum.id ? 'Close album' : 'Show album'} aria-expanded={!!library.details && library.details.id === playingAlbum?.id} aria-controls="album-view"></button>
+  <div class="bar library-bar" class:discover class:hidden={hidden && discover && !canDiscover && !player.queueOpen && !player.view && !menu && !player.pending && !player.error} class:lit={player.queueOpen || !!player.view || menu || !!library.details} bind:clientHeight={barHeight} role="group" aria-label="Playback bar">
+    <button class="bar-toggle" onclick={showAlbum} aria-label={barLabel} title={player.song ? barLabel : undefined}
+      aria-disabled={!playingAlbum} tabindex={playingAlbum ? 0 : -1} aria-expanded={showingCollection} aria-controls="album-view"></button>
     {#if player.song}
       <span class="left">
         {#if playingCover && playingCover !== failedCover}<img src={playingCover} alt="" onerror={() => (failedCover = playingCover)} />
@@ -142,10 +156,12 @@
     <span class="ctl">
       <span class="btns">
         <button onclick={prev} disabled={!player.song} aria-label="Previous track" aria-keyshortcuts="ArrowLeft"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M5 5h2v14H5zM19 5v14L8 12z" /></svg></button>
-        <button onclick={toggle} disabled={!player.queue.length} aria-label={player.playing || player.pending ? 'Pause' : 'Play'}><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">{#if player.pending}<circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="24 20" />{:else if player.playing}<path d="M7 5h4v14H7zM14 5h4v14h-4z" />{:else}<path d="m8 4 13 8-13 8z" />{/if}</svg></button>
+        <button class="primary" onclick={playOrDiscover} disabled={discover && !canDiscover}
+          aria-label={discover ? 'Dig songs from current view' : player.playing || player.pending ? 'Pause' : 'Play'}><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">{#if player.pending}<circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="24 20" />{:else if player.playing}<path d="M7 5h4v14H7zM14 5h4v14h-4z" />{:else}<path d="m8 4 13 8-13 8z" />{/if}</svg>
+          {#if discover}<span class="dig-caption">Dig songs from current view</span>{/if}
+        </button>
         <button onclick={next} disabled={!player.song} aria-label="Next track" aria-keyshortcuts="ArrowRight"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M17 5h2v14h-2zM5 5l11 7-11 7z" /></svg></button>
       </span>
-
     </span>
     <div class="volume" title={`Volume ${volume}%`}>
       <button onclick={mute} disabled={!volumeSupported} aria-label={volume === 0 ? 'Unmute' : 'Mute'}><Icon name={volume === 0 ? 'mute' : 'volume'} /></button>
@@ -154,37 +170,53 @@
     <button class="key" class:down={player.queueOpen} onclick={revealPlayer} aria-expanded={player.queueOpen} aria-controls="player-view" aria-keyshortcuts="q" aria-label="Queue and history" title={player.queueOpen ? 'Close queue and recently played' : 'Open queue and recently played'}>
       {#if player.queueOpen}<Icon name="close" />{:else}<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>{/if}
     </button>
+    {#if player.song}
     <div class="progress" role="slider" tabindex="0" aria-label="Seek" aria-valuemin={0} aria-valuemax={player.duration || 0} aria-valuenow={Math.min(player.time, player.duration || 0)} aria-valuetext={`${fmt(player.time)} of ${fmt(player.duration)}`}
       onclick={(e) => { const bounds = e.currentTarget.getBoundingClientRect(); seek((e.clientX - bounds.left) / bounds.width); }}
       onkeydown={(e) => { if (!player.duration || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); e.stopPropagation(); seek(e.key === 'Home' ? 0 : e.key === 'End' ? 1 : (player.time + (e.key === 'ArrowLeft' ? -10 : 10)) / player.duration); }}>
       <span class="seek-times"><span>{fmt(player.time)}</span><span>−{fmt(Math.max(0, player.duration - player.time))}</span></span>
       <i style:width="{player.duration ? (player.time / player.duration) * 100 : 0}%"></i>
     </div>
+    {/if}
   </div>
   </div>
 {/if}
 
 <style>
   .playback-world { color: var(--play-text); font-family: var(--ui-font); }
-  .bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 8; display: flex; align-items: center; height: 60px; padding: 0 16px env(safe-area-inset-bottom, 0px); gap: 16px; background: #0d0d0df5; color: #fff; font: 12px/1.4 var(--ui-font); transition: opacity 180ms ease-out;
+  .bar { border-radius: var(--bar-corner) var(--bar-corner) 0 0; position: fixed; left: 0; right: var(--sidebar, 0px); bottom: 0; z-index: 8; display: flex; align-items: center; height: calc(80px + env(safe-area-inset-bottom, 0px)); padding: 0 16px env(safe-area-inset-bottom, 0px); gap: 16px; background: var(--ui-chrome); color: #fff; font: 12px/1.4 var(--ui-font); transition: opacity 180ms ease-out;
     --play-text: #fff; --play-muted: #b6b6b6; --play-accent: #eee; --play-bar: #121212; --play-line: #ffffff24; }
   .bar.hidden:not(:hover):not(:focus-within) { opacity: 0; pointer-events: none; }
   .bar:focus-within { opacity: 1; pointer-events: auto; }
   .bar button { border: 0; color: inherit; font: inherit; cursor: pointer; background: transparent; border-radius: 4px; }
-  .bar button:hover, .bar .key.down { background: #ffffff18; }
+  .bar button:not(.bar-toggle):hover, .bar .key.down { background: #ffffff18; }
   .bar button:disabled { opacity: .35; cursor: default; }
   .bar button:focus-visible, .progress:focus-visible { outline: 2px solid #eee; outline-offset: -3px; }
   .bar .bar-toggle { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; padding: 0; border-radius: 0; }
+  .bar .bar-toggle[aria-disabled=true] { cursor: default; }
+  .bar-toggle[aria-disabled=false]:is(:hover, :focus-visible) + .left .meta b { text-decoration: underline; text-underline-offset: 3px; }
+  .bar-toggle[aria-disabled=false]:active + .left { opacity: .76; }
   .bar .left, .bar .volume, .bar .key { position: relative; z-index: 1; }
   .bar .left, .ctl, .volume { pointer-events: none; }
   .bar .btns button, .volume button, .volume :global([data-slot=slider]) { pointer-events: auto; }
-  .bar .left { flex: 1; min-width: 0; max-width: calc(50% - 100px); display: flex; align-items: center; align-self: stretch; gap: 10px; padding: 0 8px 0 16px; margin-left: -16px; text-align: left; }
-  .bar img, .cover-fallback { width: 42px; height: 42px; object-fit: cover; flex-shrink: 0; border-radius: 2px; }
+  .bar .left { flex: 1; min-width: 0; max-width: calc(50% - min(14%, 180px) - 72px); display: flex; align-items: center; align-self: stretch; gap: 8px; padding: 0 8px; margin-left: -16px; text-align: left; }
+  .bar img, .cover-fallback { width: 64px; height: 64px; object-fit: cover; flex-shrink: 0; border-radius: 2px; }
   .cover-fallback { display: grid; place-items: center; color: var(--play-muted); background: var(--play-surface); }
-  .meta { min-width: 0; display: flex; flex-direction: column; gap: 3px; } .meta b, .meta span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .meta b { font-weight: 500; } .meta span { color: #b6b6b6; font-size: 11px; }
-  .ctl { position: absolute; z-index: 1; left: 50%; transform: translateX(-50%); } .btns { display: flex; align-items: center; }
+  .meta { min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 15px; } .meta b, .meta span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .meta b { font-weight: 600; } .meta span { color: #ccc; font-size: 14px; }
+  .ctl { position: absolute; z-index: 1; left: 50%; top: 6px; transform: translateX(-50%); display: grid; justify-items: center; gap: 5px; }
+  .btns { display: flex; align-items: center; gap: 4px; }
+  .discover .btns button:not(.primary) { display: none; }
+  .dig-caption { position: absolute; top: 100%; padding-top: 6px; color: var(--play-text); font-size: 13px; white-space: nowrap; }
   .bar .btns button { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; }
 
+  .bar .btns .primary { width: 36px; height: 36px; border-radius: 10px; color: #111; background: var(--ui-accent); }
+  .bar .btns .primary:hover:enabled { background: white; }
+  .bar .btns .primary:focus-visible { outline-offset: 2px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .bar button { transition: background-color 120ms ease-out; }
+    .btns svg { transition: transform 140ms var(--ui-ease); }
+    .btns button:active:enabled svg { transform: scale(.86); }
+  }
   .volume { margin-left: auto; display: flex; align-items: center; width: 120px; gap: 4px; }
   .volume button { display: grid; place-items: center; width: 36px; height: 40px; padding: 0; flex-shrink: 0; }
   .volume :global([data-slot=slider]) { flex: 1; width: auto; min-width: 0; } .volume :global([data-slot=slider-track]) { background: #555; height: 3px; } .volume :global([data-slot=slider-range]) { background: #eee; } .volume :global([data-slot=slider-thumb]) { background: #eee; border-color: #eee; width: 9px; height: 9px; }
@@ -193,19 +225,32 @@
   .progress::before { content: ''; position: absolute; left: 0; right: 0; top: 9px; height: var(--h); background: #ffffff24; } .progress i { position: absolute; left: 0; top: 9px; height: var(--h); background: #bcbcbc; }
   .progress:hover, .progress:focus-visible { --h: 5px; } .progress:hover i, .progress:focus-visible i { background: #fff; }
   .seek-times { display: flex; justify-content: space-between; position: absolute; left: 16px; right: 16px; bottom: 14px; font-size: 11px; opacity: 0; pointer-events: none; font-variant-numeric: tabular-nums; } .seek-times span { background: #141414; padding: 2px 5px; border-radius: 2px; } .progress:hover .seek-times, .progress:focus-visible .seek-times { opacity: 1; }
-  .menu-panel { position: fixed; right: 24px; top: var(--options-top, 70px); z-index: 9; width: 250px; max-height: calc(100dvh - var(--botbar, 60px) - var(--options-top, 70px) - 16px); overflow-y: auto; box-sizing: border-box; padding: 8px; display: flex; flex-direction: column; gap: 4px; background: var(--play-bar); color: var(--play-text); font: 14px/1.4 var(--ui-font); border: 1px solid var(--play-line); border-radius: 6px; box-shadow: 0 10px 30px #0005; visibility: hidden; opacity: 0; pointer-events: none; transform: translateY(8px); transition: opacity 140ms ease-out, transform 140ms ease-out, visibility 0s 140ms; }
+  @media (min-width: 701px) {
+    .progress { --h: 4px; top: 48px; height: 24px; width: min(28%, 360px, calc(100% - 510px)); margin: auto; }
+    .progress::before, .progress i { top: 50%; transform: translateY(-50%); border-radius: 4px; }
+    .progress:focus-visible { outline-offset: 1px; }
+    .seek-times { inset: 0 -62px; align-items: center; opacity: 1; font-size: 13px; }
+    .seek-times span { background: transparent; padding: 0; min-width: 56px; }
+    .seek-times span:first-child { text-align: right; }
+  }
+  .menu-panel { position: fixed; right: 12px; top: var(--options-top, 70px); z-index: 9; width: 250px; max-height: calc(100dvh - var(--botbar, 60px) - var(--options-top, 70px) - 16px); overflow-y: auto; box-sizing: border-box; padding: 8px; display: flex; flex-direction: column; gap: 4px; background: var(--play-bar); color: var(--play-text); font: 14px/1.4 var(--ui-font); border: 1px solid var(--play-line); border-radius: 6px; box-shadow: 0 10px 30px #0005; visibility: hidden; opacity: 0; pointer-events: none; transform: translateY(-4px); transition: opacity 140ms ease-out, transform 160ms var(--ui-ease), visibility 0s 140ms; }
   .menu-panel.open { visibility: visible; opacity: 1; pointer-events: auto; transform: none; transition-delay: 0s; }
   .menu-panel button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; box-sizing: border-box; padding: 10px 12px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; border-radius: 4px; cursor: pointer; } .menu-panel button:hover, .menu-panel button.on { background: var(--play-line); } .menu-panel button:focus-visible { outline: 2px solid var(--play-accent); outline-offset: -2px; }
   .rule { height: 1px; background: var(--play-line); margin: 4px 12px; } .orders { display: flex; flex-direction: column; gap: 4px; } .orders button svg { flex-shrink: 0; } .orders button span { flex: 1; } .order-check { visibility: hidden; } .on .order-check { visibility: visible; } .menu-panel button > span[aria-hidden] { margin-left: auto; color: var(--play-muted); }
   .playback-status { position: fixed; bottom: calc(var(--botbar, 60px) + 16px); left: 50%; transform: translateX(-50%); max-width: min(90vw, 720px); background: #161616f5; color: #eee; padding: 12px 16px; border: 1px solid #555; border-radius: 6px; z-index: 10; font: 14px/1.5 var(--ui-font); }
   .playback-status button { background: none; color: white; font: inherit; border: 1px solid #777; border-radius: 3px; padding: 4px 8px; margin-left: 10px; cursor: pointer; }
   @media (max-width: 1100px) { .volume { width: 100px; } .bar .volume { margin-left: auto; }  }
+  :global(:root:has(.now-playing.docked)) .volume { width: 100px; }
   @media (max-width: 700px) {
-    .bar { height: 68px; padding: 0 8px env(safe-area-inset-bottom, 0px); gap: 4px; }
-    .bar .left { max-width: none; padding: 0; margin: 0; font-size: 12px; gap: 8px; } .bar img { width: 36px; height: 36px; } .meta { gap: 2px; } .meta span { font-size: 10px; }
-    .ctl { position: static; transform: none; } .bar .btns button { width: 44px; height: 44px; } .bar .btns button:first-child { display: none; }
+    .bar { height: calc(68px + env(safe-area-inset-bottom, 0px)); padding: 0 8px env(safe-area-inset-bottom, 0px); gap: 4px; }
+    .bar .left { max-width: none; padding: 0; margin: 0; font-size: 12px; gap: 8px; } .bar img, .cover-fallback { width: 40px; height: 40px; } .meta { font-size: 13px; } .meta span { font-size: 12px; }
+    .ctl { position: static; transform: none; gap: 0; }
+    .discover .ctl { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 8px; }
+    .dig-caption { top: 50%; left: 100%; transform: translateY(-50%); padding: 0 0 0 8px; width: max-content; font-size: 12px; max-width: calc(100vw - 168px); white-space: normal; }
+    .btns { gap: 0; }
+    .bar .btns button, .bar .btns .primary { width: 44px; height: 44px; } .bar .btns button:first-child { display: none; }
     .bar .volume { width: 44px; margin: 0; } .volume button { width: 44px; height: 44px; } .volume :global([data-slot=slider]) { display: none; } .bar .key { margin: 0; }
-    .menu-panel { right: 12px; width: min(280px, calc(100vw - 24px)); }
+    .menu-panel { width: min(280px, calc(100vw - 24px)); }
   }
   @media (prefers-reduced-motion: reduce) { .bar, .menu-panel { transition: none; transform: none; } }
 </style>

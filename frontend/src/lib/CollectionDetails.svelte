@@ -24,6 +24,8 @@
   let artworkActive = false;
   onMount(() => { artworkActive = true; return () => { artworkActive = false; }; });
   const requestKey = $derived(`${tile.id}:${tile.available}:${tile.indexing}:${tile.count}:${tile.incomplete}:${library.revision}`);
+  let retryRevision = $state(0)
+  let trackSearch = $state<HTMLInputElement>()
   let loadedId = '';
   let tracks = $state.raw<Track[]>([]), loading = $state(true), error = $state(''), query = $state(''), actions = $state(false), preferences = $state(false), reviewing = $state(false), palette = $state(fallbackPalette);
   const shown = $derived(tracks.map((track, index) => ({ track, index })).filter(({ track }) => `${track.title} ${track.artist ?? ''}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())));
@@ -38,7 +40,8 @@
   }
   $effect(() => { const cover = tile.cover; let active = true; void artworkPalette(cover).then(value => { if (active) palette = value; }); return () => { active = false; }; });
   $effect(() => {
-    requestKey;
+    requestKey
+    retryRevision
     const selected = untrack(() => tile); let canceled = false;
     if (selected.id !== loadedId) tracks = [];
     loadedId = selected.id; loading = true; error = '';
@@ -129,11 +132,11 @@
     <button class="toggle favorite" aria-pressed={info.favorite} aria-label={info.favorite ? 'Remove from favorites' : 'Add to favorites'} title={info.favorite ? 'Remove from favorites' : 'Add to favorites'} onclick={() => saveMetadata(tile.id, { favorite: !info.favorite })}><Icon name="star" size={16} /></button>
     <!-- shuffle is the player's own order, so Play starts shuffled; there is no repeat mode in the player yet, so no repeat control -->
     <button class="toggle" aria-pressed={player.order === 'shuffle'} aria-label="Shuffle" title="Shuffle" onclick={() => setOrder(player.order === 'shuffle' ? 'normal' : 'shuffle', grid)}><Icon name="shuffle" size={16} /></button>
-    <label class="track-search"><Icon name="search" size={16} /><input aria-label="Search tracks" placeholder={tile.kind === 'playlist' ? 'Search playlist' : 'Search album'} bind:value={query} /></label>
+    <label class="track-search"><Icon name="search" size={16} /><input bind:this={trackSearch} aria-label="Search tracks" placeholder={tile.kind === 'playlist' ? 'Search playlist' : 'Search album'} bind:value={query} /></label>
   </div>
   {#if similarShown}<SimilarLane />{/if}
   <div class="track-list">
-      {#if error}<p class="notice" role="alert">{error}</p>{/if}
+      {#if error}<p class="notice" role="alert">{error} <button onclick={() => retryRevision++}>Retry loading tracks</button></p>{/if}
       {#if loading && !tracks.length}<p class="notice" role="status">Loading tracks…</p>{/if}
       {#each shown as { track, index } (`${index}:${track.id}`)}
         {@const current = collectionTrackIsCurrent(tile, tracks, index)}
@@ -150,7 +153,16 @@
           <button class="track-add" disabled={!track.available} aria-label="Add {track.title} to queue" title="Add to queue" onclick={() => enqueue([{ ...track, playbackOrigin: tile }])}><Icon name="plus" size={16} /></button>
         </div>
       {/each}
-      {#if !shown.length && !loading && !error}<p class="notice">{query ? 'No tracks match your search.' : 'No music tracks in this collection.'}</p>{/if}
+      {#if !shown.length && !loading && !error}
+        <p class="notice" role="status">
+          {#if query}
+            No tracks match your search.
+            <button onclick={() => { query = ''; trackSearch?.focus({ preventScroll: true }) }}>Clear filter</button>
+          {:else}
+            No music tracks in this collection.
+          {/if}
+        </p>
+      {/if}
     </div>
   {#if tracks.length}<p class="album-count">{tracks.length} {tracks.length === 1 ? 'song' : 'songs'} • {total(totalSeconds)}{#if loading} · Loading…{/if}</p>{/if}
 </AlbumView>
@@ -163,7 +175,7 @@
   .icon-btn:hover { background: var(--play-line); }
   .back { border: 1px solid var(--play-line); background: color-mix(in srgb, var(--play-text) 12%, transparent); }
   .menu-anchor { position: relative; margin-left: auto; }
-  .action-menu { position: absolute; right: 0; top: 40px; width: 255px; z-index: 1; background: var(--play-bar); padding: 6px; border: 1px solid var(--play-line); box-shadow: 0 10px 25px #0004; border-radius: 10px; } .action-menu button { display: block; width: 100%; min-height: 40px; padding: 8px 12px; border: 0; background: transparent; text-align: left; } .action-menu button:hover { background: var(--play-line); }
+  .action-menu { position: absolute; right: 0; top: calc(100% + 6px); width: min(255px, calc(100vw - 32px)); box-sizing: border-box; z-index: 1; background: var(--play-bar); padding: 6px; border: 1px solid var(--play-line); box-shadow: var(--menu-shadow); border: 1px solid var(--play-line); border-radius: var(--ui-radius); max-height: calc(100dvh - var(--botbar, 80px) - 100px); overflow-y: auto; } .action-menu button { display: block; width: 100%; min-height: 40px; padding: 8px 12px; border: 0; background: transparent; text-align: left; } .action-menu button:hover { background: var(--play-line); }
   .compact-title { min-width: 0; font-size: 18px; line-height: 28px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .heading { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding-top: 32px; }
   h1 { margin: 0; font-size: 30px; line-height: 36px; font-weight: 700; overflow-wrap: anywhere; }
@@ -173,8 +185,9 @@
   .actions { display: flex; align-items: center; gap: 16px; padding-top: 32px; }
   .toggle { display: grid; place-items: center; min-width: 36px; height: 36px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; }
   .toggle:hover { background: var(--play-line); } .toggle[aria-pressed=true] { color: var(--play-accent); background: var(--play-line); }
-  .track-search { display: flex; gap: 6px; align-items: center; flex: 1 1 0; min-width: 0; max-width: 288px; height: 32px; margin-left: auto; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--play-line); border-radius: 10px; color: var(--play-muted); }
-  .track-search:focus-within { outline: 2px solid var(--play-accent); outline-offset: 2px; }
+  .track-search { display: flex; gap: 6px; align-items: center; flex: 1 1 0; min-width: 0; max-width: 288px; height: 36px; margin-left: auto; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--play-line); border-radius: 10px; color: var(--play-muted); }
+  .track-search:focus-within { border-color: var(--play-accent); }
+  .track-search input:focus { outline: none; }
   .track-search input { background: transparent; border: 0; color: var(--play-text); font: 400 14px/20px var(--ui-font); width: 100%; min-width: 0; } .track-search input::placeholder { color: var(--play-muted); opacity: 1; }
   .track-list { margin-top: 32px; }
   .track-row { display: flex; align-items: center; gap: 8px; padding: 8px; border-bottom: 1px solid var(--play-line); } .track-row:first-child { border-top: 1px solid var(--play-line); }
@@ -186,7 +199,9 @@
   .track-add { display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; padding: 0; border: 0; border-radius: 10px; background: transparent; }
   .track-add:hover { background: var(--play-line); }
   .album-count { margin: 32px 0 0; font-size: 14px; line-height: 20px; }
-  .notice { color: var(--play-muted); margin: 16px 0 0; line-height: 1.6; }
+  .notice button { min-height: 44px; padding: 8px 12px; color: var(--play-text); font: inherit; background: transparent; border: 1px solid var(--play-line); border-radius: var(--ui-radius); cursor: pointer; }
+  .notice button:hover { background: var(--play-line); }
+  .notice { overflow-wrap: anywhere; color: var(--play-muted); margin: 16px 0 0; line-height: 1.6; }
   .art-stack { width: 100%; margin: auto 0; display: flex; flex-direction: column; align-items: center; gap: 16px; min-width: 0; }
   .detail-cover { display: block; width: min(100%, calc(100dvh - var(--botbar, 60px) - 64px)); aspect-ratio: 1; object-fit: contain; border-radius: 2px; }
   .no-art.detail-cover { display: grid; place-items: center; background: var(--play-bar); padding: 24px; box-sizing: border-box; text-align: center; overflow-wrap: anywhere; }
