@@ -1,18 +1,18 @@
 import path from 'node:path'
 import { MUSICBRAINZ_SOURCE_ID } from '../../shared/reconstruct.js'
-import { TAGSMITH_SOURCE_ID, musicbrainzCandidates, pooledCandidates, standInMarks } from '../../shared/suggestion-sources.js'
+import { TAGSMITH_SOURCE_ID, heldToShown, musicbrainzCandidates, pooledCandidates, standInMarks } from '../../shared/suggestion-sources.js'
 import { createMusicBrainz } from '../musicbrainz.js'
 import { RELEASE_LOOKUPS, albumKey, albumQuery, albumReleases, releaseCandidates, wantsRelease } from '../../shared/release-suggestions.js'
 import { candidatesForFile } from '../tagsmith-suggest.js'
 
 // The local answers for a recording, read in each of its files' folders (read: a file to its answers, or undefined
-// when it cannot be read) and pooled. undefined when no file could be read. A copy that could not be read may have
+// when it cannot be read), held to what the catalog shows (shown: { title, artist }, heldToShown) and pooled. undefined when no file could be read. A copy that could not be read may have
 // the tag the others leave blank, so then nothing is marked blank.
-export async function localAnswers(files, read) {
+export async function localAnswers(files, read, shown) {
   const lists = []
   for (const file of files) {
     const found = await read(file)
-    if (found !== undefined) lists.push(found)
+    if (found !== undefined) lists.push(heldToShown(found, shown))
   }
   if (!lists.length) return undefined
   const pooled = pooledCandidates(lists)
@@ -96,7 +96,7 @@ export default async ctx => {
     const root = location?.available ? roots[location.sourceId] : undefined
     if (!root) return { skipped: 'unavailable' }
     const files = [location, ...copies].filter(copy => roots[copy.sourceId]).map(copy => path.join(roots[copy.sourceId], ...copy.path.split('/')))
-    const pooled = await localAnswers(files, file => candidatesForFile(file, { rest: ctx.rest, signal: ctx.signal, tagsmith: ctx.tagsmith }))
+    const pooled = await localAnswers(files, file => candidatesForFile(file, { rest: ctx.rest, signal: ctx.signal, tagsmith: ctx.tagsmith }), { title, artist })
     // The files read go back with the answer, so the commit can tell an answer read before a copy came or went.
     return pooled === undefined ? { skipped: 'unavailable' } : { query, candidates: standInMarks(pooled, { title, artist }, files), places: ctx.payload.places }
   }

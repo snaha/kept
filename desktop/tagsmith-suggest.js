@@ -5,7 +5,7 @@ import { TAGSMITH_BASIS, tagsmithCandidates } from '../shared/suggestion-sources
 import { parseFileName } from '../shared/reconstruct-match.js'
 import { albumCandidates } from '../shared/album-inference.js'
 import { folderTemplateCandidates } from '../shared/file-template.js'
-import { REPAIR_LABEL, dashAmbiguous, repairCandidates } from '../shared/tag-repair.js'
+import { REPAIR_LABEL, dashAmbiguous, isJunk, repairCandidates } from '../shared/tag-repair.js'
 
 // The local source of a track review: Tagsmith's no-network rules over the folder a file is in
 // (filename repair, the folder's album and artist, credits in a title), asked what it would change
@@ -99,7 +99,11 @@ export function folderCandidates(library, dir, files) {
   const artists = files.map(info => info.tags.artist)
   const template = folderTemplateCandidates(files.map(info => ({ title: info.tags.title, artist: info.tags.artist, albumartist: info.tags.albumartist, track: info.tags.track || undefined, file: info.path })))
   // An answer for a field the file's tag leaves blank says so: what the catalog shows there is the server's stand-in.
-  const blankIn = info => candidate => (String(info.tags[candidate.field] ?? '').trim() ? candidate : { ...candidate, blank: true })
+  const overTag = info => candidate => {
+    const tag = String(info.tags[candidate.field] ?? '').trim()
+    if (!tag) return { ...candidate, blank: true }
+    return isJunk(tag) ? candidate : { ...candidate, from: tag }
+  }
   return new Map(files.map((info, index) => [info.path, [
     ...tagsmithCandidates(proposals.get(info.path), { ambiguous: dashAmbiguous(stems[index], stems) }),
     ...[
@@ -107,5 +111,5 @@ export function folderCandidates(library, dir, files) {
       ...template[index],
       ...albumCandidates({ artist: info.tags.artist, albumartist: info.tags.albumartist, dir, others: artists.filter((_, other) => other !== index), file: info.path, title: info.tags.title }),
     ].map(({ field, value, confidence, rule, bulk, checked }) => ({ field, value, confidence, rule, ...bulk === undefined ? {} : { bulk }, ...checked === undefined ? {} : { checked }, basis: TAGSMITH_BASIS, label: REPAIR_LABEL })),
-  ].map(blankIn(info))]))
+  ].map(overTag(info))]))
 }

@@ -5,6 +5,7 @@
 import { MUSICBRAINZ_SOURCE_ID } from './reconstruct.js'
 import { isJunk } from './tag-repair.js'
 import { candidateText } from './field-comparison.js'
+import { norm } from './reconstruct-match.js'
 
 export const TAGSMITH_SOURCE_ID = 'tagsmith'
 const MS_PER_DAY = 86400000
@@ -109,6 +110,18 @@ export const byPlace = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 // A track number as a copy confirms one: zero, like none, numbers nothing.
 export const trackNumber = value => (Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : undefined)
 const without = (candidate, key) => Object.fromEntries(Object.entries(candidate).filter(([name]) => name !== key))
+
+// One file's local answers, held against what the catalog shows. An answer that rewrites a tag the file has (from)
+// where neither shares its words with what is shown repairs another name: a copy tagged otherwise, or a tag a provider
+// already replaced. It may still be right, so the track's review offers it, but a whole album never takes it.
+export function heldToShown(candidates, shown) {
+  const words = text => norm(text).split(' ')
+  const within = (a, b) => a.every(word => b.includes(word))
+  const related = (a, b) => within(a, b) || within(b, a)
+  const contradicts = ({ field, value, from }) => from !== undefined && !isJunk(shown?.[field])
+    && ![value, from].some(text => related(words(text), words(shown[field])))
+  return candidates.map(candidate => without(contradicts(candidate) ? { ...candidate, bulk: false } : candidate, 'from'))
+}
 
 export function pooledCandidates(lists) {
   const best = new Map(), confirmed = new Set()

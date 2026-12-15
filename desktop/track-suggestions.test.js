@@ -469,3 +469,13 @@ test('the local job keeps a blank mark only when the catalog shows the file name
   assert.equal((await ask('01 - Harbour Lights')).candidates[0].blank, true, "the server's stand-in")
   assert.equal((await ask('Harbour Lights (Live)')).candidates[0].blank, undefined, 'a title from elsewhere')
 })
+
+test("a copy's repair of a name the catalog does not show is never taken with a whole album", async () => {
+  const repair = { field: 'title', value: 'Other', from: 'Other [FLAC]', confidence: 0.85, basis: TAGSMITH_BASIS }
+  const read = async (shown, found = repair) => (await localAnswers(['/b.flac'], async () => [found], shown))[0]
+  assert.deepEqual(await read({ title: 'Kite' }), { field: 'title', value: 'Other', confidence: 0.85, basis: TAGSMITH_BASIS, bulk: false })
+  assert.equal((await read({ title: 'Other [FLAC]' })).bulk, undefined, "the shown tag's own repair")
+  assert.equal((await read({ title: 'The Other' })).bulk, undefined, 'words in common')
+  assert.equal((await read({ title: 'Track 3' })).bulk, undefined, 'nothing shown to contradict')
+  assert.equal((await read({ title: 'Kite' }, { ...repair, from: undefined })).bulk, undefined, 'a reading that rewrites no tag')
+})
