@@ -90,6 +90,7 @@ Generator 5, seeds 1–5, copies as one asset. Real library: a private 149-track
 |---|---|---|---|---|---|
 | Lab v2 baseline (steps 1 and 3) | `feat/tagging-lab-v2` | 56.4% / 83.2% / 1.07 / 0.11 / 1.45 | 16.3% / 16.3% / 1.43 / 0.04 / 1.89 | 55.8% / 0.91; 0.37 | Checked 4 of 19, 0 wrong. Funnel: dev 752 absent, 303 outranked, 899 unsure; holdout 4697 absent, 1 unsure. Of the wrong changes, all but two come from naming a recording by a copy |
 | Keep policy: only over-confidence is harm, a safety route, `bulk: false` | `feat/tagging-policy` | unchanged | unchanged | unchanged | No outcome changes (measures and the gate only) |
+| 4 again. Titles read by the folder's file-name pattern, unchanged, under the policy | `feat/tagging-tiny-parser-v2` | 64.9% / 95.0% / 1.07 / 0.11 / 1.45 | 16.3% / 17.0% / 1.43 / 0.04 / 1.89 | 55.8% / 0.91; 0.37 | KEEP (gain); seeds 11–13 KEEP (dev +5.1, holdout wrong −0.03); real library unchanged, as no folder there has the layouts it reads |
 
 ### Archived: generator 4, seeds 1–3, each file on its own
 
