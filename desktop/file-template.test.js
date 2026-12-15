@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { compareField } from '../shared/field-comparison.js'
-import { TEMPLATE_CONFIDENCE, folderTemplate, templateCandidates } from '../shared/file-template.js'
+import { TEMPLATE_CONFIDENCE, folderTemplate, folderTemplateCandidates, templateCandidates, templateHolds } from '../shared/file-template.js'
 
 const folder = names => names.map(name => `/m/Dawn/${name}`)
 const read = (info, others) => Object.fromEntries(templateCandidates({ title: '', artist: '', ...info, others }).map(item => [item.field, [item.value, item.confidence]]))
@@ -80,4 +80,56 @@ test('through the review, a placeholder title takes the reading and a written on
   assert.deepEqual([title.suggested, title.confident], ['Sun', false])
   const artist = compareField([{ value: '[Unknown Artist]', sourceId: 'navidrome', label: 'Navidrome', confidence: 0.6 }, ...of('artist')], '[Unknown Artist]')
   assert.equal(artist.suggested, 'Velo')
+})
+
+test("a pattern is replayed on the folder's tagged files, and holds only when it reads them as they are tagged", () => {
+  const tagged = (names, titles, artist = 'Velo') => names.map((name, index) => ({ title: titles[index], artist, file: `/m/Dawn/${name}.mp3` }))
+  const names = ['01 - Kite', '02 - Moss', '03 - Fern', '04 - Sun']
+  assert.deepEqual(templateHolds(tagged(names, ['Kite', 'Moss', 'Fern', ''])), { title: true, artist: true })
+  assert.deepEqual(templateHolds(tagged(names, ['03 - Kite', 'Velo - Moss', 'Fern (www.site.com)', ''])).title, true, 'a written title that carries the name and more agrees')
+  // Named album, then title: the pattern takes the album for the act, which the tagged artists contradict.
+  const albums = ['01 - Dawn - Kite', '02 - Dawn - Moss', '03 - Dawn - Fern', '04 - Dawn - Sun']
+  assert.deepEqual(templateHolds(tagged(albums, ['Kite', 'Moss', 'Fern', ''])), { title: true, artist: false })
+  assert.deepEqual(templateHolds(tagged(['01 - Kite 320', '02 - Moss 256', '03 - Fern 128', '04 - Sun 192'], ['Kite', 'Moss', 'Fern', ''])).title, false, 'names that carry more than the title')
+  assert.deepEqual(templateHolds(tagged(['01 - Sun', '02 - Art', '03 - Rain', '04 - Moss'], ['Sunrise', 'Heart', 'Train', ''])).title, false, "'Sun' is not in 'Sunrise': words agree whole")
+  assert.deepEqual(templateHolds(tagged(names, ['Kite', 'Moss', 'Ferm', ''])).title, true, 'one typo among few files is not evidence enough')
+  assert.deepEqual(templateHolds(tagged(names, ['', '', '', ''], '')), { title: true, artist: true }, 'nothing written is no evidence')
+})
+
+test('through the review, a pattern the tagged files contradict fills nothing, and one they bear out does', async () => {
+  const { folderCandidates } = await import('./tagsmith-suggest.js')
+  const library = { classify: () => ({ class: 'album', stats: { identified: 0 } }), plan: () => ({ decisions: [] }), categorize: () => ({}), relPath: (roots, file) => file, propose: () => ({ files: [] }) }
+  const review = (stems, titles) => folderCandidates(library, '/m/Dawn', stems.map((stem, index) => ({ path: `/m/Dawn/${stem}.mp3`, tags: { title: titles[index], artist: 'Velo', track: '' }, extra: {}, raw: {}, duration: 0, pictures: [] })))
+    .get(`/m/Dawn/${stems[3]}.mp3`).filter(item => item.rule?.startsWith('file-template')).map(item => item.value)
+  assert.deepEqual(review(['01 - Kite', '02 - Moss', '03 - Fern', '04 - Sun'], ['Kite', 'Moss', 'Fern', 'Track 4']), ['Sun'])
+  assert.deepEqual(review(['01 - Kite 320', '02 - Moss 256', '03 - Fern 128', '04 - Sun 192'], ['Kite', 'Moss', 'Fern', 'Track 4']), [])
+})
+
+test("one pass over a folder reads every file as the others' pattern alone would", () => {
+  const sets = [
+    ['01 - Kite', '02 - Moss', '03 - Fern', '04 - Sun', 'Loose'],
+    ['01 - Velo - Kite', '02 - Velo feat. Ida - Moss', '03 - velo - Fern', '04 - Ida - Sun', '05 - Velo - Dawn'],
+    ['01 - Velo - Kite', '02 - Ida - Moss', '03 - Velo - Fern', '04 - Ida - Sun'],
+    // Velo is the act of half the names only with the file whose pattern is wanted, which never counts.
+    ['01 - Velo - Kite', '02 - Velo - Moss', '03 - Ida - Fern', '04 - Oslo - Sun'],
+    ['Kite', 'Moss', '03 - Fern', 'Sun_Rise', 'Dawn - Low'],
+  ]
+  for (const stems of sets) {
+    const files = stems.map(stem => ({ title: '', artist: '', file: `/m/Dawn/${stem}.mp3` }))
+    files.forEach((item, index) => {
+      const others = files.filter((_, other) => other !== index).map(other => other.file)
+      assert.deepEqual(folderTemplateCandidates(files)[index], templateCandidates({ ...item, others }), item.file)
+    })
+  }
+})
+
+test('a large compilation is read in one pass, not once per file', () => {
+  const ACTS = 20, FILES = 200, BOUND_MS = 2000
+  const files = Array.from({ length: FILES }, (_, index) => ({ title: index % 2 ? `Song ${index}` : '', artist: '', file: `/m/Mix/${String(index + 1).padStart(3, '0')} - Act${index % ACTS} Guest${index} - Song ${index}.mp3` }))
+  const credits = Array.from({ length: FILES }, (_, index) => ({ title: '', artist: '', file: `/m/Mix/${String(index + 1).padStart(3, '0')} - Act${index} feat. Guest Singer${index} and the Long Named Ensemble ${index} - Song ${index} [FLAC].mp3` }))
+  for (const folder of [files, credits]) {
+    const started = performance.now()
+    folderTemplateCandidates(folder)
+    assert.ok(performance.now() - started < BOUND_MS)
+  }
 })
