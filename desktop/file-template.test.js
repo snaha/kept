@@ -116,9 +116,11 @@ test("one pass over a folder reads every file as the others' pattern alone would
   ]
   for (const stems of sets) {
     const files = stems.map(stem => ({ title: '', artist: '', file: `/m/Dawn/${stem}.mp3` }))
+    // Nothing is written in these folders, so the one pass marks every reading unchecked; the readings are the same.
+    const unmarked = list => list.map(item => { assert.equal(item.checked, false); return Object.fromEntries(Object.entries(item).filter(([key]) => key !== 'checked')) })
     files.forEach((item, index) => {
       const others = files.filter((_, other) => other !== index).map(other => other.file)
-      assert.deepEqual(folderTemplateCandidates(files)[index], templateCandidates({ ...item, others }), item.file)
+      assert.deepEqual(unmarked(folderTemplateCandidates(files)[index]), templateCandidates({ ...item, others }), item.file)
     })
   }
 })
@@ -132,4 +134,38 @@ test('a large compilation is read in one pass, not once per file', () => {
     folderTemplateCandidates(folder)
     assert.ok(performance.now() - started < BOUND_MS)
   }
+})
+
+test("what a folder's names put between the act and the title is not the title: an album they all repeat, then a number", () => {
+  const acts = names => folder(names.map(name => `${name}.mp3`))
+  assert.deepEqual(read({ file: '/m/Dawn/Velo - 4. Words.mp3' }, acts(['Velo - 1. Kite', 'Velo - 2. Moss', 'Velo - 3. Fern'])).title[0], 'Words')
+  assert.deepEqual(read({ file: '/m/Dawn/Velo - 04) Words.mp3' }, acts(['Velo - 01) Kite', 'Velo - 02) Moss', 'Velo - 03) Fern'])).title[0], 'Words')
+  const albums = acts(['Velo — Tidewater — 01 Kite', 'Velo — Tidewater — 02 Moss', 'Velo — Tidewater — 03 Fern'])
+  assert.deepEqual(read({ file: '/m/Dawn/Velo — Tidewater — 04 19 Words.mp3' }, albums).title[0], '19 Words', "only the folder's number goes")
+  assert.deepEqual(read({ track: '4', file: '/m/Dawn/Velo - 99 Words.mp3' }, acts(['Velo - 01 Kite', 'Velo - 02 Moss', 'Velo - 03 Fern'])).title[0], '99 Words', 'a number the track tag contradicts is the title\'s')
+  assert.deepEqual(read({ file: '/m/Dawn/Velo - 4 Words.mp3' }, acts(['Velo - Kite', 'Velo - Moss', 'Velo - Fern'])).title[0], '4 Words', 'a folder without numbers there keeps it')
+  assert.deepEqual(read({ file: '/m/Dawn/Velo - Words - Reprise.mp3' }, acts(['Velo - Kite - Live', 'Velo - Moss - Demo', 'Velo - Fern - Edit'])).title[0], 'Words - Reprise', 'a second part that differs is the title\'s own')
+  assert.deepEqual(read({ file: '/m/Dawn/Velo - Kite - Reprise.mp3' }, acts(['Velo - Kite - Live', 'Velo - Moss - Demo', 'Velo - Fern - Edit'])).title[0], 'Kite - Reprise', 'one other name with the same part is no album')
+  assert.deepEqual(read({ file: '/m/Dawn/Velo - Tide - Reprise.mp3' }, acts(['Velo - Tide - 01 Kite', 'Velo - Tide - 02 Moss', 'Velo - 03 Fern'])).title[0], 'Tide - Reprise', 'two names in three are no album')
+  assert.deepEqual(read({ file: '/m/Dawn/Velo - 99 Words.mp3' }, acts(['Velo - 01 Kite', 'Velo - 02 Moss', 'Velo - 03 Fern'])).title[0], '99 Words', 'more than the folder has files')
+  assert.deepEqual(read({ file: '/m/Dawn/Velo - 1-04 Words.mp3' }, acts(['Velo - 1-01 Kite', 'Velo - 1-02 Moss', 'Velo - 1-03 Fern'])).title[0], 'Words', 'a disc and a number go together')
+})
+
+test('a reading nothing confirmed says so: no tagged file agreed with the pattern, and the act is not the file\'s artist', () => {
+  const files = (artist, albumartist, titles = ['', '', '', '']) => ['Velo - Kite', 'Velo - Moss', 'Velo - Fern', 'Velo - Sun'].map((stem, index) => ({ title: titles[index], artist, albumartist, file: `/m/Dawn/${stem}.mp3` }))
+  const checkedOf = list => folderTemplateCandidates(list)[3].map(item => [item.field, item.checked])
+  assert.deepEqual(checkedOf(files('', '')), [['title', false], ['artist', false]], 'nothing written')
+  assert.deepEqual(checkedOf(files('Velo', '')), [['title', undefined]], "the file's artist is the act")
+  assert.deepEqual(checkedOf(files('', 'Velo')), [['title', undefined], ['artist', undefined]], 'so is its album artist')
+  assert.deepEqual(checkedOf(files('', '', ['Kite', 'Moss', 'Fern', ''])), [['title', undefined], ['artist', false]], 'tagged titles bore the pattern out')
+})
+
+test('through the review, an answer for a field the file leaves blank says so, and one for a written field does not', async () => {
+  const { folderCandidates } = await import('./tagsmith-suggest.js')
+  const library = { classify: () => ({ class: 'album', stats: { identified: 0 } }), plan: () => ({ decisions: [] }), categorize: () => ({}), relPath: (roots, file) => file, propose: () => ({ files: [] }) }
+  const files = ['01 - Velo - Kite', '02 - Velo - Moss', '03 - Velo - Fern', '04 - Velo - Sun'].map((stem, index) => ({
+    path: `/m/Dawn/${stem}.mp3`, tags: { title: index === 3 ? '' : stem.slice(-4).trim(), artist: index === 3 ? 'Track 4' : 'Velo', track: '' }, extra: {}, raw: {}, duration: 0, pictures: [],
+  }))
+  const local = folderCandidates(library, '/m/Dawn', files).get('/m/Dawn/04 - Velo - Sun.mp3')
+  assert.deepEqual(local.filter(item => item.rule?.startsWith('file-template')).map(item => [item.field, item.value, item.blank]), [['title', 'Sun', true], ['artist', 'Velo', undefined]])
 })

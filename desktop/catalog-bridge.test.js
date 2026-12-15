@@ -209,6 +209,19 @@ test('an inference kept out of album-wide accept is still suggested on its track
   assert.deepEqual((await bridge.albumSuggestions({ albumId: blueId })).tracks, [])
 })
 
+test("a local answer's marks for a blank tag and an unconfirmed reading reach the review", async () => {
+  const { service, blueId } = await library()
+  const READING = 0.74
+  const suggestions = async () => [
+    { field: 'title', value: 'Velo Kite', sourceId: 'tagsmith', label: 'Kept rules', confidence: READING, basis: 'local-files', bulk: false, blank: true },
+    { field: 'title', value: 'Velo Moss', sourceId: 'tagsmith', label: 'Kept rules', confidence: READING, basis: 'local-files', bulk: false, blank: true, checked: false },
+  ]
+  const bridge = createCatalogBridge(service, { now: () => T2, suggestions })
+  const [assetId] = (await bridge.catalogAlbum({ albumId: blueId })).album.tracks.map(track => track.assetId)
+  const title = field(await bridge.trackReview({ assetId }), 'title')
+  assert.deepEqual(['Velo Kite', 'Velo Moss'].map(value => { const item = title.candidates.find(candidate => candidate.value === value); return [item.blank, item.checked] }), [[true, undefined], [true, false]])
+})
+
 test('an album accepts every suggested field as one change set, leaving hand-set values and tracks without suggestions alone', async () => {
   const { service, blueId } = await library()
   const MB_SURE = 0.9, WEAK = 0.3

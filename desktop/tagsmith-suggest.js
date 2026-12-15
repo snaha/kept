@@ -67,13 +67,15 @@ export function folderCandidates(library, dir, files) {
   const siblings = files.map(info => info.tags.title)
   const stems = files.map(info => parseFileName(path.basename(info.path)).stem)
   const artists = files.map(info => info.tags.artist)
-  const template = folderTemplateCandidates(files.map(info => ({ title: info.tags.title, artist: info.tags.artist, track: info.tags.track || undefined, file: info.path })))
+  const template = folderTemplateCandidates(files.map(info => ({ title: info.tags.title, artist: info.tags.artist, albumartist: info.tags.albumartist, track: info.tags.track || undefined, file: info.path })))
+  // An answer for a field the file's tag leaves blank says so: what the catalog shows there is the server's stand-in.
+  const blankIn = info => candidate => (String(info.tags[candidate.field] ?? '').trim() ? candidate : { ...candidate, blank: true })
   return new Map(files.map((info, index) => [info.path, [
     ...tagsmithCandidates(proposals.get(info.path), { ambiguous: dashAmbiguous(stems[index], stems) }),
     ...[
       ...repairCandidates({ title: info.tags.title, artist: info.tags.artist, track: info.tags.track || undefined, file: info.path, siblings }),
       ...template[index],
       ...albumCandidates({ artist: info.tags.artist, albumartist: info.tags.albumartist, dir, others: artists.filter((_, other) => other !== index), file: info.path, title: info.tags.title }),
-    ].map(({ field, value, confidence, rule, bulk }) => ({ field, value, confidence, rule, ...bulk === undefined ? {} : { bulk }, basis: TAGSMITH_BASIS, label: REPAIR_LABEL })),
-  ]]))
+    ].map(({ field, value, confidence, rule, bulk, checked }) => ({ field, value, confidence, rule, ...bulk === undefined ? {} : { bulk }, ...checked === undefined ? {} : { checked }, basis: TAGSMITH_BASIS, label: REPAIR_LABEL })),
+  ].map(blankIn(info))]))
 }

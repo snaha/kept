@@ -7,7 +7,7 @@ import { DEFAULT_CONFIDENCE, FILE_TAGS_BASIS } from '../../shared/catalog-bridge
 import { compareField } from '../../shared/field-comparison.js'
 import { cleanTitle } from '../../shared/reconstruct-match.js'
 import { MUSICBRAINZ_SOURCE_ID } from '../../shared/reconstruct.js'
-import { TAGSMITH_SOURCE_ID, pooledCandidates } from '../../shared/suggestion-sources.js'
+import { TAGSMITH_SOURCE_ID, pooledCandidates, standInMarks } from '../../shared/suggestion-sources.js'
 import { eligibleFiles, folderCandidates } from '../tagsmith-suggest.js'
 
 export const REVIEW_FIELDS = ['title', 'artist']
@@ -60,7 +60,8 @@ export function reviewFolder(tagsmith, dir, infos, files = infos.length, assets 
     // The lab names each candidate by its rule too, so its changes can be counted per rule; the label is not scored.
     // A rule left out is left out before pooling, as if it had never answered: a weaker answer of the same value stays.
     const kept = list => list.filter(item => !without.some(rule => item.rule?.startsWith(rule)))
-    for (const candidate of pooledCandidates((copies.get(info.path) ?? [local.get(info.path) ?? []]).map(kept))) {
+    // The catalog's stand-in for a blank title is the file's own name (catalogView), as the job tells it.
+    for (const candidate of standInMarks(pooledCandidates((copies.get(info.path) ?? [local.get(info.path) ?? []]).map(kept)), shown, [info.path])) {
       const label = candidate.label ?? 'Tagsmith'
       candidates[candidate.field]?.push({ ...candidate, sourceId: TAGSMITH_SOURCE_ID, label: candidate.rule ? `${label}: ${candidate.rule}` : label })
     }

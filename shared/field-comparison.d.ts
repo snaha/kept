@@ -1,7 +1,7 @@
 // One source's value for a field. confidence is 0 to 1. basis names what the source read: sources
 // that share one are a single witness.
 // bulk: false keeps the candidate out of album-wide accept, however sure it is.
-export type FieldCandidate = { value: string; sourceId: string; label: string; confidence: number; basis?: string; bulk?: boolean }
+export type FieldCandidate = { value: string; sourceId: string; label: string; confidence: number; basis?: string; bulk?: boolean; blank?: boolean; checked?: boolean }
 export type FieldOptionSource = { id: string; label: string; confidence: number; basis?: string }
 // One distinct value, with every source that gives it. witnesses counts independent sources.
 export type FieldOption = { value: string; sources: FieldOptionSource[]; witnesses: number; confidence: number; current: boolean }

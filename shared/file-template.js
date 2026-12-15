@@ -13,6 +13,11 @@ export const TEMPLATE_CONFIDENCE = 0.74
 // What separates a name's parts: a dash of any length or a tilde, with spaces around it.
 const DASH = /\s+[-–—~]\s+/
 const LEADING_SEPARATOR = /^[\s\-–—~.]+/
+// A number at the start of what follows the act ('1. Kite', '01) Kite', '01 - Kite', '01 Kite', with a disc
+// '1-01 Kite'), and the text after it: the track's number is the last group.
+const INNER_NUMBER = /^(?:\d{1,2}[-.])?(\d{1,3})(?:[.)]\s*|\s+[-–—~]\s+|\s+)(?=\S)/
+// An album between the act and the title is one nearly every other name repeats there: one name in five may not.
+const ALBUM_SHARE = 0.8
 const EXTENSION = /\.[a-z0-9]{2,4}$/i
 
 // A file's name read without assuming anything: its number when it has one, and the parts between dashes.
@@ -63,19 +68,42 @@ function patternOf({ shapes, acts, like }, skip) {
   const first = index => { const { similar } = like(index); return similar[0] === skip ? similar[1] : similar[0] }
   const count = index => like(index).similar.length - (like(index).set.has(skip) ? 1 : 0)
   const backed = kept.filter(index => acts[index] !== undefined && first(index) === index && count(index) / kept.length >= PATTERN_SHARE)
-  return backed.length === 1 ? { numbered, kind: 'act-title', act: acts[backed[0]] } : undefined
+  if (backed.length !== 1) return undefined
+  // What the others put between the act and the title, as one grammar: an album every name repeats there
+  // ('Velo — Tidewater — 01 Kite'), then a number ('Velo - 1. Kite'). Each is taken off a file's title only when
+  // PATTERN_SHARE of the others have it, so a title's own dash or number stays.
+  const after = kept.map(index => shapes[index].parts.slice(1))
+  const seconds = new Map()
+  for (const rest of after) if (rest.length > 1) seconds.set(norm(rest[0]), (seconds.get(norm(rest[0])) ?? 0) + 1)
+  const [middle, times] = [...seconds].sort((a, b) => b[1] - a[1])[0] ?? []
+  const album = times / kept.length >= ALBUM_SHARE ? middle : undefined
+  const titles = after.map(rest => (album !== undefined && rest.length > 1 && norm(rest[0]) === album ? rest.slice(1) : rest).join(' - '))
+  const innerNumbered = titles.filter(text => INNER_NUMBER.test(text)).length / kept.length >= PATTERN_SHARE
+  // A number the folder could number a track with: no more than its files, so '99 Words' in a small folder stays.
+  // Read for one file by the others' names alone (skip undefined), the file is one more.
+  const tracks = shapes.length + (skip === undefined ? 1 : 0)
+  return { numbered, kind: 'act-title', act: acts[backed[0]], ...album === undefined ? {} : { album }, ...innerNumbered ? { innerNumbered, tracks } : {} }
 }
 
 // The folder's pattern, from the other files' names. files: paths.
 export const folderTemplate = files => patternOf(folderShapes(files))
 
-// A file's title and act as the template reads its name, or undefined when the name does not fit it.
-function reading(template, item) {
+// A file's title and act as the template reads its name, or undefined when the name does not fit it. track: the
+// file's track tag; a number after the act that it contradicts is the title's own ('Velo - 99 Words').
+function reading(template, item, track) {
   const base = template.numbered ? item.stem : item.name, dash = DASH.exec(base)
   if (template.kind === 'title') return { base, title: base }
-  // The title is everything after the act's separator, its own separators as written.
+  // The title is everything after the act's separator, its own separators as written, less what the folder's
+  // grammar puts before it.
   const act = dash ? base.slice(0, dash.index) : ''
-  return dash && sameArtist(act, template.act) ? { base, title: base.slice(dash.index + dash[0].length), artist: act } : undefined
+  if (!dash || !sameArtist(act, template.act)) return undefined
+  let title = base.slice(dash.index + dash[0].length)
+  const next = DASH.exec(title)
+  if (template.album !== undefined && next && norm(title.slice(0, next.index)) === template.album) title = title.slice(next.index + next[0].length)
+  const number = template.innerNumbered ? INNER_NUMBER.exec(title) : undefined
+  const fits = number && (track === undefined ? Number(number[1]) >= 1 && Number(number[1]) <= template.tracks : Number.parseInt(track, 10) === Number(number[1]))
+  if (fits) title = title.slice(number[0].length)
+  return { base, title, artist: act }
 }
 
 // What the pattern of the others reads in one file's name: [{ field, value, rule }], whatever its tags say.
@@ -83,7 +111,7 @@ function readingsOf(template, own, track) {
   if (!template || !own.spaced) return []
   // A number the track tag contradicts may be the title's own ('99 Words'), and in an unnumbered folder it is.
   if (template.numbered && own.track !== undefined && track !== undefined && Number(track) !== own.track) return []
-  const read = reading(template, own)
+  const read = reading(template, own, track)
   if (!read) return []
   return [{ field: 'title', value: read.title, rule: `file-template:${template.kind}` }, ...read.artist ? [{ field: 'artist', value: read.artist, rule: 'file-template:act' }] : []]
 }
@@ -120,7 +148,7 @@ function holdsFor(files, readings) {
     }
   })
   const holds = ([right, wrong]) => right + wrong === 0 || wilsonUpper(right, right + wrong) >= TEMPLATE_CONFIDENCE
-  return { title: holds(tally.title), artist: holds(tally.artist) }
+  return { title: holds(tally.title), artist: holds(tally.artist), voted: { title: tally.title[0] > 0, artist: tally.artist[0] > 0 } }
 }
 
 // Each file's readings by the pattern of the others: one pass over the folder.
@@ -130,15 +158,22 @@ function folderReadings(files) {
 }
 
 // files: [{ title, artist, track?, file }], the whole folder. Returns { title, artist }: whether the pattern holds.
-export const templateHolds = files => holdsFor(files, folderReadings(files))
+export const templateHolds = files => { const { title, artist } = holdsFor(files, folderReadings(files)); return { title, artist } }
 
 const candidate = read => ({ ...read, confidence: TEMPLATE_CONFIDENCE, bulk: false })
 
 // The candidates of every file of a folder: for a title or an artist that says nothing, what the pattern of the
-// others reads in its name, where the pattern holds. files: [{ title, artist, track?, file }]. Returns one list per file.
+// others reads in its name, where the pattern holds. files: [{ title, artist, albumartist?, track?, file }]. Returns
+// one list per file. checked: false marks a reading nothing confirmed: no file of the folder agreed with the pattern
+// in the replay, and the act it reads is neither the file's artist nor its album artist.
 export function folderTemplateCandidates(files) {
   const readings = folderReadings(files), holds = holdsFor(files, readings)
-  return files.map((item, index) => readings[index].filter(read => holds[read.field] && isJunk(item[read.field])).map(candidate))
+  return files.map((item, index) => {
+    const act = readings[index].find(read => read.field === 'artist')
+    const named = act !== undefined && [item.artist, item.albumartist].some(tag => !isJunk(tag) && sameArtist(act.value, tag))
+    return readings[index].filter(read => holds[read.field] && isJunk(item[read.field]))
+      .map(read => ({ ...candidate(read), ...holds.voted[read.field] || named ? {} : { checked: false } }))
+  })
 }
 
 // info: { title, artist, track?, file, others: [the folder's other file paths] }. Returns [{ field, value, rule,

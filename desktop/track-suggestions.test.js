@@ -95,7 +95,7 @@ test('tagsmith is asked for the one file, reading only its folder, and nothing w
       propose: () => ({ files: [{ path: '01 - Harbour Lights.flac', changes: [{ field: 'title', from: '', to: 'Harbour Lights', source: 'filename' }] }] }),
     }
     const file = path.join(directory, '01 - Harbour Lights.flac')
-    assert.deepEqual(await candidatesForFile(file, { tagsmith: library }), [{ field: 'title', value: 'Harbour Lights', confidence: TAGSMITH_RULE_CONFIDENCE.filename, basis: TAGSMITH_BASIS }])
+    assert.deepEqual(await candidatesForFile(file, { tagsmith: library }), [{ field: 'title', value: 'Harbour Lights', confidence: TAGSMITH_RULE_CONFIDENCE.filename, basis: TAGSMITH_BASIS, blank: true }], 'the file has no title tag')
     assert.deepEqual(read, ['01 - Harbour Lights.flac'])
   } finally { rmSync(directory, { recursive: true, force: true }) }
 })
@@ -286,6 +286,9 @@ test('the local answers of every copy are pooled: each value once, at the surest
   const pooled = await localAnswers(['/a.flac', '/b.flac', '/gone.flac'], async file => said[file])
   assert.deepEqual(pooled.map(item => [item.field, item.value, item.confidence]), [['title', 'Harbour Lights', 0.7], ['artist', 'Velo', 0.5]])
   assert.equal(await localAnswers(['/gone.flac'], async () => undefined), undefined)
+  const blank = { '/a.flac': [{ field: 'title', value: 'Harbour Lights', confidence: 0.74, blank: true }] }
+  assert.equal((await localAnswers(['/a.flac'], async file => blank[file]))[0].blank, true)
+  assert.equal((await localAnswers(['/a.flac', '/gone.flac'], async file => blank[file]))[0].blank, undefined, 'a copy not read may have the tag')
 })
 
 test('planSuggestions asks MusicBrainz only with consent, a title and an artist', () => {
@@ -407,4 +410,19 @@ test("an album's shared search is stopped only when every job waiting on it has 
   assert.equal((await keptAlbumReleases(answering, payload.album, new AbortController().signal)).length, 1, 'a job right after asks again')
   assert.equal(asked, 1)
   forgetAlbumReleases()
+})
+
+test('the local job keeps a blank mark only when the catalog shows the file name in its place', async t => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'kept-stand-in-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const { writeFileSync } = await import('node:fs')
+  writeFileSync(path.join(directory, '01 - Harbour Lights.flac'), '')
+  const tagsmith = {
+    readTags: async file => ({ path: file, tags: {}, extra: {}, raw: {}, duration: 0, pictures: [] }),
+    classify: () => ({ class: 'album', stats: { identified: 0 } }), plan: () => ({ decisions: [] }), categorize: () => ({}), relPath: (roots, file) => path.relative(roots[0], file),
+    propose: () => ({ files: [{ path: '01 - Harbour Lights.flac', changes: [{ field: 'title', from: '', to: 'Harbour Lights', source: 'filename' }] }] }),
+  }
+  const ask = title => suggestJob({ tagsmith, payload: { sourceId: TAGSMITH_SOURCE_ID, title, artist: FIELDS.artist, roots: { [FOLDER.id]: directory }, location: { sourceId: FOLDER.id, path: '01 - Harbour Lights.flac', available: true }, copies: [] } })
+  assert.equal((await ask('01 - Harbour Lights')).candidates[0].blank, true, "the server's stand-in")
+  assert.equal((await ask('Harbour Lights (Live)')).candidates[0].blank, undefined, 'a title from elsewhere')
 })

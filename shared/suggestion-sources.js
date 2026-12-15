@@ -4,6 +4,7 @@
 // the stored values and the user decides.
 import { MUSICBRAINZ_SOURCE_ID } from './reconstruct.js'
 import { isJunk } from './tag-repair.js'
+import { candidateText } from './field-comparison.js'
 
 export const TAGSMITH_SOURCE_ID = 'tagsmith'
 const MS_PER_DAY = 86400000
@@ -107,13 +108,35 @@ export const MAX_COPIES = 3
 export const byPlace = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 // A track number as a copy confirms one: zero, like none, numbers nothing.
 export const trackNumber = value => (Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : undefined)
+const without = (candidate, key) => Object.fromEntries(Object.entries(candidate).filter(([name]) => name !== key))
+
 export function pooledCandidates(lists) {
-  const best = new Map()
+  const best = new Map(), confirmed = new Set()
   for (const candidate of lists.flat()) {
     const key = `${candidate.field}\n${candidate.value}`
     if (!(best.get(key)?.confidence >= candidate.confidence)) best.set(key, candidate)
+    if (candidate.checked !== false) confirmed.add(`${key}\n${candidate.rule}`)
   }
-  return [...best.values()].sort((a, b) => b.confidence - a.confidence).slice(0, POOLED_LIMIT)
+  // A field is blank for the recording only when every copy read leaves it blank: the catalog shows a copy's tag
+  // when one has it. A rule's reading that any copy confirmed is confirmed, whichever copy came first; another rule
+  // reading the same file name to the same value is no confirmation.
+  const blank = field => lists.every(list => list.some(candidate => candidate.field === field) && list.every(candidate => candidate.field !== field || candidate.blank === true))
+  const pooled = [...best.entries()].map(([key, candidate]) => {
+    const marked = blank(candidate.field) ? { ...candidate, blank: true } : without(candidate, 'blank')
+    return confirmed.has(`${key}\n${candidate.rule}`) ? without(marked, 'checked') : marked
+  })
+  return pooled.sort((a, b) => b.confidence - a.confidence).slice(0, POOLED_LIMIT)
+}
+
+// Blank marks kept only where the catalog shows the music server's stand-in, told positively: for a title, the
+// name of one of the recording's files (its extension off, as the server writes it); for an artist, junk. A title
+// the catalog took from another copy, a provider or the user is no stand-in, whatever the files read leave blank.
+// shown: { title, artist } as the catalog shows them. files: the paths of the recording's files the answer read.
+const fileStem = file => String(file).split(/[\\/]/).pop().replace(/\.[^.]+$/, '')
+export function standInMarks(candidates, shown, files) {
+  const stems = new Set(files.map(file => candidateText(fileStem(file))))
+  const standIn = { title: stems.has(candidateText(shown?.title)), artist: isJunk(shown?.artist) }
+  return candidates.map(candidate => (candidate.blank === true && !standIn[candidate.field] ? without(candidate, 'blank') : candidate))
 }
 
 export const isStale = (entry, now) => now - entry.fetchedAt >= (sourceById(entry.sourceId)?.ttlMs ?? 0)

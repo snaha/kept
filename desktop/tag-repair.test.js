@@ -133,3 +133,34 @@ test('replacing junk costs Tagsmith nothing; overriding a real tag still does', 
   const [overTag] = tagsmithCandidates([{ field: 'title', from: 'Dusk', to: 'Dawn Song', source: 'filename' }])
   assert.ok(overJunk.confidence > overTag.confidence)
 })
+
+test("over a blank tag the server's stand-in is no better than junk, unless the user set it, a reading contests it or nothing confirmed it", async () => {
+  const { compareField: compare } = await import('../shared/field-comparison.js')
+  const { pooledCandidates } = await import('../shared/suggestion-sources.js')
+  const stand = { value: '04 - Velo - Sun', sourceId: 'navidrome', label: 'Navidrome', confidence: 0.6, basis: 'file-tags' }
+  const reading = (value, extra = {}) => ({ value, sourceId: 'tagsmith', label: 'Kept rules', confidence: 0.74, basis: 'tagsmith', blank: true, ...extra })
+  assert.equal(compare([stand, reading('Sun')], stand.value).suggested, 'Sun')
+  assert.equal(compare([stand, { ...reading('Sun'), blank: undefined }], stand.value).suggested, undefined, 'a written tag keeps its bar')
+  assert.equal(compare([stand, reading('Sun'), { value: stand.value, sourceId: 'user', label: 'You', confidence: 1 }], stand.value).suggested, undefined)
+  assert.equal(compare([stand, reading('Sun'), reading('Velo - Sun', { confidence: 0.55 })], stand.value).suggested, undefined, 'contested')
+  assert.equal(compare([stand, reading('Sun', { checked: false })], stand.value).suggested, undefined, 'unconfirmed')
+  assert.equal(compare([stand, reading('Sun', { checked: false }), reading('Sun', { basis: 'other' })], stand.value).suggested, 'Sun', 'one confirmed source is enough')
+  const field = (blank, value = 'Sun') => ({ field: 'title', value, confidence: 0.6, rule: 'file-template:act-title', ...blank ? { blank } : {} })
+  assert.deepEqual(pooledCandidates([[field(true)], [field(true, 'Sun Rise')]]).map(item => item.blank), [true, true], 'blank in every copy')
+  assert.deepEqual(pooledCandidates([[field(true)], [field(undefined, 'Sun Rise')]]).map(item => item.blank), [undefined, undefined], 'one copy has the tag')
+  assert.deepEqual(pooledCandidates([[field(true)], []]).map(item => item.blank), [undefined], 'a copy that said nothing may have it')
+  const unconfirmed = { ...field(true), checked: false }
+  for (const lists of [[[unconfirmed], [field(true)]], [[field(true)], [unconfirmed]]]) assert.equal(pooledCandidates(lists)[0].checked, undefined, 'one copy confirmed it, whichever comes first')
+  assert.equal(pooledCandidates([[unconfirmed], [unconfirmed]])[0].checked, false)
+  assert.equal(pooledCandidates([[unconfirmed, { ...field(true), rule: undefined, confidence: 0.5 }]])[0].checked, false, 'another rule reading the same name')
+})
+
+test("a blank mark stands only over the server's stand-in: a title that is one of the recording's file names, or a junk artist", async () => {
+  const { standInMarks } = await import('../shared/suggestion-sources.js')
+  const marked = [{ field: 'title', value: 'Sun', confidence: 0.74, blank: true }, { field: 'artist', value: 'Velo', confidence: 0.74, blank: true }]
+  const files = ['/m/Dawn/04 - Velo - Sun.flac', '/m/Copy/Sun.mp3']
+  const marks = shown => standInMarks(marked, shown, files).map(item => item.blank)
+  assert.deepEqual(marks({ title: '04 - Velo - Sun', artist: '[Unknown Artist]' }), [true, true])
+  assert.deepEqual(marks({ title: 'Sun', artist: 'Velo' }), [true, undefined], "another copy's name, and a written artist")
+  assert.deepEqual(marks({ title: 'Sun Rise', artist: '' }), [undefined, true], 'a title from another copy, a provider or the user')
+})
