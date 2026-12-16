@@ -43,6 +43,8 @@ const clickBarBackground = () => {
   run('mouse', 'down')
   run('mouse', 'up')
 }
+// Where a light preset stands among the visualizer's, as Math.random would pick it.
+const LIGHT_PRESET = 0.095
 const DOCK_BREAKPOINT = 1000
 const DOCK_WIDTH = 360
 const BAR_MAX_WIDTH = 1080
@@ -164,10 +166,14 @@ try {
       assert(`document.hasFocus() && document.activeElement!==document.body && !document.activeElement.closest('.browse,.scroll,.empty-library')`, 'Artwork keyboard navigation must retain a focus owner outside covered content');
     }
     assert(`!document.querySelector('.bar').inert`, 'Artwork must keep playback available');
+    // The visualizer picks its preset at random and some take ten times the work of others, which a machine without a
+    // graphics card cannot do in time: always the same light one here.
+    evaluate(`window.__auditRandom = Math.random; Math.random = () => ${LIGHT_PRESET}; true`)
     run('press', 'v');
     run('wait', '.vis:not(.bg)');
     run('press', 'v');
     run('wait', '--fn', '!document.querySelector(".vis:not(.bg)")');
+    evaluate('Math.random = window.__auditRandom; true')
     assert(`document.querySelector('.album-view') && document.hasFocus()`, 'Visualizer shortcut must open and close while artwork keeps its focus boundary');
     assert(`getComputedStyle(document.querySelector('.bar')).getPropertyValue('--play-surface').trim() !== ''`, 'Player must share its artwork palette');
     assert(`document.documentElement.scrollWidth<=innerWidth`, 'The album view must fit the viewport');
