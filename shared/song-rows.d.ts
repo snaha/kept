@@ -53,3 +53,4 @@ export const EDIT_KINDS: readonly EditKind[]
 export const SORT_COLUMNS: readonly SongSort[]
 export function editValue(name: SongField, input: string | boolean, maxLength: number): FieldValue | undefined
 export function isSameArtist(row: SongRow): boolean
+export function summarise(rows: SongRow[], albumSizes: Map<string, number>): Omit<SongSelection, 'away' | 'song'>

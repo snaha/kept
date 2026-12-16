@@ -21,7 +21,7 @@ export const CATALOG_BRIDGE_METHODS = Object.freeze({
   'album-review': 'albumReview', 'set-field': 'setField', 'lock-field': 'lockField', 'undo-field': 'undoField',
   'track-review': 'trackReview', 'apply-track-review': 'applyTrackReview',
   'album-suggestions': 'albumSuggestions', 'apply-album-suggestions': 'applyAlbumSuggestions',
-  'open-songs': 'openSongs', 'song-window': 'songWindow', 'song-selection': 'songSelection', 'edit-songs': 'editSongs', 'continue-song-edit': 'continueSongEdit', 'undo-song-edit': 'undoSongEdit',
+  'open-songs': 'openSongs', 'song-counts': 'songCounts', 'song-window': 'songWindow', 'song-selection': 'songSelection', 'edit-songs': 'editSongs', 'continue-song-edit': 'continueSongEdit', 'undo-song-edit': 'undoSongEdit',
 })
 // The operations after which every window shows something else.
 export const CATALOG_CHANGING_OPERATIONS = Object.freeze(['undo', 'set-field', 'lock-field', 'undo-field', 'apply-track-review', 'apply-album-suggestions', 'edit-songs', 'continue-song-edit', 'undo-song-edit'])
@@ -486,6 +486,7 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
     },
     // The editor's list of songs. applied: the change is complete, so every window shows something else.
     openSongs: request => songs.openSongs(request),
+    songCounts: request => songs.songCounts(request),
     songWindow: request => songs.songWindow(request),
     songSelection: request => songs.songSelection(request),
     editSongs: async request => finishedEdit(await songs.editSongs({ ...request, now: now() })),

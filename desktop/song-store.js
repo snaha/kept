@@ -15,7 +15,7 @@ import {
 // A query keeps the order it found, so a list scrolls by position and an edited song stays where it is until the query
 // runs again. The editor names songs by their positions in that list.
 
-export const SONG_METHODS = Object.freeze(['openSongs', 'songWindow', 'songSelection', 'editSongs', 'continueSongEdit'])
+export const SONG_METHODS = Object.freeze(['openSongs', 'songCounts', 'songWindow', 'songSelection', 'editSongs', 'continueSongEdit'])
 // Entry for the MIGRATIONS list of catalog-store.js.
 export const SONG_MIGRATION = `
   CREATE TABLE song_rows(asset_id TEXT PRIMARY KEY, album_id TEXT NOT NULL, available INTEGER NOT NULL, missing INTEGER NOT NULL, edits INTEGER NOT NULL,
@@ -130,6 +130,11 @@ export class SongStore {
     this.lists.set(listId, ids)
     for (const old of [...this.lists.keys()].slice(0, -MAX_OPEN_LISTS)) this.lists.delete(old)
     return { listId, total: ids.length, ranges: kept.size ? toRanges(ids.flatMap((id, position) => (kept.has(id) ? [position] : []))) : [], counts: this.counts(query) }
+  }
+  // What a query would list now, for an open list that keeps the songs it found.
+  songCounts(request) {
+    const query = normalQuery(request?.query), { where, values } = this.matching(query)
+    return { total: this.store.get(`SELECT count(*) AS songs FROM song_rows WHERE ${where}`, ...values).songs, counts: this.counts(query) }
   }
   listOf(listId) {
     const ids = this.lists.get(listId)

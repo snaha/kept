@@ -50,7 +50,8 @@ const stateOf = (field, locked) => {
 export function songRow(song, album) {
   const values = {}, states = {}
   const put = (name, value, state) => {
-    if (filled(value)) values[name] = value
+    // The music server's own words for a name the file does not have are no name.
+    if (filled(value) && !(name !== 'comment' && typeof value === 'string' && isPlaceholder(value))) values[name] = value
     if (state !== FIELD_STATES.file) states[name] = state
   }
   const { projected } = album

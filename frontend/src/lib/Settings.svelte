@@ -21,21 +21,22 @@
   import { downloadPlaybackLog } from './playback-log';
   import { bg, clearBackground, importBackground } from './background.svelte';
 
-  let { coversOnly = $bindable(), motion = $bindable(), initialTab = 'appearance', onclose }: { coversOnly: boolean; motion: boolean; initialTab?: string; onclose: () => void } = $props();
+  let { coversOnly = $bindable(), motion = $bindable(), initialTab = 'appearance', onclose, onmanage }: { coversOnly: boolean; motion: boolean; initialTab?: string; onclose: () => void; onmanage?: () => void } = $props();
   let dialog = $state<HTMLDialogElement>(null!);
   let content = $state<HTMLDivElement>(null!);
   let activeTab = $state(untrack(() => initialTab));
   let paste = $state(''), bad = $state(false);
   let backgroundFile = $state<HTMLInputElement>(null!);
-  const tabs = [
+  const tabs = $derived([
     { id: 'appearance', label: 'Appearance' },
+    ...(onmanage && window.musicCatalog?.openSongs ? [{ id: 'library', label: 'Library' }] : []),
     { id: 'advanced', label: 'Advanced' },
     // The change ledger lives in the desktop library, so there is nothing to list in a browser.
     // Sound analysis runs in the desktop app's background worker.
     ...(window.musicJobs ? [{ id: 'analysis', label: 'Analysis' }] : []),
     ...(window.musicCatalog ? [{ id: 'activity', label: 'Activity' }] : []),
     { id: 'notices', label: 'Licences' }
-  ];
+  ]);
   // The library's own catalog exists in the desktop app. Turning it on or off loads the library again, as the user asked.
   const catalogOffered = typeof window.musicCatalog?.catalogAlbums === 'function';
   const CATALOG_STATUS: Record<CatalogFallback, string> = {
@@ -171,6 +172,12 @@
           </details>
         </section>
 
+      {:else if activeTab === 'library'}
+        <section aria-labelledby="library-title">
+          <h2 id="library-title">Library</h2>
+          <p class="help">See every song with its metadata, find what is missing, and correct one song or many at once. Your music files are never modified.</p>
+          <Button onclick={() => onmanage?.()}>Manage library</Button>
+        </section>
       {:else if activeTab === 'analysis'}
         <AnalysisSettings />
       {:else if activeTab === 'activity'}

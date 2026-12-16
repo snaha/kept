@@ -30,6 +30,7 @@
   import { hasSource } from './traits';
   import { albumPlays, catalog, dig, digActive, digScore, resetDig, metadata, hasTraitReadings, traitReadings, warmColors, coverRevision } from './discovery.svelte';
   import CollectionDetails from './CollectionDetails.svelte';
+  import ManageLibrary from './manage-library.svelte';
   import Settings from './Settings.svelte';
   import { assistantAvailable, openAssistant } from './assistant.svelte';
   import { desktop } from './desktop.svelte';
@@ -157,7 +158,7 @@
   // the album view stays under the visualizer, as the expanded player does
   $effect(() => { if (player.queueOpen) library.details = undefined; }); // share and the visualizer open over the album, it stays underneath
   const docked = $derived(player.queueOpen && wideQueue.current)
-  const covered = $derived(!!library.details || (player.queueOpen && !docked))
+  const covered = $derived(!!library.details || player.view === 'songs' || (player.queueOpen && !docked))
   const currentDetails = $derived.by(() => { const selected = library.details; return selected ? library.tiles.find(tile => tile.id === selected.id) || selected : null; });
   const filtersOpen = $derived(toolbar.mode === 'filters');
   let discoveryId = $state('');
@@ -627,7 +628,8 @@
 {#if currentDetails}{#key currentDetails.id}<CollectionDetails tile={currentDetails} onclose={() => (library.details = undefined)} />{/key}{/if}
 {#if library.error || library.scan.error}<div class="library-status" role="alert">{library.error || library.scan.error}</div>{/if}
 
-{#if player.view === 'settings'}<Settings bind:coversOnly bind:motion initialTab={settingsTab} onclose={() => (player.view = '')} />{/if}
+{#if player.view === 'settings'}<Settings bind:coversOnly bind:motion initialTab={settingsTab} onclose={() => { if (player.view === 'settings') player.view = ''; }} onmanage={() => { settingsTab = 'library'; player.view = 'songs'; }} />{/if}
+{#if player.view === 'songs'}<ManageLibrary onclose={() => (player.view = '')} />{/if}
 
 <style>
   .scroll {

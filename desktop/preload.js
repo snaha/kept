@@ -59,6 +59,7 @@ contextBridge.exposeInMainWorld('musicCatalog', {
   albumSuggestions: request => catalogCall('album-suggestions', request),
   applyAlbumSuggestions: request => catalogCall('apply-album-suggestions', request),
   openSongs: request => catalogCall('open-songs', request),
+  songCounts: request => catalogCall('song-counts', request),
   songWindow: request => catalogCall('song-window', request),
   songSelection: request => catalogCall('song-selection', request),
   editSongs: request => catalogCall('edit-songs', request),

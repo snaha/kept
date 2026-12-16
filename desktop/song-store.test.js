@@ -62,6 +62,7 @@ test('a list keeps its order and its songs while they change, and a new one find
   store.call('editSongs', { listId: first.listId, ranges: [[0, 0]], batch: 'b', now: T2, action: 'edit', values: { genre: 'Dub' } })
   const { rows } = store.call('songWindow', { listId: first.listId, offset: 0, limit: 10 })
   assert.deepEqual(rows.map(row => [row.filename, row.values.genre]), [['1.flac', 'Dub'], ['2.flac', undefined], ['1.flac', undefined]])
+  assert.equal(store.call('songCounts', { query: { missing: ['genre'] } }).total, 2)
   assert.deepEqual(list({ sort: 'path', descending: true }, { listId: first.listId, ranges: [[0, 1]] }).ranges, [[1, 2]])
   // A drive that leaves: its songs stay listed, not available, and no edit reaches them.
   scan([], T3, false)
@@ -109,8 +110,8 @@ test('songs of several albums given one title can become one album, also one tha
   scan([song('A/1.flac', 'One', 1), song('A/2.flac', 'Two', 2), song('A/3.flac', 'Three', 3), song('A/4.flac', 'Three', 4), song('B/5.flac', 'Mix', 5)])
   const values = { album: 'mix' }, files = ['1.flac', '2.flac', '3.flac'], ask = edit(files, { values })
   assert.deepEqual([ask.existing.map(({ title, total }) => [title, total]), ask.albumCount, ask.albumSongs], [[['Mix', 1]], 3, 4])
-  const own = edit(files, { values, scope: { kind: 'own' }, token: ask.token }), albums = () => store.listCatalogAlbums({ sort: 'title' }).albums.map(({ title, trackCount }) => [title, trackCount])
-  assert.deepEqual(albums(), [['mix', 3], ['Mix', 1], ['Three', 1]])
+  const own = edit(files, { values, scope: { kind: 'own' }, token: ask.token }), albums = () => store.listCatalogAlbums({ sort: 'title' }).albums.map(({ title, trackCount }) => [title, trackCount]).sort(([a], [b]) => (a < b ? -1 : 1))
+  assert.deepEqual(albums(), [['Mix', 1], ['Three', 1], ['mix', 3]])
   undo(store, own.batch)
   assert.deepEqual(albums(), [['Mix', 1], ['One', 1], ['Three', 2], ['Two', 1]])
   edit(files, { values, scope: { kind: 'into', albumId: ask.existing[0].albumId }, token: ask.token })

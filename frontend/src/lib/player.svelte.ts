@@ -20,7 +20,7 @@ export const player = $state({
   get requesting() { return this.collectionOperations.length > 0; }, randomRequesting: false, requestRevision: 0, suspended: false, error: '',
   time: 0, duration: 0, order: 'normal' as Order, queueOpen: false, queueTab: 'queue' as 'queue' | 'history', shortcutsOpen: false, topHidden: false, visOpen: false,
   loadingCollectionId: '', volume: 100,
-  view: '' as '' | 'share' | 'settings', viewFrom: 'bottom' as 'bottom' | 'right',
+  view: '' as '' | 'share' | 'settings' | 'songs', viewFrom: 'bottom' as 'bottom' | 'right',
   get song() { return this.queue[this.index] as Track | undefined; },
 });
 

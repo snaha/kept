@@ -7,7 +7,7 @@ import { isPlaceholder } from './reconstruct-match.js'
 import { trackNumber } from './suggestion-sources.js'
 
 // Bump when the shape of a projected album changes: stored projections are then rebuilt on open.
-export const PROJECTION_FORMAT = 6
+export const PROJECTION_FORMAT = 7
 export const DEFAULT_SEARCH_LIMIT = 20
 export const MAX_SEARCH_LIMIT = 100
 export const CATALOG_SORTS = ['artist', 'title', 'added']

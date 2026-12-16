@@ -84,6 +84,7 @@ export type CatalogBridge = {
   // The editor's songs: a query keeps its order as a list, and songs are named by their positions in it. An edit that is
   // still 'running' is continued with its batch, and one Undo takes the whole batch back.
   openSongs(request: { query: SongQuery; keep?: SongChoice }): Promise<SongList>
+  songCounts(request: { query: SongQuery }): Promise<Pick<SongList, 'total' | 'counts'>>
   songWindow(request: { listId: string; offset: number; limit: number }): Promise<SongWindow>
   songSelection(request: SongChoice): Promise<SongSelection>
   editSongs(request: SongEdit): Promise<SongEditProgress | SongEditChoice>
@@ -93,14 +94,14 @@ export type CatalogBridge = {
   setConsent(request: { consent: ConsentKey; value: 'granted' | 'denied' }): Promise<ConsentRecord>
 }
 // The catalog store's side of the editor (desktop/song-store.js).
-export type SongEditor = Pick<CatalogBridge, 'openSongs' | 'songWindow' | 'songSelection'> & {
+export type SongEditor = Pick<CatalogBridge, 'openSongs' | 'songCounts' | 'songWindow' | 'songSelection'> & {
   editSongs(request: SongEdit & { now: number }): Promise<Omit<SongEditProgress, 'applied'> | SongEditChoice>
   continueSongEdit(request: { batch: string }): Promise<Omit<SongEditProgress, 'applied'>>
 }
 export type CatalogBridgeOperation = 'albums' | 'set-trait' | 'set-favorite' | 'migrate' | 'consent' | 'set-consent' | 'activity' | 'undo' | 'tool' | 'estimated-traits' | 'similar-albums'
   | 'catalog-albums' | 'catalog-album' | 'catalog-search' | 'playback-links' | 'album-review' | 'set-field' | 'lock-field' | 'undo-field'
   | 'track-review' | 'apply-track-review' | 'album-suggestions' | 'apply-album-suggestions'
-  | 'open-songs' | 'song-window' | 'song-selection' | 'edit-songs' | 'continue-song-edit' | 'undo-song-edit'
+  | 'open-songs' | 'song-counts' | 'song-window' | 'song-selection' | 'edit-songs' | 'continue-song-edit' | 'undo-song-edit'
 
 export const NAVIDROME_SOURCE_ID: string
 export const CATALOG_BRIDGE_METHODS: Readonly<Record<CatalogBridgeOperation, keyof CatalogBridge>>
