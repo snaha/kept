@@ -4,6 +4,7 @@ import path from 'node:path'
 
 const ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const MAX_ID_LENGTH = 48
+export const validAdapterId = id => typeof id === 'string' && ID.test(id) && id.length <= MAX_ID_LENGTH && id !== 'local'
 const REQUIRED = ['status', 'connect', 'disconnect', 'library', 'command', 'playback']
 
 // Trusted ESM extensions run in the main process. Import exactly the bytes verified here.
@@ -19,13 +20,15 @@ export function installedAdapters(directory) {
   }
   for (const entry of entries) {
     const id = entry.name
-    if (!entry.isDirectory() || !ID.test(id) || id.length > MAX_ID_LENGTH || id === 'local') continue
+    if (!entry.isDirectory() || !validAdapterId(id)) continue
     try {
       const folder = path.join(root, id)
       const digest = readFileSync(path.join(folder, 'enabled.sha256'), 'utf8').trim()
       const bytes = readFileSync(path.join(folder, 'adapter.mjs'))
       if (createHash('sha256').update(bytes).digest('hex') !== digest) throw new Error('Adapter checksum mismatch')
-      adapters.set(id, () => import(`data:text/javascript;base64,${bytes.toString('base64')}#${id}`))
+      const load = () => import(`data:text/javascript;base64,${bytes.toString('base64')}#${id}`)
+      load.hash = digest
+      adapters.set(id, load)
     } catch (error) {
       if (error.code !== 'ENOENT') console.error(`Kept: disabled ${id}`, error.message)
     }

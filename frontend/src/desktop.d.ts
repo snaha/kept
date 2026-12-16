@@ -41,6 +41,7 @@ interface Window {
     showData: () => Promise<string>;
     changeFolder: (mode?: 'replace' | 'add' | 'remove', folder?: string) => Promise<void>;
     restart: () => Promise<void>;
+    plugin?: import('./lib/plugin-manager').PluginManager
     onChange: (callback: (status: DesktopStatus) => void) => () => void;
     lanIp: () => Promise<string>;
     lanShare?: () => Promise<import('./lib/lan-catalog').LanShare | undefined>;

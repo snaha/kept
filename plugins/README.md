@@ -2,6 +2,31 @@
 
 One installed module supplies both a music collection and its player. Kept handles the album wall, playlists, search results, queue, listening history and transport controls. A provider owns authorization, retrieval and playback. Multiple providers can be connected together. No changes to the Kept source tree or release build are required for another service.
 
+## Install and manage from GitHub
+
+In the desktop app, open **Settings → Plugins**, paste a GitHub repository URL or `owner/repository`, then choose **Review**. Public repositories work without a GitHub account. For a private repository, Kept uses the existing GitHub CLI login on this computer. The account needs read access. Never enter a token in the repository field.
+
+Use **View code** to inspect the exact commit. Choose **Install** and confirm only if you trust the publisher and code. Use **Restart Kept** when ready to stop playback, then connect the service in **Settings → Online**. Restarting applies changes across the profile. You can install plugins without rebuilding Kept.
+
+- **Check for updates** compares the installed version to the latest commit on the default branch. Review and confirm each update. Disabled plugins remain disabled.
+- **Disable** keeps the plugin and its settings. **Enable** restores it on restart.
+- **Remove** deletes the module and installation records. Sign out in **Online** first to clear credentials. Sign out alone to hide the collection while keeping the plugin available.
+- For a local installation, review its repository and choose **Link**. Kept only links verified, byte-identical modules.
+
+## Publish a plugin
+
+Copy the two files in [tone-demo](tone-demo/) as a starting point. Put both files at the root of your repository’s default branch. Use a self-contained `adapter.mjs` as described below and a `kept-plugin.json` matching the module’s exported manifest. Each file must fit within 1 MiB.
+
+```json
+{
+  "apiVersion": 1,
+  "id": "my-library",
+  "name": "My Library"
+}
+```
+
+Use a display name of at most 64 characters. Keep credentials and private library data out of both files. Kept downloads both files from the same commit. It runs no package manager or repository install scripts. Test installation from the repository in a clean profile, then publish a change and verify that **Check for updates** offers that revision.
+
 ## Try the example
 
 Use a desktop build with the version 1 plugin loader. Find your profile with **Settings → Show data folder**. Quit that copy of Kept. From the repository root, set `KEPT_PROFILE` to that directory. The regular Mac profile is shown here.

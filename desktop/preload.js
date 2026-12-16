@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('desktop', {
   profiles: () => desktopCall('profiles'), switchProfile: (mode, name) => desktopCall('switch-profile', mode, name),
   showData: () => desktopCall('show-data'), changeFolder: (mode, folder) => desktopCall('change-folder', mode, folder),
   restart: () => desktopCall('restart'),
+  plugin: (action, value) => desktopCall('plugin', action, value),
   lanIp: () => desktopCall('lan-ip'), setFrame: on => desktopCall('set-frame', on),
   lanShare: () => desktopCall('lan-share'),
   onChange: callback => {

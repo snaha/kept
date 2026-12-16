@@ -10,6 +10,7 @@
   import SettingRow from './setting-row.svelte';
   import LookupToggle from './lookup-toggle.svelte';
   import AssistantSettings from './assistant-settings.svelte';
+  import PluginManager from './plugin-manager.svelte'
   import ProviderSettings from './provider-settings.svelte'
   import { installedProviders } from './providers.svelte'
   import AnalysisSettings from './analysis-settings.svelte';
@@ -38,6 +39,7 @@
     ...(window.desktop || manageOffered || window.musicJobs ? [{ id: 'library', label: 'Library' }] : []),
     // Everything that can send something to a service is in one place.
     { id: 'online', label: 'Online' },
+    ...(window.desktop?.plugin ? [{ id: 'plugins', label: 'Plugins' }] : []),
     { id: 'appearance', label: 'Appearance' },
     // The change ledger lives in the desktop library, so there is nothing to list in a browser.
     ...(window.musicCatalog ? [{ id: 'activity', label: 'Activity' }] : []),
@@ -196,6 +198,8 @@
           {#each installedProviders() as provider (provider.source)}
             <ProviderSettings {provider} />
           {/each}
+        {:else if activeTab === 'plugins'}
+          <PluginManager />
         {:else if activeTab === 'activity'}
           <ActivityPanel entries={activity.entries} onundo={undo} />
           {#if activity.error}<p class="setting-error" role="alert">{activity.error}</p>{/if}

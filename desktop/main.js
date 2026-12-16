@@ -32,6 +32,7 @@ import { createAssistant } from './assistant.js'
 import { createAssistantService } from './assistant-service.js'
 import { createAssistantSettings } from './assistant-settings.js'
 import { installedAdapters, startAdapter } from './features.js'
+import { pluginManager } from './plugin-manager.js'
 import { featureArgument } from './feature-argument.js'
 import { SPOTIFY_CONSENT, SPOTIFY_SOURCE } from '../shared/spotify-source.js'
 import { CatalogDatabase } from './catalog-database.js'
@@ -501,6 +502,18 @@ app.whenReady().then(async () => {
     try { validateDesktopRequest(name, args); return { value: await fn(event, ...args) }; }
     catch (error) { return { error: error.message }; }
   });
+  const managePlugin = pluginManager(profile.directory, adapters)
+  handleDesktop('plugin', (event, action, value) => managePlugin(action, value, async review => {
+    const removing = review.mode === 'Remove'
+    const result = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+      type: 'warning', message: `${review.mode} ${review.name}?`,
+      detail: removing
+        ? 'This removes the plugin files. Saved credentials and preferences remain in this profile. Sign out first to clear credentials.'
+        : `${review.repo}\nCommit ${review.sha}\n\nPlugins run with Kept’s full desktop permissions, including access to files and the network. Only proceed if you trust this code.`,
+      buttons: ['Cancel', removing ? 'Remove' : `Trust and ${review.mode.toLowerCase()}`], defaultId: 0, cancelId: 0,
+    })
+    return result.response === 1
+  }, url => shell.openExternal(url)))
   handleDesktop('status', () => desktopStatus());
   handleDesktop('lan-ip', () => lanIp());
   handleDesktop('lan-share', () => createLanShare(st?.sharePassword, shareAddresses()))
