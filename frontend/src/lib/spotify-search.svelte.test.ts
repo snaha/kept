@@ -37,7 +37,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   disposeCatalogSearch()
-  catalogSearch.spotifyTracks = []
   session.api = initialApi
   Object.assign(spotify, { connected: false, account: '' })
   vi.restoreAllMocks()
@@ -46,10 +45,10 @@ afterEach(() => {
 
 test('signed in and online, the library search also asks Spotify once typing settles', async () => {
   for (const query of ['m', 'mo', 'moo', 'moon']) startCatalogSearch(query, 'all')
-  await vi.waitFor(() => expect(catalogSearch.spotifyTracks.map(track => track.rawId)).toEqual([FIRST.id, SECOND.id]))
+  await vi.waitFor(() => expect(catalogSearch.providerResults[0].tracks.map(track => track.rawId)).toEqual([FIRST.id, SECOND.id]))
   expect(search.mock.calls).toEqual([['moon']])
-  expect(catalogSearch.spotifyTracks.every(track => track.source === 'spotify' && track.catalogRef?.kind === 'spotify')).toBe(true)
-  expect(catalogSearch.spotifyLoading).toBe(false)
+  expect(catalogSearch.providerResults[0].tracks.every(track => track.source === 'spotify' && track.catalogRef?.kind === 'spotify')).toBe(true)
+  expect(catalogSearch.providerLoading).toBe(false)
 })
 
 test('a local refresh of the same query neither cancels nor repeats the Spotify request', async () => {
@@ -59,7 +58,7 @@ test('a local refresh of the same query neither cancels nor repeats the Spotify 
   await vi.waitFor(() => expect(search).toHaveBeenCalledTimes(1))
   startCatalogSearch('moon', 'all') // a scan bumped the library revision
   answer.resolve([FIRST])
-  await vi.waitFor(() => expect(catalogSearch.spotifyTracks.map(track => track.rawId)).toEqual([FIRST.id]))
+  await vi.waitFor(() => expect(catalogSearch.providerResults[0].tracks.map(track => track.rawId)).toEqual([FIRST.id]))
   await settle()
   expect(search).toHaveBeenCalledTimes(1)
 })
@@ -70,10 +69,10 @@ test('a late answer for an abandoned query never replaces the current one', asyn
   startCatalogSearch('moon', 'all')
   await vi.waitFor(() => expect(search).toHaveBeenCalledTimes(1))
   startCatalogSearch('moon dance', 'all')
-  await vi.waitFor(() => expect(catalogSearch.spotifyTracks.map(track => track.rawId)).toEqual([SECOND.id]))
+  await vi.waitFor(() => expect(catalogSearch.providerResults[0].tracks.map(track => track.rawId)).toEqual([SECOND.id]))
   old.resolve([FIRST])
   await settle()
-  expect(catalogSearch.spotifyTracks.map(track => track.rawId)).toEqual([SECOND.id])
+  expect(catalogSearch.providerResults[0].tracks.map(track => track.rawId)).toEqual([SECOND.id])
 })
 
 test('Spotify stays out when signed out, offline or browsing local music only', async () => {
@@ -86,8 +85,8 @@ test('Spotify stays out when signed out, offline or browsing local music only', 
   startCatalogSearch('moon light', 'local')
   await settle()
   expect(search).not.toHaveBeenCalled()
-  expect(catalogSearch.spotifyTracks).toEqual([])
-  expect(catalogSearch.spotifyLoading).toBe(false)
+  expect(catalogSearch.providerResults).toEqual([])
+  expect(catalogSearch.providerLoading).toBe(false)
 })
 
 test('same-query local refresh preserves the Spotify failure and the Retry button asks again', async () => {
@@ -104,7 +103,7 @@ test('same-query local refresh preserves the Spotify failure and the Retry butto
   startCatalogSearch('moon', 'all')
   await expect.element(results.getByRole('alert')).toHaveTextContent(/Spotify.*rate limiting/)
   await results.getByRole('button', { name: 'Retry search' }).click()
-  await vi.waitFor(() => expect(catalogSearch.spotifyTracks).toHaveLength(2))
+  await vi.waitFor(() => expect(catalogSearch.providerResults[0].tracks).toHaveLength(2))
   expect(search).toHaveBeenCalledTimes(2)
   await expect.element(results.getByRole('alert')).not.toBeInTheDocument()
 })
@@ -112,12 +111,12 @@ test('same-query local refresh preserves the Spotify failure and the Retry butto
 test('changing the Spotify account retries the same query after a failure', async () => {
   search.mockRejectedValueOnce(new Error('Fixture account cannot search'))
   startCatalogSearch('moon', 'all')
-  await vi.waitFor(() => expect(catalogSearch.spotifyError).toContain('Fixture account cannot search'))
+  await vi.waitFor(() => expect(catalogSearch.providerResults[0].error).toContain('Fixture account cannot search'))
   spotify.account = 'fixture-other-account'
   startCatalogSearch('moon', 'all')
-  await vi.waitFor(() => expect(catalogSearch.spotifyTracks).toHaveLength(2))
+  await vi.waitFor(() => expect(catalogSearch.providerResults[0].tracks).toHaveLength(2))
   expect(search.mock.calls).toEqual([['moon'], ['moon']])
-  expect(catalogSearch.spotifyError).toBe('')
+  expect(catalogSearch.providerResults[0].error).toBe('')
 })
 
 test('an overlong query reaches local search in full and offers no Spotify Retry', async () => {
@@ -135,7 +134,7 @@ test('an overlong query reaches local search in full and offers no Spotify Retry
 
 test('Spotify songs render in their own section, labelled, with play and queue actions', async () => {
   startCatalogSearch('moon', 'all')
-  await vi.waitFor(() => expect(catalogSearch.spotifyTracks).toHaveLength(2))
+  await vi.waitFor(() => expect(catalogSearch.providerResults[0].tracks).toHaveLength(2))
   renderSearch()
   await tick()
   const section = document.querySelector('[aria-label="Spotify song results"]')!

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { render, cleanup } from 'vitest-browser-svelte'
 import { tick } from 'svelte'
-import SpotifySettings from './spotify-settings.svelte'
+import SpotifySettings from './provider-settings.svelte'
 import { disconnectSpotify, refreshSpotifyDevices, spotify, type SpotifyBridge, type SpotifyDevice, type SpotifyStatus } from './spotify.svelte'
 
 const KEPT_CLIENT_ID = 'b'.repeat(32)

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -6,18 +7,18 @@ import path from 'node:path'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
-import { installedAdapter } from './features.js'
+import { installedAdapters, startAdapter } from './features.js'
 import { featureArgument, featuresFromArgv } from './feature-argument.js'
 
 test('absent and modified modules stay disabled', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'kept-features-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
-  assert.equal(installedAdapter(directory), undefined)
+  assert.equal(installedAdapters(directory).size, 0)
   const root = path.join(directory, 'adapters', 'spotify')
   await mkdir(root, { recursive: true })
   await writeFile(path.join(root, 'enabled.sha256'), 'untrusted')
   await writeFile(path.join(root, 'adapter.mjs'), 'throw new Error()')
-  assert.equal(installedAdapter(directory), undefined)
+  assert.equal(installedAdapters(directory).size, 0)
 })
 
 test('a window learns exactly the features that are on', () => {
@@ -44,4 +45,42 @@ test('the preload gives the window a Spotify bridge only when the main process s
   assert.equal(off.includes('desktop'), true, 'the rest of the bridge is still there')
   assert.equal((await exposedBy(['electron'])).includes('musicSpotify'), false)
   assert.equal((await exposedBy(['electron', featureArgument({ spotify: true })])).includes('musicSpotify'), true)
+})
+
+test('two plugins own separate IDs and shutdown even when a sibling fails initialization', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'kept-providers-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  for (const id of ['one', 'two', 'broken', 'local']) {
+    const folder = path.join(directory, 'adapters', id)
+    await mkdir(folder, { recursive: true })
+    const code = `
+      export const manifest = { apiVersion: 1, id: '${id}', name: 'Test ${id}' }
+      export const createAdapter = ({ onChange, signal }) => ({
+        init() { if (manifest.id === 'broken') throw new Error('test failure') },
+        status() { return { connected: true, secret: 'private' } },
+        connect() {}, disconnect() {},
+        library({offset}) { return { collections: [{ id: 'same', title: 'Album', source: 'local' }], next: offset ? offset : 1 } },
+        command() {}, playback() {},
+        dispose() { if (!signal.aborted) throw new Error('not aborted') },
+      })`
+    await writeFile(path.join(folder, 'adapter.mjs'), code)
+    await writeFile(path.join(folder, 'enabled.sha256'), createHash('sha256').update(code).digest('hex'))
+  }
+  const modules = installedAdapters(directory)
+  assert.equal(modules.has('local'), false)
+  const broken = startAdapter('broken', modules.get('broken'), {})
+  await assert.rejects(broken.ready, /test failure/)
+  for (const id of ['one', 'two']) {
+    const { operations, ready, dispose } = startAdapter(id, modules.get(id), {})
+    const service = await ready
+    const status = await operations.status(service)
+    assert.equal(status.secret, undefined)
+    assert.equal(status.info.name, 'Test ' + id)
+    const { collections } = await operations.library(service, { kind: 'albums', offset: 0 })
+    assert.equal(collections[0].id, `plugin:${id}:album:same`)
+    assert.equal(await operations.command(service, { action: 'play', value: 'same' }), `plugin:${id}`)
+    await assert.rejects(operations.library(service, { kind: 'albums', offset: 1 }), /offset/)
+    await dispose()
+    await dispose()
+  }
 })

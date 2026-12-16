@@ -3,6 +3,7 @@ import { coverHash, uploadedCover } from '../../../shared/covers.js'
 import { coverUrl, session } from './api.svelte'
 import { primePlayback } from './catalog-source.svelte'
 import { resolveTrackPlayback } from './playback-ref'
+import { isTrackSource as isSource } from '../../../shared/contracts.js'
 import { isSpotifyTrackId } from '../../../shared/spotify-source.js'
 import { player, enqueue, next, play, prev, toggle, pause, setVolume, seek, setOrder, jumpRandom, jump, moveQueue, removeQueue, cancelCollectionLoading, isQueuePermutation, replayQueue, type Order } from './player.svelte'
 import { playDisplayed, pick, addCollection, gridFor, type Tile } from './library.svelte'
@@ -54,14 +55,13 @@ const optionalText = (value: unknown) => typeof value === 'string' ? value : und
 const optionalNumber = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : undefined
 const occurrenceIndex = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : undefined
 const isOrder = (value: unknown): value is Order => value === 'normal' || value === 'shuffle' || value === 'random'
-const isSource = (value: unknown): value is Source => value === 'local' || value === 'spotify'
 
-// A track names what to play by its catalog ref: a Navidrome song, a catalog asset or a Spotify track.
-// The ref must agree with the source, so a phone cannot pass a library track off as a Spotify one or the reverse.
+// The catalog ref and the source must name the same provider.
 function readCatalogRef(value: unknown, source: Source): CatalogRef | undefined | false {
   if (value === undefined) return source === 'local' ? undefined : false
   const ref = value as CatalogRef
   if (!ref || typeof ref !== 'object' || !text(ref.id)) return false
+  if (source.startsWith('plugin:')) return ref.kind === source && ref.id ? { kind: ref.kind, id: ref.id } : false
   if (source === 'spotify') return ref.kind === 'spotify' && isSpotifyTrackId(ref.id) ? { kind: 'spotify', id: ref.id } : false
   return ref.kind === 'navidrome' || ref.kind === 'asset' ? { kind: ref.kind, id: ref.id } : false
 }
@@ -95,8 +95,8 @@ function readTrack(value: unknown): Track | undefined {
   const t = value as Track
   if (!t || typeof t !== 'object' || !text(t.id) || !text(t.rawId) || !isSource(t.source) || typeof t.title !== 'string' || typeof t.available !== 'boolean') return undefined
   const catalogRef = readCatalogRef(t.catalogRef, t.source)
-  // Spotify playback is observed by the track's raw id, so it must name the same track as the ref.
-  if (catalogRef === false || (t.source === 'spotify' && catalogRef?.id !== t.rawId)) return undefined
+  // Remote playback reports the provider's raw ID.
+  if (catalogRef === false || (t.source !== 'local' && catalogRef?.id !== t.rawId) || (t.source.startsWith('plugin:') && t.id !== `${t.source}:track:${t.rawId}`)) return undefined
   const coverId = optionalText(t.coverId)
   return {
     id: t.id, rawId: t.rawId, source: t.source, title: t.title, available: t.available, catalogRef,

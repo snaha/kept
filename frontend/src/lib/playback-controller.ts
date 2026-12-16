@@ -47,7 +47,7 @@ export class PlaybackController {
       if (outgoing) {
         try { await this.adapters[outgoing]?.pause() }
         catch (error) {
-          if (outgoing !== 'spotify' || track.source !== 'local') throw error
+          if (outgoing === 'local' || track.source !== 'local') throw error
           this.releaseSource(outgoing)
         }
       }

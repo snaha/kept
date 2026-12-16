@@ -67,6 +67,10 @@ sudo apt install ./kept-desktop_*_amd64.deb
   home network. HTTP sharing is unencrypted on ordinary Wi-Fi; use a trusted network or Tailscale.
 - Ctrl+Q quits the app, or Cmd+Q on macOS.
 
+## Library plugins
+
+Desktop plugins can add albums, playlists, search and playback to the same queue as local music. See the [contributor guide and working example](plugins/README.md) to create or install a provider. Only install code you trust. Plugins run with Kept’s desktop permissions.
+
 ## Preview builds
 
 Previews have their own library and preferences. You can start fresh, copy an existing Kept profile after quitting it, or continue a previous preview. Settings → About shows the active build and lets you switch profiles. Music folders are under Settings → Library.

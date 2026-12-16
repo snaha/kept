@@ -19,7 +19,7 @@
   import { library, playDisplayed, setMode, type Mode, type Tile } from './library.svelte';
   import { session } from './api.svelte';
   import CatalogSearch from './CatalogSearch.svelte';
-  import { spotify } from './spotify.svelte';
+  import { providerName, providers } from './providers.svelte';
   import { catalogSearch, startCatalogSearch, captureCatalogSearch, restoreCatalogSearch } from './catalog-search.svelte';
   import { player, collectionPlayback } from './player.svelte';
   import CollectionPlayback from './CollectionPlayback.svelte';
@@ -90,7 +90,7 @@
   let wallTop = 0
   let filteredTop = 0
   const otherMatches = $derived.by(() => {
-    const songs = catalogSearch.tracks.length + catalogSearch.spotifyTracks.length
+    const songs = catalogSearch.tracks.length + catalogSearch.providerCount
     const others = catalogSearch.collections.filter(tile => tile.kind === (library.mode === 'albums' ? 'playlist' : 'album')).length
     const collection = library.mode === 'albums' ? 'playlist' : 'album'
     return [[songs, 'song'], [catalogSearch.artists.length, 'artist'], [others, collection]]
@@ -148,7 +148,7 @@
   const catalogRevision = $derived(library.revision);
   $effect(() => {
     const term = query.trim().slice(0, 500), source = library.source;
-    session.api; searchAccount; catalogRevision; spotify.connected; spotify.account;
+    session.api; searchAccount; catalogRevision; for (const { state } of providers) { state.connected; state.account }
     return untrack(() => startCatalogSearch(term, source));
   });
   let artistFilter = $state('');
@@ -529,7 +529,7 @@
     {#if searching && !extended}
       <div class="matches">
         <strong>{shown.length} {library.mode === 'albums' ? (shown.length === 1 ? 'album' : 'albums') : (shown.length === 1 ? 'playlist' : 'playlists')} matching</strong>
-        <span role="status">{otherMatches ? `Also ${otherMatches}` : catalogSearch.loading || catalogSearch.spotifyLoading ? 'Searching…' : ''}</span>
+        <span role="status">{otherMatches ? `Also ${otherMatches}` : catalogSearch.loading || catalogSearch.providerLoading ? 'Searching…' : ''}</span>
         <button onclick={extendSearch} aria-label="Search all music" aria-keyshortcuts="Enter">Search all music <kbd aria-hidden="true">↵</kbd></button>
       </div>
     {/if}
@@ -576,14 +576,14 @@
             <span class="result-art" class:glossy-sleeve={gloss && !!t.cover}>
               {#if t.cover}<img src={t.cover} alt="" draggable="false" loading="lazy" />{/if}
             </span>
-            <span class="tile-info"><span class="tile-title">{t.title}<small>{t.sub}{t.source === 'spotify' ? ' · Spotify' : ''}</small></span></span>
+            <span class="tile-info"><span class="tile-title">{t.title}<small>{t.sub}{t.source === 'local' ? '' : ` · ${providerName(t.source)}`}</small></span></span>
           {:else if t.cover && (warmed.has(t.cover) || near(index))}<img src={t.cover} alt="" draggable="false" onload={() => warmed.add(t.cover)} />{/if}
         </button>
         <div class="tile-play"><CollectionPlayback collection={t} compact ononly={() => onpick(t)} onplay={() => { if (!t.available) library.details = t; else pick(t); }} /></div>
         {#if t.kind === 'playlist'}
-          <span class="playlist-title" aria-hidden="true">{t.title}{t.source === 'spotify' ? ' · Spotify' : ''}</span>
+          <span class="playlist-title" aria-hidden="true">{t.title}{t.source === 'local' ? '' : ` · ${providerName(t.source)}`}</span>
         {:else if !extended}
-          <div class="tile-info"><span class="tile-title">{t.title}<small>{t.sub}{t.source === 'spotify' ? ' · Spotify' : ''}</small></span></div>
+          <div class="tile-info"><span class="tile-title">{t.title}<small>{t.sub}{t.source === 'local' ? '' : ` · ${providerName(t.source)}`}</small></span></div>
         {/if}
       </div>
 {/snippet}

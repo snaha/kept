@@ -153,29 +153,33 @@ contextBridge.exposeInMainWorld('musicSound', {
   clear: () => soundCall('clear'),
 })
 
-// Spotify, playback only. The main process holds the tokens: the window gets a status and a few commands.
-const spotifyCall = async (operation, request) => {
-  const reply = await ipcRenderer.invoke(`spotify:${operation}`, request)
-  if (reply.error) throw new Error(reply.error)
-  return reply.value
-}
-// A trial feature: only a profile that turned it on gets the bridge (features.js).
-if (featuresFromArgv(process.argv).has('spotify')) {
-  contextBridge.exposeInMainWorld('musicSpotify', {
-    status: () => spotifyCall('status'),
-    connect: clientId => spotifyCall('connect', clientId),
-    disconnect: () => spotifyCall('disconnect'),
-    devices: () => spotifyCall('devices'),
-    selectDevice: id => spotifyCall('select-device', id),
-    open: ref => spotifyCall('open', ref),
-    library: page => spotifyCall('library', page),
-    search: query => spotifyCall('search', query),
-    command: (action, value) => spotifyCall('command', { action, value }),
-    playback: () => spotifyCall('playback'),
+function providerBridge(channel) {
+  const call = async (operation, request) => {
+    const reply = await ipcRenderer.invoke(`${channel}:${operation}`, request)
+    if (reply.error) throw new Error(reply.error)
+    return reply.value
+  }
+  return {
+    status: () => call('status'),
+    connect: clientId => call('connect', clientId),
+    disconnect: () => call('disconnect'),
+    devices: () => call('devices'),
+    selectDevice: id => call('select-device', id),
+    open: ref => call('open', ref),
+    library: page => call('library', page),
+    search: query => call('search', query),
+    command: (action, value) => call('command', { action, value }),
+    playback: () => call('playback'),
     onChange: callback => {
       const listener = (_event, status) => callback(status)
-      ipcRenderer.on('spotify:changed', listener)
-      return () => ipcRenderer.removeListener('spotify:changed', listener)
+      ipcRenderer.on(`${channel}:changed`, listener)
+      return () => ipcRenderer.removeListener(`${channel}:changed`, listener)
     },
-  })
+  }
 }
+
+const features = featuresFromArgv(process.argv)
+if (features.has('spotify')) contextBridge.exposeInMainWorld('musicSpotify', providerBridge('spotify'))
+const channels = [...features].filter(key => key.startsWith('provider-'))
+if (channels.length) contextBridge.exposeInMainWorld('musicProviders',
+  Object.fromEntries(channels.map(channel => [channel.slice('provider-'.length), providerBridge(channel)])))

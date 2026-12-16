@@ -1,9 +1,9 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { createSpotifyAdapter, SPOTIFY_POLL_MS, type SpotifyPlayback } from './spotify-adapter'
+import { createProviderAdapter, PROVIDER_POLL_MS, type ProviderPlayback } from './provider-adapter'
 import { spotifyTrack } from './spotify-track'
 
 const TRACK_ID = 'fakeTrackForAdapter1'
-const RETRY_AFTER_MS = SPOTIFY_POLL_MS * 5
+const RETRY_AFTER_MS = PROVIDER_POLL_MS * 5
 const TRACK_DURATION = 120
 const TRACK_PROGRESS = 30
 const track = spotifyTrack({ id: TRACK_ID, title: '', artist: '', album: '', duration: TRACK_DURATION })
@@ -11,9 +11,10 @@ const track = spotifyTrack({ id: TRACK_ID, title: '', artist: '', album: '', dur
 function setup() {
   vi.useFakeTimers()
   let ready = true
-  const playback = vi.fn<() => Promise<SpotifyPlayback>>()
+  const playback = vi.fn<() => Promise<ProviderPlayback>>()
   const observer = { progress: vi.fn(), ended: vi.fn(), lost: vi.fn(), paused: vi.fn(), resumed: vi.fn() }
-  const adapter = createSpotifyAdapter({
+  const adapter = createProviderAdapter({
+    name: () => 'Spotify',
     commands: { command: async action => action === 'play' ? 'test-device' : undefined, playback },
     observer,
     ready: () => ready,
@@ -30,7 +31,7 @@ test('a rate-limited poll waits for Retry-After and then reports the same track 
   playback.mockResolvedValue({ deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: TRACK_PROGRESS, duration: TRACK_DURATION })
 
   await adapter.start(track)
-  await vi.advanceTimersByTimeAsync(SPOTIFY_POLL_MS)
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
   await vi.advanceTimersByTimeAsync(RETRY_AFTER_MS - 1)
   expect(playback).toHaveBeenCalledTimes(1)
   expect(observer.lost).not.toHaveBeenCalled()
@@ -41,10 +42,10 @@ test('a rate-limited poll waits for Retry-After and then reports the same track 
 
 test('a rate-limit response that arrives after pause cannot start another poll', async () => {
   const { adapter, playback, observer } = setup()
-  let deliver!: (state: SpotifyPlayback) => void
+  let deliver!: (state: ProviderPlayback) => void
   playback.mockReturnValue(new Promise(resolve => { deliver = resolve }))
   await adapter.start(track)
-  await vi.advanceTimersByTimeAsync(SPOTIFY_POLL_MS)
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
   await adapter.pause()
   deliver({ retryAfterMs: RETRY_AFTER_MS })
   await vi.advanceTimersByTimeAsync(RETRY_AFTER_MS)
@@ -59,7 +60,7 @@ test('a revoked sign-in stops polling and reports lost playback', async () => {
     throw new Error('Sign in again')
   })
   await adapter.start(track)
-  await vi.advanceTimersByTimeAsync(SPOTIFY_POLL_MS * 2)
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * 2)
   expect(playback).toHaveBeenCalledTimes(1)
   expect(observer.lost).toHaveBeenCalledTimes(1)
 })

@@ -10,7 +10,8 @@
   import SettingRow from './setting-row.svelte';
   import LookupToggle from './lookup-toggle.svelte';
   import AssistantSettings from './assistant-settings.svelte';
-  import SpotifySettings from './spotify-settings.svelte';
+  import ProviderSettings from './provider-settings.svelte'
+  import { installedProviders } from './providers.svelte'
   import AnalysisSettings from './analysis-settings.svelte';
   import { assistantAvailable } from './assistant.svelte';
   import { consent, setLookupConsent } from './consent.svelte';
@@ -192,7 +193,9 @@
             <SoundSettings />
           </SettingGroup>
           {#if assistantAvailable()}<AssistantSettings />{/if}
-          <SpotifySettings />
+          {#each installedProviders() as provider (provider.source)}
+            <ProviderSettings {provider} />
+          {/each}
         {:else if activeTab === 'activity'}
           <ActivityPanel entries={activity.entries} onundo={undo} />
           {#if activity.error}<p class="setting-error" role="alert">{activity.error}</p>{/if}

@@ -1,27 +1,27 @@
-import { SPOTIFY_PAUSE_TIMEOUT_MS } from '../../../shared/spotify-source.js'
 import type { PlaybackAdapter } from './playback-controller'
 import type { Track } from './music'
 import type { PlaybackRef } from './playback-ref'
 
 // What the main process offers (the installed provider through preload.js). The adapter never sees a token.
-export type SpotifyRemoteState = { deviceId: string; playing: boolean; progress: number; trackId: string; duration: number }
-export type SpotifyPlayback = SpotifyRemoteState | { retryAfterMs: number } | undefined
-export type SpotifyCommands = {
+export type ProviderRemoteState = { deviceId: string; playing: boolean; progress: number; trackId: string; duration: number }
+export type ProviderPlayback = ProviderRemoteState | { retryAfterMs: number } | undefined
+export type ProviderCommands = {
   command(action: 'play' | 'pause' | 'resume' | 'seek', value?: string | number): Promise<string | undefined>
-  playback(): Promise<SpotifyPlayback>
+  playback(): Promise<ProviderPlayback>
 }
-export type SpotifyObserver = {
+export type ProviderObserver = {
   progress(trackId: string, seconds: number, duration: number): void
   ended(trackId: string, devicePlaying: boolean): void
-  // Spotify is playing something else, or the device went away: playback is no longer ours to report.
+  // The provider is playing something else, or the device went away: playback is no longer ours to report.
   lost(message: string): void
   // The device paused or resumed this track without Kept: the controls follow.
   paused(trackId: string): void
   resumed(trackId: string): void
 }
-export type SpotifyAdapterOptions = {
-  commands: SpotifyCommands
-  observer: SpotifyObserver
+export type ProviderAdapterOptions = {
+  name(): string
+  commands: ProviderCommands
+  observer: ProviderObserver
   ready(): boolean
   connected?(): boolean
   // Synchronous: play and skip never wait on a lookup.
@@ -32,17 +32,15 @@ export type SpotifyAdapterOptions = {
   clock?: () => number
 }
 
-export const SPOTIFY_POLL_MS = 1000
+const PAUSE_TIMEOUT_MS = 1000
+export const PROVIDER_POLL_MS = 1000
 const END_WINDOW_SECONDS = 2
 const END_JITTER_SECONDS = 0.5
 const MS_PER_SECOND = 1000
 const MAX_TIMER_MS = 2_147_483_647
-export const SPOTIFY_NOT_READY = 'Sign in to Spotify in Settings to play this track.'
-export const SPOTIFY_UNRESOLVED = 'This Spotify track cannot be played.'
-
-// Spotify plays on the user's own Connect device. Kept only sends commands and watches the position; the
+// Plugins own their playback device. Kept only sends commands and watches the position; the
 // audio never passes through the app, so nothing here can analyse, cache or capture it.
-export function createSpotifyAdapter({ commands, observer, ready, connected = ready, resolve, pollMs = SPOTIFY_POLL_MS, setTimer = (run, ms) => setTimeout(run, ms), clearTimer = handle => clearTimeout(handle as ReturnType<typeof setTimeout>), clock = Date.now }: SpotifyAdapterOptions): PlaybackAdapter & { stop(): void } {
+export function createProviderAdapter({ name, commands, observer, ready, connected = ready, resolve, pollMs = PROVIDER_POLL_MS, setTimer = (run, ms) => setTimeout(run, ms), clearTimer = handle => clearTimeout(handle as ReturnType<typeof setTimeout>), clock = Date.now }: ProviderAdapterOptions): PlaybackAdapter & { stop(): void } {
   let owner = 0
   let timer: unknown
   let current: { trackId: string; duration: number; deviceId: string } | undefined
@@ -52,7 +50,7 @@ export function createSpotifyAdapter({ commands, observer, ready, connected = re
   const stop = () => { stopPolling(); current = undefined }
   const idOf = (track: Track) => {
     const ref = resolve(track)
-    return ref?.kind === 'spotify-track' ? ref.trackId : undefined
+    return ref?.kind === 'spotify-track' || ref?.kind === 'plugin-track' ? ref.trackId : undefined
   }
 
   // One poll at a time, owned by a generation: a poll that outlives a pause, a skip or a sign-out is dropped.
@@ -64,10 +62,10 @@ export function createSpotifyAdapter({ commands, observer, ready, connected = re
     const expected = current
     if (!connected()) {
       stop()
-      observer.lost(SPOTIFY_NOT_READY)
+      observer.lost(`Sign in to ${name()} in Settings to play this track.`)
       return
     }
-    let state: SpotifyPlayback
+    let state: ProviderPlayback
     try {
       state = await commands.playback()
     } catch {
@@ -81,19 +79,19 @@ export function createSpotifyAdapter({ commands, observer, ready, connected = re
     }
     if (state && state.deviceId !== expected.deviceId) {
       stop()
-      observer.lost('Spotify moved to another device. Press play to take it back.')
+      observer.lost(`${name()} moved to another device. Press play to take it back.`)
       return
     }
     if (!state || state.trackId !== expected.trackId) {
       const finished = last?.playing && last.progress + (clock() - last.at) / MS_PER_SECOND >= expected.duration - END_JITTER_SECONDS && expected.duration > 0
       if (finished && state?.playing) {
-        // Spotify autoplayed on the same device. Keep control so the queue can pause it.
+        // The provider autoplayed on the same device. Keep control so the queue can pause it.
         stopPolling()
         observer.ended(expected.trackId, true)
       } else {
         stop()
         if (finished) observer.ended(expected.trackId, false)
-        else observer.lost('Spotify is playing something else. Press play to take it back.')
+        else observer.lost(`${name()} is playing something else. Press play to take it back.`)
       }
       return
     }
@@ -109,17 +107,17 @@ export function createSpotifyAdapter({ commands, observer, ready, connected = re
 
   return {
     available(track) {
-      if (!ready()) throw new Error(SPOTIFY_NOT_READY)
-      if (!idOf(track)) throw new Error(SPOTIFY_UNRESOLVED)
+      if (!ready()) throw new Error(`Sign in to ${name()} in Settings to play this track.`)
+      if (!idOf(track)) throw new Error(`This ${name()} track cannot be played.`)
     },
     async prepare() {},
     async start(track) {
-      if (!ready()) throw new Error(SPOTIFY_NOT_READY)
+      if (!ready()) throw new Error(`Sign in to ${name()} in Settings to play this track.`)
       const trackId = idOf(track)
-      if (!trackId) throw new Error(SPOTIFY_UNRESOLVED)
+      if (!trackId) throw new Error(`This ${name()} track cannot be played.`)
       stop()
       const deviceId = await commands.command('play', trackId)
-      if (!deviceId) throw new Error('Spotify did not confirm a playback device.')
+      if (!deviceId) throw new Error(`${name()} did not confirm a playback device.`)
       const mine = ++owner
       current = { trackId, duration: track.duration ?? 0, deviceId }
       last = { progress: 0, playing: true, at: clock() }
@@ -133,7 +131,7 @@ export function createSpotifyAdapter({ commands, observer, ready, connected = re
         await Promise.race([
           commands.command('pause'),
           new Promise<never>((_, reject) => {
-            deadline = setTimeout(() => reject(new Error('Spotify did not confirm the pause.')), SPOTIFY_PAUSE_TIMEOUT_MS)
+            deadline = setTimeout(() => reject(new Error(`${name()} did not confirm the pause.`)), PAUSE_TIMEOUT_MS)
           }),
         ])
       } finally { clearTimeout(deadline) }

@@ -31,7 +31,7 @@ import { createHistoryStats } from './tool-services.js'
 import { createAssistant } from './assistant.js'
 import { createAssistantService } from './assistant-service.js'
 import { createAssistantSettings } from './assistant-settings.js'
-import { installedAdapter } from './features.js'
+import { installedAdapters, startAdapter } from './features.js'
 import { featureArgument } from './feature-argument.js'
 import { SPOTIFY_CONSENT, SPOTIFY_SOURCE } from '../shared/spotify-source.js'
 import { CatalogDatabase } from './catalog-database.js'
@@ -63,13 +63,15 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 const build = readJSON(path.join(here, 'build-info.json'), { version: app.getVersion(), channel: 'stable', commit: '', branch: '', builtAt: '', runUrl: '' });
 app.setName(build.channel === 'preview' ? 'Kept Preview' : 'Kept')
 const trialFeatures = {}
-let adapter
+const PROVIDER_SHUTDOWN_MS = 2000
+const providers = []
+let adapters = new Map()
 let profile, config, launchError = '', hasInstanceLock = false;
 try {
   profile = launchProfile({ argv: process.argv.slice(1), env: process.env, appData: app.getPath('appData'), channel: build.channel });
   mkdirSync(profile.directory, { recursive: true, mode: 0o700 });
-  adapter = installedAdapter(profile.directory)
-  trialFeatures.spotify = !!adapter
+  adapters = installedAdapters(profile.directory)
+  for (const id of adapters.keys()) trialFeatures[id === 'spotify' ? id : `provider-${id}`] = true
   app.setPath('userData', profile.directory);
   app.setPath('sessionData', profile.directory);
   hasInstanceLock = app.requestSingleInstanceLock();
@@ -433,37 +435,24 @@ app.whenReady().then(async () => {
     trusted(event)
     try { return { value: await call(request, event.sender) } } catch (error) { return { error: error.message } }
   })
-  if (adapter) {
-    // Load only the explicitly installed module. Its API client and credentials stay outside the renderer.
-    const service = adapter().then(({ createAdapter }) => createAdapter({
-      directory: path.join(profile.directory, 'spotify'), safeStorage,
+  for (const [id, load] of adapters) {
+    const channel = id === 'spotify' ? id : `provider-${id}`
+    const provider = startAdapter(id, load, {
+      directory: id === 'spotify' ? path.join(profile.directory, id) : path.join(profile.directory, 'provider-data', id),
+      safeStorage,
       openExternal: url => shell.openExternal(url),
-      onChange: status => sendToWindows('spotify:changed', status),
+      onChange: status => sendToWindows(`${channel}:changed`, status),
       onConsent: async value => {
+        if (id !== 'spotify') return
         await catalogDatabase.service.registerSource(SPOTIFY_SOURCE)
         await catalogDatabase.service.setConsent({ consent: SPOTIFY_CONSENT, value, decidedAt: Date.now() })
       },
-    })).then(async provider => {
-      await provider.init()
-      return provider
     })
-    void service.catch(error => console.error('Kept adapter:', error.message))
-    const spotifyRequests = {
-      status: provider => provider.status(),
-      connect: (provider, id) => provider.connect(id),
-      disconnect: provider => provider.disconnect(),
-      devices: provider => provider.devices(),
-      'select-device': (provider, id) => provider.selectDevice(id),
-      search: (provider, query) => provider.search(query),
-      open: (provider, ref) => provider.open(ref),
-      library: (provider, page) => provider.library(page),
-      command: (provider, { action, value }) => provider.command(action, value),
-      playback: provider => provider.playback(),
-    }
-    for (const [name, call] of Object.entries(spotifyRequests)) ipcMain.handle(`spotify:${name}`, async (event, request) => {
+    providers.push(provider)
+    for (const [name, call] of Object.entries(provider.operations)) ipcMain.handle(`${channel}:${name}`, async (event, request) => {
       trusted(event)
       try {
-        return { value: await call(await service, request) }
+        return { value: await call(await provider.ready, request) }
       } catch (error) { return { error: error.message } }
     })
   }
@@ -736,6 +725,15 @@ app.on('before-quit', event => {
   clearTimeout(catalogChangeTimer)
   roots.stop()
   void (async () => {
+    if (providers.length) {
+      let deadline
+      try {
+        await Promise.race([
+          Promise.allSettled(providers.map(provider => provider.dispose())),
+          new Promise(resolve => { deadline = setTimeout(resolve, PROVIDER_SHUTDOWN_MS) }),
+        ])
+      } finally { clearTimeout(deadline) }
+    }
     await stopServices();
     await tidy?.dispose()
     await library?.stop().catch(error => console.error('Kept cleanup:', error))

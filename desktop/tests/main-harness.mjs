@@ -57,7 +57,7 @@ export async function mainHarness({ setupComplete = false, musicFolders = [], mi
         return {
           init: () => state.spotifyConfig.promise,
           status: () => ({ connected: false, clientId: ${JSON.stringify(spotifyClientId)} }),
-          library: page => page,
+          library: () => ({ collections: [] }),
         }
       }`
     await writeFile(path.join(root, 'adapter.mjs'), code)

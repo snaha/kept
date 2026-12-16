@@ -4,8 +4,7 @@ import { metadata } from './discovery.svelte';
 import { localCatalog } from './local-catalog';
 import { catalogSearchFor, type SearchCatalog } from './catalog-source.svelte'
 import { player } from './player.svelte';
-import { spotify, spotifyBridge } from './spotify.svelte'
-import { spotifyTrack } from './spotify-track'
+import { providers, type Provider } from './providers.svelte'
 import { SPOTIFY_SEARCH_MAX_QUERY } from '../../../shared/spotify-source.js'
 import { type Collection, type Track, type Source } from './music';
 
@@ -25,7 +24,11 @@ class CatalogSearchState {
   query = $state(''); source = $state<Source | 'all'>('all');
   collections = $state.raw<Collection[]>([]); artists = $state.raw<Collection[]>([]); tracks = $state.raw<Track[]>([]);
   loading = $state(false); errors = $state<Record<string, string>>({}); moreLocal = $state(false);
-  spotifyTracks = $state.raw<Track[]>([]); spotifyLoading = $state(false); spotifyError = $state('');
+  get providerResults() {
+    return searches.filter(search => this.source === 'all' || this.source === search.provider.source)
+  }
+  get providerCount() { return this.providerResults.reduce((total, result) => total + result.tracks.length, 0) }
+  get providerLoading() { return this.providerResults.some(result => result.loading) }
 }
 export const catalogSearch = new CatalogSearchState();
 type Snapshot = { collections: Collection[]; artists: Collection[]; tracks: Track[]; playlists: Collection[] };
@@ -42,59 +45,72 @@ function publish() {
   const collections = localReady ? incoming.collections : catalogSearch.collections.filter(item => item.kind !== 'playlist');
   const playlists = playlistsReady ? incoming.playlists : catalogSearch.collections.filter(item => item.kind === 'playlist');
   catalogSearch.collections = reconcile(catalogSearch.collections, merge(merge(collections, playlists),
-    catalogSearch.collections.filter(item => item.source === 'spotify')));
+    catalogSearch.collections.filter(item => item.source !== 'local')));
   if (localReady) { catalogSearch.artists = reconcile(catalogSearch.artists, incoming.artists); catalogSearch.tracks = reconcile(catalogSearch.tracks, incoming.tracks); }
 }
 let generation = 0, timer: ReturnType<typeof setTimeout> | undefined;
-// Spotify answers one query at a time over the internet, under a quota: it waits for typing to settle and keeps
-// its own owner, so local refreshes (a scan, a revision) neither cancel nor repeat it.
-const SPOTIFY_SEARCH_DELAY_MS = 400
-let spotifyGeneration = 0, spotifyTimer: ReturnType<typeof setTimeout> | undefined, spotifyKey = ''
 const trackMatches = (track: Track, words: string[]) => words.every(word => normalizeSearch([track.title, track.artist, track.album, ...(track.origins ?? []).map(origin => origin.title)].join(' ')).includes(word))
-function stopSpotifySearch() {
-  spotifyGeneration++
-  clearTimeout(spotifyTimer)
-  spotifyKey = ''
-  catalogSearch.spotifyLoading = false
-  catalogSearch.spotifyError = ''
-}
-function searchSpotify(query: string, words: string[], retry = false) {
-  const bridge = spotifyBridge()
-  if (!bridge || !words.length || query.length > SPOTIFY_SEARCH_MAX_QUERY || !spotify.connected || spotify.signingOut) {
-    stopSpotifySearch()
-    catalogSearch.spotifyTracks = []
-    return
+
+// Query, retry and cancellation belong to one provider. A local scan or another
+// provider's response must never spend this provider's quota again.
+const SEARCH_DELAY_MS = 400
+class ProviderSearch {
+  tracks = $state.raw<Track[]>([])
+  loading = $state(false)
+  error = $state('')
+  key = ''
+  private owner = 0
+  private timer?: ReturnType<typeof setTimeout>
+  readonly provider: Provider
+  constructor(provider: Provider) { this.provider = provider }
+
+  stop() {
+    this.owner++
+    clearTimeout(this.timer)
+    this.key = ''
+    this.loading = false
+    this.error = ''
+    this.tracks = []
   }
-  const key = JSON.stringify([spotify.account, query])
-  if (key === spotifyKey && !retry) return // already attempted or on its way
-  if (!includes('spotify') || navigator.onLine === false) {
-    if (key !== spotifyKey) {
-      stopSpotifySearch()
-      catalogSearch.spotifyTracks = []
+
+  run(query: string, words: string[], retry = false) {
+    const { state, source, bridge, toTrack } = this.provider
+    const api = bridge()
+    if (!api || !words.length || !state.info.search || !state.connected || state.signingOut ||
+      (source === 'spotify' && query.length > SPOTIFY_SEARCH_MAX_QUERY)) return this.stop()
+    const key = JSON.stringify([state.account, query])
+    if (key === this.key && !retry) return
+    if (!includes(source) || navigator.onLine === false) {
+      if (key !== this.key) this.stop()
+      return
     }
-    return
+    const account = state.account
+    const previous = this.tracks.filter(track => trackMatches(track, words))
+    const sameAccount = this.account === account
+    this.stop()
+    if (sameAccount) this.tracks = previous
+    this.key = key
+    this.account = account
+    const mine = this.owner
+    const current = () => mine === this.owner && state.connected && state.account === account
+    this.loading = true
+    this.timer = setTimeout(async () => {
+      if (!current()) return
+      try {
+        const results = await api.search(query)
+        if (current()) this.tracks = reconcile(this.tracks, merge([], results.map(toTrack)))
+      } catch (error) {
+        if (current()) this.error = (error as Error).message
+      } finally {
+        if (current()) this.loading = false
+      }
+    }, SEARCH_DELAY_MS)
   }
-  stopSpotifySearch()
-  spotifyKey = key
-  const mine = spotifyGeneration
-  catalogSearch.spotifyTracks = catalogSearch.spotifyTracks.filter(track => trackMatches(track, words))
-  catalogSearch.spotifyLoading = true
-  spotifyTimer = setTimeout(async () => {
-    try {
-      const results = await bridge.search(query)
-      if (mine !== spotifyGeneration) return
-      catalogSearch.spotifyTracks = reconcile(catalogSearch.spotifyTracks, results.map(spotifyTrack))
-    } catch (error) {
-      if (mine !== spotifyGeneration) return
-      catalogSearch.spotifyError = (error as Error).message
-    } finally {
-      if (mine === spotifyGeneration) catalogSearch.spotifyLoading = false
-    }
-  }, SPOTIFY_SEARCH_DELAY_MS)
+  account = ''
+  retry() { this.run(catalogSearch.query, searchWords(catalogSearch.query), true) }
 }
-export function retrySpotifySearch() {
-  searchSpotify(catalogSearch.query, searchWords(catalogSearch.query), true)
-}
+const searches = providers.map(provider => new ProviderSearch(provider))
+function stopProviderSearch() { for (const search of searches) search.stop() }
 let localSearch: { api: NonNullable<typeof session.api>; search: SearchCatalog } | undefined
 let localOffsets = { album: 0, artist: 0, song: 0 }, localMore = { album: true, artist: true, song: true };
 let playlistApi: NonNullable<typeof session.api> | undefined
@@ -189,8 +205,8 @@ export function startCatalogSearch(query: string, source: Source | 'all') {
   refreshTargets = changed ? { album: pageSize, artist: pageSize, song: pageSize } : { album: Math.max(pageSize, refreshTargets.album, localOffsets.album), artist: Math.max(pageSize, refreshTargets.artist, localOffsets.artist), song: Math.max(pageSize, refreshTargets.song, localOffsets.song) };
   localOffsets = { album: 0, artist: 0, song: 0 }; localMore = { album: true, artist: true, song: true };
   catalogSearch.moreLocal = false;
-  if (accountChanged) stopSpotifySearch()
-  searchSpotify(query, words)
+  if (accountChanged) stopProviderSearch()
+  for (const search of searches) search.run(query, words)
   if (!words.length) { catalogSearch.collections = []; catalogSearch.artists = []; catalogSearch.tracks = []; catalogSearch.loading = false; return; }
   const allowed = (item: { source: Source }) => source === 'all' || item.source === source;
   const mounted = mountedCollections().filter(tile => allowed(tile) && collectionMatches(tile, words))
@@ -202,7 +218,7 @@ export function startCatalogSearch(query: string, source: Source | 'all') {
   ))
   if (changed) {
     catalogSearch.artists = [];
-    catalogSearch.tracks = merge(previous, player.queue).filter(track => track.source !== 'spotify' && allowed(track) && trackMatches(track, words));
+    catalogSearch.tracks = merge(previous, player.queue).filter(track => track.source === 'local' && allowed(track) && trackMatches(track, words));
   } // Retain the visible snapshot until this refresh successfully responds.
   catalogSearch.loading = true;
   timer = setTimeout(() => { void load(mine, true); }, 150);
@@ -217,7 +233,7 @@ export function moreCatalogSearch() {
 export function disposeCatalogSearch() {
   generation++
   clearTimeout(timer)
-  stopSpotifySearch()
+  stopProviderSearch()
   catalogSearch.loading = false
   localSearch = undefined
   playlistApi = undefined
@@ -229,7 +245,9 @@ export function captureCatalogSearch() {
   return {
     scope: accountScope, api: session.api, query: catalogSearch.query, source: catalogSearch.source,
     collections: catalogSearch.collections, artists: catalogSearch.artists, tracks: catalogSearch.tracks,
-    spotifyTracks: catalogSearch.spotifyTracks, spotifyKey: catalogSearch.spotifyLoading ? '' : spotifyKey, spotifyError: catalogSearch.spotifyError,
+    providers: searches.map(result => ({
+      account: result.provider.state.account, tracks: result.tracks, key: result.loading ? '' : result.key, error: result.error,
+    })),
     offsets: { ...localOffsets }, targets: { ...refreshTargets },
     localSearch,
   }
@@ -240,13 +258,21 @@ export function restoreCatalogSearch(saved: ReturnType<typeof captureCatalogSear
   clearTimeout(timer)
   catalogSearch.query = saved.query
   catalogSearch.source = saved.source
-  catalogSearch.collections = saved.collections
+  catalogSearch.collections = saved.collections.filter(tile => tile.source === 'local' ||
+    mountedCollections().some(current => current.id === tile.id))
   catalogSearch.artists = saved.artists
   catalogSearch.tracks = saved.tracks
-  stopSpotifySearch()
-  catalogSearch.spotifyTracks = saved.spotifyTracks
-  spotifyKey = saved.spotifyKey
-  catalogSearch.spotifyError = saved.spotifyError
+  stopProviderSearch()
+  searches.forEach((result, index) => {
+    const snapshot = saved.providers[index]
+    const { state } = result.provider
+    if (state.connected && state.account === snapshot.account) {
+      result.tracks = snapshot.tracks
+      result.key = snapshot.key
+      result.account = snapshot.account
+      result.error = snapshot.error
+    }
+  })
   localOffsets = { ...saved.offsets }
   refreshTargets = { ...saved.targets }
   localSearch = saved.localSearch

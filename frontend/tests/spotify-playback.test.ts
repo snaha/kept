@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PlaybackController, type PlaybackAdapter } from '../src/lib/playback-controller.ts'
-import { createSpotifyAdapter, SPOTIFY_NOT_READY, type SpotifyRemoteState } from '../src/lib/spotify-adapter.ts'
+import { createProviderAdapter, type ProviderRemoteState } from '../src/lib/provider-adapter.ts'
 import { createPlaybackResolver } from '../src/lib/playback-ref.ts'
 import { spotifyTrack } from '../src/lib/spotify-track.ts'
 import { isListeningContext, isStoredTrack } from '../../shared/contracts.js'
@@ -23,10 +23,11 @@ function setup(options: { ready?: () => boolean; deviceId?: string } = {}) {
     start: async track => { assert.equal(sounding.size, 0, 'players never overlap'); sounding.add('local'); events.push(`play:${track.id}`) },
     pause: async () => { sounding.delete('local'); events.push('pause:local') }, resume: async () => {}, seek: async () => {},
   }
-  const remote: { state?: SpotifyRemoteState; commands: string[]; ended: string[]; lost: string[]; progress: number[]; paused: string[]; resumed: string[] } = { commands: [], ended: [], lost: [], progress: [], paused: [], resumed: [] }
+  const remote: { state?: ProviderRemoteState; commands: string[]; ended: string[]; lost: string[]; progress: number[]; paused: string[]; resumed: string[] } = { commands: [], ended: [], lost: [], progress: [], paused: [], resumed: [] }
   const timers: (() => void)[] = []
   let now = 0
-  const adapter = createSpotifyAdapter({
+  const adapter = createProviderAdapter({
+    name: () => 'Spotify',
     ready: options.ready ?? (() => true), resolve, pollMs: POLL_MS, clock: () => now,
     setTimer: run => { timers.push(run); return timers.length }, clearTimer: () => { timers.length = 0 },
     commands: {
@@ -75,7 +76,7 @@ test('a mixed queue replays: skipping through local and spotify entries starts e
 test('spotify tracks are refused with a clear message when the user is not signed in, and the local track keeps playing', async () => {
   const { controller, sounding } = setup({ ready: () => false })
   await controller.play(local('1'))
-  assert.throws(() => controller.available(spotify()), new RegExp(SPOTIFY_NOT_READY.slice(0, 20)))
+  assert.throws(() => controller.available(spotify()), /Sign in to Spotify/)
   assert.deepEqual([...sounding], ['local'])
   assert.doesNotThrow(() => controller.available(local('1')))
 })

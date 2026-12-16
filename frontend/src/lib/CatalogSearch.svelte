@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack, type Snippet } from 'svelte';
-  import { catalogSearch, startCatalogSearch, moreCatalogSearch, retrySpotifySearch } from './catalog-search.svelte';
+  import { catalogSearch, startCatalogSearch, moreCatalogSearch } from './catalog-search.svelte';
   import { player, toggle, enqueue } from './player.svelte';
   import type { Collection, Track } from './music';
   import { playDisplayed } from './library.svelte'
@@ -14,10 +14,10 @@
   const albums = $derived(catalogSearch.collections.filter(tile => tile.kind === 'album'));
   const playlists = $derived(catalogSearch.collections.filter(tile => tile.kind === 'playlist'));
   const tracks = $derived(kind === 'all' ? catalogSearch.tracks.slice(0, 5) : catalogSearch.tracks);
-  const spotifyVisible = $derived(catalogSearch.source === 'all' || catalogSearch.source === 'spotify');
-  const spotifyTracks = $derived(!spotifyVisible ? [] : kind === 'all' ? catalogSearch.spotifyTracks.slice(0, 5) : catalogSearch.spotifyTracks);
-  const spotifyError = $derived(spotifyVisible ? catalogSearch.spotifyError : '');
-  const withSpotify = $derived(spotifyVisible && (catalogSearch.spotifyLoading || spotifyTracks.length > 0 || !!spotifyError));
+  const PREVIEW_SONGS = 5
+  const remote = $derived(catalogSearch.providerResults.filter(result => result.loading || result.tracks.length || result.error))
+  const names = $derived(remote.map(result => result.provider.state.info.name).join(', '))
+  const providerTracks = (items: Track[]) => kind === 'all' ? items.slice(0, PREVIEW_SONGS) : items
   const artists = $derived(kind === 'all' ? catalogSearch.artists.slice(0, 6) : catalogSearch.artists);
   const groups = $derived([{ type: 'album', label: 'Albums', items: albums }, { type: 'playlist', label: 'Playlists', items: playlists }]);
   let resultsElement: HTMLElement;
@@ -36,7 +36,7 @@
       ...((kind === 'all' || kind === 'playlist') && playlists.length ? ['playlist'] : []),
       ...((kind === 'all' || kind === 'song') && tracks.length ? ['song'] : []),
       ...((kind === 'all' || kind === 'artist') && artists.length ? ['artist'] : []),
-      ...((kind === 'all' || kind === 'song') && spotifyTracks.length ? ['spotify'] : []),
+      ...((kind === 'all' || kind === 'song') ? remote.filter(result => result.tracks.length).map(result => result.provider.source) : []),
     ];
     // Keep groups in their first-seen order as provider responses settle.
     const previous = untrack(() => groupOrder), changed = key !== layoutKey;
@@ -61,15 +61,16 @@
       if (Math.abs(delta) > .5) scroller.scrollTop += delta;
     });
   });
-  const spotifyCount = $derived(spotifyVisible && (kind === 'all' || kind === 'song') ? catalogSearch.spotifyTracks.length : 0);
-  const count = $derived(spotifyCount + (kind === 'song' ? catalogSearch.tracks.length : kind === 'album' ? albums.length : kind === 'playlist' ? playlists.length : kind === 'artist' ? catalogSearch.artists.length : catalogSearch.tracks.length + catalogSearch.collections.length + catalogSearch.artists.length));
-  const searching = $derived(catalogSearch.loading || (spotifyVisible && catalogSearch.spotifyLoading));
+  const remoteCount = $derived(kind === 'all' || kind === 'song' ? catalogSearch.providerCount : 0)
+  const count = $derived(remoteCount + (kind === 'song' ? catalogSearch.tracks.length : kind === 'album' ? albums.length : kind === 'playlist' ? playlists.length : kind === 'artist' ? catalogSearch.artists.length : catalogSearch.tracks.length + catalogSearch.collections.length + catalogSearch.artists.length));
+  const searching = $derived(catalogSearch.loading || catalogSearch.providerLoading);
   const fmt = (duration = 0) => `${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, '0')}`;
   const covers = (items: Collection[]) => kind === 'all' ? items.slice(0, PREVIEW_COVERS) : items
   $effect(() => {
     searchResults = groupOrder.flatMap<BrowseItem>(group => {
       if (group === 'song') return tracks
-      if (group === 'spotify') return spotifyTracks
+      const result = remote.find(result => result.provider.source === group)
+      if (result) return providerTracks(result.tracks)
       if (group === 'artist') return []
       return covers(group === 'album' ? albums : playlists)
     })
@@ -83,20 +84,24 @@
 
 <section tabindex="-1" class="results" class:overview={kind === 'all'} bind:this={resultsElement} style:--toolbar-height="{top}px" aria-label="Catalog search results">
   <header>
-    <p class="search-status" role="status">{searching ? (withSpotify ? 'Searching your catalog and Spotify…' : 'Searching your catalog…') : `${count} ${count === 1 ? 'result' : 'results'}${catalogSearch.moreLocal ? ' loaded' : ''}${withSpotify ? ' · Your music and Spotify' : ''}`}</p>
+    <p class="search-status" role="status">{searching ? (names ? `Searching your catalog and ${names}…` : 'Searching your catalog…') : `${count} ${count === 1 ? 'result' : 'results'}${catalogSearch.moreLocal ? ' loaded' : ''}${names ? ` · Your music and ${names}` : ''}`}</p>
     <button class="clear" onclick={onclear}>Clear search</button>
   </header>
   {#each Object.entries(catalogSearch.errors) as [source, message]}
     <p class="notice" role="alert">{source} could not be searched: {message} <button onclick={retry}>Retry search</button></p>
   {/each}
-  {#if spotifyError}<p class="notice" role="alert">Spotify could not be searched: {spotifyError} <button onclick={retrySpotifySearch}>Retry search</button></p>{/if}
+  {#each remote as result (result.provider.source)}
+    {#if result.error}<p class="notice" role="alert">{result.provider.state.info.name} could not be searched: {result.error} <button onclick={() => result.retry()}>Retry search</button></p>{/if}
+  {/each}
   {#each groupOrder as group (group)}
     {#if group === 'song'}{@render songResults()}
-    {:else if group === 'spotify'}{@render spotifyResults()}
+    {:else if group === 'spotify' || group.startsWith('plugin:')}
+      {@const result = remote.find(item => item.provider.source === group)}
+      {#if result}{@render providerResults(result.provider.state.info.name, result.tracks)}{/if}
     {:else if group === 'artist'}{@render artistResults()}
     {:else}{@const category = groups.find(item => item.type === group)!}{@render collectionResults(category.type, category.label, category.items)}{/if}
   {/each}
-  {#if !count && !searching && !Object.keys(catalogSearch.errors).length && !spotifyError}
+  {#if !count && !searching && !Object.keys(catalogSearch.errors).length && !remote.some(result => result.error)}
     <div class="notice">
       {#if kind !== 'all'}
         <p>No {kind === 'song' ? 'songs' : kind === 'artist' ? 'artists' : kind === 'album' ? 'albums' : 'playlists'} match “{catalogSearch.query}”.</p>
@@ -136,10 +141,9 @@
     <button class="add" onclick={() => enqueue([track])} disabled={!track.available} aria-label="Add {track.title} to queue" title="Add to queue"><Icon name="plus" /></button>
   </div>
 {/snippet}
-{#snippet spotifyResults()}
-  <section aria-label="Spotify song results"><h2>On Spotify <span>{catalogSearch.spotifyTracks.length}</span>{@render browse('song', 'Spotify songs')}</h2>
-    <div class="songs">{#each spotifyTracks as track (track.id)}{@render songRow(track, 'Spotify')}{/each}</div>
-
+{#snippet providerResults(name: string, items: Track[])}
+  <section aria-label="{name} song results"><h2>On {name} <span>{items.length}</span>{@render browse('song', `${name} songs`)}</h2>
+    <div class="songs">{#each providerTracks(items) as track (track.id)}{@render songRow(track, name)}{/each}</div>
   </section>
 {/snippet}
 {#snippet collectionResults(type: string, label: string, items: Collection[])}

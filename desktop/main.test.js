@@ -31,7 +31,7 @@ test('the renderer’s first Spotify status waits for the profile client ID', as
     assert.equal(value.clientId, clientId)
     assert.equal(featuresFromArgv(state.windows[0].options.webPreferences.additionalArguments).has('spotify'), true)
     const page = { kind: 'albums', offset: 0 }
-    assert.deepEqual(await state.handlers.get('spotify:library')(state.event(), page), { value: page })
+    assert.deepEqual(await state.handlers.get('spotify:library')(state.event(), page), { value: { collections: [], next: undefined } })
     assert.equal(value.connected, false)
   } finally { await dispose() }
 })

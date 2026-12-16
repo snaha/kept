@@ -4,7 +4,7 @@ import { session } from './api.svelte'
 import { disposeHistory } from './listening-history.svelte'
 import type { Track } from './music'
 import { disposePlayback, pause, play, player } from './player.svelte'
-import { SPOTIFY_POLL_MS } from './spotify-adapter'
+import { PROVIDER_POLL_MS } from './provider-adapter'
 import { disconnectSpotify, spotify, type SpotifyBridge, type SpotifyStatus } from './spotify.svelte'
 import { spotifyTrack } from './spotify-track'
 
@@ -64,7 +64,7 @@ test('local Play starts after Spotify loses its account without trying to pause 
   await vi.waitFor(() => expect(player.playing).toBe(true))
   spotify.connected = false
   spotify.deviceId = ''
-  await vi.advanceTimersByTimeAsync(SPOTIFY_POLL_MS)
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
   expect(player.suspended).toBe(true)
 
   play([LOCAL])
@@ -111,7 +111,7 @@ test('Spotify progress still follows the playing device after Settings selects a
   await vi.waitFor(() => expect(player.playing).toBe(true))
 
   spotify.deviceId = 'fixture-next-device'
-  await vi.advanceTimersByTimeAsync(SPOTIFY_POLL_MS)
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
   expect(player.playing).toBe(true)
   expect(player.time).toBe(PROGRESS)
 })
@@ -124,14 +124,14 @@ test('automatic queue advance pauses Spotify autoplay before starting local audi
   const localPlay = vi.spyOn(TestAudio.prototype, 'play')
   play([REMOTE, LOCAL])
   await vi.waitFor(() => expect(player.playing).toBe(true))
-  await vi.advanceTimersByTimeAsync(SPOTIFY_POLL_MS)
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
   expect(player.time).toBe(state.progress)
 
   state.trackId = 'keptSpotifyTestTrack02'
   state.progress = 0
   const pauseReply = deferred<undefined>()
   command.mockImplementationOnce(() => pauseReply.promise)
-  await vi.advanceTimersByTimeAsync(SPOTIFY_POLL_MS)
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
   expect(command.mock.calls.map(([action]) => action)).toEqual(['play', 'pause'])
   expect(localPlay).not.toHaveBeenCalled()
   expect(player.pending).toBe(true)
@@ -151,7 +151,7 @@ for (const failure of ['lost device', 'missing reply']) {
     const pauseReply = deferred<undefined>()
     play([REMOTE, { ...LOCAL, available: false }])
     await vi.waitFor(() => expect(player.playing).toBe(true))
-    await vi.advanceTimersByTimeAsync(SPOTIFY_POLL_MS)
+    await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
 
     state.trackId = 'keptSpotifyTestTrack02'
     state.progress = 0
@@ -160,7 +160,7 @@ for (const failure of ['lost device', 'missing reply']) {
       if (failure === 'lost device') return Promise.reject(new Error('No Spotify device is active'))
       return pauseReply.promise
     })
-    await vi.advanceTimersByTimeAsync(SPOTIFY_POLL_MS)
+    await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
     expect(player.blockedIndex).toBe(1)
     expect(player.song?.id).toBe(REMOTE.id)
     expect(player.playing).toBe(false)

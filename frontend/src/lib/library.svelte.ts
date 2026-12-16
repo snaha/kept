@@ -4,7 +4,7 @@ import { setOrder, continueQueue, appendToSession, enqueue, play, player, beginC
 import { type Collection, type Track } from './music';
 import { localCatalog } from './local-catalog';
 export { album, playlist, localTrack } from './local-catalog';
-import { spotifyPages, spotifyReady } from './spotify.svelte'
+import { providerFor } from './providers.svelte'
 import { browseItems, wallAtRest, type BrowseItem } from './browse-source';
 import { albumPages, artistAlbumsOf, catalogAwaited, catalogReady, catalogSource, chooseCatalog, fallBackToServer, resetCatalogChoice, trackPagesOf } from './catalog-source.svelte';
 
@@ -36,7 +36,7 @@ export const mountedCollections = () => mounted
 export function mountCollections(items: Tile[]) {
   mounted = items
   const selected = library.details
-  if (selected?.source === 'spotify' && !items.some(tile => tile.id === selected.id)) library.details = undefined
+  if (selected && selected.source !== 'local' && !items.some(tile => tile.id === selected.id)) library.details = undefined
   if (listing) publish(true)
   library.revision++
 }
@@ -182,8 +182,10 @@ export async function songsOf(t: Tile): Promise<Track[]> {
   return tracks;
 }
 export async function* trackPages(t: Tile): AsyncGenerator<Track[]> {
-  if (t.source === 'spotify') {
-    yield* spotifyPages(t)
+  if (t.source !== 'local') {
+    const provider = providerFor(t.source)
+    if (!provider) throw new Error('This library plugin is not installed.')
+    yield* provider.pages(t)
     return
   }
   if (t.indexing) throw new Error('This album is still being indexed. Its included tracks will appear shortly.');
@@ -207,7 +209,7 @@ async function browseArtist(t: Tile) {
   } finally { if (mine === artistRequest) library.artistLoading = false; }
 }
 const playable = (item: BrowseItem) => item.available && (!('kind' in item) || !item.indexing)
-  && (item.source !== 'spotify' || !!remote.send || spotifyReady())
+  && (item.source === 'local' || !!remote.send || providerFor(item.source)?.ready())
 
 async function* displayedPages(items: BrowseItem[], current: () => boolean) {
   for (const [index, item] of items.entries()) {
