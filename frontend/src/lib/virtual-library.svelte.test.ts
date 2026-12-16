@@ -198,7 +198,10 @@ describe('which catalog the window browses', () => {
     render(Settings, { coversOnly: false, motion: false, initialTab: 'library', onclose: () => {} })
     const row = () => [...document.querySelectorAll('.setting')].find(item => item.textContent?.includes('as Kept identified them'))!
     const box = () => row().querySelector('input')!
-    expect([box().checked, row().querySelector('[role=status]')?.textContent]).toEqual([true, 'In use.'])
+    // Not something to meet at first sight.
+    const advanced = row().closest('details')!
+    expect([advanced.open, advanced.querySelector('summary')?.textContent]).toEqual([false, 'Advanced'])
+    expect([box().checked, row().querySelector('[role=status]')?.textContent]).toEqual([true, ''])
     box().click()
     await vi.waitFor(() => expect(library.tiles.map(tile => tile.title)).toEqual(['Record (server)', 'Another (server)']))
     expect([catalogSource.active, localStorage.getItem('library.catalog'), row().querySelector('[role=status]')?.textContent]).toEqual(['navidrome', 'navidrome', ''])

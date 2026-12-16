@@ -89,7 +89,7 @@ The shared `pnpm --dir desktop validate` gate must pass before packaging. It inc
 
 ### Music folders
 
-Settings → Library lists all selected music folders and provides Add, Remove, and Replace actions, Scan for changes and Full rescan. Changing folders keeps the window, the server and the music going. Removing a location does not remove its audio files. Nested locations and aliases are deduplicated so the same root is not scanned twice.
+Settings → Library lists all selected music folders and provides Add, Remove and Scan for changes, with Full rescan and Replace under Advanced. Changing folders keeps the window, the server and the music going. Removing a location does not remove its audio files. Nested locations and aliases are deduplicated so the same root is not scanned twice.
 
 Every profile scans stable directory links in its own `music-folders/` directory; no links are written into the original music folders. Navidrome follows these links to scan and stream the originals. Profiles that still used a single folder directly move to links on their next start.
 

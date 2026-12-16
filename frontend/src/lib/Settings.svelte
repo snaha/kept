@@ -50,7 +50,8 @@
   // The library's own catalog exists in the desktop app. Turning it on or off loads the library again, as the user asked.
   const catalogOffered = typeof window.musicCatalog?.catalogAlbums === 'function';
   const CATALOG_STATUS: Record<CatalogFallback, string> = {
-    '': 'In use.', off: '', unavailable: '',
+    // Nothing to say while the switch tells the truth.
+    '': '', off: '', unavailable: '',
     empty: 'Nothing has been read yet, so the music server\'s list is shown for now.',
     'catching-up': 'Your files are still being read, so the music server\'s list is shown for now.',
     failed: 'Your library could not be read, so the music server\'s list is shown.',
@@ -138,6 +139,13 @@
   }
 </script>
 
+<!-- For the few who need it: under Advanced with the music sources, or on its own while those are not known. -->
+{#snippet albumChoice()}
+  <SettingRow label="Browse albums as Kept identified them" state={catalogSource.enabled ? CATALOG_STATUS[catalogSource.fallback] : ''} checked={catalogSource.enabled} onchange={chooseCatalogSetting}
+    help="Off shows the music server's own list."
+    details="Albums follow your files, so they keep their tags when the music server renames them, and corrections can be undone." />
+{/snippet}
+
 <dialog bind:this={dialog} class="settings-dialog" aria-labelledby="settings-title" onkeydown={(event) => {
   if (event.defaultPrevented) return;
   if (event.key === 'Tab') containFocus(event);
@@ -161,17 +169,17 @@
       <h2>{tabs.find(tab => tab.id === activeTab)?.label}</h2>
       <div bind:this={content} id="settings-panel" class="content" role="tabpanel" aria-labelledby="settings-tab-{activeTab}" tabindex="0">
         {#if activeTab === 'library'}
-          {#if window.desktop}<LibraryFolders />{/if}
-          {#if manageOffered || catalogOffered}
-            <SettingGroup title="Songs and albums">
+          {#if window.desktop}<LibraryFolders advanced={catalogOffered ? albumChoice : undefined} />{/if}
+          {#if manageOffered || (catalogOffered && !desktop.status)}
+            <SettingGroup title="Songs & albums">
               {#if manageOffered}
-                <SettingRow label="Song information" help="See every song with its metadata, find what is missing, and correct one song or many at once. Your music files are never modified.">
+                <SettingRow label="Song information" help="Find and fix missing details. Your music files are never modified."
+                  details="See every song with its metadata, and correct one song or many at once. Changes are listed in Activity, where you can undo them.">
                   {#snippet control()}<Button size="sm" onclick={() => onmanage?.()}>Manage library</Button>{/snippet}
                 </SettingRow>
               {/if}
-              {#if catalogOffered}
-                <SettingRow label="Browse albums as Kept identified them" state={catalogSource.enabled ? CATALOG_STATUS[catalogSource.fallback] : ''} checked={catalogSource.enabled} onchange={chooseCatalogSetting}
-                  help="Albums follow your files, so they keep their tags when the music server renames them, and corrections can be undone. Turn off to browse the music server's own list." />
+              {#if catalogOffered && !desktop.status}
+                <details class="setting-disclosure"><summary>Advanced</summary>{@render albumChoice()}</details>
               {/if}
             </SettingGroup>
           {/if}

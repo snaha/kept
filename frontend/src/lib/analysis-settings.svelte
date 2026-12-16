@@ -27,6 +27,12 @@
     coverage.unavailable && `${count(coverage.unavailable, 'track')} not found right now, for example on a disconnected drive`,
     coverage.refused && `${count(coverage.refused, 'track')} from sources that do not allow analysis`,
   ].filter(Boolean))
+  const unavailable = $derived(!!coverage && !coverage.ready)
+  const details = $derived([
+    !unavailable && left.length && `${left.join(' · ')}.`,
+    'Kept listens to three short excerpts of each track to learn how it sounds. That powers Dig, similar albums and the energy and mood estimates. It slows down while music plays.',
+    spotifyBridge() && 'Spotify tracks are never analyzed.',
+  ].filter(Boolean).join(' '))
 
   // The counts follow the work: refreshed on open and at most every two seconds while tracks finish.
   $effect(() => { untrack(() => void loadCoverage()) })
@@ -57,21 +63,16 @@
 <div bind:this={settings}>
   <SettingGroup title="Sound analysis">
     {#if !coverage}
-      <SettingRow label="Progress" state="Counting your collection…" />
-    {:else if !coverage.ready}
-      <SettingRow label="Progress" state="Sound analysis is unavailable in this copy of Kept: {coverage.missing}." />
+      <SettingRow label="Status" state="Counting your collection…" {details} />
+    {:else if unavailable}
+      <SettingRow label="Status" state="Unavailable in this copy of Kept: {coverage.missing}." {details} />
     {:else}
-      <div class="setting">
-        <div class="setting-line">
-          <span class="setting-label">{coverage.analysed.toLocaleString()} of {count(coverage.tracks, 'track')} analyzed ({percent}%)</span>
-          <p class="setting-help" role="status">{summary}</p>
-          <div class="setting-control">
-            {#if !confirming}<Button id="analysis-start-over" variant="ghost" size="sm" disabled={jobs.busy} onclick={openQuestion}>Start over…</Button>{/if}
-            <Button variant="outline" size="sm" aria-disabled={jobs.busy} onclick={() => pauseAnalysis(!paused)}>{paused ? 'Resume analysis' : 'Pause analysis'}</Button>
-          </div>
-        </div>
+      <SettingRow label="{coverage.analysed.toLocaleString()} of {count(coverage.tracks, 'track')} analyzed ({percent}%)" state={summary} help="Runs on this computer only and never changes your files." {details}>
+        {#snippet control()}
+          {#if !confirming}<Button id="analysis-start-over" variant="ghost" size="sm" disabled={jobs.busy} onclick={openQuestion}>Start over…</Button>{/if}
+          <Button variant="outline" size="sm" aria-disabled={jobs.busy} onclick={() => pauseAnalysis(!paused)}>{paused ? 'Resume analysis' : 'Pause analysis'}</Button>
+        {/snippet}
         <div class="meter" role="progressbar" aria-label="Tracks analyzed" aria-valuemin={0} aria-valuemax={coverage.tracks} aria-valuenow={coverage.analysed} aria-valuetext="{percent}%"><span style:width="{percent}%"></span></div>
-        {#if left.length}<p class="setting-help">{left.join(' · ')}</p>{/if}
         {#if confirming}
           <div class="confirm" role="group" aria-labelledby="start-over-question">
             <p id="start-over-question">Forget everything Kept has heard and analyze the whole collection again? Dig and similar albums fill in again as tracks are analyzed.</p>
@@ -81,19 +82,16 @@
             </div>
           </div>
         {/if}
-      </div>
+      </SettingRow>
     {/if}
-    <SettingRow label="Show analysis progress at the bottom of the library" checked={!jobs.analysisHidden} onchange={checked => setAnalysisHidden(!checked)} />
+    <!-- Without analysis there is no progress to show. The choice is kept for when there is. -->
+    <SettingRow label="Show progress at the bottom of the library" checked={!jobs.analysisHidden} disabled={unavailable} onchange={checked => setAnalysisHidden(!checked)} />
     {#if jobs.error}<p class="setting-error" role="alert">{jobs.error}</p>{/if}
-    <details class="setting-disclosure">
-      <summary>How Kept listens</summary>
-      <p class="setting-help setting-more">Kept listens to three short excerpts of each track to learn how it sounds. That powers Dig, similar albums and the energy and mood estimates. It runs on this computer only, never changes your files, and slows down while music plays.{#if spotifyBridge()} Spotify tracks are never analyzed.{/if}</p>
-    </details>
   </SettingGroup>
 </div>
 
 <style>
-  .meter { height: 4px; margin: 8px 0; border-radius: 2px; background: var(--ui-muted); overflow: hidden; }
+  .meter { height: 4px; margin: 8px 0 0; border-radius: 2px; background: var(--ui-muted); overflow: hidden; }
   .meter span { display: block; height: 100%; background: var(--ui-accent); transition: width .4s ease; }
   @media (prefers-reduced-motion: reduce) { .meter span { transition: none; } }
   .confirm { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; padding: 12px; border: 1px solid var(--ui-border); border-radius: var(--ui-radius); }

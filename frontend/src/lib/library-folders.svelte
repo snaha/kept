@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import Button from './ui/button.svelte';
   import SettingGroup from './setting-group.svelte';
   import SettingRow from './setting-row.svelte';
@@ -8,6 +8,8 @@
   import { session } from './api.svelte';
   import { library, requestScan } from './library.svelte';
   // The folders the library is made of, and reading them again.
+  // advanced: more rows for the end of Advanced.
+  let { advanced }: { advanced?: Snippet } = $props();
   let busy = $state(false), error = $state('');
   let root = $state<HTMLElement>();
   let consentStep = $state<ReturnType<typeof ConsentDialog>>(null!);
@@ -44,31 +46,36 @@
 
 {#if status}
   <div class="library-folders" bind:this={root}>
-    <SettingGroup title="Music folders">
+    <SettingGroup title="Music sources">
       {#snippet action()}
-        <div class="setting-actions">
-          <Button variant="ghost" size="sm" disabled={busy} title="Choose one folder to use instead of these" aria-label="Replace music folders" onclick={() => folder('replace')}>Replace…</Button>
-          <Button variant="outline" size="sm" data-add-folder disabled={busy} onclick={(event: MouseEvent) => addFolder(event.currentTarget as HTMLElement)}>Add music folder</Button>
-        </div>
+        <Button variant="outline" size="sm" data-add-folder disabled={busy} onclick={(event: MouseEvent) => addFolder(event.currentTarget as HTMLElement)}>Add music folder</Button>
       {/snippet}
       {#if status.musicFolders.length}
         <ul>
           {#each status.musicFolders as path (path)}
             <li class="setting">
               <span class="place" class:away={folderNote(path)}><span class="name">{folderName(path)}</span><span class="path" title={path}>{path}</span>{#if folderNote(path)}<span class="note">{folderNote(path)}</span>{/if}</span>
-              <Button variant="ghost" size="sm" disabled={busy} aria-label="Remove {path}" onclick={() => folder('remove', path)}>Remove</Button>
+              <Button variant="ghost" size="sm" disabled={busy} aria-label="Remove {path}" title="Takes it out of Kept. Its files are not deleted." onclick={() => folder('remove', path)}>Remove</Button>
             </li>
           {/each}
         </ul>
       {:else}<p class="setting setting-help">No folders selected</p>{/if}
       {#if error}<p class="setting-error" role="alert">{error}</p>{/if}
-      <SettingRow label="Scan" state={scanStatus} stateRole={scanFailed ? 'alert' : 'status'} helpId="scan-help"
-        help="Scan for changes after adding or removing files. Use Full rescan after editing tags or artwork in another app; it reads every file again and keeps your edits.">
+      <SettingRow label="Scan" state={scanStatus} stateRole={scanFailed ? 'alert' : 'status'} helpId="scan-help" help="Finds files you added or removed.">
         {#snippet control()}
-          <Button variant="ghost" size="sm" aria-describedby="scan-help" aria-disabled={scanBlocked} onclick={() => scan(true)}>Full rescan</Button>
           <Button variant="outline" size="sm" aria-describedby="scan-help" aria-disabled={scanBlocked} onclick={() => scan(false)}>Scan for changes</Button>
         {/snippet}
       </SettingRow>
+      <details class="setting-disclosure">
+        <summary>Advanced</summary>
+        <SettingRow label="Read every file again" helpId="rescan-help" help="For tags or artwork edited in another app. Your edits in Kept stay.">
+          {#snippet control()}<Button variant="outline" size="sm" aria-describedby="rescan-help" aria-disabled={scanBlocked} onclick={() => scan(true)}>Full rescan</Button>{/snippet}
+        </SettingRow>
+        <SettingRow label="Use one folder instead" help="Replaces the folders above. No files are deleted.">
+          {#snippet control()}<Button variant="outline" size="sm" disabled={busy} aria-label="Replace music folders" onclick={() => folder('replace')}>Replace…</Button>{/snippet}
+        </SettingRow>
+        {@render advanced?.()}
+      </details>
     </SettingGroup>
     <ConsentDialog bind:this={consentStep} onanswered={() => folder('add')} />
   </div>
