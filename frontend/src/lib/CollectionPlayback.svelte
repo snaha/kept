@@ -2,7 +2,7 @@
   import { collectionPlayback, cancelCollectionLoading, player, toggle } from './player.svelte';
   import Icon from './ui/icon.svelte';
   import type { Collection } from './music';
-  let { collection, onplay, compact = false }: { collection: Collection; onplay: () => void; compact?: boolean } = $props();
+  let { collection, onplay, ononly, compact = false }: { collection: Collection; onplay: () => void; ononly?: () => void; compact?: boolean } = $props();
   const state = $derived(collectionPlayback(collection));
   const label = $derived(state.loading ? `Cancel loading ${collection.title}` : state.listening ? `Pause ${collection.title}` : `${state.current ? 'Resume' : 'Play'} ${collection.title}`);
 </script>
@@ -12,7 +12,16 @@
   {:else}<Icon name={state.listening ? 'pause' : 'play'} />{/if}
   {#if !compact}<span>{state.loading ? 'Loading…' : state.listening ? 'Pause' : state.current ? 'Resume' : 'Play'}</span>{/if}
 </button>
+{#if ononly && collection.available}
+  {@const only = `Play only this ${collection.kind}`}
+  <button class="only" class:compact aria-label="{only} — {collection.title}" title={only} onclick={ononly}>
+    <Icon name="play" /><span>1</span>
+  </button>
+{/if}
 <style>
+  button.only { gap: 1px; font-weight: 700; font-size: 12px; }
+  button.only :global(svg) { width: 14px; height: 14px; }
+  button.only.compact { position: absolute; right: 0; top: calc(100% + 4px); }
   button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 8px 16px; border: 0; border-radius: var(--ui-radius, 4px); background: var(--play-accent, var(--ui-text)); color: var(--play-bar, var(--ui-surface)); font: inherit; cursor: pointer; }
   button.compact { width: 36px; height: 36px; min-height: 36px; padding: 0; background: #101010e6; color: #fff; border-radius: 5px; }
   /* Full-size album pill per Figma: 36px tall, 10px radius, 16px icon, medium 14px label. */

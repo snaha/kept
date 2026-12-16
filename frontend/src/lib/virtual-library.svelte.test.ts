@@ -4,13 +4,14 @@ import { tick } from 'svelte'
 import type { SubsonicAPI } from 'subsonic-api'
 import { session } from './api.svelte'
 import { registerWallRest } from './browse-source'
-import { library, pick, setMode, songsOf, tileIdOf, watchCatalog } from './library.svelte'
+import { library, pick, playDisplayed, gridFor, setMode, songsOf, tileIdOf, watchCatalog } from './library.svelte'
 import { catalogSearch, disposeCatalogSearch, moreCatalogSearch, startCatalogSearch } from './catalog-search.svelte'
 import { catalogSource, primePlayback, setCatalogEnabled } from './catalog-source.svelte'
-import { collectionPlayback, disposePlayback, enqueue, play, player } from './player.svelte'
+import { collectionPlayback, disposePlayback, enqueue, play, player, next, prev, setOrder, replayHistory } from './player.svelte'
 import { watchQueueMetadata } from './queue-metadata.svelte'
 import Queue from './Queue.svelte'
-import { resolveTrackPlayback } from './playback-ref'
+import { listeningHistory } from './listening-history.svelte'
+import { playbackResolver, resolveTrackPlayback } from './playback-ref'
 import { albumPlays, catalog, metadata, saveMetadata, syncDecisions, loadCatalog } from './discovery.svelte'
 import { activity, loadActivity, resetActivity, undoActivity } from './activity.svelte'
 import { createCatalogBridge, createFakeCatalogService, type CatalogBridge, type CatalogService, type ScanFile, type SuggestedTrack } from './catalog'
@@ -72,6 +73,7 @@ const propose = async (id: string, operations: Parameters<CatalogService['commit
 const settled = () => vi.waitFor(() => expect(catalogSearch.loading).toBe(false), { timeout: SEARCH_SETTLE * 3 })
 
 beforeEach(async () => {
+  playbackResolver.clear()
   vi.stubGlobal('Audio', TestAudio)
   TestAudio.made = []
   service = createFakeCatalogService()
@@ -255,6 +257,53 @@ describe('browse, search and details on the same anchor', () => {
     expect(search.mock.calls.at(-1)![0]).toEqual({ query: 'take', albums: undefined, artists: undefined, tracks: { offset: PAGE, limit: PAGE } })
     moreCatalogSearch(); await settled()
     expect([catalogSearch.tracks.length, catalogSearch.moreLocal, new Set(catalogSearch.tracks.map(track => track.id)).size]).toEqual([TOTAL, false, TOTAL])
+  })
+
+  it('continues through the displayed albums and lets the card play only one album', async () => {
+    install()
+    jobs(0)
+    await setMode('albums')
+    render(Grid, { tiles: library.tiles, onpick: pick, hidden: false })
+    await tick()
+    const first = document.querySelector<HTMLElement>('.tile-wrap')!
+    first.querySelector<HTMLButtonElement>('.tile-play button')!.click()
+    await vi.waitFor(() => expect(player.queue.map(track => track.title)).toEqual(['Morning light', 'First', 'Second']))
+    next()
+    await vi.waitFor(() => expect(player.song?.title).toBe('First'))
+    prev()
+    expect(player.song?.title).toBe('Morning light')
+    first.querySelector<HTMLButtonElement>('[aria-label^="Play only this album"]')!.click()
+    await vi.waitFor(() => expect(player.queue.map(track => track.title)).toEqual(['Morning light']))
+    expect(library.details).toBeUndefined()
+  })
+
+  it('starts at the selected result and replays random draws in listening order', async () => {
+    install()
+    jobs(0)
+    await setMode('albums')
+    const view = [tileOf('Another'), tileOf('Record')]
+    await playDisplayed(view[1], view)
+    await vi.waitFor(() => expect(player.playing).toBe(true))
+    await vi.waitFor(() => expect(player.queue.map(track => track.title)).toEqual(['First', 'Second', 'Morning light']))
+    const initial = listeningHistory.entries[0]
+    setOrder('random', () => gridFor(view))
+    view.length = 0
+    next()
+    await vi.waitFor(() => expect(player.index === 1 && player.playing).toBe(true))
+    next()
+    await vi.waitFor(() => expect(player.index === 2 && player.playing).toBe(true))
+    const sequence = player.queue.map(track => track.title)
+    expect(sequence.slice(1).sort()).toEqual(['Morning light', 'Second'])
+    prev()
+    expect(player.song?.title).toBe(sequence[1])
+    next()
+    expect(player.song?.title).toBe(sequence[2])
+    replayHistory(initial)
+    expect(player.song?.title).toBe(sequence[0])
+    next()
+    expect(player.song?.title).toBe(sequence[1])
+    next()
+    expect(player.song?.title).toBe(sequence[2])
   })
 
   it('plays a catalog track through its server link without asking the catalog at play time', async () => {

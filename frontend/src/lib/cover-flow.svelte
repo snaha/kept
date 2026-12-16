@@ -3,12 +3,13 @@
   import type { Collection } from './music'
   import CollectionPlayback from './CollectionPlayback.svelte'
 
-  let { tiles, top, gloss = false, selectedId = $bindable(''), onopen, onplay }: {
+  let { tiles, top, gloss = false, selectedId = $bindable(''), onopen, ononly, onplay }: {
     tiles: Collection[]
     top: number
     gloss?: boolean
     selectedId?: string
     onopen: (tile: Collection) => void
+    ononly?: (tile: Collection) => void
     onplay: (tile: Collection) => void
   } = $props()
   const MAX_COVER = 440
@@ -150,7 +151,7 @@
       <h2>{selected.title}</h2><p>{selected.sub}</p>
       <div class="flow-actions">
         <button aria-label="Previous album" disabled={index === 0} onclick={() => void select(index - 1)}>←</button>
-        <CollectionPlayback collection={selected} onplay={() => onplay(selected)} />
+        <CollectionPlayback collection={selected} ononly={ononly ? () => ononly?.(selected) : undefined} onplay={() => onplay(selected)} />
         <button aria-label="Open album details" onclick={() => onopen(selected)}>Details</button>
         <button aria-label="Next album" disabled={index === tiles.length - 1} onclick={() => void select(index + 1)}>→</button>
       </div>

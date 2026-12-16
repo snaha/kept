@@ -4,7 +4,7 @@ import { logPlayback } from './playback-log';
 import { readPreference, writePreference } from './preferences';
 import { session, streamUrl } from './api.svelte';
 import { PlaybackController, type PlaybackAdapter } from './playback-controller';
-import { shuffle } from './shuffle';
+import { moveTo, shuffle } from './shuffle';
 import { resolveTrackPlayback, type PlaybackRef } from './playback-ref';
 import { createSpotifyAdapter } from './spotify-adapter';
 import { spotify, spotifyBridge, spotifyReady, onSpotifySignOut } from './spotify.svelte';
@@ -13,7 +13,7 @@ import { watchPlaybackActivity } from './playback-activity';
 import { recordHistory, saveHistory, historyTrack, prepareBrowserHistoryPlayback, type ListeningContext, type HistoryEntry } from './listening-history.svelte';
 
 export type Order = 'normal' | 'shuffle' | 'random';
-export type Grid = { count: number; key: string; collections?: Collection[]; find(albumId: string): number; song(n: number): Promise<Track | undefined> };
+export type Grid = { count: number; key: string; collections?: (Collection | Track)[]; find(albumId: string): number; occurrence?(track: Track): number; song(n: number): Promise<Track | undefined> };
 export const player = $state({
   queue: [] as Track[], index: -1, blockedIndex: -1, playing: false, pending: false,
   collectionOperations: [] as { id: string; kind: 'play' | 'add'; collectionId: string }[],
@@ -21,6 +21,7 @@ export const player = $state({
   time: 0, duration: 0, order: 'normal' as Order, queueOpen: false, queueTab: 'queue' as 'queue' | 'history', shortcutsOpen: false, topHidden: false, visOpen: false,
   loadingCollectionId: '', volume: 100,
   view: '' as '' | 'share' | 'settings' | 'songs', viewFrom: 'bottom' as 'bottom' | 'right',
+  get fillingQueue() { return !!continuation },
   get song() { return this.queue[this.index] as Track | undefined; },
 });
 
@@ -47,15 +48,72 @@ let localTrack: Track | undefined, scrobbled = false;
 let intent = 0, perm: Uint32Array = new Uint32Array(0), cursor = -1;
 let randomGrid: Grid | undefined, randomDraw = 0;
 function cancelRandomLookup() { randomDraw++; player.randomRequesting = false; }
-let queueVersion = 0;
+let queueVersion = 0
+
+// Start the selected track immediately, then finish the entire view. Publish in
+// batches so the UI, history store and remote controls don't copy the queue per album.
+const QUEUE_UPDATE_MS = 150
+const QUEUE_BATCH_SIZE = 256
+type Continuation = {
+  version: number
+  buffer: Track[]
+  timer?: ReturnType<typeof setTimeout>
+  pending?: Promise<IteratorResult<Track[]>>
+}
+let continuation = $state.raw<Continuation>()
+
+function stopFilling() {
+  clearTimeout(continuation?.timer)
+  continuation = undefined
+}
+
+function publishTracks(owner: Continuation) {
+  if (owner !== continuation) return
+  clearTimeout(owner.timer)
+  owner.timer = undefined
+  if (owner.buffer.length) appendToSession(owner.buffer.splice(0), owner.version, true)
+}
+
+export async function continueQueue(pages: AsyncGenerator<Track[]>, version: number) {
+  if (version !== queueVersion || player.order === 'random') return
+  const owner: Continuation = { version, buffer: [] }
+  continuation = owner
+  try {
+    while (owner === continuation) {
+      owner.pending = pages.next()
+      const page = await owner.pending
+      if (owner !== continuation || page.done) break
+      owner.buffer.push(...page.value)
+      const position = player.order === 'shuffle' ? cursor : player.index
+      if (position === player.queue.length - 1 || owner.buffer.length >= QUEUE_BATCH_SIZE) {
+        publishTracks(owner)
+      } else {
+        owner.timer ??= setTimeout(() => publishTracks(owner), QUEUE_UPDATE_MS)
+      }
+    }
+  } catch (error) {
+    if (owner === continuation) player.error = error instanceof Error ? error.message : String(error)
+  } finally {
+    if (owner === continuation) {
+      publishTracks(owner)
+      stopFilling()
+    }
+  }
+}
+
 let historyContext: ListeningContext | undefined;
-function freshHistoryContext() { historyContext = undefined; }
+let lastRecordedIndex = -1
+function freshHistoryContext() {
+  historyContext = undefined
+  lastRecordedIndex = -1
+}
 function remember(index: number) {
   if (!historyContext) {
-    const context = $state<ListeningContext>({ id: randomId(), queue: player.queue.map(t => ({ ...t })), origin: player.queue[index]?.playbackOrigin, order: player.order, permutation: [...perm] });
+    const context = $state<ListeningContext>({ id: randomId(), queue: player.queue.map(t => ({ ...t })), origin: player.queue[index]?.playbackOrigin, order: player.order, permutation: player.order === 'shuffle' ? [...perm] : [] });
     historyContext = context;
   }
-  recordHistory(historyContext, index, cursor);
+  lastRecordedIndex = Math.max(lastRecordedIndex, index)
+  recordHistory(historyContext, index, cursor)
 }
 
 const streamOf = (ref: PlaybackRef | undefined) => ref?.kind === 'navidrome-stream' ? streamUrl(ref.songId) : undefined
@@ -159,8 +217,8 @@ function prepareNext() {
   const i = player.order === 'shuffle' ? perm[cursor + 1] : player.index + 1;
   const track = player.queue[i];
   const url = track?.source === 'local' ? streamOf(resolveTrackPlayback(track)) : undefined;
-  if (url) warmAudio.src = url;
-  else clearWarm();
+  if (!url) clearWarm()
+  else if (warmAudio.src !== url) warmAudio.src = url
 }
 function blocked(track: Track | undefined) {
   // Spotify not ready is known now: refuse before the queue is replaced, so the playing track and the queue stay as they were.
@@ -185,7 +243,7 @@ async function start(index: number) {
     await controller.play(track);
     if (mine !== intent) { logPlayback('start-superseded', { intent: mine }); return; }
     logPlayback('start-confirmed', { source: track.source, trackId: track.id, intent: mine });
-    player.pending = false; playing(true); remember(player.index); metadata(track); prepareNext();
+    player.pending = false; playing(true); remember(player.index); metadata(track); prepareNext()
     performance.measure('music-playback-handoff', { start: startedAt, end: performance.now(), detail: { source: track.source } });
   } catch (error) { if (mine === intent) { logPlayback('start-failed', { source: track.source, trackId: track.id, message: error instanceof Error ? error.message : String(error) }); fail(error); } }
 }
@@ -198,6 +256,7 @@ export function play(queue: Track[], index = 0, operationId?: string) {
   if (blocked(queue[Math.max(0, index)])) return -1;
   player.requestRevision++; cancelPlayOperations(operationId);
   if (!operationId) player.loadingCollectionId = '';
+  stopFilling()
   queueVersion++; freshHistoryContext();
   cancelRandomLookup(); randomGrid = undefined;
   player.queue = queue.map(queueEntry); player.index = Math.max(0, index);
@@ -206,14 +265,28 @@ export function play(queue: Track[], index = 0, operationId?: string) {
   if (player.queue.length) void start(player.order === 'shuffle' ? perm[0] : player.index);
   return queueVersion;
 }
-export function appendToSession(tracks: Track[], version: number) {
+export function appendToSession(tracks: Track[], version: number, mixUpcoming = false) {
   if (remote.send || version !== queueVersion) return false;
   const offset = player.queue.length;
   const entries = tracks.map(queueEntry);
   player.queue.push(...entries);
   if (historyContext) historyContext.queue.push(...entries.map(t => ({ ...t })));
-  if (player.order === 'shuffle') perm = Uint32Array.from([...perm, ...Array.from(shuffle(tracks.length), (i) => i + offset)]);
-  if (historyContext) { historyContext.permutation = [...perm]; saveHistory(historyContext); }
+  if (player.order === 'shuffle') {
+    // Insert fetched results among unplayed tracks without disturbing the visited prefix.
+    const sequence = [...perm]
+    for (const index of shuffle(entries.length)) {
+      const end = sequence.length
+      sequence.push(offset + index)
+      if (mixUpcoming) {
+        const first = cursor + 1
+        const slot = first + Math.floor(Math.random() * (end - first + 1))
+        sequence[end] = sequence[slot]
+        sequence[slot] = offset + index
+      }
+    }
+    perm = Uint32Array.from(sequence)
+  }
+  if (historyContext) { historyContext.permutation = player.order === 'shuffle' ? [...perm] : []; saveHistory(historyContext); }
   prepareNext(); return true;
 }
 export const queueSession = () => queueVersion;
@@ -246,8 +319,8 @@ export function moveQueue(from: number, to: number) {
   const [entry] = player.queue.splice(from, 1);
   player.queue.splice(to, 0, entry);
   player.index = current ? player.queue.indexOf(current) : -1;
-  reconcileShuffle(sequence, current);
-  prepareNext();
+  reconcileShuffle(sequence, current)
+  prepareNext()
 }
 export function removeQueue(index: number) {
   if (remote.send) return remote.send({ type: 'command', name: 'remove', entryId: player.queue[index]?.queueEntryId ?? '' })
@@ -267,26 +340,59 @@ export function removeQueue(index: number) {
   reconcileShuffle(sequence, selected);
   if (removingCurrent) {
     if (selected) void start(player.index);
-    else { queueVersion++; void pause(); }
+    else { stopFilling(); queueVersion++; void pause(); }
   }
-  prepareNext();
+  prepareNext()
 }
 
 function useRandomScope(grid: Grid) {
   randomGrid = grid;
-  perm = shuffle(grid.count); cursor = -1;
+  perm = shuffle(grid.count)
+  cursor = -1
+  const current = player.song && grid.occurrence?.(player.song)
+  if (current !== undefined && current >= 0 && current < grid.count) {
+    moveTo(perm, current, 0)
+    cursor = 0
+  }
 }
 export function setOrder(order: Order, source: () => Grid) {
   if (remote.send) return remote.send({ type: 'command', name: 'order', order, collections: order === 'random' ? source().collections ?? [] : [] })
-  if (order === player.order) return;
-  freshHistoryContext();
-  player.order = order; cancelRandomLookup();
-  if (order === 'random') {
-    useRandomScope(source()); // freeze the source selection for this listening session
+  const scope = order === 'random' ? source() : undefined
+  if (scope && !scope.count) {
+    player.error = 'No playable music in this view.'
+    return
+  }
+  if (order === player.order) {
+    if (scope) refreshRandomScope(scope)
+    return
+  }
+  const visited = order === 'random' && player.order === 'shuffle'
+    ? Array.from(perm.slice(0, perm.indexOf(player.index) + 1), index => player.queue[index])
+    : undefined
+  // Keep the path into Random replayable. Never trim a track that a history entry references.
+  if (scope && historyContext && player.order === 'normal' && lastRecordedIndex <= player.index) {
+    historyContext.queue.length = player.index + 1
+    historyContext.order = 'random'
+    saveHistory(historyContext)
+  } else freshHistoryContext()
+  player.order = order
+  cancelRandomLookup()
+  if (scope) {
+    stopFilling()
+    queueVersion++
+    player.requestRevision++
+    cancelPlayOperations()
+    player.loadingCollectionId = ''
+    useRandomScope(scope)
     const current = player.song;
-    player.queue = current ? [current] : []; player.index = current ? 0 : -1;
+    player.queue = visited ?? player.queue.slice(0, player.index + 1)
+    player.index = player.queue.length - 1
+    player.blockedIndex = -1
     if (!current) void nextRandom();
-  } else { randomGrid = undefined; rebuildShuffle(); }
+  } else {
+    randomGrid = undefined
+    rebuildShuffle()
+  }
 }
 async function nextRandom() {
   const grid = randomGrid; if (!grid?.count) return;
@@ -303,8 +409,12 @@ async function nextRandom() {
       if (mine !== randomDraw) return
       if (!track?.available) { missing.add(occurrence); continue }
       if (blocked(track)) return
-      freshHistoryContext()
-      player.queue.push(queueEntry(track))
+      const entry = queueEntry(track)
+      player.queue.push(entry)
+      if (historyContext) {
+        historyContext.queue.push({ ...entry })
+        saveHistory(historyContext)
+      }
       void start(player.queue.length - 1)
       return
     }
@@ -312,17 +422,28 @@ async function nextRandom() {
   } catch (error) { if (mine === randomDraw) fail(error); }
   finally { if (mine === randomDraw) player.randomRequesting = false; }
 }
+function refreshRandomScope(scope: Grid) {
+  if (scope.key === randomGrid?.key) return
+  cancelRandomLookup()
+  useRandomScope(scope)
+  if (player.index < player.queue.length - 1) {
+    freshHistoryContext()
+    player.queue = player.queue.slice(0, player.index + 1)
+  }
+}
 export function jumpRandom(source: () => Grid, { replaceScope = false } = {}) {
   if (remote.send) return remote.send({ type: 'command', name: 'random', collections: source().collections ?? [] })
   const hadSong = !!player.song;
-  if (player.order !== 'random') { setOrder('random', source); if (hadSong) void nextRandom(); }
-  else {
-    if (replaceScope) {
-      cancelRandomLookup();
-      freshHistoryContext();
-      useRandomScope(source());
-      if (player.index < player.queue.length - 1) player.queue = player.queue.slice(0, player.index + 1);
+  if (player.order !== 'random') {
+    setOrder('random', source)
+    if (hadSong && randomGrid) void nextRandom()
+  } else {
+    const scope = replaceScope ? source() : undefined
+    if (scope && !scope.count) {
+      player.error = 'No playable music in this view.'
+      return
     }
+    if (scope) refreshRandomScope(scope)
     void nextRandom();
   }
 }
@@ -386,6 +507,21 @@ export function next() {
   if (player.order === 'random') return void nextRandom();
   const index = player.order === 'shuffle' ? perm[cursor + 1] : (player.blockedIndex >= 0 ? player.blockedIndex : player.index) + 1;
   if (index < player.queue.length) { if (blocked(player.queue[index])) { player.blockedIndex = index; if (player.order === 'shuffle') cursor++; return; } if (player.order === 'shuffle') cursor++; void start(index); }
+  else if (continuation) {
+    if (continuation.buffer.length) {
+      publishTracks(continuation)
+      return next()
+    }
+    const revision = player.requestRevision
+    const transport = intent
+    const version = queueVersion
+    const waiting = beginCollectionOperation('play', player.song?.playbackOrigin?.id ?? '')
+    const advance = () => {
+      waiting.finish()
+      if (revision === player.requestRevision && version === queueVersion && transport === intent) next()
+    }
+    void continuation.pending?.then(advance, advance)
+  }
   else { void pause(); player.time = player.duration; }
 }
 export function prev() {
@@ -457,6 +593,7 @@ if (jobsBridge) watchPlaybackActivity(audio, report => jobsBridge.reportPlayback
   initMediaSession();
 }
 export function disposePlayback() {
+  stopFilling()
   intent++; queueVersion++; player.requestRevision++; cancelRandomLookup(); cancelPlayOperations();
   spotifyAdapter.stop()
   controller.release(); playbackListeners?.abort(); playbackListeners = undefined;

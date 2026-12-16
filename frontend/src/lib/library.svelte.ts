@@ -1,10 +1,11 @@
 import type { ScanStatus } from 'subsonic-api';
 import { ok, session } from './api.svelte';
-import { appendToSession, enqueue, play, player, beginCollectionOperation, queueSession, remote, type Grid } from './player.svelte';
+import { setOrder, continueQueue, appendToSession, enqueue, play, player, beginCollectionOperation, queueSession, remote, type Grid } from './player.svelte';
 import { type Collection, type Track } from './music';
 import { localCatalog } from './local-catalog';
 export { album, playlist, localTrack } from './local-catalog';
-import { browseCollections, wallAtRest } from './browse-source';
+import { spotifyReady } from './spotify.svelte'
+import { browseItems, wallAtRest, type BrowseItem } from './browse-source';
 import { albumPages, artistAlbumsOf, catalogAwaited, catalogReady, catalogSource, chooseCatalog, fallBackToServer, resetCatalogChoice, trackPagesOf } from './catalog-source.svelte';
 
 export type Tile = Collection;
@@ -189,29 +190,87 @@ async function browseArtist(t: Tile) {
     if (current()) library.error = (error as Error).message;
   } finally { if (mine === artistRequest) library.artistLoading = false; }
 }
-export async function pick(t: Tile) {
-  if (t.kind === 'artist') return browseArtist(t);
-  if (remote.send) return remote.send({ type: 'command', name: 'play', collection: t });
-  const mine = ++pickRequest; player.loadingCollectionId = t.id; player.error = '';
-  const selection = ++player.requestRevision, api = session.api;
-  const operation = beginCollectionOperation('play', t.id);
-  try {
-    let version: number | undefined;
-    for await (const tracks of trackPages(t)) {
-      if (mine !== pickRequest || api !== session.api) return;
-      const included = tracks.filter(track => track.available).map(track => ({ ...track, playbackOrigin: t }));
-      if (!included.length) continue;
-      if (version === undefined) {
-        if (selection !== player.requestRevision) return;
-        version = play(included, 0, operation.id);
-        if (version < 0) return;
-      }
-      else if (!appendToSession(included, version)) return;
+const playable = (item: BrowseItem) => item.available && (!('kind' in item) || !item.indexing)
+  && (item.source !== 'spotify' || !!remote.send || spotifyReady())
+
+async function* displayedPages(items: BrowseItem[], current: () => boolean) {
+  for (const [index, item] of items.entries()) {
+    if (!current()) return
+    if (!('kind' in item)) {
+      yield [item]
+      continue
     }
-    if (version === undefined) throw new Error('This collection contains no music tracks.');
-  } catch (error) { if (mine === pickRequest && api === session.api) operation.fail(error); }
-  finally { operation.finish(); if (mine === pickRequest) player.loadingCollectionId = ''; }
+    let started = false
+    try {
+      for await (const page of trackPages(item)) {
+        if (!current()) return
+        const included = page.filter(track => track.available).map(track => ({ ...track, playbackOrigin: item }))
+        if (included.length) {
+          started = true
+          yield included
+        }
+        if (!current()) return
+      }
+    } catch (error) {
+      if (!current()) return
+      if (index === 0 && !started) throw error
+      player.error = `Skipped ${item.title}. ${error instanceof Error ? error.message : String(error)}`
+    }
+  }
 }
+
+export async function playDisplayed(selected?: BrowseItem, view = browseItems(library.tiles)) {
+  if (selected && 'kind' in selected && selected.indexing) return pick(selected)
+  // Direct Spotify clicks retain the setup prompt. Automatic playback skips unavailable providers.
+  const items = view.filter(item => playable(item) || (item.available && item.id === selected?.id))
+  const index = selected ? items.findIndex(item => item.id === selected.id) : 0
+  if (!items[index]) return
+  if (remote.send) return remote.send({ type: 'command', name: 'displayed', collections: items, index })
+  const ordered = index ? [...items.slice(index), ...items.slice(0, index)] : items
+  return startSelection(ordered, items)
+}
+
+export async function pick(t: Tile) {
+  if (t.kind === 'artist') return browseArtist(t)
+  if (remote.send) return remote.send({ type: 'command', name: 'play', collection: t })
+  return startSelection([t])
+}
+
+async function startSelection(items: BrowseItem[], view?: BrowseItem[]) {
+  const first = items[0]
+  const api = session.api
+  const mine = ++pickRequest
+  const selection = ++player.requestRevision
+  const operation = beginCollectionOperation('play', first.id)
+  player.loadingCollectionId = first.id
+  player.error = ''
+  let version: number | undefined
+  const current = () => api === session.api && (version === undefined
+    ? mine === pickRequest && selection === player.requestRevision
+    : version === queueSession())
+  try {
+    const pages = displayedPages(items, current)
+    const page = await pages.next()
+    if (!current()) return
+    if (page.done) throw new Error('This collection contains no music tracks.')
+    const random = view && player.order === 'random' ? gridFor(view) : undefined
+    version = play(random ? [page.value[0]] : page.value, 0, operation.id)
+    if (version < 0) return
+    if (random) setOrder('random', () => random)
+    else if (view) void continueQueue(pages, version)
+    else {
+      for await (const tracks of pages) {
+        if (!current() || !appendToSession(tracks, version)) return
+      }
+    }
+  } catch (error) {
+    if (current()) operation.fail(error)
+  } finally {
+    operation.finish()
+    if (mine === pickRequest) player.loadingCollectionId = ''
+  }
+}
+
 let addTail = Promise.resolve();
 export function addCollection(t: Tile, { revealQueue = true } = {}) {
   if (remote.send) { remote.send({ type: 'command', name: 'add', collection: t }); return addTail; }
@@ -238,21 +297,31 @@ export function disposeLibrary() { req++; artistRequest++; pickRequest++; librar
 
 export function canDiscoverMusic() {
   return !player.requesting && !player.randomRequesting &&
-    browseCollections(library.tiles).some(tile => tile.available)
+    browseItems(library.tiles).some(playable)
 }
 
-export function grid(): Grid { return gridFor(browseCollections(library.tiles)) }
-export function gridFor(collections: Collection[]): Grid {
-  const tiles = collections.filter(tile => tile.available)
+export function grid(): Grid { return gridFor(browseItems(library.tiles)) }
+export function gridFor(collections: BrowseItem[]): Grid {
+  const tiles = collections.filter(playable)
   const cum = new Float64Array(tiles.length + 1)
-  tiles.forEach((t, i) => (cum[i + 1] = cum[i] + Math.max(1, t.count)));
+  tiles.forEach((t, i) => (cum[i + 1] = cum[i] + ('kind' in t ? Math.max(1, t.count) : 1)));
   return {
-    collections: tiles, count: cum[tiles.length], key: tiles.map((t) => t.id).join(),
-    find: (albumId) => { const id = tileIdOf(albumId), i = tiles.findIndex((t) => t.kind === 'album' && t.id === id); return i < 0 ? -1 : cum[i]; },
+    collections: tiles, count: cum[tiles.length], key: JSON.stringify(tiles.map(item => 'kind' in item ? [item.id, item.count] : item.id)),
+    find: (albumId) => { const id = tileIdOf(albumId), i = tiles.findIndex((t) => 'kind' in t && t.kind === 'album' && t.id === id); return i < 0 ? -1 : cum[i]; },
+    occurrence(track) {
+      const index = tiles.findIndex(item => 'kind' in item
+        ? track.playbackOriginIndex !== undefined && item.id === track.playbackOrigin?.id
+        : item.id === track.id)
+      if (index < 0) return -1
+      const position = 'kind' in tiles[index] ? track.playbackOriginIndex : 0
+      return position !== undefined && cum[index] + position < cum[index + 1] ? cum[index] + position : -1
+    },
     async song(n) {
       let lo = 0, hi = tiles.length - 1;
       while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m + 1] <= n) lo = m + 1; else hi = m; }
-      const t = tiles[lo], songs = t && (await songsOf(t));
+      const t = tiles[lo]
+      if (!t || !('kind' in t)) return t
+      const songs = await songsOf(t)
       if (!songs?.length) return;
       const track = t.kind === 'artist' ? rnd(songs.filter(song => song.available)) : songs[n - cum[lo]];
       return track?.available ? { ...track, playbackOrigin: t } : undefined;

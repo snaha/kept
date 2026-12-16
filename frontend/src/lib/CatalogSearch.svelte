@@ -1,10 +1,13 @@
 <script lang="ts">
   import { tick, untrack, type Snippet } from 'svelte';
   import { catalogSearch, startCatalogSearch, moreCatalogSearch, retrySpotifySearch } from './catalog-search.svelte';
-  import { player, play, toggle, enqueue } from './player.svelte';
+  import { player, toggle, enqueue } from './player.svelte';
   import type { Collection, Track } from './music';
+  import { playDisplayed } from './library.svelte'
+  import type { BrowseItem } from './browse-source'
   import Icon from './ui/icon.svelte';
-  let { kind = $bindable('all'), top, card, onartist, onclear }: {
+  let { searchResults = $bindable([]), kind = $bindable('all'), top, card, onartist, onclear }: {
+    searchResults?: BrowseItem[]
     kind: string; top: number; card: Snippet<[Collection]>;
     onartist: (artist: Collection) => void; onclear: () => void;
   } = $props();
@@ -62,7 +65,19 @@
   const count = $derived(spotifyCount + (kind === 'song' ? catalogSearch.tracks.length : kind === 'album' ? albums.length : kind === 'playlist' ? playlists.length : kind === 'artist' ? catalogSearch.artists.length : catalogSearch.tracks.length + catalogSearch.collections.length + catalogSearch.artists.length));
   const searching = $derived(catalogSearch.loading || (spotifyVisible && catalogSearch.spotifyLoading));
   const fmt = (duration = 0) => `${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, '0')}`;
-  function listen(track: Track) { if (player.song?.id === track.id) void toggle(); else play([track]); }
+  const covers = (items: Collection[]) => kind === 'all' ? items.slice(0, PREVIEW_COVERS) : items
+  $effect(() => {
+    searchResults = groupOrder.flatMap<BrowseItem>(group => {
+      if (group === 'song') return tracks
+      if (group === 'spotify') return spotifyTracks
+      if (group === 'artist') return []
+      return covers(group === 'album' ? albums : playlists)
+    })
+  })
+  function listen(track: Track) {
+    if (player.song?.id === track.id) void toggle()
+    else void playDisplayed(track)
+  }
   function retry() { startCatalogSearch(catalogSearch.query, catalogSearch.source); }
 </script>
 
@@ -131,7 +146,7 @@
     {#if (kind === 'all' || kind === type) && items.length}
       <section aria-label="{label} results"><h2>{label} <span>{items.length}</span>{@render browse(type, label.toLocaleLowerCase())}</h2>
         <div class="covers">
-          {#each (kind === 'all' ? items.slice(0, PREVIEW_COVERS) : items) as tile (tile.id)}{@render card(tile)}{/each}
+          {#each covers(items) as tile (tile.id)}{@render card(tile)}{/each}
         </div>
 
       </section>

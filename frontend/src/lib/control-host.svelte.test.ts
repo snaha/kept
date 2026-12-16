@@ -217,6 +217,16 @@ describe('control host', () => {
     await vi.waitFor(() => expect(player.playing).toBe(true))
   })
 
+  it('starts at the phone selection and continues in its displayed order', async () => {
+    const getAlbum = vi.fn(async () => ({ status: 'ok', album: { song: [{ id: 'next', title: 'Next' }] } }))
+    session.api = { getAlbum, scrobble: vi.fn(async () => {}) } as never
+    const collections = [{ ...track, id: 'earlier', rawId: 'earlier' }, track, album]
+    applyCommand({ type: 'command', name: 'displayed', collections, index: 1 })
+    await vi.waitFor(() => expect(player.queue.map(entry => entry.rawId)).toEqual([track.rawId, 'next', 'earlier']))
+    expect(player.song?.id).toBe(track.id)
+    expect(getAlbum).toHaveBeenCalledOnce()
+  })
+
   it('uses the phone’s new Random scope even when a desktop draw is still pending', async () => {
     const phoneAlbum = { ...album, id: 'local:album:orbit', rawId: 'orbit', title: 'Paper Orbit' }
     let finishOldLookup!: (value: unknown) => void

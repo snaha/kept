@@ -5,7 +5,8 @@ import { primePlayback } from './catalog-source.svelte'
 import { resolveTrackPlayback } from './playback-ref'
 import { isSpotifyTrackId } from '../../../shared/spotify-source.js'
 import { player, enqueue, next, play, prev, toggle, pause, setVolume, seek, setOrder, jumpRandom, jump, moveQueue, removeQueue, cancelCollectionLoading, isQueuePermutation, replayQueue, type Order } from './player.svelte'
-import { pick, addCollection, gridFor, type Tile } from './library.svelte'
+import { playDisplayed, pick, addCollection, gridFor, type Tile } from './library.svelte'
+import type { BrowseItem } from './browse-source'
 import type { CatalogRef, Source, Track } from './music'
 
 type Origin = NonNullable<Track['playbackOrigin']>
@@ -36,8 +37,9 @@ export type ControlCommand =
   | { type: 'command'; name: 'history'; tracks: Track[]; index: number; order: Order; permutation: number[] }
   | { type: 'command'; name: 'jump' | 'remove'; entryId: string }
   | { type: 'command'; name: 'move'; entryId: string; targetId: string }
-  | { type: 'command'; name: 'order'; order: Order; collections: Tile[] }
-  | { type: 'command'; name: 'random'; collections: Tile[] }
+  | { type: 'command'; name: 'order'; order: Order; collections: BrowseItem[] }
+  | { type: 'command'; name: 'displayed'; collections: BrowseItem[]; index: number }
+  | { type: 'command'; name: 'random'; collections: BrowseItem[] }
 
 const RETRY_MS = 3000
 // JSON escaping takes at most six bytes per UTF-16 code unit. Leave room for the envelope.
@@ -114,8 +116,8 @@ function readItems<T>(value: unknown, readItem: (item: unknown) => T | undefined
   }
   return items
 }
-function playableScope(collections: Tile[]) {
-  const count = collections.filter(tile => tile.available).reduce((sum, tile) => sum + Math.max(1, tile.count), 0)
+function playableScope(collections: BrowseItem[]) {
+  const count = collections.filter(tile => tile.available).reduce((sum, tile) => sum + ('kind' in tile ? Math.max(1, tile.count) : 1), 0)
   if (!count) { player.error = 'No playable music matches the phone’s view.'; return false }
   if (count > MAX_RANDOM_TRACKS) { player.error = 'This selection is too large for random playback. Narrow the phone’s filters.'; return false }
   return true
@@ -217,14 +219,27 @@ export function applyCommand(command: unknown) {
     case 'jump': { const index = position(c.entryId); if (index >= 0) jump(index); return }
     case 'remove': { const index = position(c.entryId); if (index >= 0) removeQueue(index); return }
     case 'move': { const from = position(c.entryId), to = position(c.targetId); if (from >= 0 && to >= 0) moveQueue(from, to); return }
+    case 'displayed':
     case 'order':
     case 'random': {
       if (c.name === 'order' && !isOrder(c.order)) return
-      const collections = readItems(c.collections, readCollection)
+      const collections = readItems<BrowseItem>(c.collections, value =>
+        value && typeof value === 'object' && 'kind' in value ? readCollection(value) : readTrack(value))
       if (!collections) return
-      if ((c.name === 'random' || c.order === 'random') && !playableScope(collections)) return
-      const grid = () => gridFor(collections)
-      return c.name === 'order' ? setOrder(c.order, grid) : jumpRandom(grid, { replaceScope: true })
+      if (c.name === 'displayed' && (!Number.isInteger(c.index) || !collections[c.index])) return
+      if ((c.name !== 'order' || c.order === 'random') && !playableScope(collections)) return
+      const tracks = collections.filter((item): item is Track => !('kind' in item))
+      return applyTracks(tracks, true, resolved => {
+        let index = 0
+        const items = collections.map(item => 'kind' in item ? item : resolved[index++])
+        if (c.name === 'displayed') {
+          if (items[c.index].available) void playDisplayed(items[c.index], items)
+          else player.error = UNRESOLVED_ERROR
+          return
+        }
+        const grid = () => gridFor(items)
+        return c.name === 'order' ? setOrder(c.order, grid) : jumpRandom(grid, { replaceScope: true })
+      })
     }
   }
 }
