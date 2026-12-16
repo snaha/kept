@@ -25,7 +25,7 @@ export const NAVIDROME_VERSION = '0.64.2'
 
 // Kept's own key at AcoustID, registered at https://acoustid.org/new-application for non-commercial use. It names the
 // application and is not a secret. Without it songs are not recognised by their sound and fpcalc is not shipped.
-export const ACOUSTID_APPLICATION_KEY = ''
+export const ACOUSTID_APPLICATION_KEY = '0sqEcYRRFd'
 // The programs the Chromaprint project publishes, with the checksums of its release page.
 export const FPCALC_VERSION = '1.6.2'
 export const FPCALC_DOWNLOAD = `https://github.com/acoustid/chromaprint/releases/download/v${FPCALC_VERSION}`

@@ -291,7 +291,7 @@ app.whenReady().then(async () => {
   // Recognising songs by their sound: off until the user adds a key and agrees.
   const sound = createSoundSettings({
     directory: profile.directory, safeStorage, fpcalc: resolveFpcalc(locations),
-    client: ACOUSTID_APPLICATION_KEY || (app.isPackaged ? undefined : process.env.KEPT_ACOUSTID_CLIENT),
+    client: ACOUSTID_APPLICATION_KEY,
   })
   const trackSuggestions = createTrackSuggestions({ store: catalogDatabase.store, enqueue: jobs => library.worker.enqueue(jobs), folders: () => profileMusicFolders(config), sound: sound.tools })
   catalogBridge = createCatalogBridge(catalogDatabase.service, {
