@@ -41,7 +41,7 @@ function setup(t, files, answers = {}) {
       return {}
     },
   }
-  const library = { worker, reconstruct: { claim: async (albumIds, { batch, only }) => { repaired.push({ albumIds, batch, only }); return { ids: [], release: () => {} } } } }
+  const library = { worker, reconstruct: { claim: (albumId, { batch, only }) => ({ repair: async () => { repaired.push({ albumId, batch, only }); return [] }, release: () => {} }) } }
   const suggestions = createTrackSuggestions({ store, enqueue: worker.enqueue })
   const seen = [], errors = []
   tidy = createTidyUp({ store, service: store, library, suggestions, onError: error => errors.push(error.message), onChange: status => seen.push(status) })

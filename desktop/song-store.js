@@ -309,18 +309,18 @@ export class SongStore {
 
   // The songs with missing information, of a list or of the library: [{ assetId, albumId, asks, albumAsks }]. asks: its own
   // title or artist is missing. albumAsks: something its album would tell. Of a list, only albums that are in it with all
-  // their songs are asked about: what is found for an album changes all of it. only: those albums.
+  // their songs are asked about: what is found for an album changes all of it. only: the songs of those albums, by album.
   tidyTargets({ listId, ranges } = {}) {
     const asks = missingMask(LOOKUP_FIELDS.song), albumAsks = missingMask(LOOKUP_FIELDS.album), where = 'available=1 AND missing & ?'
     const shaped = (rows, only) => ({
-      songs: rows.map(row => ({ assetId: row.asset_id, albumId: row.album_id, asks: Boolean(row.missing & asks), albumAsks: Boolean(row.missing & albumAsks) && (!only || only.includes(row.album_id)) })).filter(song => song.asks || song.albumAsks),
+      songs: rows.map(row => ({ assetId: row.asset_id, albumId: row.album_id, asks: Boolean(row.missing & asks), albumAsks: Boolean(row.missing & albumAsks) && (!only || row.album_id in only) })).filter(song => song.asks || song.albumAsks),
       only,
     })
     if (listId === undefined) return shaped(this.store.all(`SELECT asset_id, album_id, missing FROM song_rows WHERE ${where} ORDER BY rowid`, asks | albumAsks))
     const { songs, sizes } = this.chosen({ listId, ranges }), held = new Map()
-    for (const song of songs) held.set(song.albumId, (held.get(song.albumId) ?? 0) + 1)
+    for (const song of songs) held.set(song.albumId, [...held.get(song.albumId) ?? [], song.assetId])
     const rows = this.store.all(`SELECT asset_id, album_id, missing FROM song_rows WHERE ${where} AND asset_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`, asks | albumAsks, JSON.stringify(songs.map(song => song.assetId)))
-    return shaped(rows, [...held].filter(([id, count]) => count === sizes.get(id)).map(([id]) => id))
+    return shaped(rows, Object.fromEntries([...held].filter(([id, assetIds]) => assetIds.length === sizes.get(id))))
   }
   // What some songs say, as one text each, to tell whether they changed.
   songValues({ assetIds }) { return { values: this.rowsOf(assetIds).map(row => row && JSON.stringify(row.values)) } }

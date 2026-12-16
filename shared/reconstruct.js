@@ -475,16 +475,19 @@ async function byIdentifier(state, route, provider) {
   return { status: 'succeeded', detail: `release ${release.id}` }
 }
 
+// A title as two albums of one set share it.
+const plainTitle = title => norm(discOfTitle(title)?.title ?? title)
+export const isTitleAmong = (title, said) => said.some(other => known(other) && plainTitle(other) === plainTitle(title))
+
 // Whether an album's title may leave the computer. A name Kept made from a folder can be anything the user calls their
 // folders, so it stays here, unless a file's tag or a source says the same or the folder is named 'Artist - Album'.
 function mayAskFor(state, target) {
-  const plain = title => norm(discOfTitle(title)?.title ?? title), name = plain(target.title), albums = [...state.albums.values()]
-  if (!albums.some(item => item.titleMade && known(item.title) && plain(item.title) === name)) return true
-  return albums.some(item => item.observedTitles?.some(title => known(title) && plain(title) === name))
-    || state.tracks.some(track => known(track.embedded.album) && plain(track.embedded.album) === name)
+  const { title } = target, albums = [...state.albums.values()]
+  if (!isTitleAmong(title, albums.filter(item => item.titleMade).map(item => item.title))) return true
+  return isTitleAmong(title, albums.flatMap(item => (item.titleMade ? item.observedTitles ?? [] : [item.title]))) || isTitleAmong(title, state.tracks.map(track => track.embedded.album))
     || target.own.every(track => {
       const match = FOLDER_ALBUM.exec(track.folder.replace(/_/g, ' '))
-      return match && plain(match[2]) === name && known(target.artist) && sameArtist(match[1], target.artist)
+      return match && isTitleAmong(title, [match[2]]) && known(target.artist) && sameArtist(match[1], target.artist)
     })
 }
 

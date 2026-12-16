@@ -2,7 +2,7 @@ import { createHashJobs } from './hash-jobs.js'
 import { createLibraryJobClasses } from './library-job-classes.js'
 import { LibraryWorker } from './library-worker.js'
 import { ProcessExecutor } from './library-process.js'
-import { createReconstructJobs } from './reconstruct-jobs.js'
+import { createClaims, createReconstructJobs } from './reconstruct-jobs.js'
 import { ResourcePolicy } from './resource-policy.js'
 import { SUGGEST_CLASS } from './track-suggestions.js'
 
@@ -15,7 +15,7 @@ const PLAYBACK_KINDS = ['state', 'track-start', 'stall']
 // idleMs: how long a worker process with nothing to do is kept (library-process.js).
 export function createLibraryService({
   store, fork, onProgress, onError, onCatalogChange, onSuggestionsChange, appVersion, sound, now = Date.now,
-  policy = new ResourcePolicy({ now }), claims = new Map(), classes = createLibraryJobClasses({ onCatalogChange, onSuggestionsChange, appVersion, sound, claims }), analysis, idleMs,
+  policy = new ResourcePolicy({ now }), claims = createClaims(), classes = createLibraryJobClasses({ onCatalogChange, onSuggestionsChange, appVersion, sound, claims }), analysis, idleMs,
 }) {
   const worker = new LibraryWorker({ store, classes: analysis ? [...classes, analysis.jobClass] : classes, policy, now, onProgress, onError, executorFor: name => new ProcessExecutor({ fork, name, idleMs }) })
   let analysisPaused = false, restarting

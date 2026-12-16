@@ -29,7 +29,8 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
   let pages = $state.raw(new Map<number, SongRow[]>()), selected = $state.raw<SongRanges>([]), current = $state(0)
   let selection = $state.raw<SongSelection>(), drafts = $state.raw<Drafts>({}), choice = $state.raw<PendingChoice>(), notice = $state.raw<Notice>()
   // What the panel shows belongs to other songs than those selected, until the new selection is read.
-  let stale = $state(false)
+  let stale = $state(false), querying = $state(false)
+  const isStale = () => stale || querying
   let busy = $state(''), loading = $state(true), error = $state(''), waiting = $state.raw<() => void>()
   let anchor = 0, listRun = 0, selectionRun = 0, disposed = false, refreshTimer: ReturnType<typeof setTimeout> | undefined
   let work: Promise<unknown> = Promise.resolve()
@@ -41,6 +42,8 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
   // Runs the query. The selection is found again in the new list.
   async function open() {
     const run = ++listRun, keep = listId && selected.length ? { listId, ranges: selected } : undefined
+    // Nothing is typed for songs that the new list may not have.
+    querying = true
     try {
       const list = await bridge.openSongs({ query: $state.snapshot(query) as SongQuery, keep })
       if (disposed || run !== listRun) return
@@ -61,7 +64,7 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
       if (isExpired(reason) && keep) { selected = []; return open() }
       loading = false
       error = reason instanceof Error ? reason.message : String(reason)
-    }
+    } finally { if (run === listRun) querying = false }
   }
   async function loadPage(page: number) {
     const run = listRun, id = listId
@@ -87,7 +90,7 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
 
   async function loadSelection() {
     const run = ++selectionRun
-    if (!selected.length) { selection = undefined; stale = false; return }
+    if (!selected.length) { selection = undefined; drafts = {}; stale = false; return }
     try {
       const found = await bridge.songSelection({ listId, ranges: selected })
       if (!disposed && run === selectionRun) { selection = found; stale = false }
@@ -134,7 +137,7 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
 
   // Applies one change to some songs, step by step, and offers one Undo for all of it.
   function change(request: Change, chosen?: SongChoice) {
-    if (!chosen && stale) return Promise.resolve()
+    if (!chosen && isStale()) return Promise.resolve()
     const target = chosen ?? { listId, ranges: selected }
     const step = work.then(async () => {
       if (disposed || !target.ranges.length) return
@@ -183,7 +186,7 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
   return {
     get query() { return query }, get listId() { return listId }, get total() { return total }, get matching() { return matching }, get counts() { return counts }, get loading() { return loading }, get error() { return error },
     get selected() { return selected }, get selectedCount() { return rangesSize(selected) }, get current() { return current }, get selection() { return selection },
-    get drafts() { return drafts }, get dirty() { return isDirty() }, get choice() { return choice }, get notice() { return notice }, get busy() { return busy }, get stale() { return stale }, get leaving() { return waiting !== undefined },
+    get drafts() { return drafts }, get dirty() { return isDirty() }, get choice() { return choice }, get notice() { return notice }, get busy() { return busy }, get stale() { return isStale() }, get leaving() { return waiting !== undefined },
     open, loadRows, rowAt, refresh, change, undo, setQuery,
     isSelected: (position: number) => hasPosition(selected, position),
     select: (position: number) => pick([[position, position]], position),
@@ -204,7 +207,7 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
     },
     // Shows the draft as done at once. What the catalog made of it follows with the refresh.
     applyDrafts() {
-      if (!isDirty() || stale) return Promise.resolve()
+      if (!isDirty() || isStale()) return Promise.resolve()
       const { sameArtist, ...values } = drafts
       if (selection) {
         const fields = { ...selection.fields }
@@ -228,7 +231,7 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
       choice = undefined
       if (scope && pending) return change({ ...pending.change, scope, token: pending.token }, pending.target)
       // Turned down: a draft for several songs is still there to be changed, a single song shows what it has.
-      if (pending && pending.songs > 1 && pending.target.ranges === selected) drafts = { ...pending.change.values, ...pending.change.sameArtist ? { sameArtist: true } : {} }
+      if (pending?.change.action === 'edit' && pending.songs > 1 && pending.target.ranges === selected) drafts = { ...pending.change.values, ...pending.change.sameArtist ? { sameArtist: true } : {} }
       void loadSelection()
     },
     discard() { drafts = {} },

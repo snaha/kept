@@ -62,9 +62,15 @@ export class ReconstructStore {
       subject.kind, subject.id, field, 'deterministic')?.id
   }
 
-  // Every title a source gave an album: a name Kept made from a folder is not among them.
-  observedTitles(albumId) {
-    return this.store.all("SELECT DISTINCT value FROM observations WHERE subject_kind='album' AND subject_id=? AND field='title'", albumId).map(row => text(JSON.parse(row.value))).filter(Boolean)
+  // For a title that Kept made itself, such as from a folder name, also when a split carried it on: what the sources call
+  // the album, in its own title and the album tags of its songs. Nothing for a title from a source or from the user.
+  madeTitle(albumId, { title }) {
+    if (title?.changeSetId === undefined) return {}
+    const carried = this.store.findChangeSet(title.changeSetId)?.operations.some(({ operation }) => operation.kind === 'split-album')
+    if (title.evidenceClass !== 'deterministic' && !carried) return {}
+    const observedTitles = this.store.all(`SELECT DISTINCT value FROM observations WHERE (subject_kind='album' AND subject_id=? AND field='title')
+      OR (subject_kind='asset' AND field='album' AND subject_id IN (SELECT asset_id FROM album_tracks WHERE album_id=?))`, albumId, albumId).map(row => text(JSON.parse(row.value))).filter(Boolean)
+    return { titleMade: true, observedTitles }
   }
 
   // The seed album, and the albums that share its folders or are the other discs of its set.
@@ -115,7 +121,7 @@ export class ReconstructStore {
           id, seq: store.get('SELECT seq FROM albums WHERE id=?', id).seq, title: text(fields.title), artist: text(fields.artist),
           year: Number.isSafeInteger(fields.year?.value) && fields.year.value > 0 ? fields.year.value : undefined,
           locks: store.all('SELECT field FROM field_locks WHERE subject_kind=? AND subject_id=? ORDER BY field', 'album', id).map(lock => lock.field),
-          ...fields.title?.changeSetId !== undefined && fields.title.evidenceClass === 'deterministic' ? { titleMade: true, observedTitles: this.observedTitles(id) } : {},
+          ...this.madeTitle(id, fields),
           userFields: Object.entries(fields).filter(([, field]) => field.evidenceClass === 'user').map(([name]) => name).sort(),
           links: store.albumLinks(id).map(link => ({ sourceId: link.sourceId, externalId: link.externalId })),
           evidence: { title: this.latestObservation(subject, 'title'), artist: this.latestObservation(subject, 'artist') },
@@ -159,11 +165,11 @@ export class ReconstructStore {
     const { store } = this
     const { albumId, result, now, batch, only } = request ?? {}
     if (typeof albumId !== 'string' || !result || typeof result !== 'object' || !isCount(now) || !isCount(result.version) || !Array.isArray(result.albumIds) || (only !== undefined && !Array.isArray(only))) throw invalid('reconstruction')
-    // only: the albums that may change. What reaches any other is left out, and the album is looked at again later.
-    const reaches = operation => {
-      if (operation.kind === 'merge-albums') return [operation.into, ...operation.from]
-      const assets = operation.assetId ?? (operation.subject?.kind === 'asset' ? operation.subject.id : undefined)
-      return [operation.albumId ?? (operation.subject?.kind === 'album' ? operation.subject.id : undefined), assets === undefined ? undefined : store.memberOf(assets)?.albumId].filter(id => id !== undefined)
+    // only: the songs that may change. What reaches any other is left out, and the album is looked at again later. A change
+    // to an album reaches all its songs, also one that joined it since.
+    const reaches = ({ kind, into, from, albumId: target, assetId, subject }) => {
+      const albums = kind === 'merge-albums' ? [into, ...from] : [target ?? (subject?.kind === 'album' ? subject.id : undefined)].filter(id => id !== undefined)
+      return [...albums.flatMap(id => store.membersOf(id).map(member => member.assetId)), assetId ?? (subject?.kind === 'asset' ? subject.id : undefined)].filter(id => id !== undefined)
     }
     const allowed = proposal => only === undefined || proposal.operations.every(operation => reaches(operation).every(id => only.includes(id)))
     const body = () => {

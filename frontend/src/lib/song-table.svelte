@@ -110,6 +110,8 @@
   .body-rows .row:hover { background: var(--song-hover); }
   .body-rows .row.selected { background: var(--song-selected); }
   .songs:focus-visible .row.current { outline: 2px solid var(--ui-text); outline-offset: -2px; }
+  /* The picture lies over the row while the list scrolls sideways, so it carries its part of the ring. */
+  .songs:focus-visible .row.current .cell.cover { box-shadow: inset 2px 2px var(--ui-text), inset 0 -2px var(--ui-text); }
   .row.away { opacity: .45; }
   .cell { overflow: hidden; box-sizing: border-box; padding: 0 12px; text-overflow: ellipsis; white-space: nowrap; }
   .cell.muted { color: var(--ui-text-muted); }

@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import { createCatalogBridge } from '../shared/catalog-bridge.js'
-import { sortKey } from '../shared/catalog-projection.js'
 import { compareField } from '../shared/field-comparison.js'
 
 // "Tidy up library": goes through the songs with missing information, asks every source the user allows, and fills
@@ -72,24 +71,25 @@ export function createTidyUp({ store, service, library, suggestions, folders = (
         if (row.origin === 'user') continue
         const { suggested, confident, options } = compareField(row.candidates, row.value)
         // Where the sources name different things, the user decides: the answers are offered in the editor.
-        const names = new Set(options.filter(option => !option.current && option.witnesses > 0).map(option => sortKey(option.value)))
-        if (confident && names.size === 1) items.push({ assetId, field: row.field, value: suggested, sourceIds: options.find(option => option.value === suggested).sources.map(source => source.id) })
+        if (confident && options.filter(option => !option.current && option.witnesses > 0).length === 1) items.push({ assetId, field: row.field, value: suggested, sourceIds: options.find(option => option.value === suggested).sources.map(source => source.id) })
       }
     }
     if (items.length && !signal.aborted) await store.fillSongs({ items, batch: current.batch, now: now() })
   }
 
-  async function album(current, { albumId, songs }) {
+  async function album(current, entry) {
+    // From the start: a repair that was on its way for this album is the run's as well, and its Undo's.
+    const claim = library.reconstruct.claim(entry.albumId, { folders: folders(), batch: current.batch, only: current.only && (current.only[entry.albumId] ?? []), signal: current.controller.signal })
+    try { await tidyAlbum(current, entry, claim) } finally { claim.release() }
+  }
+  async function tidyAlbum(current, { albumId, songs }, claim) {
     const { signal } = current.controller
     const ids = songs.map(song => song.assetId)
     const before = await store.songValues({ assetIds: ids })
     const asking = songs.filter(song => song.asks)
     if (asking.length) await fillSongs(current, asking)
     // The songs first: what they are called is how an album is found.
-    if (!signal.aborted && songs.some(song => song.albumAsks)) {
-      const repair = await library.reconstruct.claim([albumId], { folders: folders(), batch: current.batch, only: current.only, signal })
-      try { await finished(current, repair.ids) } finally { repair.release() }
-    }
+    if (!signal.aborted && songs.some(song => song.albumAsks)) await finished(current, await claim.repair())
     const after = await store.songValues({ assetIds: ids })
     const changed = ids.filter((_, at) => before.values[at] !== after.values[at]).length
     if (changed) onCatalogChange?.()

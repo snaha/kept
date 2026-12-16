@@ -17,19 +17,22 @@ export async function prepareReconstruction(job, store, appVersion, sound) {
 }
 
 // A stale result throws, so the queue retries the job and the ladder reads the album again.
-// claims: album ID -> the tidy-up run that asked for it, if any: its changes are that run's, whoever queued the job first. A
-// repair only a run wanted changes nothing once the run was stopped or has moved on; its answers are kept.
+// claims.runs: album ID -> the tidy-up run that is at it, if any: its changes are that run's, whoever queued the job first.
+// claims.wanted: the albums the background asked for. A repair only a run wanted changes nothing once the run was stopped
+// or has moved on; its answers are kept.
+export const createClaims = () => ({ runs: new Map(), wanted: new Set() })
 export async function commitReconstruction(job, result, store, now = Date.now, claims = undefined) {
   const { albumId, tidy } = job.payload
   if (result.heard?.length) await store.storeSoundMatches({ entries: result.heard, now: now() })
-  const claim = claims?.get(albumId), live = claim && !claim.signal.aborted ? claim : undefined
-  const stored = await store.storeReconstruction({ albumId, result, now: now(), batch: live?.batch, only: tidy && !live ? [] : live?.only })
+  const claim = claims?.runs.get(albumId), live = claim && !claim.signal.aborted ? claim : undefined
+  const stored = await store.storeReconstruction({ albumId, result, now: now(), batch: live?.batch, only: live ? live.only : tidy && !claims?.wanted.has(albumId) ? [] : undefined })
   if (stored.status === 'stale') throw new Error('The album changed while it was being reconstructed')
+  claims?.wanted.delete(albumId)
   return stored
 }
 
 // worker: a LibraryWorker with the `reconstruct` class registered. store: the catalog store.
-export function createReconstructJobs({ worker, store, claims = new Map() }) {
+export function createReconstructJobs({ worker, store, claims = createClaims() }) {
   async function enqueue(albumIds, { folders = [], tidy } = {}) {
     const roots = Object.fromEntries(folders.map(folder => [folderSourceId(folder), folder]))
     const ids = []
@@ -43,18 +46,22 @@ export function createReconstructJobs({ worker, store, claims = new Map() }) {
   return {
     interrupt: () => worker.interruptClass(RECONSTRUCT_CLASS),
     enqueue,
-    // Repairs albums for a tidy-up run: batch, so that its Undo takes the repairs along; only, the albums that may change
-    // (all without it); signal, the run's. The caller releases them when it stops waiting.
-    async claim(albumIds, { folders, batch, only, signal }) {
+    // Takes an album for a tidy-up run. batch: so that its Undo takes the repairs along, also one that was on its way
+    // already. only: the songs that may change, all without it. signal: the run's. repair() queues a repair. The run
+    // releases the album when it moves on.
+    claim(albumId, { folders, batch, only, signal }) {
       const claim = { batch, only, signal }
-      for (const id of albumIds) claims.set(id, claim)
-      const release = () => { for (const id of albumIds) if (claims.get(id) === claim) claims.delete(id) }
-      try { return { ids: await enqueue(albumIds, { folders, tidy: true }), release } } catch (error) { release(); throw error }
+      claims.runs.set(albumId, claim)
+      return {
+        repair: () => enqueue([albumId], { folders, tidy: true }),
+        release: () => { if (claims.runs.get(albumId) === claim) claims.runs.delete(albumId) },
+      }
     },
     // Queues every album the ladder has not seen as it is now. Call after a scan was ingested and
     // after the user changed a consent: albums that were held back by it are among them.
     async enqueuePending({ folders = [] } = {}) {
       const { albumIds } = await store.reconstructionQueue({})
+      for (const id of albumIds) claims.wanted.add(id)
       return { albumIds, ids: await enqueue(albumIds, { folders }) }
     },
   }

@@ -207,8 +207,8 @@ test('what an album lacks is looked up for a selection only when the whole album
   const { store, scan, list } = open(t)
   scan([song('A/1.flac', 'Held Notes', 1), song('A/2.flac', 'Held Notes', 2), song('B/1.flac', 'Reels', 1)])
   const targets = ranges => store.call('tidyTargets', { listId: list().listId, ranges })
-  assert.deepEqual([targets([[0, 0]]).songs.length, targets([[0, 0]]).only], [0, []])
-  assert.deepEqual([targets([[0, 1]]).songs.length, targets([[0, 1]]).only.length], [2, 1])
+  assert.deepEqual([targets([[0, 0]]).songs.length, targets([[0, 0]]).only], [0, {}])
+  assert.deepEqual([targets([[0, 1]]).songs.length, Object.values(targets([[0, 1]]).only).map(songs => songs.length)], [2, [2]])
   assert.equal(store.call('tidyTargets', {}).only, undefined)
 })
 

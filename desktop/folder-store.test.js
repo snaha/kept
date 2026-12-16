@@ -117,7 +117,7 @@ test('a folder shared with an album lends it no name, and a locked album keeps i
 
 test('an album title made from a folder name is not sent anywhere, unless a tag or the user says it too', async t => {
   const { store, scan, group } = open(t)
-  scan(['One', 'Two', 'Three'].map(name => song(`Trip with Ada/${name}.flac`, `Act ${name}`)))
+  scan(['One', 'Two', 'Three', 'Four'].map(name => song(`Trip with Ada/${name}.flac`, `Act ${name}`)))
   group()
   const [{ id }] = store.listCatalogAlbums({}).albums
   const search = async embedded => {
@@ -130,6 +130,12 @@ test('an album title made from a folder name is not sent anywhere, unless a tag 
   }
   assert.deepEqual(await search({}), [])
   assert.deepEqual(await search({ album: 'Trip with Ada' }), ['Trip with Ada'])
+  // A song taken out of the album carries its title on, and by the song neither is sent.
+  const assets = store.membersOf(id).map(member => member.assetId)
+  const { createdAlbumId } = store.commitChangeSet({ id: 'split', author: { kind: 'user' }, committedAt: T2 + 1, operations: [{ kind: 'split-album', albumId: id, assetIds: [assets[0]], fields: { title: 'Trip with Ada' } }] }).changeSet.operations[0]
+  assert.ok(store.reconstruct.reconstructionCluster({ albumId: createdAlbumId }).albums.every(album => album.titleMade))
+  assert.deepEqual(assets.map(assetId => store.suggestions.albumContext(assetId)), [undefined, undefined, undefined, undefined])
   store.commitChangeSet({ id: 'confirm', author: { kind: 'user' }, committedAt: T3, operations: [{ kind: 'set-field', subject: { kind: 'album', id }, field: 'title', value: 'Trip with Ada', lock: true }] })
   assert.deepEqual(await search({}), ['Trip with Ada'])
+  assert.equal(store.suggestions.albumContext(assets[1]).title, 'Trip with Ada')
 })

@@ -9,7 +9,7 @@ import { LibraryWorker } from './library-worker.js'
 import { nodeFork } from './library-process.js'
 import { createLibraryService } from './library-service.js'
 import { MUSICBRAINZ_SOURCE_ID } from '../shared/reconstruct.js'
-import { RECONSTRUCT_CLASS, commitReconstruction, createReconstructJobs } from './reconstruct-jobs.js'
+import { RECONSTRUCT_CLASS, commitReconstruction, createClaims, createReconstructJobs } from './reconstruct-jobs.js'
 import { ResourcePolicy } from './resource-policy.js'
 import { installNetworkGuard } from './tests/network-guard.js'
 
@@ -247,7 +247,7 @@ test('an undone repair proposed again on newer evidence is refused as suppressed
 
 test('a repair belongs to the run that asked for it, changes only its albums and stops with it', async t => {
   const { raw, store, albums } = open(t)
-  const [first, second] = albums(), claims = new Map(), commit = (payload, result) => commitReconstruction({ payload: { albumId: first.id, ...payload } }, result, store, () => T0 + 5, claims)
+  const [first, second] = albums(), claims = createClaims(), songs = raw.membersOf(first.id).map(member => member.assetId), commit = (payload, result) => commitReconstruction({ payload: { albumId: first.id, ...payload } }, result, store, () => T0 + 5, claims)
   const set = (key, id) => ({ key, route: 'local-tags', operations: [{ kind: 'set-field', subject: { kind: 'album', id }, field: 'year', value: 1984 }], evidence: [{ sourceId: FOLDER.id }], dependsOn: [], summary: 'Year' })
   const result = () => ({ status: 'resolved', inputHash: 'x', policy: 'p', outcomes: [], changeSets: [set('a', first.id), set('b', second.id)], observations: [], cache: [{ key: 'kept', value: 1 }], version: raw.version(), albumIds: [first.id, second.id] })
   const years = () => [first, second].map(({ id }) => albums().find(album => album.id === id).year)
@@ -256,14 +256,22 @@ test('a repair belongs to the run that asked for it, changes only its albums and
   await commit({ tidy: true }, result())
   assert.deepEqual([years(), raw.get('SELECT count(*) AS kept FROM provider_cache').kept, raw.reconstruct.reconstructionAttempts({ albumId: first.id }).attempts.length], [[undefined, undefined], 1, 0])
   const run = new AbortController()
-  claims.set(first.id, { batch: 'tidy:1', only: [first.id], signal: run.signal })
+  claims.runs.set(first.id, { batch: 'tidy:1', only: songs, signal: run.signal })
   run.abort()
   await commit({ tidy: true }, result())
   assert.deepEqual(years(), [undefined, undefined])
   // A job that was queued before the run asked for the same album is the run's as well.
-  claims.set(first.id, { batch: 'tidy:1', only: [first.id], signal: new AbortController().signal })
+  claims.runs.set(first.id, { batch: 'tidy:1', only: songs.slice(1), signal: new AbortController().signal })
+  await commit({ tidy: true }, result())
+  assert.deepEqual(years(), [undefined, undefined], 'an album with a song that was not chosen stays as it is')
+  claims.runs.set(first.id, { batch: 'tidy:1', only: songs, signal: new AbortController().signal })
   await commit({}, result())
   assert.deepEqual(years(), [1984, undefined])
   assert.equal(raw.undoBatch({ batch: 'tidy:1', undoneAt: T0 + 6 }).undone, 1)
   assert.deepEqual(years(), [undefined, undefined])
+  // The run is gone, but a scan asked for the album too while its job was waiting.
+  claims.runs.clear()
+  claims.wanted.add(first.id)
+  await commit({ tidy: true }, { ...result(), changeSets: [{ ...set('c', first.id), operations: [{ kind: 'set-field', subject: { kind: 'album', id: first.id }, field: 'year', value: 1985 }] }] })
+  assert.deepEqual([years(), claims.wanted.size], [[1985, undefined], 0])
 })

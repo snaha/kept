@@ -180,3 +180,29 @@ test('fields of the songs before are never applied to a selection that is still 
   await heading('Editing 4 songs')
   expect(edits).toHaveLength(0)
 })
+
+test('a draft survives a question that was turned down, and nothing can be typed while a new list is read', async () => {
+  await open()
+  press(0); press(1, { shiftKey: true }); await heading('Editing 2 songs')
+  await field('Genre').fill('Dub')
+  answer = { status: 'choose', token: 't', kinds: ['songs', 'album'], existing: [], songs: 2, albums: [], albumCount: 1, albumSongs: 10 }
+  await page.getByRole('button', { name: 'Data' }).click()
+  await page.getByRole('button', { name: 'Confirm all' }).click()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect.element(field('Genre')).toHaveValue('Dub')
+
+  await page.getByRole('button', { name: 'Apply' }).click()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect.element(field('Genre')).toHaveValue('Dub')
+  await userEvent.clear(field('Genre'))
+  answer = done
+  let found = () => {}
+  const list = openSongs.getMockImplementation()!
+  openSongs.mockImplementation(async request => { await new Promise<void>(resolve => { found = resolve }); return list(request) })
+  await page.getByRole('searchbox').fill('song')
+  const discard = page.getByRole('button', { name: 'Discard' })
+  if (discard.query()) await discard.click()
+  await vi.waitFor(() => expect(document.querySelector<HTMLElement>('.panel')!.inert).toBe(true))
+  found()
+  await vi.waitFor(() => expect(document.querySelector<HTMLElement>('.panel')!.inert).toBe(false))
+})

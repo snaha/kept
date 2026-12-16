@@ -1,4 +1,4 @@
-import { ACOUSTID_SOURCE_ID, MUSICBRAINZ_SOURCE_ID } from '../shared/reconstruct.js'
+import { ACOUSTID_SOURCE_ID, MUSICBRAINZ_SOURCE_ID, isTitleAmong } from '../shared/reconstruct.js'
 import { isCatalogId } from '../shared/catalog-rules.js'
 import { MAX_TAG_LENGTH } from '../shared/catalog-projection.js'
 import { MAX_COPIES, TAGSMITH_SOURCE_ID, byPlace, sourceById, suggestionQuery } from '../shared/suggestion-sources.js'
@@ -111,11 +111,13 @@ export class SuggestionStore {
   }
 
   // The album a track is filed in as the catalog shows it, for MusicBrainz by album: its title and artist, and each
-  // track's shown title, length and number. undefined for a track in no album.
+  // track's shown title, length and number. undefined for a track in no album, or in one without a title to ask by.
   albumContext(assetId) {
     const albumId = this.store.albumOf(assetId)
     if (!albumId) return undefined
-    const view = this.store.albumView(albumId)
+    const view = this.store.albumView(albumId), made = this.store.reconstruct.madeTitle(albumId, view.fields)
+    // A name made from a folder stays on this computer.
+    if (made.titleMade && !isTitleAmong(text(view.fields.title), made.observedTitles)) return undefined
     const tracks = view.tracks.map(({ assetId: id, track, disc }) => {
       const asset = this.assetOf(id)
       return { id, ...this.shownOf(asset), duration: asset?.duration, track, disc }
