@@ -123,13 +123,13 @@
         player.queueTab = event.key === 'Home' ? 'queue' : event.key === 'End' ? 'history' : player.queueTab === 'queue' ? 'history' : 'queue'
         requestAnimationFrame(() => document.getElementById(`player-tab-${player.queueTab}`)?.focus());
       }}>
-        <button id="player-tab-queue" role="tab" aria-selected={player.queueTab === 'queue'} aria-controls="player-track-list" tabindex={player.queueTab === 'queue' ? 0 : -1} onclick={() => (player.queueTab = 'queue')}>Playing next <span>{player.queue.length}</span></button>
+        <button id="player-tab-queue" role="tab" aria-selected={player.queueTab === 'queue'} aria-controls="player-track-list" tabindex={player.queueTab === 'queue' ? 0 : -1} onclick={() => (player.queueTab = 'queue')}>Playing next <span>{player.queue.length}{player.fillingQueue ? '…' : ''}</span></button>
         <button id="player-tab-history" role="tab" aria-selected={player.queueTab === 'history'} aria-controls="player-track-list" tabindex={player.queueTab === 'history' ? 0 : -1} onclick={() => (player.queueTab = 'history')}>{control.active ? 'Phone history' : 'History'} <span>{listeningHistory.total}</span></button>
       </div>
     {@render options()}
   </header>
   <div class="list" bind:this={listElement} aria-label={player.queueTab === 'history' ? 'Recently played tracks' : 'Queued tracks'}>
-      <div id="player-track-list" aria-busy={player.queueTab === 'history' && listeningHistory.loading} role="tabpanel" aria-labelledby={`player-tab-${player.queueTab}`}>
+      <div id="player-track-list" aria-busy={player.queueTab === 'history' ? listeningHistory.loading : player.fillingQueue} role="tabpanel" aria-labelledby={`player-tab-${player.queueTab}`}>
       {#if player.queueTab === 'history'}
         <div class="history-heading"><span class="history-loading" role="status">{listeningHistory.loading ? 'Loading…' : ''}</span>{#if recent.length}<button class="clear-history" onclick={clearHistory}>Clear history</button>{/if}</div>
         {#if window.musicHistory}

@@ -24,7 +24,7 @@ const playFirst = role => {
   run(role, 'mouse', 'move', String(x), String(y))
   wait(role, 'document.querySelector(".browse").classList.contains("hidden")')
   run(role, 'hover', '.tile-wrap:first-child')
-  click(role, '.tile-wrap:first-child .tile-play button')
+  click(role, '.tile-wrap:first-child .tile-play .collection-play')
 }
 let result = { status: 'running' }
 try {
@@ -35,7 +35,7 @@ try {
   wait('host', playing)
   assert('phone', 'window.__auditCommands.every(command => command[0] !== "play")', 'Remote playback must never start phone audio')
   click('phone', 'button[aria-label="Queue and history"]')
-  wait('phone', 'document.querySelectorAll(".now-playing .song").length === 2')
+  wait('phone', 'document.querySelector(".now-playing .song:nth-child(3)")?.textContent.includes("Catalog song 2 take 1")')
   click('phone', '.now-playing .song:nth-child(2) .select-song')
   wait('host', 'document.querySelector(".bar").textContent.includes("Included song 2")')
   click('phone', '.bar button[aria-label="Pause"]')

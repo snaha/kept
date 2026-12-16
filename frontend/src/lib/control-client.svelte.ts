@@ -77,7 +77,8 @@ export function startControlClient(socket: (url: string) => WebSocket = url => n
     }
     if (command.name === 'seek' && (!command.entryId || !latest || latest.queueRevision !== appliedQueueRevision)) return
     trackLimitRejected = false
-    if ((command.name === 'tracks' || command.name === 'queue' || command.name === 'history') && command.tracks.length > MAX_COMMAND_ITEMS) {
+    const size = 'tracks' in command ? command.tracks.length : 'collections' in command ? command.collections.length : 0
+    if (size > MAX_COMMAND_ITEMS) {
       trackLimitRejected = true
       player.error = TRACK_LIMIT_ERROR
       return

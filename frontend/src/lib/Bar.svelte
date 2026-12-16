@@ -4,7 +4,7 @@
   import { tick } from 'svelte';
   import { session } from './api.svelte';
   import { jumpRandom, next, prev, player, seek, setOrder, setVolume, toggle, type Order } from './player.svelte';
-  import { canDiscoverMusic, grid, library, tileIdOf } from './library.svelte';
+  import { canDiscoverMusic, playDisplayed, grid, library, tileIdOf } from './library.svelte';
   import Queue from './Queue.svelte';
   import { artworkPalette, fallbackPalette } from './artwork-palette';
   let palette = $state(fallbackPalette);
@@ -90,8 +90,9 @@
   const discover = $derived(!player.song && !player.queue.length)
   const canDiscover = $derived(canDiscoverMusic())
   function playOrDiscover() {
-    if (discover) jumpRandom(grid, { replaceScope: true })
-    else void toggle()
+    if (!discover) void toggle()
+    else if (player.order === 'random') jumpRandom(grid, { replaceScope: true })
+    else void playDisplayed()
   }
   const volume = $derived(player.volume);
   const volumeSupported = true;
@@ -117,7 +118,7 @@
     <button role="menuitem" tabindex={menu ? 0 : -1} onclick={() => { player.shortcutsOpen = true; menu = false; }}>Keyboard shortcuts <span aria-hidden="true">?</span></button>
     <span class="rule"></span>
     <!-- stays open after a jump, so it can be pressed again right away -->
-    <button role="menuitem" tabindex={menu ? 0 : -1} onclick={() => jumpRandom(grid)}>Play a random song</button>
+    <button role="menuitem" tabindex={menu ? 0 : -1} onclick={() => jumpRandom(grid, { replaceScope: true })}>Play a random song</button>
     <span class="orders" role="group" aria-label="Play order">
       {#each Object.entries(ORDERS) as [o, label] (o)}
         <button role="menuitemradio" tabindex={menu ? 0 : -1} aria-checked={player.order === o} aria-label={label} title={label} class:on={player.order === o} onclick={() => setOrder(o as Order, grid)}>
@@ -156,8 +157,8 @@
         <span class="btns">
           <button onclick={prev} disabled={!player.song} aria-label="Previous track" aria-keyshortcuts="ArrowLeft"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M5 5h2v14H5zM19 5v14L8 12z" /></svg></button>
           <button class="primary" onclick={playOrDiscover} disabled={discover && !canDiscover}
-            aria-label={discover ? 'Dig songs from current view' : player.playing || player.pending ? 'Pause' : 'Play'}><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">{#if player.pending}<circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="24 20" />{:else if player.playing}<path d="M7 5h4v14H7zM14 5h4v14h-4z" />{:else}<path d="m8 4 13 8-13 8z" />{/if}</svg>
-            {#if discover}<span class="dig-caption">Dig songs from current view</span>{/if}
+            aria-label={discover ? 'Play current view' : player.playing || player.pending ? 'Pause' : 'Play'}><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">{#if player.pending}<circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="24 20" />{:else if player.playing}<path d="M7 5h4v14H7zM14 5h4v14h-4z" />{:else}<path d="m8 4 13 8-13 8z" />{/if}</svg>
+            {#if discover}<span class="dig-caption">Play current view</span>{/if}
           </button>
           <button onclick={next} disabled={!player.song} aria-label="Next track" aria-keyshortcuts="ArrowRight"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M17 5h2v14h-2zM5 5l11 7-11 7z" /></svg></button>
         </span>

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { songs } from './data.mjs'
 
 const output = process.env.MUSIC_AUDIT_OUTPUT || path.resolve(import.meta.dirname, '../../../.audit-results', new Date().toISOString().replace(/[:.]/g, '-'));
 await mkdir(output, { recursive: true });
@@ -112,9 +113,9 @@ try {
     run('wait', '200');
     assert(`getComputedStyle(document.querySelector('.tile-info')).opacity === '1'`, 'Hover must reveal details');
     capture(size, 'card-hover')
-    assert(`(() => { const el=document.querySelector('.tile-play button'); const r=el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)); })()`, 'Artwork must not obscure the separate play action');
+    assert(`(() => { const el=document.querySelector('.tile-play .collection-play'); const r=el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)); })()`, 'Artwork must not obscure the separate play action');
     run('mouse', 'move', '0', '0');
-    run('focus', '.tile-wrap:first-child .tile-play button')
+    run('focus', '.tile-wrap:first-child .tile-play .collection-play')
     run('wait', '--fn', `document.querySelector('.browse').getBoundingClientRect().bottom <= document.activeElement.getBoundingClientRect().top`)
     run('wait', '--fn', `document.querySelector('.tile-wrap:first-child').matches(':focus-within') && getComputedStyle(document.querySelector('.tile-info')).opacity === '1'`)
     capture(size, 'card-focus');
@@ -147,10 +148,13 @@ try {
     run('mouse', 'move', String(width / 2), String(height / 2))
     run('wait', '--fn', `document.querySelector('.browse').classList.contains('hidden')`)
     run('hover', '.tile-wrap:first-child')
-    run('click', '.tile-wrap:first-child .tile-play button')
+    run('click', '.tile-wrap:first-child .tile-play .collection-play')
     run('wait', '--fn', '!!document.querySelector(".tile-wrap.listening")');
     assert(`window.__auditCommands.some(c=>c[0]==='play') && document.querySelector('.tile-wrap.listening .listening')`, 'Separate play must start included tracks and show the listening icon');
     run('wait', '--fn', 'window.__auditAudio[0].readyState>=3 && window.__auditAudio[0].currentTime>.2 && window.__auditAudio[0].duration===180');
+    run('click', '.tile-wrap:first-child .tile-play .only')
+    run('wait', '--fn', 'window.__auditCommands.filter(command => command[0] === "play").length === 2 && !window.__auditAudio[0].paused')
+    assert("!document.querySelector('.album-view')", 'Album-only play must stay on the wall')
     run('click', '.bar .btns button[aria-label="Pause"]');
     run('wait', '--fn', '!!document.querySelector(".bar .btns button[aria-label=Play]")');
     assert(`!document.querySelector('.now-playing')`, 'Transport must control playback without opening the player');
@@ -631,7 +635,7 @@ try {
       run('mouse', 'move', String(width / 2), String(height / 2))
       evaluate(`(() => {
         document.activeElement?.blur()
-        window.__touchPlay = document.querySelector('.tile-play button')
+        window.__touchPlay = document.querySelector('.tile-play .collection-play')
         window.__touchPlay.focus()
         window.__touchPlay.dispatchEvent(new TouchEvent('touchstart', { bubbles: true }))
         const target = window.__touchPlay.getBoundingClientRect()
@@ -684,9 +688,13 @@ try {
     assert(`!document.querySelector('.manage') && !document.querySelector('.browse').inert`, 'Escape must close the editor and give the library back')
     run('open', baseUrl)
     run('wait', '.tile-wrap')
-    run('click', button('Dig songs from current view'))
+    run('click', button('Play current view'))
     run('wait', '.bar .btns button[aria-label="Pause"]')
-    assert(`window.__auditCommands.filter(command => command[0] === 'play').length === 1 && !!document.querySelector('.bar .meta')`, 'Dig from an empty queue must start one track')
+    assert(`window.__auditCommands.filter(command => command[0] === 'play').length === 1 && !!document.querySelector('.bar .meta')`, 'Play from an empty queue must start one track')
+    run('click', button('Queue and history'))
+    run('wait', '--fn', `document.querySelectorAll('.now-playing .song').length === ${songs.length} && document.querySelector('#player-track-list')?.getAttribute('aria-busy') === 'false'`)
+    assert(`window.__auditCommands.filter(command => command[0] === 'play').length === 1`, 'Every displayed song must queue without skipping ahead')
+    capture(size, 'full-view-queue')
     results.push({ size, status: 'passed' });
     console.log(`${size}: passed`);
   }

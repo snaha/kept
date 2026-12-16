@@ -3,13 +3,13 @@ import { render, cleanup } from 'vitest-browser-svelte';
 import { createRawSnippet, tick } from 'svelte';
 import type { SubsonicAPI } from 'subsonic-api';
 import { session } from './api.svelte';
-import { library, addCollection, pick, setMode, watchScan, requestScan } from './library.svelte';
+import { library, addCollection, grid, gridFor, playDisplayed, pick, setMode, watchScan, requestScan } from './library.svelte';
 import { catalogSearch, startCatalogSearch, moreCatalogSearch, disposeCatalogSearch, captureCatalogSearch, restoreCatalogSearch } from './catalog-search.svelte';
 import { spotify } from './spotify.svelte';
-import { player, play, pause, moveQueue, enqueue, disposePlayback, beginCollectionOperation } from './player.svelte';
+import { player, play, jump, next, prev, setOrder, seek, pause, moveQueue, enqueue, disposePlayback, beginCollectionOperation } from './player.svelte';
 import { readJsonPreference, writePreference, retryPreferences, subscribePreferences } from './preferences';
 import { reconcileBrowseOrder, orderedBrowseCollections } from './browse-view';
-import { browseCollections, registerBrowseSource } from './browse-source';
+import { browseItems, registerBrowseSource } from './browse-source';
 import { isElementVisible } from './dom';
 import { startRuntime } from './runtime';
 import { ui, toolbar } from './ui-style.svelte'
@@ -89,6 +89,145 @@ describe('catalog generations and asynchronous intent', () => {
     lastPage.resolve(ok({ searchResult3: { song: all.slice(50, 100) } })); await vi.waitFor(() => expect(catalogSearch.loading).toBe(false));
     expect(catalogSearch.tracks.map(t => t.rawId)).toEqual(all.slice(0, 100).map(t => t.id));
   });
+  it('plays only the filtered wall and scopes song playback to the visible search group', async () => {
+    const TOTAL = 7
+    const PREVIEW = 5
+    const songs = Array.from({ length: TOTAL }, (_, index) => child(String(index), `Song ${index}`))
+    session.api = api({ search3: async () => ok({ searchResult3: { song: songs } }) })
+    library.mode = 'albums'
+    render(Grid, { tiles: [tile, { ...tile, title: 'Other', id: 'other' }], onpick: pick, hidden: false })
+    const search = document.querySelector<HTMLInputElement>('[aria-label="Search library"]')!
+    search.value = 'Album'
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+    await tick()
+    expect(grid().collections?.map(item => item.id)).toEqual([tile.id])
+    await playDisplayed()
+    await vi.waitFor(() => expect(player.playing).toBe(true))
+    expect(player.song?.playbackOrigin?.id).toBe(tile.id)
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await vi.waitFor(() => expect(document.querySelectorAll('.song-row')).toHaveLength(PREVIEW))
+    // All results also shows the songs’ parent album.
+    expect(grid().count).toBe(PREVIEW + 1)
+    document.querySelectorAll<HTMLButtonElement>('.song-row .song')[1].click()
+    const previewOrder = [...songs.slice(1, PREVIEW).map(song => song.id), 'one', songs[0].id]
+    await vi.waitFor(() => expect(player.queue.map(song => song.rawId)).toEqual(previewOrder))
+    document.querySelector<HTMLButtonElement>('[aria-label="Song results"] .browse-all')!.click()
+    await tick()
+    expect(grid().count).toBe(TOTAL)
+    expect(player.queue).toHaveLength(PREVIEW + 1)
+  })
+
+  it('skips a failed upcoming album and unready Spotify results without opening Settings', async () => {
+    session.api = api({ getAlbum: async () => { throw new Error('offline') } })
+    const last = { ...track, id: 'later' }
+    const unavailable = { ...track, id: 'spotify', source: 'spotify' as const }
+    player.view = ''
+    await playDisplayed(track, [track, tile, unavailable, last])
+    await vi.waitFor(() => expect(player.queue.map(item => item.id)).toEqual([track.id, last.id]))
+    next()
+    await vi.waitFor(() => expect(player.playing).toBe(true))
+    expect(player.song?.id).toBe(last.id)
+    expect(player.view).toBe('')
+    await playDisplayed(tile, [tile, track])
+    expect(player.error).toContain('offline')
+    expect(player.song?.id).toBe(last.id)
+  })
+
+  it('mixes incoming song results in shuffle while retaining the played prefix', async () => {
+    const second = { ...track, id: 'second' }
+    const third = { ...track, id: 'third' }
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    setOrder('shuffle', grid)
+    await playDisplayed(track, [track, second, third])
+    await vi.waitFor(() => expect(player.queue.at(-1)?.id).toBe(third.id))
+    next()
+    expect(player.song?.id).toBe(third.id)
+    prev()
+    expect(player.song?.id).toBe(track.id)
+    next()
+    expect(player.song?.id).toBe(third.id)
+  })
+
+  it('keeps the actual song when switching from a blocked shuffle skip to Random', async () => {
+    setOrder('shuffle', grid)
+    play([track, { ...track, id: 'blocked', available: false }])
+    await vi.waitFor(() => expect(player.playing).toBe(true))
+    next()
+    expect(player.blockedIndex).toBe(1)
+    setOrder('random', () => gridFor([tile]))
+    expect(player.song?.id).toBe(track.id)
+    expect(player.blockedIndex).toBe(-1)
+  })
+
+  it('queues every displayed album before advancing, starting in the middle and wrapping once', async () => {
+    const ALBUMS = 30
+    const TRACKS = 10
+    const START = 7
+    const items = Array.from({ length: ALBUMS }, (_, index) => ({
+      ...tile, id: `local:album:${index}`, rawId: String(index), count: TRACKS,
+    }))
+    session.api = api({ getAlbum: async ({ id }: { id: string }) => ok({ album: {
+      song: Array.from({ length: TRACKS }, (_, index) => child(`${id}-${index}`)),
+    } }) })
+    await playDisplayed(items[START], items)
+    const expected = [...items.slice(START), ...items.slice(0, START)]
+    items.length = 0
+    await vi.waitFor(() => expect(player.queue).toHaveLength(ALBUMS * TRACKS))
+    expect(player.index).toBe(0)
+    expect(player.queue.map(song => song.rawId)).toEqual(expected.flatMap(item =>
+      Array.from({ length: TRACKS }, (_, index) => `${item.rawId}-${index}`)))
+    expect(new Set(player.queue.map(song => song.queueEntryId)).size).toBe(ALBUMS * TRACKS)
+  })
+
+  it('loads the following result when skipping straight through the last buffered track', async () => {
+    const LONG_ALBUM = 20
+    const song = Array.from({ length: LONG_ALBUM }, (_, index) => child(String(index)))
+    session.api = api({ getAlbum: async () => ok({ album: { song } }) })
+    await playDisplayed(tile, [tile, track])
+    await vi.waitFor(() => expect(player.playing).toBe(true))
+    jump(LONG_ALBUM - 1)
+    next()
+    await vi.waitFor(() => expect(player.song?.id).toBe(track.id))
+  })
+
+  it('waits at a displayed album boundary and discards late tracks after replacement', async () => {
+    const delayed = deferred<ReturnType<typeof ok>>()
+    const getAlbum = vi.fn(() => delayed.promise)
+    session.api = api({ getAlbum })
+    await playDisplayed(track, [track, tile])
+    await vi.waitFor(() => expect(getAlbum).toHaveBeenCalledOnce())
+    next()
+    play([{ ...track, id: 'replacement' }])
+    delayed.resolve(ok({ album: { song: [child('stale')] } }))
+    await vi.waitFor(() => expect(player.playing).toBe(true))
+    expect(player.queue.map(song => song.id)).toEqual(['replacement'])
+    expect(player.index).toBe(0)
+  })
+
+  it('keeps the current song after a seek supersedes a waiting advance', async () => {
+    const delayed = deferred<ReturnType<typeof ok>>()
+    session.api = api({ getAlbum: () => delayed.promise })
+    await playDisplayed(track, [track, tile])
+    await vi.waitFor(() => expect(player.playing).toBe(true))
+    next()
+    await seek(0)
+    delayed.resolve(ok({ album: { song: [child('two')] } }))
+    await vi.waitFor(() => expect(player.queue).toHaveLength(2))
+    expect(player.song?.id).toBe(track.id)
+    expect(player.fillingQueue).toBe(false)
+  })
+
+  it('advances into a delayed album without losing the previous result', async () => {
+    const delayed = deferred<ReturnType<typeof ok>>()
+    session.api = api({ getAlbum: () => delayed.promise })
+    await playDisplayed(track, [track, { ...tile, available: false }, tile])
+    await vi.waitFor(() => expect(player.playing).toBe(true))
+    next()
+    delayed.resolve(ok({ album: { song: [child('two')] } }))
+    await vi.waitFor(() => expect(player.song?.rawId).toBe('two'))
+    expect(player.queue.map(song => song.rawId)).toEqual(['one', 'two'])
+  })
+
   it('a new play selection releases superseded collection loading immediately', async () => {
     const delayed = deferred<ReturnType<typeof ok>>(); session.api = api({ getAlbum: vi.fn(() => delayed.promise) });
     const old = pick(tile); expect(player.requesting).toBe(true);
@@ -244,8 +383,8 @@ describe('component integration and occurrence identity', () => {
   });
   it('reads the current browse source synchronously and disposes it', () => {
     let selected = [tile]; const dispose = registerBrowseSource(() => selected);
-    expect(browseCollections([])).toEqual([tile]); selected = []; expect(browseCollections([tile])).toEqual([]);
-    dispose(); expect(browseCollections([tile])).toEqual([tile]);
+    expect(browseItems([])).toEqual([tile]); selected = []; expect(browseItems([tile])).toEqual([]);
+    dispose(); expect(browseItems([tile])).toEqual([tile]);
   });
   it('supports settings focus checks without checkVisibility', () => {
     const button = document.createElement('button'); document.body.append(button);
@@ -896,7 +1035,9 @@ describe('review regressions', () => {
         if (finish === 'tap') {
           button.click()
           await vi.waitFor(() => expect(player.playing).toBe(true))
-          expect(player.queue).toHaveLength(1)
+          expect(player.index).toBe(0)
+          expect(player.queue.slice(0, 2).map(track => track.playbackOrigin?.id)).toEqual(
+            [...document.querySelectorAll('.tile[data-collection-id]')].slice(0, 2).map(tile => tile.getAttribute('data-collection-id')))
           expect(browse.classList.contains('hidden')).toBe(false)
         } else {
           await tick()

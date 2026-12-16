@@ -4,7 +4,7 @@
   import { onDestroy, onMount, untrack, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { createBrowseView } from './browse-view.svelte';
-  import { registerBrowseSource, registerWallRest } from './browse-source';
+  import { registerBrowseSource, registerWallRest, type BrowseItem } from './browse-source';
   import { followJobs } from './jobs.svelte';
   import JobsStatus from './jobs-status.svelte';
   import { readPreference, writePreference } from './preferences';
@@ -16,7 +16,7 @@
   import ComponentStyles from './ComponentStyles.svelte';
   import noiseBackground from './noise-background.svg';
   import { Spring } from 'svelte/motion';
-  import { library, setMode, type Mode, type Tile } from './library.svelte';
+  import { library, playDisplayed, setMode, type Mode, type Tile } from './library.svelte';
   import { session } from './api.svelte';
   import CatalogSearch from './CatalogSearch.svelte';
   import { spotify } from './spotify.svelte';
@@ -194,7 +194,8 @@
   }));
   const shown = $derived(view.collections);
   onMount(() => registerWallRest(() => !extended && !query.trim() && !library.details && (!scroller || scroller.scrollTop === 0)));
-  onMount(() => registerBrowseSource(() => extended ? catalogSearch.collections : view.collections));
+  let searchResults = $state.raw<BrowseItem[]>([])
+  onMount(() => registerBrowseSource(() => extended ? searchResults : view.collections))
   onMount(followJobs);
   function filterChanged() { cancelReveal(); previousBrowse = undefined; revealMessage = ''; scrollTop = 0; library.details = undefined; player.view = ''; scroller?.scrollTo({ top: 0 }); }
   function changeMode(mode: Mode) { artistFilter = ''; favoritesOnly = false; filterChanged(); void setMode(mode); }
@@ -406,7 +407,7 @@
   let touch = $state(touchAtLoad);
   function ontouchstart() { touch = true; }
   // A dedicated play target expresses intent, even while chrome is idle.
-  function pick(t: Tile) { onpick(t); }
+  function pick(t: Tile) { void playDisplayed(t) }
   let rightView = $derived(player.viewFrom === 'right' ? player.view : '');
   let overBrowse = $state(false);
   let controlsFocused = $state(false);
@@ -546,7 +547,7 @@
             <span class="tile-info"><span class="tile-title">{t.title}<small>{t.sub}</small></span></span>
           {:else if t.cover && (warmed.has(t.cover) || near(index))}<img src={t.cover} alt="" draggable="false" onload={() => warmed.add(t.cover)} />{/if}
         </button>
-        <div class="tile-play"><CollectionPlayback collection={t} compact onplay={() => { if (!t.available) library.details = t; else pick(t); }} /></div>
+        <div class="tile-play"><CollectionPlayback collection={t} compact ononly={() => onpick(t)} onplay={() => { if (!t.available) library.details = t; else pick(t); }} /></div>
         {#if t.kind === 'playlist'}
           <span class="playlist-title" aria-hidden="true">{t.title}</span>
         {:else if !extended}
@@ -586,7 +587,7 @@
 <div class="scroll" class:extended inert={covered} class:fill={!bg.tile} class:m-vinyl={!bg.scroll && bg.material === 'vinyl'} class:m-grille={!bg.scroll && bg.material === 'grille'}
   class:m-fabric={!bg.scroll && bg.material === 'fabric'} class:m-custom={!bg.scroll && (bg.material === 'custom' || bg.material === 'noise')} style:--custom={bg.material === 'noise' ? `url("${noiseBackground}")` : bg.custom ? `url("${bg.custom}")` : 'none'} {onscroll} onpointerdown={cancelReveal} onwheel={(e) => { cancelReveal(); if (e.deltaY < 0 && scrollTop <= 4) revealAtTop(); }} bind:this={scroller} bind:clientWidth={viewportWidth} bind:clientHeight={viewportHeight}>
   {#if extended}
-    <CatalogSearch bind:kind={searchKind} top={filterHeight} card={collectionCard}
+    <CatalogSearch bind:searchResults bind:kind={searchKind} top={filterHeight} card={collectionCard}
       onclear={() => { updateQuery(''); searchInput.focus({ preventScroll: true }) }}
       onartist={artist => { updateQuery(''); onpick(artist); }} />
   {:else if searching && !shown.length && !library.loading && !library.artistLoading}
@@ -595,7 +596,7 @@
       <button onclick={() => { updateQuery(''); searchInput.focus({ preventScroll: true }) }}>Clear filter</button>
     </div>
   {:else if browseLayout === 'flow'}
-    <CoverFlow {gloss} bind:this={coverFlow} tiles={shown} top={filterHeight} bind:selectedId={flowId} onplay={pick} onopen={tile => { cancelReveal(); library.details = tile; player.queueOpen = false; player.view = '' }} />
+    <CoverFlow {gloss} bind:this={coverFlow} tiles={shown} top={filterHeight} bind:selectedId={flowId} onplay={pick} ononly={onpick} onopen={tile => { cancelReveal(); library.details = tile; player.queueOpen = false; player.view = '' }} />
   {:else}
   <div class="grid" class:m-vinyl={bg.scroll && bg.material === 'vinyl'} class:m-grille={bg.scroll && bg.material === 'grille'}
     class:m-fabric={bg.scroll && bg.material === 'fabric'} class:m-custom={bg.scroll && (bg.material === 'custom' || bg.material === 'noise')} style:--cols={effectiveCols} style:--gap="{pixelGap}px"
