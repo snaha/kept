@@ -94,7 +94,7 @@ export function validateCatalogBridgeRequest(method, args) {
   if ((method === 'activity' || method === 'catalog-albums') && request === undefined) return undefined
   if (!isObject(request)) fail()
   if (method === 'catalog-albums' && !((request.offset === undefined || isCount(request.offset)) && (request.limit === undefined || isLimit(request.limit, MAX_ALBUM_PAGE))
-    && (request.sort === undefined || typeof request.sort === 'string')
+    && (request.sort === undefined || typeof request.sort === 'string') && (request.all === undefined || typeof request.all === 'boolean')
     && (request.artist === undefined || (typeof request.artist === 'string' && request.artist.trim() && request.artist.length <= MAX_TAG_LENGTH)))) fail()
   // A track's field is taken back by its asset, an album's by its anchor.
   if (method === 'undo-field' && request.albumId === undefined) return isCatalogId(request.assetId) && TRACK_REVIEW_FIELDS.includes(request.field) ? request : fail()
@@ -304,7 +304,7 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
     async albums() {
       const albums = {}
       for (let offset = 0; ; offset += MAX_ALBUM_PAGE) {
-        const page = await service.listCatalogAlbums({ offset, limit: MAX_ALBUM_PAGE, sort: 'added' })
+        const page = await service.listCatalogAlbums({ offset, limit: MAX_ALBUM_PAGE, sort: 'added', all: true })
         for (const album of page.albums) {
           const state = { albumId: album.id, favorite: album.favorite, availability: album.availability, traits: album.traits }
           for (const link of album.links) if (link.sourceId === providerSourceId) albums[link.externalId] = state

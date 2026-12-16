@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { normalizeMusicFolders, prepareMusicRoot, profileMusicFolders } from './music-folders.js';
+import { addMusicFolder, normalizeMusicFolders, prepareMusicRoot, profileMusicFolders } from './music-folders.js';
 
 const fixture = t => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'music-folders-')));
@@ -32,16 +32,26 @@ test('combined folders link in place with stable names and never modify audio', 
   const { data, music, archive } = fixture(t);
   const song = path.join(archive, 'song.mp3');
   writeFileSync(song, 'original audio');
-  assert.equal(prepareMusicRoot(data, [music]), music);
   const combined = prepareMusicRoot(data, [music, archive]);
   const names = readdirSync(combined);
   assert.deepEqual(new Set(names.map(name => readlinkSync(path.join(combined, name)))), new Set([music, archive]));
   assert.equal(prepareMusicRoot(data, [archive, music]), combined);
   assert.deepEqual(readdirSync(combined), names);
-  assert.equal(prepareMusicRoot(data, [archive], true), combined);
+  assert.equal(prepareMusicRoot(data, [archive]), combined);
   assert.equal(readdirSync(combined).length, 1);
   assert.equal(readFileSync(song, 'utf8'), 'original audio');
   writeFileSync(path.join(combined, 'unexpected.mp3'), 'keep me');
-  assert.throws(() => prepareMusicRoot(data, [archive], true), /unexpected file/);
+  assert.throws(() => prepareMusicRoot(data, [archive]), /unexpected file/);
   assert.equal(readFileSync(path.join(combined, 'unexpected.mp3'), 'utf8'), 'keep me');
+});
+test('a folder is added beside one whose drive is not connected, and a parent takes in its child', t => {
+  const { root, data, music, archive } = fixture(t);
+  const unplugged = path.join(root, 'Unplugged'), album = path.join(music, 'Album');
+  mkdirSync(album);
+  assert.deepEqual(addMusicFolder([unplugged, album], archive, data), [unplugged, album, archive]);
+  assert.deepEqual(addMusicFolder([unplugged, album], music, data), [unplugged, music]);
+  assert.deepEqual(addMusicFolder([music], album, data), [music]);
+  assert.throws(() => addMusicFolder([music], unplugged, data), /Cannot read/);
+  const links = prepareMusicRoot(data, [unplugged]);
+  assert.equal(readlinkSync(path.join(links, readdirSync(links)[0])), unplugged, 'a drive that is away keeps its link');
 });

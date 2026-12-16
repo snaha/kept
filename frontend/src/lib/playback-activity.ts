@@ -1,5 +1,5 @@
 /** What the window tells the desktop about its audio element, so background work gives way to playback. */
-export type PlaybackReport = { kind: 'state'; playing: boolean; waiting: boolean } | { kind: 'track-start' } | { kind: 'stall' }
+export type PlaybackReport = { kind: 'state'; playing: boolean; waiting: boolean } | { kind: 'track-start' } | { kind: 'stall' } | { kind: 'track'; songId: string }
 export type PlaybackReporter = (report: PlaybackReport) => void
 
 const STATE_EVENTS = ['play', 'playing', 'pause', 'ended', 'emptied', 'canplay', 'seeked']

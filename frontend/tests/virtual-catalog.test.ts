@@ -106,17 +106,15 @@ test('search pages each kind on its own and skips a kind that asks for nothing',
   assert.deepEqual((await provider.search(bridge, { ...search, query: 'first', songOffset: 2 })).tracks, [])
 })
 
-test('an offline folder keeps its albums listed and unplayable, and a re-ID keeps the anchor and moves the cover', async () => {
+test('an offline folder is left out of the albums, also of one that is open, and a re-ID keeps the anchor and moves the cover', async () => {
   const { bridge, provider, resolver, scan, recordId } = await seed()
   const tiles = async () => (await Array.fromAsync(provider.albums(bridge, 'alphabeticalByArtist'))).flat()
   await scan([file('one', 'nd-record-2', 1, { ...record, title: 'First' }), file('two', 'nd-record-2', 2, { ...record, title: 'Second' }), file('solo', 'nd-other', 1, { album: 'Another', artist: 'Aardvark', title: 'First light' })], T + 1)
   const renamed = (await tiles()).find(tile => tile.rawId === recordId)!
   assert.deepEqual([renamed.cover, renamed.aliases], [`cover:al-nd-record-2:${COVER_SIZE}`, ['local:album:nd-record-2', 'local:album:nd-record']])
   await scan([], T + 2, false)
-  const offline = await tiles()
-  assert.deepEqual(offline.map(tile => tile.available), [false, false])
-  const tracks = await tracksOf(provider, bridge, offline[1])
-  assert.ok(tracks.length === 2 && tracks.every(track => !track.available))
+  assert.deepEqual(await tiles(), [])
+  assert.deepEqual(await tracksOf(provider, bridge, renamed), [])
   assert.equal(resolver.resolve({ kind: 'asset', id: 'asset:none' }), undefined)
 })
 

@@ -17,14 +17,14 @@ export async function until(predicate, message) {
 
 // Run the real main entrypoint with fake OS windows/children, but real HTTP ports
 // and credential files. Keep every file and resource inside this temporary fixture.
-export async function mainHarness({ setupComplete = false, migrationError, launchFailure, spotifyClientId, analysisSettings, features } = {}) {
+export async function mainHarness({ setupComplete = false, musicFolders = [], migrationError, launchFailure, spotifyClientId, analysisSettings, features } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'music-main-'));
   if (features !== undefined) { await mkdir(path.join(directory, 'profile'), { recursive: true }); await writeFile(path.join(directory, 'profile', 'features.json'), JSON.stringify(features)); }
   if (analysisSettings !== undefined) { mkdirSync(path.join(directory, 'profile'), { recursive: true }); writeFileSync(path.join(directory, 'profile', 'analysis.json'), JSON.stringify(analysisSettings)); }
   const key = crypto.randomUUID();
   const state = {
     directory, trace: [], windows: [], handlers: new Map(), children: [], databases: [], catalogs: [],
-    config: { setupComplete, musicFolders: [], musicFolder: '', source: 'empty' },
+    config: { setupComplete, musicFolders, musicFolder: '', source: 'empty' }, listeners: new Map(), songSources: {},
     profile: { name: 'review', root: directory, directory: path.join(directory, 'profile'), existingDirectory: path.join(directory, 'normal'), existing: false, portable: true },
     app: new EventEmitter(), migrationError, saveError: undefined, paths: {}, launchFailure, pauses: [], restarts: 0, newControlSecret,
   };
@@ -73,12 +73,13 @@ export async function mainHarness({ setupComplete = false, migrationError, launc
         show() { this.visible = true; state.trace.push(['show', this.url]); }
         maximize() {} isVisible() { return this.visible; }
         static getAllWindows() { return state.windows; }
+        static fromWebContents() { return state.windows[0]; }
       }
-      export const ipcMain = { handle(name, fn) { state.handlers.set(name, fn); }, on() {} };
+      export const ipcMain = { handle(name, fn) { state.handlers.set(name, fn); }, on(name, fn) { state.listeners.set(name, [...state.listeners.get(name) ?? [], fn]); } };
       export const utilityProcess = { fork() { throw new Error('No worker process in this fixture'); } };
       export const protocol = { registerSchemesAsPrivileged() {}, handle() {} };
       export const Menu = { buildFromTemplate: () => [], setApplicationMenu() {} };
-      export const dialog = { showErrorBox(_title, message) { state.fatal = message; } };
+      export const dialog = { showErrorBox(_title, message) { state.fatal = message; }, async showOpenDialog() { return { canceled: !state.chosen, filePaths: [state.chosen] }; } };
       export const net = { fetch: async () => ({ ok: true }) };
       export const session = { defaultSession: { flushStorageData() {} } };
       export const shell = {};
@@ -116,7 +117,7 @@ export async function mainHarness({ setupComplete = false, migrationError, launc
           this.file = file
           this.calls = []
           const answers = { getConsent: { 'online-lookups': 'not-asked', acoustid: 'not-asked' }, listSources: { sources: [] }, listAlbums: { albums: [], total: 0 }, listCatalogAlbums: { albums: [], total: 0, version: 0 } }
-          this.service = new Proxy({}, { get: (_target, method) => async request => { this.calls.push([method, request]); return answers[method] ?? {} } })
+          this.service = new Proxy({}, { get: (_target, method) => async request => { this.calls.push([method, request]); if (method === 'songSources') return { sourceIds: state.songSources[request.externalId] ?? [] }; return answers[method] ?? {} } })
           this.store = this.service
           state.catalogs.push(this)
         }

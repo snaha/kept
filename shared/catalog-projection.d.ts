@@ -19,6 +19,7 @@ export function matchesTerms(terms: readonly string[], ...texts: unknown[]): boo
 export function projectAlbum(view: AlbumView, assetOf: (assetId: string) => Pick<AssetView, 'duration' | 'fields' | 'availability' | 'playbackLinks'>, locks: readonly string[], addedAt: number): ProjectedAlbum
 export function albumSummary(album: ProjectedAlbum, version: number): CatalogAlbum
 export function albumDetail(album: ProjectedAlbum, version: number): CatalogAlbumDetail
+export function isConnected(track: { availability: string }): boolean
 export function searchRows(album: ProjectedAlbum): SearchRow[]
 export function compareAlbums(sort: Exclude<CatalogSort, 'added'>): (a: ProjectedAlbum, b: ProjectedAlbum) => number
 export function compareTracks(a: CatalogTrack, b: CatalogTrack): number

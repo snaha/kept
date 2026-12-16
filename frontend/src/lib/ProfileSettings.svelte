@@ -10,6 +10,12 @@
   let profiles = $state<ProfileEntry[]>([]), name = $state(''), busy = $state(''), error = $state('');
   let consentStep = $state<ReturnType<typeof ConsentDialog>>(null!);
   const status = $derived(desktop.status);
+  // Songs of a folder that is not there are out of the library until it is. Kept notices by itself.
+  const FOLDER_NOTES: Record<string, string> = {
+    disconnected: 'Not connected. Its songs are hidden and return when you connect it.',
+    empty: 'Nothing here. If this is a drive, connect it and its songs will return.',
+  };
+  const folderNote = (path: string) => FOLDER_NOTES[status?.folderStates?.[path] ?? ''];
   onMount(() => {
     window.desktop?.profiles().then(items => { profiles = items.filter(profile => profile.name !== status?.profile.name); name = profiles[0]?.name || ''; }).catch(failure => { error = failure.message; });
   });
@@ -39,7 +45,7 @@
     <h2 id="profile-title">Library &amp; profile</h2>
     <dl>
       <div><dt>Profile</dt><dd>{status.profile.label}{status.profile.existing ? ' · Existing Kept data' : ' · Isolated data'}</dd></div>
-      <div><dt>Music folders</dt><dd>{#each status.musicFolders as path (path)}<div class="folder-row"><span>{path}</span><Button variant="ghost" size="sm" disabled={!!busy} aria-label="Remove {path}" onclick={() => folder('remove', path)}>Remove</Button></div>{:else}No folders selected{/each}</dd></div>
+      <div><dt>Music folders</dt><dd>{#each status.musicFolders as path (path)}<div class="folder-row"><span>{path}{#if folderNote(path)}<small>{folderNote(path)}</small>{/if}</span><Button variant="ghost" size="sm" disabled={!!busy} aria-label="Remove {path}" onclick={() => folder('remove', path)}>Remove</Button></div>{:else}No folders selected{/each}</dd></div>
       <div><dt>Build</dt><dd>{status.build.version}{#if status.build.commit} · {status.build.commit.slice(0, 7)}{/if}{#if status.build.branch} · {status.build.branch}{/if}{#if status.build.dirty} · local changes{/if}</dd></div>
       <div><dt>Data folder</dt><dd>{status.profile.directory}</dd></div>
     </dl>
@@ -52,7 +58,7 @@
       <Button variant="ghost" aria-describedby="scan-help" aria-disabled={scanBlocked} onclick={() => scan(false)}>Scan for changes</Button>
       <Button variant="ghost" aria-describedby="scan-help" aria-disabled={scanBlocked} onclick={() => scan(true)}>Full rescan</Button>
     </div>
-    <p id="scan-help">Scan for changes after adding or removing music. Use Full rescan after editing tags or artwork in another app; it reads every file again.</p>
+    <p id="scan-help">Kept reads a folder when you add it. Scan for changes after adding or removing files. Use Full rescan after editing tags or artwork in another app; it reads every file again.</p>
     <p class="scan-status" class:error={scanFailed} role={scanFailed ? 'alert' : 'status'}>{scanStatus}</p>
     <details>
       <summary>Preview profiles</summary>
@@ -90,6 +96,7 @@
   dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .folder-row { display: flex; align-items: center; gap: 12px; }
   .folder-row > span { flex: 1; min-width: 0; }
+  .folder-row small { display: block; margin-top: 2px; font-size: 13px; color: var(--ui-text-muted); }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
   .actions + .actions { margin-top: 12px; }
   .actions :global([aria-disabled="true"]) { opacity: .5; cursor: default; }

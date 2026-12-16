@@ -4,7 +4,7 @@
   import { onDestroy, onMount, untrack, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { createBrowseView } from './browse-view.svelte';
-  import { registerBrowseSource } from './browse-source';
+  import { registerBrowseSource, registerWallRest } from './browse-source';
   import { followJobs } from './jobs.svelte';
   import JobsStatus from './jobs-status.svelte';
   import { readPreference, writePreference } from './preferences';
@@ -190,6 +190,7 @@
       randomSeed, showFilter, favoritesOnly, coversOnly, dig.moodOn, dig.mood, dig.energy, dig.familiarity, dig.acoustic, dig.vocal]),
   }));
   const shown = $derived(view.collections);
+  onMount(() => registerWallRest(() => !extended && !query.trim() && !library.details && (!scroller || scroller.scrollTop === 0)));
   onMount(() => registerBrowseSource(() => extended ? catalogSearch.collections : view.collections));
   onMount(followJobs);
   function filterChanged() { cancelReveal(); previousBrowse = undefined; revealMessage = ''; scrollTop = 0; library.details = undefined; player.view = ''; scroller?.scrollTo({ top: 0 }); }
@@ -427,6 +428,11 @@
   }
   let settingsTab = $state('appearance');
   function open(view: 'settings') { settingsTab = 'appearance'; player.viewFrom = 'right'; player.view = rightView === view ? '' : view; closeModes(); }
+  // Every music folder is on a drive that is not there.
+  const foldersAway = $derived.by(() => {
+    const states = Object.values(desktop.status?.folderStates ?? {})
+    return states.length > 0 && states.every(state => state === 'disconnected' || state === 'empty')
+  })
   async function chooseMusicFolder() {
     try { await window.desktop!.changeFolder('add'); }
     catch (error) { library.error = (error as Error).message; }
@@ -605,7 +611,7 @@
       <p>Add a music folder to start your collection.</p>
       <button onclick={chooseMusicFolder}>Add music folder</button>
     {:else if window.desktop && desktop.status?.musicFolder && !library.tiles.length && library.mode === 'albums'}
-      <p>{library.scan.error || library.error ? 'Your music folder could not be loaded.' : !library.scan.checked ? 'Checking your music folder…' : library.scan.scanning ? 'Your collection is being indexed. Albums will appear here as they’re found.' : 'No music was found in this folder.'}</p>
+      <p>{foldersAway ? 'Your music folder is not connected. Connect its drive and your albums will return.' : library.scan.error || library.error ? 'Your music folder could not be loaded.' : !library.scan.checked ? 'Checking your music folder…' : library.scan.scanning ? 'Your collection is being indexed. Albums will appear here as they’re found.' : 'No music was found in this folder.'}</p>
       {#each desktop.status.musicFolders as folder (folder)}<p style:overflow-wrap="anywhere">{folder}</p>{/each}
       <button onclick={chooseMusicFolder}>Add music folder</button>
     {:else}

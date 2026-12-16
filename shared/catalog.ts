@@ -300,6 +300,8 @@ export type CatalogAlbum = {
   links: CatalogLink[]
   addedAt: number // when the anchor was created
   trackCount: number
+  playableCount: number // the songs whose files are there right now
+  awayCount: number // the songs on a drive that is not connected: they are left out until it is
   version: number // the catalog version at which this album last changed
 }
 export type CatalogAlbumDetail = CatalogAlbum & { tracks: CatalogTrack[] }
@@ -343,7 +345,8 @@ export interface CatalogService {
   // Newest first.
   listChangeSets(request: { offset?: number; limit?: number }): Promise<{ changeSets: ChangeSet[]; total: number; version: number }>
   // The read model. Albums with no track are not listed.
-  listCatalogAlbums(request: { offset?: number; limit?: number; sort?: CatalogSort; artist?: string }): Promise<{ albums: CatalogAlbum[]; total: number; version: number }>
+  // Albums with a song that can be played. all: also those whose files are not connected.
+  listCatalogAlbums(request: { offset?: number; limit?: number; sort?: CatalogSort; artist?: string; all?: boolean }): Promise<{ albums: CatalogAlbum[]; total: number; version: number }>
   getCatalogAlbum(request: { albumId: string }): Promise<{ album?: CatalogAlbumDetail; version: number }>
   // Every word of the query must start a word of the title or the artist. Case and accents are ignored.
   searchCatalog(request: { query: string; kinds?: CatalogSearchKind[]; limit?: number; offset?: number }): Promise<{ albums: CatalogAlbum[]; artists: CatalogArtist[]; tracks: CatalogTrack[]; version: number }>

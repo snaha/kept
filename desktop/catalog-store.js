@@ -29,7 +29,7 @@ export const CATALOG_METHODS = Object.freeze([
 ])
 // Not part of CatalogService: the scanner's memory of which file had which payload hash.
 // analysisCandidates is the analyser's view of the assets.
-export const STORE_METHODS = Object.freeze([...CATALOG_METHODS, 'fileHashes', 'storeFileHashes', 'analysisCandidates', ...JOB_METHODS, ...RECONSTRUCT_METHODS, ...SUGGESTION_METHODS, ...FOLDER_METHODS])
+export const STORE_METHODS = Object.freeze([...CATALOG_METHODS, 'fileHashes', 'storeFileHashes', 'songSources', 'analysisCandidates', ...JOB_METHODS, ...RECONSTRUCT_METHODS, ...SUGGESTION_METHODS, ...FOLDER_METHODS])
 export const MAX_CANDIDATE_PAGE = 500
 
 // Entry n takes the schema from version n to n + 1. Never edit a released entry: add one.
@@ -93,7 +93,9 @@ RECONSTRUCT_MIGRATION,
 // What the sources outside the catalog suggested for a track (suggestion-store.js). Never observations.
 SUGGESTION_MIGRATION, SUGGESTION_ALBUM_MIGRATION,
 // Which songs without an album were placed with the others of their folder (folder-store.js).
-FOLDER_MIGRATION]
+FOLDER_MIGRATION, `
+  ALTER TABLE album_projection ADD COLUMN playable INTEGER NOT NULL DEFAULT 0;
+`]
 export const CATALOG_SCHEMA_VERSION = MIGRATIONS.length
 
 const SUBJECT_KINDS = ['album', 'asset']
@@ -259,10 +261,10 @@ export class CatalogStore {
       }
       if (!moved) version++
       moved = true
-      this.run(`INSERT INTO album_projection(album_id, seq, version, track_count, sort_artist, sort_title, year, body) VALUES(?,?,?,?,?,?,?,?)
-        ON CONFLICT(album_id) DO UPDATE SET version=excluded.version, track_count=excluded.track_count, sort_artist=excluded.sort_artist,
+      this.run(`INSERT INTO album_projection(album_id, seq, version, track_count, playable, sort_artist, sort_title, year, body) VALUES(?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(album_id) DO UPDATE SET version=excluded.version, track_count=excluded.track_count, playable=excluded.playable, sort_artist=excluded.sort_artist,
         sort_title=excluded.sort_title, year=excluded.year, body=excluded.body`,
-      id, album.seq, version, projected.trackCount, sortKey(projected.artist), sortKey(projected.title ?? projected.folder), projected.year, body)
+      id, album.seq, version, projected.trackCount, projected.playableCount, sortKey(projected.artist), sortKey(projected.title ?? projected.folder), projected.year, body)
       this.index(projected)
     }
     this.dirty.clear()
@@ -594,6 +596,11 @@ export class CatalogStore {
     const subject = this.requireSubject(request?.subject)
     return { observations: this.all('SELECT * FROM observations WHERE subject_kind=? AND subject_id=? ORDER BY seq', subject.kind, subject.id).map(observationOf) }
   }
+  // The music folders that hold a song of the music server.
+  songSources(request) {
+    if (!isText(request?.sourceId) || !isText(request.externalId)) throw invalid('song')
+    return { sourceIds: this.all('SELECT DISTINCT source_id FROM locations WHERE provider_source_id=? AND provider_track_id=? ORDER BY source_id', request.sourceId, request.externalId).map(row => row.source_id) }
+  }
   getPlaybackLinks(request) {
     const ids = request?.assetIds
     if (!Array.isArray(ids) || ids.length > MAX_PLAYBACK_LINKS || !ids.every(isCatalogId)) throw invalid('playback assets')
@@ -724,11 +731,11 @@ export class CatalogStore {
 
   // The read model. Rows are written by flush() in the transaction that changed them.
   listCatalogAlbums(request = {}) {
-    const { offset = 0, limit = DEFAULT_ALBUM_PAGE, sort = 'artist', artist } = request
+    const { offset = 0, limit = DEFAULT_ALBUM_PAGE, sort = 'artist', artist, all = false } = request
     if (!isCount(offset) || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_ALBUM_PAGE || !CATALOG_SORTS.includes(sort)
       || !optional(artist, value => isText(value) && value.trim() && value.length <= MAX_TAG_LENGTH)) throw invalid('album page')
     const from = artist === undefined
-      ? 'FROM album_projection a WHERE a.track_count>0'
+      ? `FROM album_projection a WHERE ${all === true ? 'a.track_count' : 'a.playable'}>0`
       : 'FROM (SELECT DISTINCT album_id FROM search_rows WHERE artist=?) credited JOIN album_projection a USING (album_id)'
     const args = artist === undefined ? [] : [artist]
     const { total } = this.get(`SELECT count(*) AS total ${from}`, ...args)

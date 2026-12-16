@@ -9,6 +9,7 @@ export type DesktopStatus = {
   share?: { webPort: number; port: number; password: string; controlSecret?: string };
   build: { dirty?: boolean; version: string; channel: string; commit: string; branch: string; builtAt: string; runUrl: string };
   profile: DesktopProfile; musicFolder: string; musicFolders: string[];
+  folderStates?: Record<string, 'checking' | 'connected' | 'empty' | 'disconnected'>; // whether each music folder is there now
   defaultMusicFolder: string; defaultMusicFolderAvailable: boolean; source: string; canCopy: boolean;
 };
 export type ProfileEntry = { name: string; label: string; createdAt: number; setupComplete: boolean };

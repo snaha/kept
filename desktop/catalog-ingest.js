@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { readdirSync, realpathSync, statSync } from 'node:fs'
+import { readdir, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { NAVIDROME_SOURCE_ID } from '../shared/catalog-bridge.js'
 import { MAX_TAG_LENGTH } from '../shared/catalog-projection.js'
@@ -28,9 +28,13 @@ const SALT_BYTES = 8
 const SUBSONIC_VERSION = '1.16.1'
 const SUBSONIC_CLIENT = 'kept'
 
-const isDirectory = folder => { try { return statSync(folder).isDirectory() } catch { return false } }
-const isEmptyDirectory = folder => { try { return !readdirSync(folder).length } catch { return true } }
-const realOf = folder => { try { return realpathSync(folder) } catch { return folder } }
+const isDirectory = async folder => { try { return (await stat(folder)).isDirectory() } catch { return false } }
+const isEmptyDirectory = async folder => { try { return !(await readdir(folder)).length } catch { return true } }
+const realOf = async folder => { try { return await realpath(folder) } catch { return folder } }
+const onlineOf = async (folders, isOnline) => {
+  const answers = await Promise.all(folders.map(folder => isOnline(folder)))
+  return folders.filter((_folder, index) => answers[index])
+}
 const isCount = value => Number.isSafeInteger(value) && value >= 0
 
 async function subsonic({ base, username, password, fetch = globalThis.fetch }, endpoint, parameters, signal) {
@@ -81,8 +85,8 @@ export async function fetchLibrarySongs(connection, signal) {
 
 // Marks every location of a folder source that is not online as unavailable. Nothing is deleted:
 // the anchors, traits and favourites of an unplugged drive wait for it to come back.
-export async function markUnavailableSources({ catalog, folders, now = Date.now }) {
-  const online = new Set(folders.filter(isDirectory).map(folderSourceId))
+export async function markUnavailableSources({ catalog, folders, isOnline = isDirectory, now = Date.now }) {
+  const online = new Set((await onlineOf(folders, isOnline)).map(folderSourceId))
   const { sources } = await catalog.listSources()
   const offline = sources.filter(source => source.kind === 'local-folder' && !online.has(source.id))
   for (const source of offline) await catalog.ingestScan({ sourceId: source.id, observedAt: now(), rootAvailable: false, complete: false, files: [] })
@@ -90,11 +94,12 @@ export async function markUnavailableSources({ catalog, folders, now = Date.now 
 }
 
 // catalog: the CatalogService plus fileHashes and storeFileHashes. songs: from fetchLibrarySongs.
-// resolveFile: song -> the real file, or undefined.
+// resolveFile: song -> the real file, or undefined. isOnline: folder -> whether it is there. It is asked again before
+// anything is written, so a drive that is pulled out during a scan is not reported as present.
 // hashFile: (file, signal, versioned location) -> { contentHash, size }, or undefined if that version changed.
 // prefetchHashes, when given, is told every file that must be hashed before the first one is asked for,
 // as { sourceId, path, file, fileVersion }, so the job queue can work on them ahead of the loop below.
-export async function ingestLibrary({ catalog, folders, songs, resolveFile, hashFile, prefetchHashes, now = Date.now, signal, onBatch, batchAlbums = INGEST_BATCH_ALBUMS }) {
+export async function ingestLibrary({ catalog, folders, songs, resolveFile, hashFile, prefetchHashes, now = Date.now, signal, onBatch, batchAlbums = INGEST_BATCH_ALBUMS, isOnline = isDirectory }) {
   const startedAt = now()
   const stats = { songs: songs.length, unresolved: 0, hashed: 0, reused: 0, failed: 0, assets: 0, albums: 0, conflicts: [], unavailable: [], aborted: false, hashMs: 0 }
   const registered = new Set((await catalog.listSources()).sources.map(source => source.id))
@@ -102,17 +107,18 @@ export async function ingestLibrary({ catalog, folders, songs, resolveFile, hash
   const register = async source => { if (!registered.has(source.id)) await catalog.registerSource(source) }
   await register(NAVIDROME_SOURCE)
   const roots = []
-  for (const folder of folders.filter(isDirectory)) {
+  for (const folder of await onlineOf(folders, isOnline)) {
     const source = folderSource(folder)
     await register(source)
     const { entries } = await catalog.fileHashes({ sourceId: source.id })
-    roots.push({ folder, real: realOf(folder), sourceId: source.id, known: new Map(entries.map(entry => [entry.path, entry])), files: [], hashes: [], fresh: [], pending: [] })
+    roots.push({ folder, real: await realOf(folder), sourceId: source.id, known: new Map(entries.map(entry => [entry.path, entry])), files: [], hashes: [], fresh: [], pending: [] })
   }
-  stats.unavailable = await markUnavailableSources({ catalog, folders, now })
+  stats.unavailable = await markUnavailableSources({ catalog, folders, isOnline, now })
 
   const albums = new Map()
   for (const song of songs) {
-    const file = resolveFile(song)
+    if (signal?.aborted) break
+    const file = await resolveFile(song)
     const root = file && roots.find(candidate => file.startsWith(candidate.real + path.sep))
     if (!root) { stats.unresolved++; continue }
     const relative = path.relative(root.real, file).split(path.sep).join('/')
@@ -142,6 +148,7 @@ export async function ingestLibrary({ catalog, folders, songs, resolveFile, hash
   }
   const flush = async () => {
     for (const root of roots) {
+      if (!(await isOnline(root.folder))) continue
       if (root.pending.length) await ingest(root, root.pending, false)
       if (root.fresh.length) await catalog.storeFileHashes({ sourceId: root.sourceId, entries: root.fresh })
       root.pending = []
@@ -210,7 +217,7 @@ export async function ingestLibrary({ catalog, folders, songs, resolveFile, hash
   }
   for (const root of roots) {
     // A mount point that is present but empty is an unplugged drive, not a deleted library.
-    if (!root.files.length && root.known.size && isEmptyDirectory(root.folder)) {
+    if (!(await isOnline(root.folder)) || (!root.files.length && root.known.size && await isEmptyDirectory(root.folder))) {
       await catalog.ingestScan({ sourceId: root.sourceId, observedAt: startedAt, rootAvailable: false, complete: false, files: [] })
       stats.unavailable.push(root.sourceId)
       continue
@@ -226,17 +233,23 @@ export async function ingestLibrary({ catalog, folders, songs, resolveFile, hash
 
 // Watches Navidrome's scan status and ingests after every finished scan. stop() aborts the
 // run in flight and resolves once nothing more will touch the catalog.
-export function startCatalogSync({ connection, catalog, folders, resolveFile, hashFile, prefetchHashes, onChange, onError, pollMs = SYNC_POLL_MS }) {
+export function startCatalogSync({ connection, catalog, folders, resolveFile, hashFile, prefetchHashes, isOnline, onChange, onError, pollMs = SYNC_POLL_MS }) {
   const controller = new AbortController()
   const { signal } = controller
-  let timer, ingested, lastError = '', running = Promise.resolve()
+  let timer, ingested, lastError = '', rescan = false, running = Promise.resolve()
   const tick = async () => {
+    timer = undefined
     try {
-      const status = await fetchScanStatus(connection, signal)
+      let status = await fetchScanStatus(connection, signal)
+      // A scan that is running may have passed the folder that changed, so the wanted one waits for it to finish.
+      if (rescan && !status.scanning) {
+        rescan = false
+        status = (await subsonic(connection, 'startScan', {}, signal)).scanStatus ?? { scanning: true }
+      }
       const key = `${status.lastScan ?? ''}:${status.count ?? 0}`
       if (hasScanned(status) && key !== ingested) {
         const songs = await fetchLibrarySongs(connection, signal)
-        const result = await ingestLibrary({ catalog, folders, songs, resolveFile, hashFile, prefetchHashes, signal, onBatch: () => onChange?.() })
+        const result = await ingestLibrary({ catalog, folders, songs, resolveFile, hashFile, prefetchHashes, isOnline, signal, onBatch: () => onChange?.() })
         if (!result.aborted) {
           ingested = key
           onChange?.(result)
@@ -251,6 +264,13 @@ export function startCatalogSync({ connection, catalog, folders, resolveFile, ha
   }
   running = tick()
   return {
+    // Has the music server read its folders again, and what it finds ingested.
+    rescan() {
+      rescan = true
+      if (timer === undefined) return
+      clearTimeout(timer)
+      running = tick()
+    },
     stop() {
       controller.abort()
       clearTimeout(timer)

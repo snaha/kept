@@ -17,6 +17,8 @@ const ORDERS: Record<'alphabeticalByArtist' | 'newest', CatalogSort> = { alphabe
 const localId = (kind: string, id: string) => `local:${kind}:${id}`
 // The id a track of this catalog has in the window, given the occurrence ID the tools return.
 export const virtualTrackId = (occurrenceId: string) => localId('track', occurrenceId)
+// A song on a drive that is away is left out until the drive is back. One whose file was deleted stays listed, greyed out.
+const isListed = (track: CatalogTrack) => track.availability !== 'unavailable'
 const isPlayable = (availability: string) => availability === 'available' || availability === 'partial'
 
 // An anchor ID always has a colon and a music server ID never does, so a collection tells
@@ -40,7 +42,7 @@ export function createVirtualCatalog(options: VirtualCatalogOptions) {
 
   const album = (item: CatalogAlbum): Collection => ({
     id: localId('album', item.id), rawId: item.id, source: 'local', kind: 'album', cover: cover(coverId(item)),
-    title: item.title ?? item.folder ?? 'Unknown album', sub: item.artist ?? '', count: item.trackCount, available: isPlayable(item.availability),
+    title: item.title ?? item.folder ?? 'Unknown album', sub: item.artist ?? '', count: item.trackCount - item.awayCount, available: isPlayable(item.availability),
     favorite: item.favorite, year: item.year, genres: item.genre ? [item.genre] : [], addedAt: new Date(item.addedAt).toISOString(),
     aliases: linked(item.links).map(id => localId('album', id)),
   })
@@ -65,7 +67,10 @@ export function createVirtualCatalog(options: VirtualCatalogOptions) {
 
   const tracksOf = async (client: VirtualCatalogClient, albumId: string) => {
     const { album: detail, version } = await client.catalogAlbum({ albumId })
-    return detail ? detail.tracks.map((item, position) => ({ ...track(detail, item, version), playbackOriginIndex: position })) : []
+    if (!detail) return []
+    // The songs left out are registered too: the player learns that their streams are gone.
+    const tracks = detail.tracks.map(item => ({ item, shown: track(detail, item, version) }))
+    return tracks.filter(({ item }) => isListed(item)).map(({ shown }, position) => ({ ...shown, playbackOriginIndex: position }))
   }
   const provider = {
     source: 'local' as const,

@@ -463,10 +463,10 @@ export function createFakeCatalogService() {
 
   Object.assign(service, ledger, {
     listCatalogAlbums(request = {}) {
-      const { offset = 0, limit = DEFAULT_ALBUM_PAGE, sort = 'artist', artist } = request
+      const { offset = 0, limit = DEFAULT_ALBUM_PAGE, sort = 'artist', artist, all = false } = request
       if (!isCount(offset) || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_ALBUM_PAGE || !CATALOG_SORTS.includes(sort)
         || !optional(artist, value => isText(value) && value.trim() && value.length <= MAX_TAG_LENGTH)) throw invalid('album page')
-      const entries = artist === undefined ? listed() : listed().filter(({ album }) => searchRows(album).some(row => row.artist === artist))
+      const entries = artist === undefined ? listed().filter(({ album }) => all === true || album.playableCount > 0) : listed().filter(({ album }) => searchRows(album).some(row => row.artist === artist))
       if (sort !== 'added') {
         const compare = compareAlbums(sort)
         entries.sort((a, b) => compare(a.album, b.album))

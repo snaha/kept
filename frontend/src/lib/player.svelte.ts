@@ -70,6 +70,8 @@ const localAdapter: PlaybackAdapter = {
     graph?.ctx.resume();
     const ref = resolveTrackPlayback(track); if (!ref) throw new Error('Local track unavailable. Check your music library.');
     const url = streamOf(ref); if (!url) throw new Error('Local track unavailable. Check your music library.'); if (audio.src !== url) { audio.src = url; audio.load(); }
+    // The desktop keeps this song's folder reachable, also when it is taken out of the library meanwhile.
+    if (ref.kind === 'navidrome-stream') window.musicJobs?.reportPlayback({ kind: 'track', songId: ref.songId });
   },
   async start(track) { localTrack = track; scrobbled = false; audio.currentTime = 0; await audio.play(); scrobble(track, false); },
   async pause() { audio.pause(); },

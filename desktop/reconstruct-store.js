@@ -208,7 +208,7 @@ export class ReconstructStore {
     const limit = request.limit ?? SQL_NULL
     const granted = Object.entries(store.consents()).filter(([, state]) => state === 'granted').map(([key]) => key)
     const rows = store.all(`SELECT p.album_id, a.policy, a.retry, a.blocked, a.catalog_version, p.version FROM album_projection p
-      LEFT JOIN route_attempts a ON a.album_id=p.album_id WHERE p.track_count > 0 ORDER BY p.seq`)
+      LEFT JOIN route_attempts a ON a.album_id=p.album_id WHERE p.playable > 0 ORDER BY p.seq`)
     const due = rows.filter(row => row.policy === SQL_NULL || row.policy !== LADDER_POLICY || row.version > row.catalog_version || row.retry === 1
       || JSON.parse(row.blocked).some(key => granted.includes(key)))
     return { albumIds: due.map(row => row.album_id).slice(0, limit ?? due.length), total: rows.length }

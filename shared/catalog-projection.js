@@ -38,6 +38,10 @@ const providerLinks = (links, kind) => links.filter(link => link.kind === kind)
   .sort((a, b) => b.linkedAt - a.linkedAt || compareText(a.sourceId, b.sourceId) || compareText(a.externalId, b.externalId))
   .map(link => ({ sourceId: link.sourceId, externalId: link.externalId }))
 
+// Whether a song's file is there to be played. Songs on a drive that is not connected are left out of browsing and
+// search, and come back with it.
+export const isConnected = track => track.availability === 'available'
+
 // view: an AlbumView. assetOf: asset ID -> { duration, fields, availability, playbackLinks }. locks: locked
 // field names. addedAt: when the anchor was created.
 export function projectAlbum(view, assetOf, locks, addedAt) {
@@ -52,7 +56,8 @@ export function projectAlbum(view, assetOf, locks, addedAt) {
   return {
     id: view.id, title: name(view.fields.title), folder: name(view.fields.title) === undefined ? view.folder : undefined, artist: name(view.fields.artist), year: year(view.fields.year), genre: text(view.fields.genre),
     favorite: view.favorite, availability: view.availability, traits: view.traits, locks: [...locks].sort(), links: providerLinks(view.links, 'album'),
-    addedAt, trackCount: tracks.length, tracks,
+    addedAt, trackCount: tracks.length, playableCount: tracks.filter(isConnected).length,
+    awayCount: tracks.filter(track => track.availability === 'unavailable').length, tracks,
   }
 }
 
@@ -62,10 +67,10 @@ export const albumDetail = (album, version) => ({ ...album, version })
 // What search indexes for one album: itself and each of its tracks. A track with no artist
 // of its own is found by its album's.
 export function searchRows(album) {
-  if (!album.trackCount) return []
+  if (!album.playableCount) return []
   return [
     { kind: 'album', id: album.id, albumId: album.id, title: album.title ?? album.folder ?? '', artist: album.artist ?? '' },
-    ...album.tracks.map(track => ({ kind: 'track', id: track.id, albumId: album.id, title: track.title ?? '', artist: track.artist ?? album.artist ?? '' })),
+    ...album.tracks.filter(isConnected).map(track => ({ kind: 'track', id: track.id, albumId: album.id, title: track.title ?? '', artist: track.artist ?? album.artist ?? '' })),
   ]
 }
 
