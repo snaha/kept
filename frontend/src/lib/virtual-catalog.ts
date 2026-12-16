@@ -40,7 +40,7 @@ export function createVirtualCatalog(options: VirtualCatalogOptions) {
 
   const album = (item: CatalogAlbum): Collection => ({
     id: localId('album', item.id), rawId: item.id, source: 'local', kind: 'album', cover: cover(coverId(item)),
-    title: item.title ?? 'Unknown album', sub: item.artist ?? '', count: item.trackCount, available: isPlayable(item.availability),
+    title: item.title ?? item.folder ?? 'Unknown album', sub: item.artist ?? '', count: item.trackCount, available: isPlayable(item.availability),
     favorite: item.favorite, year: item.year, genres: item.genre ? [item.genre] : [], addedAt: new Date(item.addedAt).toISOString(),
     aliases: linked(item.links).map(id => localId('album', id)),
   })
@@ -54,7 +54,7 @@ export function createVirtualCatalog(options: VirtualCatalogOptions) {
     resolver.update(catalogRef, playback, version)
     return {
       id: localId('track', item.id), rawId: item.assetId, source: 'local', catalogRef,
-      title: item.title ?? 'Unknown track', artist: item.artist ?? owner.artist, album: owner.title ?? 'Unknown album', albumId: localId('album', owner.id),
+      title: item.title ?? 'Unknown track', artist: item.artist ?? owner.artist, album: owner.title ?? owner.folder ?? 'Unknown album', albumId: localId('album', owner.id),
       coverId: coverId(owner), cover: cover(coverId(owner), TRACK_COVER_SIZE), duration: item.duration, track: item.track, disc: item.disc,
       available: resolver.resolve(catalogRef) !== undefined,
     }

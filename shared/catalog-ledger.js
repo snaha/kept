@@ -517,10 +517,11 @@ export function createLedger(store) {
     return applied.length && dependentsOf(session, record, applied).length ? applied.filter(index => held(index) && !dependentsOf(session, record, [index]).length) : applied.filter(held)
   }
   const undoBatch = request => {
-    const session = openSession()
-    const records = session.byKeys([batchKey(request.batch)]).filter(record => record.batch === request.batch && record.seq < (request.before ?? Infinity)).reverse()
+    const records = openSession().byKeys([batchKey(request.batch)]).filter(record => record.batch === request.batch && record.seq < (request.before ?? Infinity)).reverse()
     let undone = 0, skipped = 0
-    for (const record of records.slice(0, BATCH_UNDO_SETS)) {
+    for (const { id } of records.slice(0, BATCH_UNDO_SETS)) {
+      // Read again: undoing the one before changed what this one is held by.
+      const session = openSession(), record = session.find(id)
       const applied = appliedIndexes(record).length, indexes = freeIndexes(session, record)
       skipped += applied - indexes.length
       if (!indexes.length) continue

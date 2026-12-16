@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { JOB_METHODS, JOB_MIGRATION, JobQueue } from './job-queue.js'
+import { FOLDER_METHODS, FOLDER_MIGRATION, FolderStore } from './folder-store.js'
 import { RECONSTRUCT_METHODS, RECONSTRUCT_MIGRATION, ReconstructStore } from './reconstruct-store.js'
 import { SUGGESTION_ALBUM_MIGRATION, SUGGESTION_METHODS, SUGGESTION_MIGRATION, SuggestionStore } from './suggestion-store.js'
 import { MAX_PLAYBACK_LINKS } from '../shared/catalog-bridge.js'
@@ -8,6 +9,7 @@ import {
   APPROVING_CLASSES, CONSENT_KEYS, TRAIT_FIELD_PREFIX, TRAIT_NAMES, USER_SOURCE, USER_SOURCE_ID, catalogError, isCatalogId,
   isTraitValue, propagateEvidenceClass, propagateLicence, sourceConsentState, traitOfField, validateSource,
 } from '../shared/catalog-rules.js'
+import { folderLabel } from '../shared/folder-albums.js'
 import { createLedger, shownNumber, trackNumbering } from '../shared/catalog-ledger.js'
 import {
   CATALOG_SORTS, MAX_REPORTED_DIFFERENCES, MAX_TAG_LENGTH, PROJECTION_FORMAT, albumDetail, albumSummary, ftsQuery, isNewReading, isScanTags, normalSearch, projectAlbum, searchRows,
@@ -27,7 +29,7 @@ export const CATALOG_METHODS = Object.freeze([
 ])
 // Not part of CatalogService: the scanner's memory of which file had which payload hash.
 // analysisCandidates is the analyser's view of the assets.
-export const STORE_METHODS = Object.freeze([...CATALOG_METHODS, 'fileHashes', 'storeFileHashes', 'analysisCandidates', ...JOB_METHODS, ...RECONSTRUCT_METHODS, ...SUGGESTION_METHODS])
+export const STORE_METHODS = Object.freeze([...CATALOG_METHODS, 'fileHashes', 'storeFileHashes', 'analysisCandidates', ...JOB_METHODS, ...RECONSTRUCT_METHODS, ...SUGGESTION_METHODS, ...FOLDER_METHODS])
 export const MAX_CANDIDATE_PAGE = 500
 
 // Entry n takes the schema from version n to n + 1. Never edit a released entry: add one.
@@ -89,7 +91,9 @@ RECONSTRUCT_MIGRATION,
   UPDATE locations SET legacy_playback=1 WHERE provider_source_id IS NULL AND provider_track_id IS NULL;
 `,
 // What the sources outside the catalog suggested for a track (suggestion-store.js). Never observations.
-SUGGESTION_MIGRATION, SUGGESTION_ALBUM_MIGRATION]
+SUGGESTION_MIGRATION, SUGGESTION_ALBUM_MIGRATION,
+// Which songs without an album were placed with the others of their folder (folder-store.js).
+FOLDER_MIGRATION]
 export const CATALOG_SCHEMA_VERSION = MIGRATIONS.length
 
 const SUBJECT_KINDS = ['album', 'asset']
@@ -150,6 +154,7 @@ export class CatalogStore {
     this.jobs = new JobQueue(this)
     this.reconstruct = new ReconstructStore(this)
     this.suggestions = new SuggestionStore(this)
+    this.folders = new FolderStore(this)
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;')
     this.migrate()
     this.run('INSERT OR IGNORE INTO sources(id, kind, label, evidence_class, licence, analysis_allowed, network) VALUES(?,?,?,?,?,?,?)',
@@ -180,7 +185,8 @@ export class CatalogStore {
   call(method, request) {
     if (!STORE_METHODS.includes(method)) throw new Error('Unknown catalog operation')
     const input = request === undefined ? undefined : plain(request)
-    const owner = JOB_METHODS.includes(method) ? this.jobs : RECONSTRUCT_METHODS.includes(method) ? this.reconstruct : SUGGESTION_METHODS.includes(method) ? this.suggestions : this
+    const owner = JOB_METHODS.includes(method) ? this.jobs : RECONSTRUCT_METHODS.includes(method) ? this.reconstruct : SUGGESTION_METHODS.includes(method) ? this.suggestions
+      : FOLDER_METHODS.includes(method) ? this.folders : this
     return plain(owner[method](input) ?? {})
   }
   close() { this.db.close() }
@@ -256,7 +262,7 @@ export class CatalogStore {
       this.run(`INSERT INTO album_projection(album_id, seq, version, track_count, sort_artist, sort_title, year, body) VALUES(?,?,?,?,?,?,?,?)
         ON CONFLICT(album_id) DO UPDATE SET version=excluded.version, track_count=excluded.track_count, sort_artist=excluded.sort_artist,
         sort_title=excluded.sort_title, year=excluded.year, body=excluded.body`,
-      id, album.seq, version, projected.trackCount, sortKey(projected.artist), sortKey(projected.title), projected.year, body)
+      id, album.seq, version, projected.trackCount, sortKey(projected.artist), sortKey(projected.title ?? projected.folder), projected.year, body)
       this.index(projected)
     }
     this.dirty.clear()
@@ -410,7 +416,7 @@ export class CatalogStore {
     const availability = this.statement('SELECT availability FROM locations WHERE asset_id=?')
     const states = new Set(members.map(member => availabilityOf(availability.all(member.assetId).map(row => row.availability))))
     const tracks = members.map(({ assetId, disc, track }, position) => ({ id: `occurrence:${id}:${assetId}`, albumId: id, assetId, position, disc, track }))
-    return { id, ...this.describe(subject), availability: states.size > 1 && states.has('available') ? 'partial' : availabilityOf([...states]), tracks, links: this.linksOf(subject) }
+    return { id, ...this.describe(subject), availability: states.size > 1 && states.has('available') ? 'partial' : availabilityOf([...states]), tracks, links: this.linksOf(subject), folder: folderLabel(members.map(member => member.path)) }
   }
 
   checkSnapshot(snapshot) {

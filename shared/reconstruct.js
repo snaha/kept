@@ -54,6 +54,12 @@ const MAX_RECORDING_PROBES = 2
 const MIN_RECORDING_VOTES = 2
 const FIRST_DISC = 1
 const YEAR_LENGTH = 4
+// Whether songs by these artists are a compilation, going by the artists alone.
+export const manyActs = artists => {
+  const acts = new Map()
+  for (const artist of artists) acts.set(squash(primaryCredit(artist)), (acts.get(squash(primaryCredit(artist))) ?? 0) + 1)
+  return acts.size >= MIN_COMPILATION_ARTISTS && Math.max(...acts.values()) / artists.length <= MAX_COMPILATION_SHARE
+}
 const FOLDER_ALBUM = /^(.+?)\s+[-–]\s+(.+)$/
 const FNV_OFFSET = 0x811c9dc5
 const FNV_PRIME = 0x01000193
@@ -199,10 +205,8 @@ function localTags(state) {
       const alike = group.every(id => sameArtist(state.albums.get(id).artist, seed().artist))
       const collision = numbersCollide(state, group)
       const flagged = tracks.every(track => track.embedded.compilation === true || isVarious(track.embedded.albumArtist))
-      const acts = new Map()
-      for (const track of tracks) acts.set(squash(primaryCredit(track.artist)), (acts.get(squash(primaryCredit(track.artist))) ?? 0) + 1)
       const wholeFolder = state.tracks.filter(track => track.dir === dir).every(track => group.includes(track.albumId))
-      const various = acts.size >= MIN_COMPILATION_ARTISTS && Math.max(...acts.values()) / tracks.length <= MAX_COMPILATION_SHARE && wholeFolder
+      const various = manyActs(tracks.map(track => track.artist)) && wholeFolder
       if (!mergeable(state, group)) notes.push('membership-locked')
       else if (alike && !collision) {
         acted = Boolean(propose(state, route, { operations: merge(state, group), evidence: evidenceOf(state, group), summary: 'Joined one album whose artist was spelled in several ways' })) || acted

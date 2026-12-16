@@ -4,7 +4,7 @@ import { MusicDatabase } from './music-database.js';
 import { attachControl } from './control-relay.js';
 import { closeFrontend, isMusicDocument, listenFrontend, stopMusicServer } from './service-lifecycle.js';
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { createServer } from 'node:net';
@@ -524,6 +524,17 @@ app.whenReady().then(async () => {
     finally { if (startPromise === task) startPromise = null; }
   }
   const queueReconstruction = () => library?.reconstruct?.enqueuePending({ folders: profileMusicFolders(config) })?.catch(error => console.error('Kept jobs:', error.message))
+  // Songs without an album tag are put together by their folder before anything else looks at the albums.
+  async function groupFolders(store) {
+    const batch = `folders-${randomUUID()}`
+    let songs = 0, remaining = true
+    while (remaining) {
+      const step = await store.groupByFolder({ batch, now: Date.now() })
+      songs += step.songs
+      remaining = step.remaining
+    }
+    if (songs) for (const win of BrowserWindow.getAllWindows()) win.webContents.send('catalog:changed')
+  }
   // After every finished scan the identity spine learns the files Navidrome found.
   function startCatalog(root, folders) {
     const resolver = createTrackPathResolver({ root, folders, combined: Boolean(config.combinedMusicFolders) })
@@ -534,7 +545,7 @@ app.whenReady().then(async () => {
       onChange: result => {
         for (const win of BrowserWindow.getAllWindows()) win.webContents.send('catalog:changed')
         // A finished scan: albums that are new or changed go through the reconstruction ladder.
-        if (result) void queueReconstruction()
+        if (result) void groupFolders(catalogDatabase.store).catch(error => console.error('Kept folders:', error.message)).then(queueReconstruction)
         // A finished scan: the assets it found are queued for analysis.
         if (result) void library.analyse()
       },

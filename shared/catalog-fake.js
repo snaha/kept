@@ -6,6 +6,7 @@ import {
   APPROVING_CLASSES, CONSENT_KEYS, TRAIT_FIELD_PREFIX, TRAIT_NAMES, USER_SOURCE, USER_SOURCE_ID, catalogError, isCatalogId,
   isTraitValue, propagateEvidenceClass, propagateLicence, sourceConsentState, traitOfField, validateSource,
 } from './catalog-rules.js'
+import { folderLabel } from './folder-albums.js'
 import { createLedger, shownNumber, trackNumbering } from './catalog-ledger.js'
 import {
   CATALOG_SORTS, MAX_REPORTED_DIFFERENCES, MAX_TAG_LENGTH, albumDetail, albumSummary, compareAlbums, compareArtists, compareTracks, isNewReading, isScanTags, matchesTerms,
@@ -187,7 +188,7 @@ export function createFakeCatalogService() {
     const states = new Set(members.map(member => availabilityOf(locationsOf(member.assetId))))
     const availability = states.size > 1 && states.has('available') ? 'partial' : availabilityOf([...states].map(state => ({ availability: state })))
     const tracks = members.map(({ assetId, disc, track }, position) => ({ id: `occurrence:${id}:${assetId}`, albumId: id, assetId, position, disc, track }))
-    return { id, ...describe(subject), availability, tracks, links: linksOf(subject) }
+    return { id, ...describe(subject), availability, tracks, links: linksOf(subject), folder: folderLabel(members.map(member => member.path)) }
   }
 
   const checkSnapshot = snapshot => {

@@ -162,6 +162,7 @@ export type AssetView = Asset & {
 }
 export type AlbumView = {
   id: string
+  folder?: string // the one folder the songs are in, when they share one
   favorite: boolean
   availability: Availability | 'partial'
   traits: TraitValues
@@ -288,6 +289,7 @@ export type CatalogTrack = {
 export type CatalogAlbum = {
   id: string
   title?: string
+  folder?: string // what to call an album without a title: the folder its songs are in
   artist?: string
   year?: number
   genre?: string

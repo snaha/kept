@@ -13,6 +13,7 @@ export const ROUTES: readonly { stage: number; id: RouteId; source?: string }[]
 export const ROUTE_STATUSES: readonly RouteStatus[]
 export const NEEDS: readonly ReconstructionNeed[]
 export const VARIOUS_ARTISTS: string
+export function manyActs(artists: readonly unknown[]): boolean
 export const RELEASE_GROUP_FIELD: string
 export const RELEASE_FIELD: string
 

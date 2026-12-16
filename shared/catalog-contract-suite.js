@@ -569,7 +569,10 @@ export function runCatalogContractSuite(label, createService) {
     assert.deepEqual(edited, ['Mine', 9, undefined, ''])
     const reverted = await applied(service, 'revert-1', [{ kind: 'revert-fields', subject: song, fields: ['title', 'track', 'disc', 'genre', 'year'] }], { committedAt: T3 })
     assert.deepEqual(await look(), scanned)
-    assert.deepEqual((await service.getCatalogAlbum({ albumId: blueId })).album.tracks.find(item => item.assetId === assetId).locks ?? [], [])
+    // The lock went with the value: a route may write the title again.
+    const retitle = { author: route, evidence: [{ supports: true, sourceId: folder.id }], baseVersion: (await service.listCatalogAlbums({})).version, committedAt: T3 }
+    assert.equal((await commit(service, 'retitle-1', [field('title', 'So What (Take 1)')], retitle)).status, 'applied')
+    await service.undoChangeSet({ id: 'retitle-1', undoneAt: T3 })
     await consistent(service)
     assert.equal((await service.undoChangeSet({ id: reverted.changeSet.id, undoneAt: T4 })).status, 'undone')
     assert.deepEqual(await look(), edited)
@@ -615,6 +618,12 @@ export function runCatalogContractSuite(label, createService) {
     assert.deepEqual([second.undone, second.skipped, second.remaining], [1, 0, false])
     assert.deepEqual(await genres(), ['Jazz', 'Choral', 'Jazz'])
     assert.deepEqual((await service.undoBatch({ batch: 'batch-none', undoneAt: T4 })).undone, 0)
+    // Change sets of one batch that build on each other go back in one call.
+    await applied(service, 'chain-1', [genre(assetIds[0], 'Folk')], { batch: 'batch-2' })
+    await applied(service, 'chain-2', [genre(assetIds[0], 'Choral')], { batch: 'batch-2', dependsOn: ['chain-1'], committedAt: T3 })
+    const chain = await service.undoBatch({ batch: 'batch-2', undoneAt: T4 })
+    assert.deepEqual([chain.undone, chain.skipped], [2, 0])
+    assert.deepEqual(await genres(), ['Jazz', 'Choral', 'Jazz'])
     await consistent(service)
   })
 

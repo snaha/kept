@@ -3,10 +3,11 @@
 
 import { catalogError } from './catalog-rules.js'
 import { isJunk } from './tag-repair.js'
+import { isPlaceholder } from './reconstruct-match.js'
 import { trackNumber } from './suggestion-sources.js'
 
 // Bump when the shape of a projected album changes: stored projections are then rebuilt on open.
-export const PROJECTION_FORMAT = 4
+export const PROJECTION_FORMAT = 5
 export const DEFAULT_SEARCH_LIMIT = 20
 export const MAX_SEARCH_LIMIT = 100
 export const CATALOG_SORTS = ['artist', 'title', 'added']
@@ -29,6 +30,8 @@ export const matchesTerms = (terms, ...texts) => {
 }
 
 const text = field => (typeof field?.value === 'string' && field.value.trim() ? field.value : undefined)
+// The music server's own words for a name the file does not have are no name.
+const name = field => (isPlaceholder(text(field)) ? undefined : text(field))
 const year = field => (Number.isSafeInteger(field?.value) && field.value > 0 ? field.value : undefined)
 // Album aliases are newest first so the window can find covers and recognize earlier IDs.
 const providerLinks = (links, kind) => links.filter(link => link.kind === kind)
@@ -42,12 +45,12 @@ export function projectAlbum(view, assetOf, locks, addedAt) {
     const asset = assetOf(occurrence.assetId)
     return {
       id: occurrence.id, albumId: occurrence.albumId, assetId: occurrence.assetId, position: occurrence.position, disc: occurrence.disc, track: occurrence.track,
-      title: text(asset.fields.title), artist: text(asset.fields.artist), duration: asset.duration, availability: asset.availability,
+      title: text(asset.fields.title), artist: name(asset.fields.artist), duration: asset.duration, availability: asset.availability,
       links: asset.playbackLinks,
     }
   })
   return {
-    id: view.id, title: text(view.fields.title), artist: text(view.fields.artist), year: year(view.fields.year), genre: text(view.fields.genre),
+    id: view.id, title: name(view.fields.title), folder: name(view.fields.title) === undefined ? view.folder : undefined, artist: name(view.fields.artist), year: year(view.fields.year), genre: text(view.fields.genre),
     favorite: view.favorite, availability: view.availability, traits: view.traits, locks: [...locks].sort(), links: providerLinks(view.links, 'album'),
     addedAt, trackCount: tracks.length, tracks,
   }
@@ -61,14 +64,14 @@ export const albumDetail = (album, version) => ({ ...album, version })
 export function searchRows(album) {
   if (!album.trackCount) return []
   return [
-    { kind: 'album', id: album.id, albumId: album.id, title: album.title ?? '', artist: album.artist ?? '' },
+    { kind: 'album', id: album.id, albumId: album.id, title: album.title ?? album.folder ?? '', artist: album.artist ?? '' },
     ...album.tracks.map(track => ({ kind: 'track', id: track.id, albumId: album.id, title: track.title ?? '', artist: track.artist ?? album.artist ?? '' })),
   ]
 }
 
 const SORT_KEYS = {
-  artist: album => [sortKey(album.artist), album.year ?? 0, sortKey(album.title), album.id],
-  title: album => [sortKey(album.title), sortKey(album.artist), album.id],
+  artist: album => [sortKey(album.artist), album.year ?? 0, sortKey(album.title ?? album.folder), album.id],
+  title: album => [sortKey(album.title ?? album.folder), sortKey(album.artist), album.id],
 }
 export function compareAlbums(sort) {
   const keys = SORT_KEYS[sort]
@@ -137,6 +140,8 @@ export function bestCopyTags(copies) {
 
 // What a song says about itself besides its title and artist.
 export const SONG_TAGS = Object.freeze(['year', 'genre', 'bpm', 'composer', 'comment'])
+// And what it says of its album, kept per file: it tells the songs that have no album tag of their own.
+const FILE_TAGS = [...SONG_TAGS, 'album', 'albumArtist']
 // The value of a tag the file does not have. It is worth recording only over a value an earlier scan read, so that a
 // tag taken out of a file does not live on (see isNewReading).
 export const NO_VALUE = ''
@@ -160,7 +165,7 @@ export function tagObservations(files, albumOf) {
     add(subject, 'title', title)
     add(subject, 'artist', artist)
     const ranked = rankedCopies(held)
-    for (const field of SONG_TAGS) found.push({ subject, field, value: ranked.find(copy => isFilled(copy.tags[field]))?.tags[field] ?? NO_VALUE })
+    for (const field of FILE_TAGS) found.push({ subject, field, value: ranked.find(copy => isFilled(copy.tags[field]))?.tags[field] ?? NO_VALUE })
   }
   for (const [id, tags] of groups) {
     const subject = { kind: 'album', id }

@@ -46,6 +46,7 @@ export type ReleaseChoice =
 
 export function norm(text: unknown): string
 export function squash(text: unknown): string
+export function isPlaceholder(text: unknown): boolean
 export function known(text: unknown): text is string
 export function isVarious(text: unknown): boolean
 export function primaryCredit(text: unknown): string

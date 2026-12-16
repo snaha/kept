@@ -12,6 +12,7 @@ import { CATALOG_SCHEMA_VERSION, CatalogStore } from './catalog-store.js'
 const T1 = 1000, T2 = 2000
 const SIZE = 4096
 const ENERGY = 80
+const SUGGESTION_ALBUM_SCHEMA = 7 // before the suggestions kept their album
 const FUTURE_VERSION = CATALOG_SCHEMA_VERSION + 1
 const LEGACY_LOCATION_SCHEMA = 4
 const temporary = () => mkdtempSync(path.join(os.tmpdir(), 'kept-catalog-'))
@@ -115,6 +116,7 @@ test('upgrading a legacy catalog keeps its streams until ingest can replace them
     ALTER TABLE file_hashes DROP COLUMN file_version;
     DROP INDEX search_rows_artist;
     DROP TABLE suggestion_cache;
+    DROP TABLE folder_placements;
     DELETE FROM catalog_meta WHERE key='projection_format';
     PRAGMA user_version=${LEGACY_LOCATION_SCHEMA};
   `)
@@ -208,8 +210,9 @@ test('a catalog saved before suggestions kept the album they read gains the colu
   const raw = new DatabaseSync(file)
   raw.exec(`
     ALTER TABLE suggestion_cache DROP COLUMN album;
+    DROP TABLE folder_placements;
     INSERT INTO suggestion_cache(asset_id, source_id, query, candidates, fetched_at, issued) VALUES('asset:old', 'musicbrainz', 'q', '[]', ${T1}, ${T1});
-    PRAGMA user_version=${CATALOG_SCHEMA_VERSION - 1};
+    PRAGMA user_version=${SUGGESTION_ALBUM_SCHEMA};
   `)
   raw.close()
   const store = new CatalogStore(file)
