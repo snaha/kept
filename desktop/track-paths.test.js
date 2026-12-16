@@ -63,10 +63,10 @@ test('without the flag a relative path joins on normalised case, separators and 
   assert.equal((await resolver.resolve({ id: 'a', path: 'Music/Artist/Album/01 Song.mp3' })).file, a)
 })
 
-test('a stale reported path falls back to the relative join', async (t) => {
-  const { root, a, resolver } = fixture(t)
+test('a path under the link of a removed folder is not taken from another folder', async (t) => {
+  const { root, resolver } = fixture(t)
   const result = await resolver.resolve({ id: 'a', path: path.join(root, 'folder-0000000000000000', 'Artist', 'Album', '01 Song.mp3') })
-  assert.deepEqual([result.file, result.by], [a, RESOLVED_BY.relative])
+  assert.deepEqual([result.file, result.by], [undefined, RESOLVED_BY.unresolved])
 })
 
 test('tag-derived paths that are not on disk and ambiguous names stay unresolved', async (t) => {

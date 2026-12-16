@@ -76,7 +76,7 @@
           oninput={event => { const text = event.currentTarget.value; clearTimeout(searchTimer); searchTimer = setTimeout(() => editor.search(text), SEARCH_DELAY_MS); }} />
         <SongFilters {editor} />
         <span class="total" role="status">{editor.loading ? '' : count(editor.total, 'song', 'songs')}</span>
-        {#if !editor.loading && editor.matching !== editor.total}<Button variant="ghost" size="sm" onclick={() => void editor.open()} title="Some songs changed since this list was made">Refresh list</Button>{/if}
+        {#if !editor.loading && editor.matching !== editor.total}<Button variant="ghost" size="sm" onclick={() => editor.reopen()} title="Some songs changed since this list was made">Refresh list</Button>{/if}
         <span class="space"></span>
         <SongMenu label="Columns" align="end" width={280}>
           {#snippet button()}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M4 10h16M10 4v16M15 10v10" /></svg>{/snippet}

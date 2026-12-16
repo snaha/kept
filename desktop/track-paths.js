@@ -86,7 +86,8 @@ export function createTrackPathResolver({ root, folders, combined = true, isOnli
     return undefined
   }
 
-  // Only where the song can not be another drive's: the folder its link names, or any while all of them answer.
+  // Only where the song can not be another folder's: the one its link names, or any while all of them answer. A link of a
+  // folder that was removed names none.
   const fromRelative = async reported => {
     let relative = reported, named
     if (path.isAbsolute(reported)) {
@@ -94,7 +95,11 @@ export function createTrackPathResolver({ root, folders, combined = true, isOnli
       if (!base) return undefined
       relative = path.relative(base, reported)
       const [first, ...rest] = relative.split(path.sep)
-      if (LINK_NAME.test(first)) { relative = rest.join('/'); named = links.get(first) }
+      if (LINK_NAME.test(first)) {
+        relative = rest.join('/')
+        named = links.get(first)
+        if (!named) return undefined
+      }
     }
     for (const folder of named === undefined ? folders : [named]) if (!(await isOnline(folder))) return undefined
     const file = (await buildIndex()).get(toKey(relative))

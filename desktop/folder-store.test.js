@@ -130,6 +130,16 @@ test('an album title made from a folder name is not sent anywhere, unless a tag 
   }
   assert.deepEqual(await search({}), [])
   assert.deepEqual(await search({ album: 'Trip with Ada' }), ['Trip with Ada'])
+  // Nor when another album takes the title over within one run.
+  const cluster = store.reconstruct.reconstructionCluster({ albumId: id }), asked = []
+  const untitled = { ...cluster.albums[0], id: 'album:other', title: '', titleMade: undefined, observedTitles: undefined, artist: cluster.albums[0].artist }
+  const numbered = cluster.tracks.map((track, at) => ({ ...track, track: at + 1 }))
+  const more = numbered.flatMap((track, at) => [0, 1].map(copy => ({ ...track, assetId: `${track.assetId}-${copy}`, albumId: 'album:other', track: numbered.length + at * 2 + copy + 1 })))
+  const provider = { requests: () => 0, searchReleases: async ({ title }) => { asked.push(title); return [] }, searchRecordings: async () => [], release: async () => undefined }
+  const { changeSets } = await runLadder({ ...cluster, albums: [cluster.albums[0], untitled], tracks: [...numbered, ...more], permissions: { [MUSICBRAINZ_SOURCE_ID]: { status: 'permitted' } } }, { provider, cachedProvider: provider })
+  assert.ok(changeSets.some(set => set.operations.some(operation => operation.kind === 'merge-albums')))
+  assert.deepEqual(asked, [])
+
   // A song taken out of the album carries its title on, and by the song neither is sent.
   const assets = store.membersOf(id).map(member => member.assetId)
   const { createdAlbumId } = store.commitChangeSet({ id: 'split', author: { kind: 'user' }, committedAt: T2 + 1, operations: [{ kind: 'split-album', albumId: id, assetIds: [assets[0]], fields: { title: 'Trip with Ada' } }] }).changeSet.operations[0]

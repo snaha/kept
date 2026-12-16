@@ -41,7 +41,7 @@ function setup(t, files, answers = {}) {
       return {}
     },
   }
-  const library = { worker, reconstruct: { claim: (albumId, { batch, only }) => ({ repair: async () => { repaired.push({ albumId, batch, only }); return [] }, release: () => {} }) } }
+  const library = { worker, reconstruct: { claim: (albumId, { batch, only }) => ({ repair: async () => { repaired.push({ albumId, batch, only }); return [] }, changed: () => answers.repairs === true, release: () => {} }) } }
   const suggestions = createTrackSuggestions({ store, enqueue: worker.enqueue })
   const seen = [], errors = []
   tidy = createTidyUp({ store, service: store, library, suggestions, onError: error => errors.push(error.message), onChange: status => seen.push(status) })
@@ -148,4 +148,11 @@ test('a run that was stopped before it knew its songs stays stopped when another
   await first
   const status = await library.until('finished')
   assert.deepEqual([status.total, status.checked, library.named('a')[0], library.named('b')], [1, 1, 'Harbour Lights', NOTHING])
+})
+
+test('a run that only changed songs that lacked nothing can be undone too', async t => {
+  const library = setup(t, [song('a', 'One', unnamed)], { repairs: true })
+  await library.tidy.start()
+  const status = await library.until('finished')
+  assert.deepEqual([status.edited, status.undoable], [0, true])
 })

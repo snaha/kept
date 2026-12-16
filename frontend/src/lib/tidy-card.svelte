@@ -54,7 +54,7 @@
         {#if status.state === 'running'}<Button variant="outline" size="sm" onclick={() => ask(bridge => bridge.stop())}>Stop</Button>
         {:else}
           {#if status.state !== 'finished'}<Button size="sm" onclick={() => ask(bridge => bridge.resume())}>{status.state === 'failed' ? 'Try again' : 'Resume'}</Button>{/if}
-          {#if status.edited && status.batch}<Button variant="outline" size="sm" disabled={undoing} onclick={() => void undo(status.batch!, close)}>{undoing ? 'Undoing…' : 'Undo all'}</Button>{/if}
+          {#if status.undoable && status.batch}<Button variant="outline" size="sm" disabled={undoing} onclick={() => void undo(status.batch!, close)}>{undoing ? 'Undoing…' : 'Undo all'}</Button>{/if}
           <Button variant="outline" size="sm" onclick={() => void close()}>Close</Button>
         {/if}
       </footer>

@@ -195,6 +195,8 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
     selectAll: () => { if (total) pick([[0, total - 1]], current, true) },
     clearSelection: () => pick([], current),
     sortBy: (sort: SongSort) => setQuery({ sort, descending: query.sort === sort && !query.descending }),
+    // The same query again, for songs that changed since.
+    reopen: () => unlessDirty(() => void open()),
     search: (text: string) => setQuery({ text }),
     filterMissing: (missing: MissingField[]) => setQuery({ missing }),
     filterEdits: (edits: EditKind[]) => setQuery({ edits }),

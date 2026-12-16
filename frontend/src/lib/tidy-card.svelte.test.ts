@@ -6,7 +6,7 @@ import { tidy, type TidyBridge, type TidyStatus } from './tidy.svelte'
 
 // The tidy-up card says what the run says, in every state, and its links open the songs they count.
 const batch = 'tidy:1'
-const running: TidyStatus = { state: 'running', total: 40, checked: 10, edited: 3, batch }
+const running: TidyStatus = { state: 'running', total: 40, checked: 10, edited: 3, undoable: true, batch }
 let push: (status: TidyStatus) => void = () => {}
 
 function setup(first: TidyStatus, missing = { cover: 4, basic: 12, optional: 0 }) {

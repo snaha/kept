@@ -96,7 +96,12 @@ function openState(cluster, embedded) {
     return { ...track, dir: `${track.sourceId}/${dirOf(track.path)}`, folder: baseOf(dirOf(track.path)), fileTrack: name.track, stem: name.stem, embedded: embedded.get(track.assetId) ?? {} }
   })
   const albums = new Map(cluster.albums.map(item => [item.id, { ...item, locks: item.locks ?? [], userFields: item.userFields ?? [] }]))
-  const state = { seed: cluster.seed, albums, tracks, needs: new Set(), changeSets: [], observations: [], facts: new Map() }
+  // Titles as the catalog has them. The ladder's own merges copy titles between albums and so are no evidence.
+  const titles = {
+    made: cluster.albums.filter(item => item.titleMade).map(item => item.title),
+    said: cluster.albums.flatMap(item => (item.titleMade ? item.observedTitles ?? [] : [item.title])),
+  }
+  const state = { seed: cluster.seed, titles, albums, tracks, needs: new Set(), changeSets: [], observations: [], facts: new Map() }
   state.of = id => state.tracks.filter(track => track.albumId === id)
   state.live = () => [...albums.values()].filter(item => state.of(item.id).length > 0)
   state.dirs = id => unique(state.of(id).map(track => track.dir))
@@ -482,9 +487,9 @@ export const isTitleAmong = (title, said) => said.some(other => known(other) && 
 // Whether an album's title may leave the computer. A name Kept made from a folder can be anything the user calls their
 // folders, so it stays here, unless a file's tag or a source says the same or the folder is named 'Artist - Album'.
 function mayAskFor(state, target) {
-  const { title } = target, albums = [...state.albums.values()]
-  if (!isTitleAmong(title, albums.filter(item => item.titleMade).map(item => item.title))) return true
-  return isTitleAmong(title, albums.flatMap(item => (item.titleMade ? item.observedTitles ?? [] : [item.title]))) || isTitleAmong(title, state.tracks.map(track => track.embedded.album))
+  const { title } = target
+  if (!isTitleAmong(title, state.titles.made)) return true
+  return isTitleAmong(title, state.titles.said) || isTitleAmong(title, state.tracks.map(track => track.embedded.album))
     || target.own.every(track => {
       const match = FOLDER_ALBUM.exec(track.folder.replace(/_/g, ' '))
       return match && isTitleAmong(title, [match[2]]) && known(target.artist) && sameArtist(match[1], target.artist)

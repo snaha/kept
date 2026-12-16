@@ -25,9 +25,14 @@ export async function commitReconstruction(job, result, store, now = Date.now, c
   const { albumId, tidy } = job.payload
   if (result.heard?.length) await store.storeSoundMatches({ entries: result.heard, now: now() })
   const claim = claims?.runs.get(albumId), live = claim && !claim.signal.aborted ? claim : undefined
-  const stored = await store.storeReconstruction({ albumId, result, now: now(), batch: live?.batch, only: live ? live.only : tidy && !claims?.wanted.has(albumId) ? [] : undefined })
+  const writing = store.storeReconstruction({ albumId, result, now: now(), batch: live?.batch, only: live ? live.only : tidy && !claims?.wanted.has(albumId) ? [] : undefined })
+  // The run waits for this before it says what it did.
+  if (live) live.writing = writing.then(({ commits }) => { if (commits?.some(commit => commit.status === 'applied' && !commit.replayed)) live.changed = true }, () => undefined)
+  const stored = await writing
   if (stored.status === 'stale') throw new Error('The album changed while it was being reconstructed')
-  claims?.wanted.delete(albumId)
+  // What the run may not change is still wanted: it is asked for again when the run lets go of the album.
+  if (live && stored.narrowed && claims.wanted.has(albumId)) live.owed = true
+  else claims?.wanted.delete(albumId)
   return stored
 }
 
@@ -50,11 +55,19 @@ export function createReconstructJobs({ worker, store, claims = createClaims() }
     // already. only: the songs that may change, all without it. signal: the run's. repair() queues a repair. The run
     // releases the album when it moves on.
     claim(albumId, { folders, batch, only, signal }) {
-      const claim = { batch, only, signal }
+      const claim = { batch, only, signal, changed: false, owed: false }
       claims.runs.set(albumId, claim)
       return {
         repair: () => enqueue([albumId], { folders, tidy: true }),
-        release: () => { if (claims.runs.get(albumId) === claim) claims.runs.delete(albumId) },
+        // Whether repairs of the album became part of the run. Final once it is released.
+        changed: () => claim.changed,
+        async release() {
+          if (claims.runs.get(albumId) === claim) claims.runs.delete(albumId)
+          await claim.writing
+          if (!claim.owed) return
+          claim.owed = false
+          await enqueue([albumId], { folders })
+        },
       }
     },
     // Queues every album the ladder has not seen as it is now. Call after a scan was ingested and

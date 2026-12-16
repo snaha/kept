@@ -269,6 +269,25 @@ test('a repair belongs to the run that asked for it, changes only its albums and
   assert.deepEqual(years(), [1984, undefined])
   assert.equal(raw.undoBatch({ batch: 'tidy:1', undoneAt: T0 + 6 }).undone, 1)
   assert.deepEqual(years(), [undefined, undefined])
+  // What the background wanted and the run may not do is asked for again once the run lets go.
+  const queued = [], jobs = createReconstructJobs({ claims, store, worker: { enqueue: async list => { queued.push(...list); return [] } } })
+  claims.wanted.add(first.id)
+  const claim = jobs.claim(first.id, { folders: [], batch: 'tidy:2', only: songs, signal: new AbortController().signal })
+  await commit({}, { ...result(), changeSets: [set('d', second.id)] })
+  assert.deepEqual([claim.changed(), queued.length], [false, 0])
+  await claim.release()
+  assert.deepEqual([queued.map(job => job.payload.tidy), years()], [[undefined], [undefined, undefined]])
+  // A repair that is being written when the run lets go is still counted.
+  const last = jobs.claim(first.id, { folders: [], batch: 'tidy:3', only: songs, signal: new AbortController().signal })
+  const write = store.storeReconstruction
+  store.storeReconstruction = async request => { await new Promise(resolve => setTimeout(resolve, 5)); return write(request) }
+  const writing = commit({}, { ...result(), changeSets: [{ ...set('e', first.id), operations: [{ kind: 'set-field', subject: { kind: 'album', id: first.id }, field: 'year', value: 1986 }] }] })
+  await last.release()
+  assert.equal(last.changed(), true)
+  await writing
+  store.storeReconstruction = write
+  raw.undoBatch({ batch: 'tidy:3', undoneAt: T0 + 7 })
+  claims.wanted.clear()
   // The run is gone, but a scan asked for the album too while its job was waiting.
   claims.runs.clear()
   claims.wanted.add(first.id)

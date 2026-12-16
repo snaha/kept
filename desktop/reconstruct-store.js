@@ -210,7 +210,7 @@ export class ReconstructStore {
       }
       if (narrowed || only?.length === 0) {
         keepAnswers()
-        return { status: 'stored', commits, version }
+        return { status: 'stored', commits, version, narrowed }
       }
       if (result.reused) {
         store.run('UPDATE route_attempts SET catalog_version=?, updated_at=? WHERE album_id=?', version, now, albumId)

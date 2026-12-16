@@ -206,3 +206,15 @@ test('a draft survives a question that was turned down, and nothing can be typed
   found()
   await vi.waitFor(() => expect(document.querySelector<HTMLElement>('.panel')!.inert).toBe(false))
 })
+
+test('reading the list again asks what becomes of a draft first', async () => {
+  await open()
+  press(0); press(1, { shiftKey: true }); await heading('Editing 2 songs')
+  await field('Genre').fill('Dub')
+  window.musicCatalog!.songCounts = async () => ({ total: SONGS - 2, counts: counts() })
+  changed?.()
+  await page.getByRole('button', { name: 'Refresh list' }).click()
+  await page.getByRole('button', { name: 'Keep editing' }).click()
+  await expect.element(field('Genre')).toHaveValue('Dub')
+  expect(openSongs).toHaveBeenCalledOnce()
+})

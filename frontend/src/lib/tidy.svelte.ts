@@ -4,7 +4,7 @@ import type { SongCounts, SongQuery } from '../../../shared/song-rows'
 
 export type TidyState = 'idle' | 'running' | 'stopped' | 'finished' | 'failed'
 export type TidyStatus = {
-  state: TidyState; total: number; checked: number; edited: number; selection?: boolean; batch?: string
+  state: TidyState; total: number; checked: number; edited: number; undoable?: boolean; selection?: boolean; batch?: string
   grouping?: { songs: number; albums: number; batch: string }
 }
 export type TidyBridge = {

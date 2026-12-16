@@ -79,8 +79,10 @@ export function createTidyUp({ store, service, library, suggestions, folders = (
 
   async function album(current, entry) {
     // From the start: a repair that was on its way for this album is the run's as well, and its Undo's.
-    const claim = library.reconstruct.claim(entry.albumId, { folders: folders(), batch: current.batch, only: current.only && (current.only[entry.albumId] ?? []), signal: current.controller.signal })
-    try { await tidyAlbum(current, entry, claim) } finally { claim.release() }
+    // An album of which only some songs were chosen is not the run's to repair.
+    if (current.only && !current.only[entry.albumId]) return tidyAlbum(current, entry)
+    const claim = library.reconstruct.claim(entry.albumId, { folders: folders(), batch: current.batch, only: current.only?.[entry.albumId], signal: current.controller.signal })
+    try { await tidyAlbum(current, entry, claim) } finally { await claim.release() }
   }
   async function tidyAlbum(current, { albumId, songs }, claim) {
     const { signal } = current.controller
@@ -89,11 +91,14 @@ export function createTidyUp({ store, service, library, suggestions, folders = (
     const asking = songs.filter(song => song.asks)
     if (asking.length) await fillSongs(current, asking)
     // The songs first: what they are called is how an album is found.
-    if (!signal.aborted && songs.some(song => song.albumAsks)) await finished(current, await claim.repair())
+    if (claim && !signal.aborted && songs.some(song => song.albumAsks)) await finished(current, await claim.repair())
+    await claim?.release()
     const after = await store.songValues({ assetIds: ids })
     const changed = ids.filter((_, at) => before.values[at] !== after.values[at]).length
     if (changed) onCatalogChange?.()
     if (run !== current) return
+    // A repair can also change songs that lacked nothing.
+    if (changed || claim?.changed()) update({ undoable: true })
     // What was already being written when the run was stopped counts too: Undo takes it back.
     if (changed) update({ edited: status.edited + changed })
     if (signal.aborted) return
@@ -163,7 +168,7 @@ export function createTidyUp({ store, service, library, suggestions, folders = (
     close() {
       if (status.state === 'running') return status
       run = undefined
-      update({ ...TIDY_IDLE, selection: undefined, batch: undefined })
+      update({ ...TIDY_IDLE, selection: undefined, batch: undefined, undoable: undefined })
       return status
     },
     // From the library service: a job failed and may be tried again later.
