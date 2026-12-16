@@ -23,7 +23,7 @@ export const folderSource = folder => ({
 
 export const INGEST_BATCH_ALBUMS = 25
 export const SYNC_POLL_MS = 5000
-const SONG_PAGE = 500
+const SONG_PAGE = 500, ALBUM_PAGE = 500
 const SALT_BYTES = 8
 const SUBSONIC_VERSION = '1.16.1'
 const SUBSONIC_CLIENT = 'kept'
@@ -53,15 +53,28 @@ const tagText = value => (typeof value === 'string' && value.length > 0 && value
 export const songTags = song => ({
   title: tagText(song.title), artist: tagText(song.artist), album: tagText(song.album), albumArtist: tagText(song.displayAlbumArtist),
   year: Number.isSafeInteger(song.year) && song.year > 0 ? song.year : undefined, genre: tagText(song.genre),
+  bpm: Number.isSafeInteger(song.bpm) && song.bpm > 0 ? song.bpm : undefined, composer: tagText(song.displayComposer), comment: tagText(song.comment),
 })
+
+// What only the album list says: whether an album is a compilation, and whether it has artwork of its own. Navidrome
+// answers a cover request for any album, with its own picture when there is none.
+async function fetchAlbumFacts(connection, signal) {
+  const facts = new Map()
+  for (let offset = 0; ; offset += ALBUM_PAGE) {
+    const body = await subsonic(connection, 'getAlbumList2', { type: 'alphabeticalByName', size: ALBUM_PAGE, offset }, signal)
+    const page = body.albumList2?.album ?? []
+    for (const album of page) facts.set(album.id, { compilation: album.isCompilation === true, artwork: Boolean(album.coverArt) })
+    if (page.length < ALBUM_PAGE) return facts
+  }
+}
 
 // Every song Navidrome knows, with the album it files it under and its reported path.
 export async function fetchLibrarySongs(connection, signal) {
-  const songs = []
+  const songs = [], facts = await fetchAlbumFacts(connection, signal)
   for (let offset = 0; ; offset += SONG_PAGE) {
     const body = await subsonic(connection, 'search3', { query: '""', songCount: SONG_PAGE, songOffset: offset, albumCount: 0, artistCount: 0 }, signal)
     const page = body.searchResult3?.song ?? []
-    for (const song of page) songs.push({ id: song.id, albumId: song.albumId, path: song.path, duration: song.duration, track: song.track, disc: song.discNumber, tags: songTags(song) })
+    for (const song of page) songs.push({ id: song.id, albumId: song.albumId, path: song.path, duration: song.duration, track: song.track, disc: song.discNumber, tags: { ...songTags(song), ...facts.get(song.albumId) } })
     if (page.length < SONG_PAGE) return songs
   }
 }

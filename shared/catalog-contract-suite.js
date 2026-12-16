@@ -262,6 +262,20 @@ export function runCatalogContractSuite(label, createService) {
     }
   })
 
+  run('keeps what each song says besides its title and artist, and lets go of a tag the file no longer has', async service => {
+    for (const source of [folder, navidrome]) await service.registerSource(source)
+    const says = { title: 'Kite', artist: 'Velo Marquee', album: 'Dawn', year: YEAR, genre: 'Folk', bpm: 122, composer: 'Ines Corvo', comment: 'www.example.com', compilation: true, artwork: false }
+    const read = async (observedAt, tags) => {
+      const { assetIds: [assetId], albumIds: [albumId] } = await service.ingestScan({ ...scan([{ ...file('one', 'nd-album', 1), tags }]), observedAt })
+      const value = ({ fields }, names) => names.map(name => fields[name]?.value)
+      return [...value((await service.getAsset({ assetId })).asset, ['year', 'genre', 'bpm', 'composer', 'comment']), ...value((await service.getAlbum({ albumId })).album, ['compilation', 'artwork'])]
+    }
+    assert.deepEqual(await read(T1, says), [YEAR, 'Folk', 122, 'Ines Corvo', 'www.example.com', true, false])
+    assert.deepEqual(await read(T2, { ...says, genre: undefined, bpm: undefined, compilation: false, artwork: true }), [YEAR, '', '', 'Ines Corvo', 'www.example.com', false, true])
+    const { assetIds: [bare] } = await service.ingestScan({ ...scan([{ ...file('bare', 'nd-bare', 1), tags: { title: 'Moss' } }]), observedAt: T1 })
+    assert.deepEqual(Object.keys((await service.getAsset({ assetId: bare })).asset.fields), ['title'], 'a tag no scan ever read is not recorded')
+  })
+
   run('a field the best copy leaves blank or junk comes from the next copy', async service => {
     await service.registerSource(folder)
     const best = { path: 'A/01.flac', contentHash: 'hash-moss', size: SIZE, tags: { title: 'Track 1', artist: 'Velo Marquee', album: 'Dawn', year: YEAR } }

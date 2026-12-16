@@ -429,11 +429,15 @@ test('the sync waits for the scan, ingests once per finished scan and stops clea
     assert.equal(searchParams.get('u'), 'admin')
     assert.equal(searchParams.get('p'), null)
     if (pathname.endsWith('/getScanStatus')) return answer({ scanStatus: { scanning, count: 3, lastScan } })
+    if (pathname.endsWith('/getAlbumList2')) return answer({ albumList2: { album: [{ id: 'blue', isCompilation: true, coverArt: 'al-blue' }, { id: 'red' }] } })
     searches++
     return answer({ searchResult3: { song: Number(searchParams.get('songOffset')) ? [] : songs().map(({ disc, ...song }) => ({ ...song, discNumber: disc })) } })
   }
   const connection = { base: 'http://127.0.0.1:1', username: 'admin', password: 'secret', fetch }
-  assert.equal((await fetchLibrarySongs(connection)).length, 3)
+  const fetched = await fetchLibrarySongs(connection)
+  assert.equal(fetched.length, 3)
+  const flags = id => fetched.filter(song => song.albumId === id).map(({ tags }) => [tags.compilation, tags.artwork])
+  assert.deepEqual([...new Set(flags('blue').map(String)), ...new Set(flags('red').map(String))], ['true,true', 'false,false'])
   searches = 0
   const results = []
   const done = new Promise(resolve => {

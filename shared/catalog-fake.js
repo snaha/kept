@@ -8,7 +8,7 @@ import {
 } from './catalog-rules.js'
 import { createLedger, trackNumbering } from './catalog-ledger.js'
 import {
-  CATALOG_SORTS, MAX_REPORTED_DIFFERENCES, MAX_TAG_LENGTH, albumDetail, albumSummary, compareAlbums, compareArtists, compareTracks, isScanTags, matchesTerms,
+  CATALOG_SORTS, MAX_REPORTED_DIFFERENCES, MAX_TAG_LENGTH, albumDetail, albumSummary, compareAlbums, compareArtists, compareTracks, isNewReading, isScanTags, matchesTerms,
   normalSearch, projectAlbum, searchRows, tagObservations,
 } from './catalog-projection.js'
 
@@ -354,7 +354,7 @@ export function createFakeCatalogService() {
       const same = observation.sourceId === source.id && observation.subject.kind === subject.kind && observation.subject.id === subject.id && observation.field === field
       if (same && (!latest || observation.observedAt > latest.observedAt)) latest = observation
     }
-    if (latest?.value !== value) service.recordObservation({ sourceId: source.id, subject, field, value, observedAt })
+    if (isNewReading(latest?.value, value)) service.recordObservation({ sourceId: source.id, subject, field, value, observedAt })
   }
 
   const lockedFields = subject => [...locks.values()].filter(lock => lock.subject.kind === subject.kind && lock.subject.id === subject.id).map(lock => lock.field)

@@ -86,14 +86,16 @@ export const compareArtists = (a, b) => compareText(sortKey(a.name), sortKey(b.n
 
 export const MAX_CATALOG_QUERY_LENGTH = 200
 export const MAX_TAG_LENGTH = 1000
-const TAG_TEXTS = ['title', 'artist', 'album', 'albumArtist', 'genre']
+const TAG_TEXTS = ['title', 'artist', 'album', 'albumArtist', 'genre', 'composer', 'comment'], TAG_NUMBERS = ['year', 'bpm'], TAG_FLAGS = ['compilation', 'artwork']
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 const isTagText = value => value === undefined || (typeof value === 'string' && value.length <= MAX_TAG_LENGTH)
-export const isScanTags = tags => isObject(tags) && TAG_TEXTS.every(name => isTagText(tags[name])) && (tags.year === undefined || (Number.isSafeInteger(tags.year) && tags.year >= 0))
+export const isScanTags = tags => isObject(tags) && TAG_TEXTS.every(name => isTagText(tags[name]))
+  && TAG_NUMBERS.every(name => tags[name] === undefined || (Number.isSafeInteger(tags[name]) && tags[name] >= 0)) && TAG_FLAGS.every(name => tags[name] === undefined || typeof tags[name] === 'boolean')
 
+const isFilled = value => value !== undefined && value !== '' && value !== 0
 const mostCommon = values => {
   const counts = new Map()
-  for (const value of values) if (value !== undefined && value !== '' && value !== 0) counts.set(value, (counts.get(value) ?? 0) + 1)
+  for (const value of values) if (isFilled(value)) counts.set(value, (counts.get(value) ?? 0) + 1)
   let best
   for (const [value, count] of counts) if (best === undefined || count > counts.get(best)) best = value
   return best
@@ -105,7 +107,7 @@ const mostCommon = values => {
 // an extension or an address stuck to it; then junk. The number is never read from the copy it is stripped from, so
 // a reading always rests on two files. Among equals, the copy whose tags say the most (DESCRIBING), then its path.
 const DESCRIBING = ['title', 'artist', 'album', 'albumArtist', 'year']
-const says = value => value !== undefined && value !== '' && value !== 0 && !isJunk(String(value))
+const says = value => isFilled(value) && !isJunk(String(value))
 const completeness = tags => DESCRIBING.filter(field => says(tags[field])).length
 const byPath = (a, b) => (String(a.path ?? '') < String(b.path ?? '') ? -1 : String(a.path ?? '') > String(b.path ?? '') ? 1 : 0)
 const ADORNED = /^\s*\(?\d{1,3}\)?\s*[-–._)]\s*\S|\.(?:mp3|flac|m4a|ogg|opus|wav|aac)\s*$|(?:https?:\/\/|www\.)\S/i
@@ -122,9 +124,10 @@ function readings(copy, field, others) {
   const confirmed = numbered && (own === undefined || own === number) && others.some(other => trackNumber(other.track) === number)
   return [...confirmed && says(numbered[2]) && !ADORNED.test(numbered[2]) ? [{ value: numbered[2], rank: CONFIRMED }] : [], { value, rank: ADORNED_RANK }]
 }
+const rankedCopies = copies => copies.filter(copy => copy.tags).sort((a, b) => completeness(b.tags) - completeness(a.tags) || byPath(a, b))
 // copies: [{ tags, track?, path? }] of one asset. Returns { title, artist }.
 export function bestCopyTags(copies) {
-  const ranked = copies.filter(copy => copy.tags).sort((a, b) => completeness(b.tags) - completeness(a.tags) || byPath(a, b))
+  const ranked = rankedCopies(copies)
   const pick = field => {
     const all = ranked.flatMap(copy => readings(copy, field, ranked.filter(other => other !== copy)))
     return all.reduce((best, reading) => (reading.rank > best.rank ? reading : best), all[0] ?? { rank: JUNK_RANK }).value
@@ -132,12 +135,20 @@ export function bestCopyTags(copies) {
   return { title: pick('title'), artist: pick('artist') }
 }
 
-// What the tags of one scan say: a title and an artist per asset (from its best-tagged file), and per anchor the
-// album title, artist and year that most of its scanned files agree on.
+// What a song says about itself besides its title and artist.
+export const SONG_TAGS = Object.freeze(['year', 'genre', 'bpm', 'composer', 'comment'])
+// The value of a tag the file does not have. It is worth recording only over a value an earlier scan read, so that a
+// tag taken out of a file does not live on (see isNewReading).
+export const NO_VALUE = ''
+// latest: what the source last said of the field, undefined when it never spoke.
+export const isNewReading = (latest, value) => (latest === undefined ? value !== NO_VALUE : latest !== value)
+
+// What the tags of one scan say: per asset a title and an artist (from its best-tagged file) and its other tags, and
+// per anchor the album title, artist, year, genre and flags that most of its scanned files agree on.
 // files: [{ assetId, tags, path? }]. albumOf: asset ID -> its anchor, if any.
 export function tagObservations(files, albumOf) {
   const found = [], groups = new Map(), copies = new Map()
-  const add = (subject, field, value) => { if (value !== undefined && value !== '' && value !== 0) found.push({ subject, field, value }) }
+  const add = (subject, field, value) => { if (isFilled(value)) found.push({ subject, field, value }) }
   for (const file of files) {
     if (!file.tags) continue
     copies.set(file.assetId, [...copies.get(file.assetId) ?? [], file])
@@ -148,6 +159,8 @@ export function tagObservations(files, albumOf) {
     const subject = { kind: 'asset', id: assetId }, { title, artist } = bestCopyTags(held)
     add(subject, 'title', title)
     add(subject, 'artist', artist)
+    const ranked = rankedCopies(held)
+    for (const field of SONG_TAGS) found.push({ subject, field, value: ranked.find(copy => isFilled(copy.tags[field]))?.tags[field] ?? NO_VALUE })
   }
   for (const [id, tags] of groups) {
     const subject = { kind: 'album', id }
@@ -155,6 +168,7 @@ export function tagObservations(files, albumOf) {
     add(subject, 'artist', mostCommon(tags.map(item => item.albumArtist || item.artist)))
     add(subject, 'year', mostCommon(tags.map(item => item.year)))
     add(subject, 'genre', mostCommon(tags.map(item => item.genre)))
+    for (const flag of TAG_FLAGS) add(subject, flag, mostCommon(tags.map(item => item[flag])))
   }
   return found
 }

@@ -112,7 +112,10 @@ export type ScanSnapshot = {
   files: ScanFile[]
 }
 // What the scanner read from the file's tags. Stored as observations of the scanned source.
-export type ScanTags = { title?: string; artist?: string; album?: string; albumArtist?: string; year?: number; genre?: string }
+export type ScanTags = {
+  title?: string; artist?: string; album?: string; albumArtist?: string; year?: number; genre?: string; bpm?: number; composer?: string; comment?: string
+  compilation?: boolean; artwork?: boolean // of the album: whether it is by several artists, and whether it has a cover of its own
+}
 // An asset whose provider album disagrees with its anchor. Nothing is merged or split.
 export type ScanConflict = { assetId: string; albumId: string; providerAlbumId: string; linkedAlbumId?: string }
 export type ScanResult = { assetIds: string[]; albumIds: string[]; conflicts: ScanConflict[] }

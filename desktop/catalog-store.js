@@ -10,7 +10,7 @@ import {
 } from '../shared/catalog-rules.js'
 import { createLedger, trackNumbering } from '../shared/catalog-ledger.js'
 import {
-  CATALOG_SORTS, MAX_REPORTED_DIFFERENCES, MAX_TAG_LENGTH, PROJECTION_FORMAT, albumDetail, albumSummary, ftsQuery, isScanTags, normalSearch, projectAlbum, searchRows,
+  CATALOG_SORTS, MAX_REPORTED_DIFFERENCES, MAX_TAG_LENGTH, PROJECTION_FORMAT, albumDetail, albumSummary, ftsQuery, isNewReading, isScanTags, normalSearch, projectAlbum, searchRows,
   sortKey, tagObservations,
 } from '../shared/catalog-projection.js'
 
@@ -513,7 +513,7 @@ export class CatalogStore {
       this.suggestions.forgetLocal(relocated)
       const conflicts = []
       const albumIds = provider ? this.anchor(provider, snapshot.observedAt, groups, conflicts) : []
-      for (const { subject, field, value } of tagObservations(tagged, assetId => this.albumOf(assetId))) this.observeTag(source, subject, field, value, snapshot.observedAt)
+      this.observeTags(source, tagObservations(tagged, assetId => this.albumOf(assetId)), snapshot.observedAt)
       for (const assetId of changed) this.touch({ kind: 'asset', id: assetId })
       return { assetIds, albumIds, conflicts }
     })
@@ -608,11 +608,17 @@ export class CatalogStore {
     return this.consents()
   }
 
-  // A tag is observed again only when the scanned source says something new.
-  observeTag(source, subject, field, value, observedAt) {
-    const latest = this.get('SELECT value FROM observations WHERE source_id=? AND subject_kind=? AND subject_id=? AND field=? ORDER BY observed_at DESC LIMIT 1',
-      source.id, subject.kind, subject.id, field)
-    if (latest?.value !== JSON.stringify(value)) this.recordObservation({ sourceId: source.id, subject, field, value, observedAt })
+  // A tag is observed again only when the scanned source says something new. Its subject's readings are fetched once.
+  observeTags(source, found, observedAt) {
+    let current, latest
+    for (const { subject, field, value } of found) {
+      if (current?.kind !== subject.kind || current.id !== subject.id) {
+        current = subject
+        latest = new Map(this.all('SELECT field, value FROM observations WHERE source_id=? AND subject_kind=? AND subject_id=? ORDER BY observed_at', source.id, subject.kind, subject.id)
+          .map(row => [row.field, JSON.parse(row.value)]))
+      }
+      if (isNewReading(latest.get(field), value)) this.recordObservation({ sourceId: source.id, subject, field, value, observedAt })
+    }
   }
 
   // The ledger (shared/catalog-ledger.js) and the spine state it reads and writes.
