@@ -51,7 +51,7 @@
         {#snippet control()}
           <Button variant="outline" size="sm" disabled={session.refreshing || session.signingOut} onclick={refresh}>{session.refreshing ? 'Refreshing…' : 'Refresh library'}</Button>
         {/snippet}
-        {#if session.libraryError}<p class="setting-error" role="alert">{session.libraryError} If you previously connected, sign out and reconnect to grant library access.</p>{/if}
+        {#if session.libraryError}<p class="setting-error" role="alert">{session.libraryError}</p>{/if}
       </SettingRow>
       {#if session.info.devices}
         <SettingRow label="Play on" help={session.deviceId ? undefined : 'Choose a playback device. If it is missing, start playback on it and choose Find devices.'}>

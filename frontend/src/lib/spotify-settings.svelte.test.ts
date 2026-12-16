@@ -19,7 +19,7 @@ function deferred<T>() {
 
 let connect: ReturnType<typeof vi.fn<SpotifyBridge['connect']>>
 beforeEach(() => {
-  Object.assign(spotify, { ...SIGNED_OUT, busy: false, connecting: false, signingOut: false, findingDevices: false, devicesError: '', devices: [], results: [] })
+  Object.assign(spotify, { ...SIGNED_OUT, busy: false, connecting: false, signingOut: false, findingDevices: false, devicesError: '', libraryError: '', devices: [], results: [] })
   connect = vi.fn(async (clientId: string) => ({ ...SIGNED_OUT, connected: true, account: 'fixture-account', clientId }))
   vi.stubGlobal('musicSpotify', { connect, devices: async () => [] })
 })
@@ -135,4 +135,15 @@ test('Connect uses the current default after signing out of an older bundled cli
   await settings.getByRole('button', { name: 'Sign out' }).click()
   await settings.getByRole('button', { name: 'Connect Spotify' }).click()
   expect(connect).toHaveBeenCalledWith(rotatedClientId)
+})
+
+test('a library refresh failure shows the provider error and keeps retry available', async () => {
+  Object.assign(spotify, SIGNED_IN)
+  vi.stubGlobal('musicSpotify', { devices: async () => [], library: async () => { throw new Error('Incomplete library page') } })
+  render(SpotifySettings)
+  await tick()
+  button('Refresh library').click()
+  await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBe('Incomplete library page'))
+  expect(button('Refresh library').disabled).toBe(false)
+  expect(spotify.connected).toBe(true)
 })
