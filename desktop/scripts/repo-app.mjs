@@ -16,7 +16,7 @@ await writeFile(path.join(resources, 'app/package.json'), JSON.stringify({ name:
 await writeFile(path.join(resources, 'app/entry.js'), `import ${JSON.stringify(path.join(root, 'main.js'))};\n`);
 await cp(path.join(root, 'bin/navidrome'), path.join(resources, 'navidrome'));
 // The analyser's decoder and model, when this checkout has them (pnpm ffmpeg, pnpm models).
-for (const [from, to] of [['bin/ffmpeg', 'ffmpeg'], ['bin/ffmpeg.LGPL-2.1.txt', 'ffmpeg.LGPL-2.1.txt'], ['models', 'models']]) {
+for (const [from, to] of [['bin/ffmpeg', 'ffmpeg'], ['bin/ffmpeg.LGPL-2.1.txt', 'ffmpeg.LGPL-2.1.txt'], ['bin/fpcalc', 'fpcalc'], ['models', 'models']]) {
   if (existsSync(path.join(root, from))) await cp(path.join(root, from), path.join(resources, to), { recursive: true });
 }
 const plist = path.join(target, 'Contents/Info.plist');

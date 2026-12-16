@@ -133,7 +133,7 @@
         {@const itemIndex = start + offset}
         {@const distance = itemIndex - position}
         {@const turn = Math.max(-1, Math.min(1, distance)) * -SIDE_TURN}
-        <button class="flow-cover" class:glossy-sleeve={gloss && !!tile.cover} class:centered={itemIndex === index} data-collection-id={tile.id}
+        <button class="flow-cover" class:glossy-sleeve={gloss && !!tile.cover} class:centered={itemIndex === index} class:blank={!tile.cover} data-collection-id={tile.id}
           style:left="{width / 2 - coverSize / 2 + itemIndex * step}px"
           style:z-index={NEIGHBORS + 1 - Math.round(Math.abs(distance))}
           style:transform="perspective(1000px) rotateY({turn}deg) scale({1 - Math.min(1, Math.abs(distance)) * SIDE_SCALE})"
@@ -179,5 +179,6 @@
   .flow-position { display: flex; gap: 12px; align-items: center; max-width: 380px; margin: 12px auto 0; font-size: 12px; color: var(--ui-text-muted); font-variant-numeric: tabular-nums; }
   input { min-width: 0; flex: 1; accent-color: var(--ui-accent); min-height: 24px; }
   @media (max-width: 700px) { h2 { font-size: 18px; } .flow-caption { padding: 8px 16px 12px; } }
+  .flow-cover.blank { background: var(--cover-blank); }
   @media (prefers-reduced-motion: reduce) { .flow-cover { transform: none !important; box-shadow: none; } }
 </style>

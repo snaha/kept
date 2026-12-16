@@ -6,9 +6,10 @@ import {
   APPROVING_CLASSES, CONSENT_KEYS, TRAIT_FIELD_PREFIX, TRAIT_NAMES, USER_SOURCE, USER_SOURCE_ID, catalogError, isCatalogId,
   isTraitValue, propagateEvidenceClass, propagateLicence, sourceConsentState, traitOfField, validateSource,
 } from './catalog-rules.js'
-import { createLedger, trackNumbering } from './catalog-ledger.js'
+import { folderLabel } from './folder-albums.js'
+import { createLedger, shownNumber, trackNumbering } from './catalog-ledger.js'
 import {
-  CATALOG_SORTS, MAX_REPORTED_DIFFERENCES, MAX_TAG_LENGTH, albumDetail, albumSummary, compareAlbums, compareArtists, compareTracks, isScanTags, matchesTerms,
+  CATALOG_SORTS, MAX_REPORTED_DIFFERENCES, MAX_TAG_LENGTH, albumDetail, albumSummary, compareAlbums, compareArtists, compareTracks, isNewReading, isScanTags, matchesTerms,
   normalSearch, projectAlbum, searchRows, tagObservations,
 } from './catalog-projection.js'
 
@@ -180,13 +181,14 @@ export function createFakeCatalogService() {
     const numbering = trackNumbering([...placements.keys()], recordsByKeys)
     const members = [...placements].map(([assetId, place]) => {
       const corrected = numbering.get(assetId)
-      return { assetId, ...place, disc: corrected?.disc ?? place.disc, track: corrected?.track ?? place.track }
+      const { fields } = describe({ kind: 'asset', id: assetId })
+      return { assetId, ...place, disc: shownNumber(fields.disc, corrected?.disc, place.disc), track: shownNumber(fields.track, corrected?.track, place.track) }
     })
     members.sort((a, b) => (a.disc ?? FIRST_DISC) - (b.disc ?? FIRST_DISC) || (a.track ?? Infinity) - (b.track ?? Infinity) || compareText(a.path, b.path))
     const states = new Set(members.map(member => availabilityOf(locationsOf(member.assetId))))
     const availability = states.size > 1 && states.has('available') ? 'partial' : availabilityOf([...states].map(state => ({ availability: state })))
     const tracks = members.map(({ assetId, disc, track }, position) => ({ id: `occurrence:${id}:${assetId}`, albumId: id, assetId, position, disc, track }))
-    return { id, ...describe(subject), availability, tracks, links: linksOf(subject) }
+    return { id, ...describe(subject), availability, tracks, links: linksOf(subject), folder: folderLabel(members.map(member => member.path)) }
   }
 
   const checkSnapshot = snapshot => {
@@ -354,7 +356,7 @@ export function createFakeCatalogService() {
       const same = observation.sourceId === source.id && observation.subject.kind === subject.kind && observation.subject.id === subject.id && observation.field === field
       if (same && (!latest || observation.observedAt > latest.observedAt)) latest = observation
     }
-    if (latest?.value !== value) service.recordObservation({ sourceId: source.id, subject, field, value, observedAt })
+    if (isNewReading(latest?.value, value)) service.recordObservation({ sourceId: source.id, subject, field, value, observedAt })
   }
 
   const lockedFields = subject => [...locks.values()].filter(lock => lock.subject.kind === subject.kind && lock.subject.id === subject.id).map(lock => lock.field)
@@ -451,6 +453,7 @@ export function createFakeCatalogService() {
     },
     updateChangeSet: record => put(changeSets, record.id, plain(record)),
     changeSetsByKeys: keys => plain(recordsByKeys(keys)),
+    latestChangeSets: ({ key: wanted, before = Infinity, limit }) => plain(recordsByKeys([wanted]).filter(record => record.seq < before).sort((a, b) => b.seq - a.seq).slice(0, limit)),
     changeSetPage({ offset, limit }) {
       const records = [...changeSets.values()].sort((a, b) => b.seq - a.seq)
       return { records: plain(records.slice(offset, offset + limit)), total: records.length }
@@ -461,10 +464,10 @@ export function createFakeCatalogService() {
 
   Object.assign(service, ledger, {
     listCatalogAlbums(request = {}) {
-      const { offset = 0, limit = DEFAULT_ALBUM_PAGE, sort = 'artist', artist } = request
+      const { offset = 0, limit = DEFAULT_ALBUM_PAGE, sort = 'artist', artist, all = false } = request
       if (!isCount(offset) || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_ALBUM_PAGE || !CATALOG_SORTS.includes(sort)
         || !optional(artist, value => isText(value) && value.trim() && value.length <= MAX_TAG_LENGTH)) throw invalid('album page')
-      const entries = artist === undefined ? listed() : listed().filter(({ album }) => searchRows(album).some(row => row.artist === artist))
+      const entries = artist === undefined ? listed().filter(({ album }) => all === true || album.playableCount > 0) : listed().filter(({ album }) => searchRows(album).some(row => row.artist === artist))
       if (sort !== 'added') {
         const compare = compareAlbums(sort)
         entries.sort((a, b) => compare(a.album, b.album))

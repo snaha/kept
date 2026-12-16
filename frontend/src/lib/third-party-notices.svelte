@@ -2,14 +2,13 @@
   import type { ThirdPartyNotice } from './third-party'
   let { notices }: { notices: readonly ThirdPartyNotice[] } = $props()
 </script>
-<section class="notices" aria-labelledby="notices-title">
-  <h2 id="notices-title">Third-party notices</h2>
+<section class="notices" aria-label="Third-party notices">
   <p class="lead">Kept is built with the software and data below. Each keeps its own licence. Everything listed runs on this computer.</p>
   <ul>
     {#each notices as notice (notice.id)}
       <li aria-labelledby="notice-{notice.id}">
         <div class="head">
-          <h3 id="notice-{notice.id}">{notice.name}{#if notice.version}{' '}<span class="version">{notice.version}</span>{/if}</h3>
+          <h4 id="notice-{notice.id}">{notice.name}{#if notice.version}{' '}<span class="version">{notice.version}</span>{/if}</h4>
           <span class="licence">{notice.licence}</span>
         </div>
         <p>{notice.use}</p>
@@ -26,8 +25,7 @@
 </section>
 <style>
   .notices { display: flex; flex-direction: column; gap: 10px; color: var(--ui-text); font: 14px/1.45 var(--ui-font); }
-  h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.015em; }
-  h3 { margin: 0; font-size: 14px; font-weight: 600; }
+  h4 { margin: 0; font-size: 14px; font-weight: 600; }
   p { margin: 0; overflow-wrap: anywhere; }
   .lead, .term, .source, .version { color: var(--ui-text-muted); }
   .term, .source { font-size: 12px; }

@@ -20,7 +20,7 @@ export const player = $state({
   get requesting() { return this.collectionOperations.length > 0; }, randomRequesting: false, requestRevision: 0, suspended: false, error: '',
   time: 0, duration: 0, order: 'normal' as Order, queueOpen: false, queueTab: 'queue' as 'queue' | 'history', shortcutsOpen: false, topHidden: false, visOpen: false,
   loadingCollectionId: '', volume: 100,
-  view: '' as '' | 'share' | 'settings', viewFrom: 'bottom' as 'bottom' | 'right',
+  view: '' as '' | 'share' | 'settings' | 'songs', viewFrom: 'bottom' as 'bottom' | 'right',
   get song() { return this.queue[this.index] as Track | undefined; },
 });
 
@@ -70,6 +70,8 @@ const localAdapter: PlaybackAdapter = {
     graph?.ctx.resume();
     const ref = resolveTrackPlayback(track); if (!ref) throw new Error('Local track unavailable. Check your music library.');
     const url = streamOf(ref); if (!url) throw new Error('Local track unavailable. Check your music library.'); if (audio.src !== url) { audio.src = url; audio.load(); }
+    // The desktop keeps this song's folder reachable, also when it is taken out of the library meanwhile.
+    if (ref.kind === 'navidrome-stream') window.musicJobs?.reportPlayback({ kind: 'track', songId: ref.songId });
   },
   async start(track) { localTrack = track; scrobbled = false; audio.currentTime = 0; await audio.play(); scrobble(track, false); },
   async pause() { audio.pause(); },

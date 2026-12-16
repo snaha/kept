@@ -3,6 +3,7 @@ import { render, cleanup } from 'vitest-browser-svelte'
 import { tick } from 'svelte'
 import type { SubsonicAPI } from 'subsonic-api'
 import { session } from './api.svelte'
+import { registerWallRest } from './browse-source'
 import { library, pick, setMode, songsOf, tileIdOf, watchCatalog } from './library.svelte'
 import { catalogSearch, disposeCatalogSearch, moreCatalogSearch, startCatalogSearch } from './catalog-search.svelte'
 import { catalogSource, primePlayback, setCatalogEnabled } from './catalog-source.svelte'
@@ -25,6 +26,8 @@ const SIZE = 4096
 const SEARCH_SETTLE = 400, SAVE_DELAY = 300
 // A background refresh is debounced and then reads the whole catalog; under a loaded browser that outlasts waitFor's 1 s default.
 const REFRESH_WAIT = { timeout: 5000 }
+const ADOPT_SETTLE = 700
+
 const MANY_ALBUMS = 60
 const policy = { analysisAllowed: true, network: 'none' } as const
 const route = { kind: 'route', id: 'route-release' } as const
@@ -112,6 +115,32 @@ describe('which catalog the window browses', () => {
     expect(catalogSource.active).toBe('virtual')
   })
 
+  it('leaves out albums whose drive is away without falling back to the server, and brings them back with it', async () => {
+    install(); jobs(0)
+    await service.ingestScan({ sourceId: 'folder-a', observedAt: T2, rootAvailable: false, complete: false, files: [] })
+    await setMode('albums')
+    expect([catalogSource.active, library.tiles.length]).toEqual(['virtual', 0])
+    const stop = watchCatalog()
+    await scan(LIBRARY, ++clock)
+    changed()
+    await vi.waitFor(() => expect(library.tiles.map(tile => tile.title)).toEqual(['Another', 'Record']), REFRESH_WAIT)
+    stop()
+  })
+
+  it('takes over from the music server once the files are read, but not under a user who scrolled', async () => {
+    install(); jobs(2)
+    await setMode('albums')
+    expect(catalogSource.fallback).toBe('catching-up')
+    let resting = false
+    const forget = registerWallRest(() => resting), stop = watchCatalog()
+    jobs(0); changed()
+    await new Promise(resolve => setTimeout(resolve, ADOPT_SETTLE))
+    expect(catalogSource.active).toBe('navidrome')
+    resting = true
+    await vi.waitFor(() => expect(catalogSource.active).toBe('virtual'), REFRESH_WAIT)
+    stop(); forget()
+  })
+
   it('falls back to the music server without the bridge, with the setting off, while empty, while files are read and when the bridge fails', async () => {
     const served = () => library.tiles.map(tile => tile.id)
     const fromServer = ['local:album:nd-record', 'local:album:nd-other']
@@ -166,12 +195,16 @@ describe('which catalog the window browses', () => {
   it('offers the choice in Settings on the desktop and loads the library again when it changes', async () => {
     install(); jobs(0)
     await setMode('albums')
-    render(Settings, { coversOnly: false, motion: false, initialTab: 'advanced', onclose: () => {} })
-    const box = () => [...document.querySelectorAll<HTMLLabelElement>('.catalog-choice label')].find(label => label.textContent?.includes('as Kept identified them'))!.querySelector('input')!
-    expect([box().checked, document.querySelector('.catalog-choice [role=status]')?.textContent]).toEqual([true, 'In use.'])
+    render(Settings, { coversOnly: false, motion: false, initialTab: 'library', onclose: () => {} })
+    const row = () => [...document.querySelectorAll('.setting')].find(item => item.textContent?.includes('as Kept identified them'))!
+    const box = () => row().querySelector('input')!
+    // Not something to meet at first sight.
+    const advanced = row().closest('details')!
+    expect([advanced.open, advanced.querySelector('summary')?.textContent]).toEqual([false, 'Advanced'])
+    expect([box().checked, row().querySelector('[role=status]')?.textContent]).toEqual([true, ''])
     box().click()
     await vi.waitFor(() => expect(library.tiles.map(tile => tile.title)).toEqual(['Record (server)', 'Another (server)']))
-    expect([catalogSource.active, localStorage.getItem('library.catalog'), document.querySelector('.catalog-choice [role=status]')?.textContent]).toEqual(['navidrome', 'navidrome', ''])
+    expect([catalogSource.active, localStorage.getItem('library.catalog'), row().querySelector('[role=status]')?.textContent]).toEqual(['navidrome', 'navidrome', ''])
     box().click()
     await vi.waitFor(() => expect(library.tiles.map(tile => tile.title)).toEqual(['Another', 'Record']))
     expect(localStorage.getItem('library.catalog')).toBeNull()

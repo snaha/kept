@@ -262,6 +262,20 @@ export function runCatalogContractSuite(label, createService) {
     }
   })
 
+  run('keeps what each song says besides its title and artist, and lets go of a tag the file no longer has', async service => {
+    for (const source of [folder, navidrome]) await service.registerSource(source)
+    const says = { title: 'Kite', artist: 'Velo Marquee', album: 'Dawn', year: YEAR, genre: 'Folk', bpm: 122, composer: 'Ines Corvo', comment: 'www.example.com', compilation: true, artwork: false }
+    const read = async (observedAt, tags) => {
+      const { assetIds: [assetId], albumIds: [albumId] } = await service.ingestScan({ ...scan([{ ...file('one', 'nd-album', 1), tags }]), observedAt })
+      const value = ({ fields }, names) => names.map(name => fields[name]?.value)
+      return [...value((await service.getAsset({ assetId })).asset, ['year', 'genre', 'bpm', 'composer', 'comment']), ...value((await service.getAlbum({ albumId })).album, ['compilation', 'artwork'])]
+    }
+    assert.deepEqual(await read(T1, says), [YEAR, 'Folk', 122, 'Ines Corvo', 'www.example.com', true, false])
+    assert.deepEqual(await read(T2, { ...says, genre: undefined, bpm: undefined, compilation: false, artwork: true }), [YEAR, '', '', 'Ines Corvo', 'www.example.com', false, true])
+    const { assetIds: [bare] } = await service.ingestScan({ ...scan([{ ...file('bare', 'nd-bare', 1), tags: { title: 'Moss' } }]), observedAt: T1 })
+    assert.deepEqual(Object.keys((await service.getAsset({ assetId: bare })).asset.fields), ['title'], 'a tag no scan ever read is not recorded')
+  })
+
   run('a field the best copy leaves blank or junk comes from the next copy', async service => {
     await service.registerSource(folder)
     const best = { path: 'A/01.flac', contentHash: 'hash-moss', size: SIZE, tags: { title: 'Track 1', artist: 'Velo Marquee', album: 'Dawn', year: YEAR } }
@@ -534,6 +548,98 @@ export function runCatalogContractSuite(label, createService) {
     assert.deepEqual(await tracksOf(blueId), [soWhat, green, allBlues])
     assert.deepEqual(await service.resolveProviderId({ sourceId: navidrome.id, kind: 'album', externalId: 'nd-split' }), {})
     assert.equal((await service.listCatalogAlbums({})).total, 2)
+    await consistent(service)
+  })
+
+  run('an album shows the cover the user chose, else its own, else the one inside a song, else none', async service => {
+    for (const source of [folder, navidrome]) await service.registerSource(source)
+    const chosen = `kept:${'a'.repeat(64)}`
+    const song = (name, albumId, tags) => tagged(name, albumId, 1, { title: name, artist: 'Ines Corvo', ...tags })
+    const { albumIds: [own, none, heap, bare] } = await service.ingestScan(scan([
+      song('a', 'nd-own', { album: 'Held Notes', artwork: true, cover: 'al-nd-own' }), song('b', 'nd-none', { album: 'Reels', artwork: false }),
+      song('c', 'nd-heap', { album: '[Unknown Album]', artwork: true, cover: 'mf-c' }), song('d', 'nd-bare', { album: '[Unknown Album]', artwork: true, cover: 'al-nd-bare' }),
+    ]))
+    const look = async albumId => { const { cover, artless } = (await service.getCatalogAlbum({ albumId })).album; return cover ?? (artless ? 'none' : 'its own') }
+    assert.deepEqual(await Promise.all([own, none, heap, bare].map(look)), ['its own', 'none', 'mf-c', 'none'])
+    await applied(service, 'cover-1', [{ kind: 'set-field', subject: { kind: 'album', id: none }, field: 'cover', value: chosen }])
+    assert.equal(await look(none), chosen)
+    await service.undoChangeSet({ id: 'cover-1', undoneAt: T4 })
+    assert.equal(await look(none), 'none')
+  })
+
+  run('reverts fields to what the file says in one change, numbers included, and undoes that', async service => {
+    const { blueId, assetIds: [assetId] } = await library(service)
+    const song = { kind: 'asset', id: assetId }, field = (name, value) => ({ kind: 'set-field', subject: song, field: name, value })
+    const look = async () => {
+      const { album } = await service.getCatalogAlbum({ albumId: blueId }), { asset } = await service.getAsset({ assetId })
+      const track = album.tracks.find(item => item.assetId === assetId)
+      return [track.title, track.track, track.disc, asset.fields.genre?.value]
+    }
+    const scanned = await look()
+    // A repair renumbered the song, then the user changed the rest, emptied its disc and locked its title.
+    await applied(service, 'move-1', [{ kind: 'move-track', assetId, albumId: blueId, disc: 2, track: 7 }])
+    const moved = await look()
+    assert.deepEqual(moved, ['So What', 7, 2, 'Jazz'])
+    await applied(service, 'edit-1', [field('title', 'Mine'), field('track', 9), field('disc', ''), field('genre', ''), { kind: 'lock-field', subject: song, field: 'title', locked: true }], { committedAt: T3 })
+    const edited = await look()
+    assert.deepEqual(edited, ['Mine', 9, undefined, ''])
+    const reverted = await applied(service, 'revert-1', [{ kind: 'revert-fields', subject: song, fields: ['title', 'track', 'disc', 'genre', 'year'] }], { committedAt: T3 })
+    assert.deepEqual(await look(), scanned)
+    // The lock went with the value: a route may write the title again.
+    const retitle = { author: route, evidence: [{ supports: true, sourceId: folder.id }], baseVersion: (await service.listCatalogAlbums({})).version, committedAt: T3 }
+    assert.equal((await commit(service, 'retitle-1', [field('title', 'So What (Take 1)')], retitle)).status, 'applied')
+    await service.undoChangeSet({ id: 'retitle-1', undoneAt: T3 })
+    await consistent(service)
+    assert.equal((await service.undoChangeSet({ id: reverted.changeSet.id, undoneAt: T4 })).status, 'undone')
+    assert.deepEqual(await look(), edited)
+    // Only the user reverts, and never a trait or a favourite.
+    await assert.rejects(commit(service, 'revert-2', [{ kind: 'revert-fields', subject: song, fields: ['trait.energy'] }]), /^Error: invalid-request:/)
+    await assert.rejects(commit(service, 'revert-2', [{ kind: 'revert-fields', subject: song, fields: [] }]), /^Error: invalid-request:/)
+    await consistent(service)
+  })
+
+  run('a value the user reverts is not applied by its route again', async service => {
+    const { assetIds: [assetId] } = await library(service)
+    const subject = { kind: 'asset', id: assetId }, route = { kind: 'route', id: 'tidy' }
+    const propose = async id => service.commitChangeSet({
+      id, author: route, operations: [{ kind: 'set-field', subject, field: 'composer', value: 'Ines Corvo' }], evidence: [{ supports: true, sourceId: folder.id }],
+      baseVersion: (await service.listCatalogAlbums({})).version, committedAt: T3,
+    })
+    assert.equal((await propose('tidy-1')).status, 'applied')
+    await applied(service, 'revert-1', [{ kind: 'revert-fields', subject, fields: ['composer'] }], { committedAt: T3 })
+    assert.equal((await service.getAsset({ assetId })).asset.fields.composer, undefined)
+    assert.equal((await propose('tidy-2')).reason, 'suppressed')
+  })
+
+  run('a split names the album it makes, and takes the name with it when undone', async service => {
+    const { blueId, assetIds } = await library(service)
+    const split = await applied(service, 'split-1', [{ kind: 'split-album', albumId: blueId, assetIds: [assetIds[2]], fields: { title: 'Held Notes', artist: 'Ines Corvo' } }])
+    const { album } = await service.getCatalogAlbum({ albumId: split.changeSet.operations[0].createdAlbumId })
+    assert.deepEqual([album.title, album.artist, album.trackCount], ['Held Notes', 'Ines Corvo', 1])
+    await service.undoChangeSet({ id: 'split-1', undoneAt: T4 })
+    assert.deepEqual((await service.searchCatalog({ query: 'held' })).albums, [])
+    assert.equal((await service.getCatalogAlbum({ albumId: blueId })).album.trackCount, 3)
+    await consistent(service)
+  })
+
+  run('a batch is undone a few change sets at a time, leaving what was changed since', async service => {
+    const { assetIds } = await library(service)
+    const genre = (assetId, value) => ({ kind: 'set-field', subject: { kind: 'asset', id: assetId }, field: 'genre', value })
+    const genres = () => Promise.all(assetIds.slice(0, 3).map(async assetId => (await service.getAsset({ assetId })).asset.fields.genre.value))
+    for (const [index, assetId] of assetIds.slice(0, 3).entries()) await applied(service, `part-${index}`, [genre(assetId, 'Folk')], { batch: 'batch-1' })
+    await applied(service, 'later-1', [genre(assetIds[1], 'Choral')], { committedAt: T3 })
+    const first = await service.undoBatch({ batch: 'batch-1', undoneAt: T4 })
+    assert.deepEqual([first.undone, first.skipped, first.remaining], [1, 1, true])
+    const second = await service.undoBatch({ batch: 'batch-1', undoneAt: T4, before: first.before })
+    assert.deepEqual([second.undone, second.skipped, second.remaining], [1, 0, false])
+    assert.deepEqual(await genres(), ['Jazz', 'Choral', 'Jazz'])
+    assert.deepEqual((await service.undoBatch({ batch: 'batch-none', undoneAt: T4 })).undone, 0)
+    // Change sets of one batch that build on each other go back in one call.
+    await applied(service, 'chain-1', [genre(assetIds[0], 'Folk')], { batch: 'batch-2' })
+    await applied(service, 'chain-2', [genre(assetIds[0], 'Choral')], { batch: 'batch-2', dependsOn: ['chain-1'], committedAt: T3 })
+    const chain = await service.undoBatch({ batch: 'batch-2', undoneAt: T4 })
+    assert.deepEqual([chain.undone, chain.skipped], [2, 0])
+    assert.deepEqual(await genres(), ['Jazz', 'Choral', 'Jazz'])
     await consistent(service)
   })
 

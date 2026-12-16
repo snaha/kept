@@ -1,7 +1,7 @@
 # Kept desktop app
 
 Electron shell that runs a bundled Navidrome in the background and shows the frontend in a
-window with the OS's native frame (switchable to frameless under Settings → Advanced; the
+window with the OS's native frame (switchable to frameless under Settings → Appearance; the
 window is rebuilt, since a frame can't be added to an open one). Fresh startup selects your system Music folder and offers **Add music folder**, **Open my library**, and **Explore first**. It creates an admin account with a
 random password and logs the frontend in silently. Existing installations retain their library and preferences.
 Navidrome and the small static frontend server listen on the network so phones can use the Share QR code.
@@ -43,7 +43,7 @@ Preview builds use the **Kept Preview** application identity and an independent 
 
 - **Fresh**: open the default Music folder, add custom folders alongside it, or explore an empty collection. Remove any unwanted folder before opening. Kept scans files in place; audio is not copied.
 - **Copy existing**: quit normal Kept first, then copy its index, history, tags and preferences into a new preview profile. The copy remains independent.
-- **Continue**: Settings → Advanced → Library & profile → Preview profiles switches between saved profiles. Switching restarts the app.
+- **Continue**: Settings → About → Preview profiles switches between saved profiles. Switching restarts the app.
 - **Use existing directly**: an advanced option opens normal Kept data after a warning. Quit other versions first; preview database changes may not be compatible with older builds. Prefer a copy.
 
 Each profile has a process lock and separate ports. Separate profiles can run together; two processes cannot write one profile.
@@ -89,9 +89,9 @@ The shared `pnpm --dir desktop validate` gate must pass before packaging. It inc
 
 ### Music folders
 
-Settings → Advanced → Library & profile lists all selected music folders and provides Add, Remove, and Replace actions. Changing folders restarts Kept into the same profile. Removing a location does not remove its audio files. Nested locations and aliases are deduplicated so the same root is not scanned twice.
+Settings → Library lists all selected music folders and provides Add, Remove and Scan for changes, with Full rescan and Replace under Advanced. Changing folders keeps the window, the server and the music going. Removing a location does not remove its audio files. Nested locations and aliases are deduplicated so the same root is not scanned twice.
 
-Single-folder profiles retain their direct scanner root. Combined collections use stable directory links in the profile’s `music-folders/` directory; no links are written into the original music folders. Navidrome follows these links to scan and stream the originals. Once a profile uses a combined root, it retains that root when locations change. Existing single-folder profile configuration remains supported.
+Every profile scans stable directory links in its own `music-folders/` directory; no links are written into the original music folders. Navidrome follows these links to scan and stream the originals. Profiles that still used a single folder directly move to links on their next start.
 
 Build locally with `MUSIC_CHANNEL=preview pnpm --dir desktop dist:mac` or `MUSIC_CHANNEL=preview pnpm --dir desktop dist` on Linux. The generated `build-info.json` and `builder-config.json` are ignored; source package metadata is not rewritten.
 

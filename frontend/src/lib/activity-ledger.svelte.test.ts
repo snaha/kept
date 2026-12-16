@@ -34,7 +34,7 @@ afterEach(() => { cleanup(); delete window.musicCatalog; resetActivity() })
 describe('Activity in Settings', () => {
   it('has no tab where there is no library to list', async () => {
     render(Settings, { coversOnly: false, motion: true, onclose: () => {} }); await tick()
-    expect([...document.querySelectorAll('[role=tab]')].map(tab => tab.textContent)).toEqual(['Appearance', 'Advanced', 'Licences'])
+    expect([...document.querySelectorAll('[role=tab]')].map(tab => tab.textContent)).toEqual(['Online', 'Appearance', 'About'])
   })
 
   it('lists a trait edit as a receipt, undoes it and keeps focus in the dialog', async () => {
@@ -54,6 +54,23 @@ describe('Activity in Settings', () => {
     expect(await energy()).toBeUndefined()
     expect(rows()[0].textContent).toContain('Undone')
     expect(document.querySelector('[role=alert]')).toBeNull()
+  })
+
+  it('names the song of each part, shows the first parts of a long change and gives the rest the focus', async () => {
+    const PARTS = 12, FIRST_PARTS = 3
+    const operations = Array.from({ length: PARTS }, (_, index) => ({ index, label: 'Number', of: `Song ${index + 1}`, beforeUnknown: true, after: `track ${index + 1}`, undone: false }))
+    install({ activity: async () => ({ entries: [{ id: 'numbers', at: T1, actor: 'kept', summary: 'Numbered tracks by their file names', undone: false, undoable: true, operations }], total: 1 }) })
+    await openActivity()
+    const parts = () => [...document.querySelectorAll('.compare li')]
+    expect(parts()).toHaveLength(FIRST_PARTS)
+    expect(parts()[0].textContent).toContain('Song 1')
+    // What the number was is not recorded, so nothing is claimed about it.
+    expect(parts()[0].querySelector('.before')).toBeNull()
+    document.querySelector<HTMLButtonElement>('.rest')!.click()
+    await tick(); await tick()
+    expect(parts()).toHaveLength(PARTS)
+    expect(document.querySelector('.rest')).toBeNull()
+    expect(parts()[FIRST_PARTS].contains(document.activeElement)).toBe(true)
   })
 
   it('disables the Undo of a change a later one builds on, and refreshes when the library changes', async () => {

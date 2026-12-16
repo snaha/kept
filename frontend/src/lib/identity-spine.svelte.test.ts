@@ -220,7 +220,7 @@ describe('consent step at add library', () => {
     window.desktop = { profiles: async () => [], changeFolder } as unknown as Window['desktop']
     desktop.status = status
     install()
-    render(Settings, { coversOnly: false, motion: true, initialTab: 'advanced', onclose }); await tick()
+    render(Settings, { coversOnly: false, motion: true, initialTab: 'library', onclose }); await tick()
     return { changeFolder, onclose, add: button(/Add music folder/) }
   }
 
@@ -239,6 +239,19 @@ describe('consent step at add library', () => {
     add.click(); await tick()
     expect(step().open).toBe(false)
     await vi.waitFor(() => expect(changeFolder).toHaveBeenCalledTimes(2))
+  })
+
+  it('keeps folders and scans in Library, the profile in About, and the focus when a folder leaves', async () => {
+    const { changeFolder } = await open()
+    desktop.status = { ...status, musicFolders: ['/one', '/two'] }; await tick()
+    expect(['Add music folder', 'Replace…', 'Scan for changes', 'Full rescan'].every(label => button(new RegExp(label)))).toBe(true)
+    changeFolder.mockImplementation(async () => { desktop.status = { ...status, musicFolders: ['/two'] } })
+    const remove = document.querySelector<HTMLButtonElement>('[aria-label="Remove /one"]')!
+    remove.focus(); remove.click()
+    await vi.waitFor(() => expect(document.activeElement).toBe(button(/Add music folder/)))
+    expect([changeFolder.mock.calls, document.querySelectorAll('.library-folders li').length]).toEqual([[['remove', '/one']], 1])
+    button(/^About$/).click(); await tick()
+    expect([document.querySelector('.library-folders'), document.querySelector('.profile-settings')?.textContent?.includes('/data')]).toEqual([null, true])
   })
 
   it('closes on Escape without an answer, keeps Settings open and returns focus to its opener', async () => {

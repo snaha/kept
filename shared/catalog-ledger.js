@@ -15,6 +15,10 @@ export const DEFAULT_CHANGE_PAGE = 50
 export const MAX_CHANGE_PAGE = 200
 export const MAX_OPERATIONS = 500
 export const MAX_SUMMARY_LENGTH = 200
+// One call of undoBatch undoes this many change sets, so that other requests get their turn in between.
+export const BATCH_UNDO_SETS = 2
+// A song's number in its album. The user's own is a field of the song; a repair's is part of its membership.
+export const NUMBER_FIELDS = ['disc', 'track']
 const AUTHOR_KINDS = ['user', 'route', 'job']
 const SUBJECT_KINDS = ['album', 'asset']
 const LINK_KINDS = ['album', 'track']
@@ -29,6 +33,7 @@ const unique = values => [...new Set(values)]
 const keyOf = (...parts) => JSON.stringify(parts)
 const albumKey = id => keyOf('album', id)
 const changeSetKey = id => keyOf('change-set', id)
+const batchKey = id => keyOf('batch', id)
 const album = id => ({ kind: 'album', id })
 
 // Numbering follows the asset across membership changes. A later move can correct either
@@ -39,7 +44,14 @@ export function trackNumbering(assetIds, changeSetsByKeys) {
   if (!assets.size) return numbers
   for (const record of changeSetsByKeys(assetIds.map(id => keyOf('member', id)))) {
     for (const { operation, state } of record.operations) {
-      if (state !== 'applied' || operation.kind !== 'move-track' || !assets.has(operation.assetId)) continue
+      if (state !== 'applied') continue
+      if (operation.kind === 'revert-fields' && operation.subject.kind === 'asset' && assets.has(operation.subject.id)) {
+        // Reverted numbers are the file's again, whatever a later scan says they are.
+        const kept = { ...numbers.get(operation.subject.id) }
+        for (const field of operation.fields) delete kept[field]
+        numbers.set(operation.subject.id, kept)
+      }
+      if (operation.kind !== 'move-track' || !assets.has(operation.assetId)) continue
       const { assetId, disc, track } = operation
       const previous = numbers.get(assetId)
       numbers.set(assetId, { disc: disc ?? previous?.disc, track: track ?? previous?.track })
@@ -47,6 +59,9 @@ export function trackNumbering(assetIds, changeSetsByKeys) {
   }
   return numbers
 }
+
+// The number shown: the user's own, where an empty value says there is none, then a repair's, then the scan's.
+export const shownNumber = (own, corrected, scanned) => (own === undefined ? corrected ?? scanned : Number.isSafeInteger(own.value) ? own.value : undefined)
 
 // Carries a refusal out of the transaction, which rolls back what the undo had done so far.
 class Blocked extends Error {
@@ -74,7 +89,8 @@ const normalOperation = operation => {
   const { kind } = operation
   if (kind === 'set-field') {
     if (!isText(operation.field)) throw invalid('field')
-    return { kind, subject: normalSubject(operation.subject), field: operation.field, value: operation.value }
+    if (!optional(operation.lock, value => value === true)) throw invalid('lock')
+    return { kind, subject: normalSubject(operation.subject), field: operation.field, value: operation.value, lock: operation.lock }
   }
   if (kind === 'lock-field') {
     if (!isText(operation.field) || typeof operation.locked !== 'boolean') throw invalid('lock')
@@ -89,8 +105,13 @@ const normalOperation = operation => {
   if (kind === 'split-album') {
     const valid = isCatalogId(operation.albumId) && Array.isArray(operation.assetIds) && operation.assetIds.length > 0 && operation.assetIds.every(isCatalogId)
       && unique(operation.assetIds).length === operation.assetIds.length
-    if (!valid) throw invalid('split')
-    return { kind, albumId: operation.albumId, assetIds: [...operation.assetIds] }
+    if (!valid || !optional(operation.fields, value => isObject(value) && Object.keys(value).every(isText))) throw invalid('split')
+    return { kind, albumId: operation.albumId, assetIds: [...operation.assetIds], fields: operation.fields }
+  }
+  if (kind === 'revert-fields') {
+    const valid = Array.isArray(operation.fields) && operation.fields.length > 0 && operation.fields.every(field => isText(field) && !traitOfField(field) && field !== FAVORITE_FIELD)
+    if (!valid) throw invalid('revert')
+    return { kind, subject: normalSubject(operation.subject), fields: unique(operation.fields) }
   }
   if (kind === 'move-track') {
     if (!isCatalogId(operation.assetId) || !isCatalogId(operation.albumId) || !optional(operation.disc, isCount) || !optional(operation.track, isCount)) throw invalid('move')
@@ -117,15 +138,16 @@ const normalInput = input => {
   const automated = author.kind !== 'user'
   if (automated && input.baseVersion === undefined) throw invalid('an automated change names the version it was computed against')
   if (!optional(input.amends, isCatalogId)) throw invalid('amends')
+  if (!optional(input.batch, isCatalogId)) throw invalid('batch')
   for (const operation of operations) {
     const decision = operation.kind === 'set-field' && (operation.field.startsWith(TRAIT_FIELD_PREFIX) || operation.field === FAVORITE_FIELD)
-    if ((decision || operation.kind === 'lock-field') && automated) throw invalid('only the user locks a field, sets a trait by hand or picks a favourite')
+    if ((decision || operation.lock || operation.kind === 'lock-field' || operation.kind === 'revert-fields') && automated) throw invalid('only the user locks or reverts a field, sets a trait by hand or picks a favourite')
     if (decision && operation.field === FAVORITE_FIELD && typeof operation.value !== 'boolean') throw invalid('favourite')
     if (operation.kind === 'set-field' && operation.field.startsWith(TRAIT_FIELD_PREFIX) && !(traitOfField(operation.field) && optional(operation.value, isTraitValue))) throw invalid('trait')
   }
   return {
     id: input.id, author, operations, evidence: (input.evidence ?? []).map(normalEvidence), dependsOn: unique(input.dependsOn ?? []),
-    baseVersion: input.baseVersion, committedAt: input.committedAt, summary: input.summary, amends: input.amends,
+    baseVersion: input.baseVersion, committedAt: input.committedAt, summary: input.summary, amends: input.amends, batch: input.batch,
   }
 }
 // What a route is held to after the user undoes its work. A job answers for the route it ran.
@@ -190,6 +212,33 @@ export function createLedger(store) {
     }, undefined, true)
   }
 
+  const overrideOf = (value, context) => ({
+    value, evidenceClass: context.basis, sourceId: context.sourceId, licence: context.licence, observedAt: context.committedAt, changeSetId: context.id,
+  })
+  // The numbers among some fields that a repair gave a song. Its route may not give them again.
+  const repairedNumbers = (subject, fields) => {
+    if (subject.kind !== 'asset') return []
+    const records = store.changeSetsByKeys([keyOf('member', subject.id)]), corrected = trackNumbering([subject.id], () => records).get(subject.id)
+    const numbers = fields.filter(field => NUMBER_FIELDS.includes(field) && corrected?.[field] !== undefined)
+    for (const record of numbers.length ? records : []) {
+      const author = suppressionAuthor(record.author)
+      if (author === undefined) continue
+      for (const { operation } of record.operations) {
+        if (operation.kind === 'move-track' && operation.assetId === subject.id && numbers.some(field => operation[field] !== undefined)) store.setSuppression(author, fingerprint(operation), record.id)
+      }
+    }
+    return numbers
+  }
+  // The route that wrote a value the user reverts may not write it there again.
+  const suppressValue = (subject, field) => {
+    const record = store.findChangeSet(store.override(subject, field)?.changeSetId)
+    const author = record && suppressionAuthor(record.author)
+    if (author === undefined) return
+    for (const { operation } of record.operations) {
+      if (operation.kind === 'set-field' && operation.field === field && operation.subject.kind === subject.kind && operation.subject.id === subject.id) store.setSuppression(author, fingerprint(operation), record.id)
+    }
+  }
+
   const move = (member, albumId) => write('member', [member.assetId], { albumId, disc: member.disc, track: member.track, path: member.path })
   const APPLY = {
     'set-field'(operation, context) {
@@ -205,10 +254,21 @@ export function createLedger(store) {
       }
       // What the catalog showed until now: an earlier override, or what the sources observed.
       const before = store.fieldValue(subject, operation.field)
-      const value = operation.value === undefined ? undefined : {
-        value: operation.value, evidenceClass: context.basis, sourceId: context.sourceId, licence: context.licence, observedAt: context.committedAt, changeSetId: context.id,
+      const value = operation.value === undefined ? undefined : overrideOf(operation.value, context)
+      const writes = [write('field', [subject.kind, subject.id, operation.field], value)]
+      if (operation.lock) writes.push(write('lock', [subject.kind, subject.id, operation.field], context.id))
+      return { writes, reads, before }
+    },
+    'revert-fields'(operation) {
+      const subject = store.requireSubject(operation.subject), writes = []
+      for (const field of operation.fields) {
+        suppressValue(subject, field)
+        if (store.override(subject, field) !== undefined) writes.push(write('field', [subject.kind, subject.id, field], undefined))
+        if (store.lock(subject, field) !== undefined) writes.push(write('lock', [subject.kind, subject.id, field], undefined))
       }
-      return { writes: [write('field', [subject.kind, subject.id, operation.field], value)], reads, before }
+      // The membership stays as it is. Writing it is what ties this to the repairs before it (trackNumbering).
+      if (repairedNumbers(subject, operation.fields).length) writes.push(write('member', [subject.id], store.memberOf(subject.id)))
+      return { writes, reads: subject.kind === 'album' ? [albumKey(subject.id)] : [] }
     },
     'lock-field'(operation, context) {
       const subject = store.requireSubject(operation.subject)
@@ -229,7 +289,8 @@ export function createLedger(store) {
       if (!operation.assetIds.every(assetId => members.has(assetId))) throw invalid('not a track of the album')
       if (operation.assetIds.length >= members.size) throw invalid('a split leaves at least one track')
       const createdAlbumId = store.newAlbum(context.committedAt)
-      return { writes: operation.assetIds.map(assetId => move(members.get(assetId), createdAlbumId)), reads: [albumKey(from)], creates: [albumKey(createdAlbumId)], createdAlbumId }
+      const named = Object.entries(operation.fields ?? {}).map(([field, value]) => write('field', ['album', createdAlbumId, field], overrideOf(value, context)))
+      return { writes: [...operation.assetIds.map(assetId => move(members.get(assetId), createdAlbumId)), ...named], reads: [albumKey(from)], creates: [albumKey(createdAlbumId)], createdAlbumId }
     },
     'move-track'(operation) {
       const { id: assetId } = store.requireSubject({ kind: 'asset', id: operation.assetId })
@@ -258,7 +319,7 @@ export function createLedger(store) {
   const locksOf = operation => {
     if (operation.kind === 'set-field') return [{ subject: operation.subject, field: operation.field }]
     if (operation.kind === 'relink-provider') return [{ subject: operation.subject, field: LINKS_LOCK_FIELD }]
-    if (operation.kind === 'lock-field') return []
+    if (operation.kind === 'lock-field' || operation.kind === 'revert-fields') return []
     const current = operation.kind === 'move-track' ? store.memberOf(operation.assetId)?.albumId : undefined
     const albums = operation.kind === 'move-track' ? [operation.albumId, ...current ? [current] : []] : subjectsOf(operation).map(subject => subject.id)
     return albums.map(id => ({ subject: album(id), field: MEMBERSHIP_LOCK_FIELD }))
@@ -341,7 +402,7 @@ export function createLedger(store) {
     operations: record.operations.map(({ operation, state, createdAlbumId, before }) => ({ operation, state, createdAlbumId, before })),
     evidence: record.evidence, verdict: record.verdict, dependsOn: record.dependsOn,
     dependents: unique(dependentsOf(session, record, appliedIndexes(record)).map(item => item.record.id)).filter(id => id !== record.id),
-    state: record.state, committedAt: record.committedAt, version: record.version, summary: record.summary, undos: record.undos,
+    state: record.state, committedAt: record.committedAt, version: record.version, summary: record.summary, batch: record.batch, undos: record.undos,
   })
 
   // The user still moving the same control: the new value joins the change set that began
@@ -412,10 +473,10 @@ export function createLedger(store) {
     })
     const record = {
       id: input.id, fingerprint: requested, author: input.author, operations, verdict, dependsOn: input.dependsOn, state: 'applied', committedAt: input.committedAt,
-      evidence: resolved.map(({ licence, ...item }) => item), version: before, summary: input.summary, undos: [],
+      evidence: resolved.map(({ licence, ...item }) => item), version: before, summary: input.summary, batch: input.batch, undos: [],
     }
     const written = unique(operations.flatMap(operation => operation.writes.map(entry => entry.key)))
-    record.keys = unique([...written, ...operations.flatMap(operation => [...operation.reads, ...operation.creates ?? []]), ...input.dependsOn.map(changeSetKey)])
+    record.keys = unique([...written, ...operations.flatMap(operation => [...operation.reads, ...operation.creates ?? []]), ...input.dependsOn.map(changeSetKey), ...input.batch === undefined ? [] : [batchKey(input.batch)]])
     store.insertChangeSet(record)
     record.version = store.flush()
     if (record.version !== before) store.updateChangeSet(record)
@@ -468,6 +529,27 @@ export function createLedger(store) {
     if (!optional(request.operations, value => Array.isArray(value) && value.length > 0) || !optional(request.cascade, value => typeof value === 'boolean')) throw invalid('undo')
     return { id: request.id, operations: request.operations, cascade: request.cascade === true, author: request.author === undefined ? USER_AUTHOR : normalAuthor(request.author), undoneAt: request.undoneAt }
   }
+  // The operations of a change set that can be undone alone: nothing is built on them and the spine still holds what they left.
+  const freeIndexes = (session, record) => {
+    const applied = appliedIndexes(record)
+    const held = index => record.operations[index].writes.every(entry => holds(entry.type, read(entry), entry.after))
+    return applied.length && dependentsOf(session, record, applied).length ? applied.filter(index => held(index) && !dependentsOf(session, record, [index]).length) : applied.filter(held)
+  }
+  const undoBatch = request => {
+    // One more than is undone, to know whether any are left.
+    const records = store.latestChangeSets({ key: batchKey(request.batch), before: request.before, limit: BATCH_UNDO_SETS + 1 })
+    let undone = 0, skipped = 0
+    for (const { id } of records.slice(0, BATCH_UNDO_SETS)) {
+      // Read again: undoing the one before changed what this one is held by.
+      const session = openSession(), record = session.find(id)
+      const applied = appliedIndexes(record).length, indexes = freeIndexes(session, record)
+      skipped += applied - indexes.length
+      if (!indexes.length) continue
+      undo({ id: record.id, operations: indexes, cascade: false, author: USER_AUTHOR, undoneAt: request.undoneAt })
+      undone += indexes.length
+    }
+    return { undone, skipped, remaining: records.length > BATCH_UNDO_SETS, before: records[BATCH_UNDO_SETS - 1]?.seq, version: store.version() }
+  }
   // A refusal undoes nothing: the transaction it was thrown out of has rolled back.
   const guarded = body => {
     try { return store.transaction(body) } catch (error) {
@@ -484,6 +566,10 @@ export function createLedger(store) {
     undoChangeSet(request) {
       const normal = normalUndo(request)
       return guarded(() => undo(normal))
+    },
+    undoBatch(request) {
+      if (!isObject(request) || !isCatalogId(request.batch) || !isCount(request.undoneAt) || !optional(request.before, isCount)) throw invalid('undo')
+      return guarded(() => undoBatch(request))
     },
     undoField(request) {
       if (!isObject(request) || !isText(request.field)) throw invalid('undo')

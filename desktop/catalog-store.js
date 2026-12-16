@@ -1,16 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { JOB_METHODS, JOB_MIGRATION, JobQueue } from './job-queue.js'
+import { FOLDER_METHODS, FOLDER_MIGRATION, FolderStore } from './folder-store.js'
+import { SONG_METHODS, SONG_MIGRATION, SongStore } from './song-store.js'
 import { RECONSTRUCT_METHODS, RECONSTRUCT_MIGRATION, ReconstructStore } from './reconstruct-store.js'
-import { SUGGESTION_ALBUM_MIGRATION, SUGGESTION_METHODS, SUGGESTION_MIGRATION, SuggestionStore } from './suggestion-store.js'
+import { SOUND_MIGRATION, SUGGESTION_ALBUM_MIGRATION, SUGGESTION_METHODS, SUGGESTION_MIGRATION, SuggestionStore } from './suggestion-store.js'
 import { MAX_PLAYBACK_LINKS } from '../shared/catalog-bridge.js'
 import {
   APPROVING_CLASSES, CONSENT_KEYS, TRAIT_FIELD_PREFIX, TRAIT_NAMES, USER_SOURCE, USER_SOURCE_ID, catalogError, isCatalogId,
   isTraitValue, propagateEvidenceClass, propagateLicence, sourceConsentState, traitOfField, validateSource,
 } from '../shared/catalog-rules.js'
-import { createLedger, trackNumbering } from '../shared/catalog-ledger.js'
+import { folderLabel } from '../shared/folder-albums.js'
+import { createLedger, shownNumber, trackNumbering } from '../shared/catalog-ledger.js'
 import {
-  CATALOG_SORTS, MAX_REPORTED_DIFFERENCES, MAX_TAG_LENGTH, PROJECTION_FORMAT, albumDetail, albumSummary, ftsQuery, isScanTags, normalSearch, projectAlbum, searchRows,
+  CATALOG_SORTS, MAX_REPORTED_DIFFERENCES, MAX_TAG_LENGTH, PROJECTION_FORMAT, albumDetail, albumSummary, ftsQuery, isNewReading, isScanTags, normalSearch, projectAlbum, searchRows,
   sortKey, tagObservations,
 } from '../shared/catalog-projection.js'
 
@@ -22,12 +25,12 @@ export const MAX_ALBUM_PAGE = 500
 export const CATALOG_METHODS = Object.freeze([
   'registerSource', 'listSources', 'ingestScan', 'linkProvider', 'resolveProviderId', 'recordObservation',
   'recordUserDecision', 'getAlbum', 'getAsset', 'listObservations', 'listAlbums', 'getConsent', 'setConsent',
-  'commitChangeSet', 'undoChangeSet', 'undoField', 'getChangeSet', 'listChangeSets',
+  'commitChangeSet', 'undoChangeSet', 'undoBatch', 'undoField', 'getChangeSet', 'listChangeSets',
   'listCatalogAlbums', 'getCatalogAlbum', 'searchCatalog', 'getPlaybackLinks', 'rebuildProjections', 'verifyProjections',
 ])
 // Not part of CatalogService: the scanner's memory of which file had which payload hash.
 // analysisCandidates is the analyser's view of the assets.
-export const STORE_METHODS = Object.freeze([...CATALOG_METHODS, 'fileHashes', 'storeFileHashes', 'analysisCandidates', ...JOB_METHODS, ...RECONSTRUCT_METHODS, ...SUGGESTION_METHODS])
+export const STORE_METHODS = Object.freeze([...CATALOG_METHODS, 'fileHashes', 'storeFileHashes', 'songSources', 'analysisCandidates', ...JOB_METHODS, ...RECONSTRUCT_METHODS, ...SUGGESTION_METHODS, ...FOLDER_METHODS, ...SONG_METHODS])
 export const MAX_CANDIDATE_PAGE = 500
 
 // Entry n takes the schema from version n to n + 1. Never edit a released entry: add one.
@@ -89,7 +92,15 @@ RECONSTRUCT_MIGRATION,
   UPDATE locations SET legacy_playback=1 WHERE provider_source_id IS NULL AND provider_track_id IS NULL;
 `,
 // What the sources outside the catalog suggested for a track (suggestion-store.js). Never observations.
-SUGGESTION_MIGRATION, SUGGESTION_ALBUM_MIGRATION]
+SUGGESTION_MIGRATION, SUGGESTION_ALBUM_MIGRATION,
+// Which songs without an album were placed with the others of their folder (folder-store.js).
+FOLDER_MIGRATION, `
+  ALTER TABLE album_projection ADD COLUMN playable INTEGER NOT NULL DEFAULT 0;
+`,
+// One row per song, for the editor (song-store.js).
+SONG_MIGRATION,
+// What songs were recognised as by their sound (suggestion-store.js).
+SOUND_MIGRATION]
 export const CATALOG_SCHEMA_VERSION = MIGRATIONS.length
 
 const SUBJECT_KINDS = ['album', 'asset']
@@ -150,6 +161,8 @@ export class CatalogStore {
     this.jobs = new JobQueue(this)
     this.reconstruct = new ReconstructStore(this)
     this.suggestions = new SuggestionStore(this)
+    this.folders = new FolderStore(this)
+    this.songs = new SongStore(this)
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;')
     this.migrate()
     this.run('INSERT OR IGNORE INTO sources(id, kind, label, evidence_class, licence, analysis_allowed, network) VALUES(?,?,?,?,?,?,?)',
@@ -180,7 +193,8 @@ export class CatalogStore {
   call(method, request) {
     if (!STORE_METHODS.includes(method)) throw new Error('Unknown catalog operation')
     const input = request === undefined ? undefined : plain(request)
-    const owner = JOB_METHODS.includes(method) ? this.jobs : RECONSTRUCT_METHODS.includes(method) ? this.reconstruct : SUGGESTION_METHODS.includes(method) ? this.suggestions : this
+    const owner = JOB_METHODS.includes(method) ? this.jobs : RECONSTRUCT_METHODS.includes(method) ? this.reconstruct : SUGGESTION_METHODS.includes(method) ? this.suggestions
+      : FOLDER_METHODS.includes(method) ? this.folders : SONG_METHODS.includes(method) ? this.songs : this
     return plain(owner[method](input) ?? {})
   }
   close() { this.db.close() }
@@ -222,13 +236,18 @@ export class CatalogStore {
     const albumId = subject.kind === 'album' ? subject.id : this.albumOf(subject.id)
     return albumId === undefined ? 0 : this.get('SELECT version FROM album_projection WHERE album_id=?', albumId)?.version ?? 0
   }
-  project(id) {
+  // described: collects what the catalog says of each song, for a caller that needs more than the album shows.
+  project(id, described = new Map()) {
     const locks = this.all('SELECT field FROM field_locks WHERE subject_kind=? AND subject_id=?', 'album', id).map(row => row.field)
-    return projectAlbum(this.albumView(id), assetId => ({
-      duration: fromSql(this.get('SELECT duration FROM assets WHERE id=?', assetId).duration), fields: this.describe({ kind: 'asset', id: assetId }).fields,
-      availability: availabilityOf(this.all('SELECT availability FROM locations WHERE asset_id=?', assetId).map(row => row.availability)),
-      playbackLinks: this.playbackLinksOf(assetId),
-    }), locks, this.get('SELECT created_at FROM albums WHERE id=?', id).created_at)
+    return projectAlbum(this.albumView(id), assetId => {
+      const { fields } = this.describe({ kind: 'asset', id: assetId })
+      described.set(assetId, fields)
+      return {
+        duration: fromSql(this.get('SELECT duration FROM assets WHERE id=?', assetId).duration), fields,
+        availability: availabilityOf(this.all('SELECT availability FROM locations WHERE asset_id=?', assetId).map(row => row.availability)),
+        playbackLinks: this.playbackLinksOf(assetId),
+      }
+    }, locks, this.get('SELECT created_at FROM albums WHERE id=?', id).created_at)
   }
   index(album) {
     this.run('DELETE FROM catalog_fts WHERE rowid IN (SELECT row FROM search_rows WHERE album_id=?)', album.id)
@@ -246,17 +265,18 @@ export class CatalogStore {
     for (const id of this.dirty) {
       const album = this.get('SELECT seq FROM albums WHERE id=?', id)
       if (!album) continue
-      const projected = this.project(id), body = JSON.stringify(projected)
+      const described = new Map(), projected = this.project(id, described), body = JSON.stringify(projected)
+      this.songs.refresh(id, projected, described)
       if (this.get('SELECT body FROM album_projection WHERE album_id=?', id)?.body === body) {
         if (reindex) this.index(projected)
         continue
       }
       if (!moved) version++
       moved = true
-      this.run(`INSERT INTO album_projection(album_id, seq, version, track_count, sort_artist, sort_title, year, body) VALUES(?,?,?,?,?,?,?,?)
-        ON CONFLICT(album_id) DO UPDATE SET version=excluded.version, track_count=excluded.track_count, sort_artist=excluded.sort_artist,
+      this.run(`INSERT INTO album_projection(album_id, seq, version, track_count, playable, sort_artist, sort_title, year, body) VALUES(?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(album_id) DO UPDATE SET version=excluded.version, track_count=excluded.track_count, playable=excluded.playable, sort_artist=excluded.sort_artist,
         sort_title=excluded.sort_title, year=excluded.year, body=excluded.body`,
-      id, album.seq, version, projected.trackCount, sortKey(projected.artist), sortKey(projected.title), projected.year, body)
+      id, album.seq, version, projected.trackCount, projected.playableCount, sortKey(projected.artist), sortKey(projected.title ?? projected.folder), projected.year, body)
       this.index(projected)
     }
     this.dirty.clear()
@@ -410,7 +430,7 @@ export class CatalogStore {
     const availability = this.statement('SELECT availability FROM locations WHERE asset_id=?')
     const states = new Set(members.map(member => availabilityOf(availability.all(member.assetId).map(row => row.availability))))
     const tracks = members.map(({ assetId, disc, track }, position) => ({ id: `occurrence:${id}:${assetId}`, albumId: id, assetId, position, disc, track }))
-    return { id, ...this.describe(subject), availability: states.size > 1 && states.has('available') ? 'partial' : availabilityOf([...states]), tracks, links: this.linksOf(subject) }
+    return { id, ...this.describe(subject), availability: states.size > 1 && states.has('available') ? 'partial' : availabilityOf([...states]), tracks, links: this.linksOf(subject), folder: folderLabel(members.map(member => member.path)) }
   }
 
   checkSnapshot(snapshot) {
@@ -513,7 +533,7 @@ export class CatalogStore {
       this.suggestions.forgetLocal(relocated)
       const conflicts = []
       const albumIds = provider ? this.anchor(provider, snapshot.observedAt, groups, conflicts) : []
-      for (const { subject, field, value } of tagObservations(tagged, assetId => this.albumOf(assetId))) this.observeTag(source, subject, field, value, snapshot.observedAt)
+      this.observeTags(source, tagObservations(tagged, assetId => this.albumOf(assetId)), snapshot.observedAt)
       for (const assetId of changed) this.touch({ kind: 'asset', id: assetId })
       return { assetIds, albumIds, conflicts }
     })
@@ -588,6 +608,11 @@ export class CatalogStore {
     const subject = this.requireSubject(request?.subject)
     return { observations: this.all('SELECT * FROM observations WHERE subject_kind=? AND subject_id=? ORDER BY seq', subject.kind, subject.id).map(observationOf) }
   }
+  // The music folders that hold a song of the music server.
+  songSources(request) {
+    if (!isText(request?.sourceId) || !isText(request.externalId)) throw invalid('song')
+    return { sourceIds: this.all('SELECT DISTINCT source_id FROM locations WHERE provider_source_id=? AND provider_track_id=? ORDER BY source_id', request.sourceId, request.externalId).map(row => row.source_id) }
+  }
   getPlaybackLinks(request) {
     const ids = request?.assetIds
     if (!Array.isArray(ids) || ids.length > MAX_PLAYBACK_LINKS || !ids.every(isCatalogId)) throw invalid('playback assets')
@@ -608,16 +633,23 @@ export class CatalogStore {
     return this.consents()
   }
 
-  // A tag is observed again only when the scanned source says something new.
-  observeTag(source, subject, field, value, observedAt) {
-    const latest = this.get('SELECT value FROM observations WHERE source_id=? AND subject_kind=? AND subject_id=? AND field=? ORDER BY observed_at DESC LIMIT 1',
-      source.id, subject.kind, subject.id, field)
-    if (latest?.value !== JSON.stringify(value)) this.recordObservation({ sourceId: source.id, subject, field, value, observedAt })
+  // A tag is observed again only when the scanned source says something new. Its subject's readings are fetched once.
+  observeTags(source, found, observedAt) {
+    let current, latest
+    for (const { subject, field, value } of found) {
+      if (current?.kind !== subject.kind || current.id !== subject.id) {
+        current = subject
+        latest = new Map(this.all('SELECT field, value FROM observations WHERE source_id=? AND subject_kind=? AND subject_id=? ORDER BY observed_at', source.id, subject.kind, subject.id)
+          .map(row => [row.field, JSON.parse(row.value)]))
+      }
+      if (isNewReading(latest.get(field), value)) this.recordObservation({ sourceId: source.id, subject, field, value, observedAt })
+    }
   }
 
   // The ledger (shared/catalog-ledger.js) and the spine state it reads and writes.
   commitChangeSet(input) { return this.ledger.commitChangeSet(input) }
   undoChangeSet(request) { return this.ledger.undoChangeSet(request) }
+  undoBatch(request) { return this.ledger.undoBatch(request) }
   undoField(request) { return this.ledger.undoField(request) }
   getChangeSet(request) { return this.ledger.getChangeSet(request) }
   listChangeSets(request) { return this.ledger.listChangeSets(request) }
@@ -634,7 +666,8 @@ export class CatalogStore {
     const numbering = trackNumbering(rows.map(row => row.asset_id), keys => this.changeSetsByKeys(keys))
     return rows.map(row => {
       const corrected = numbering.get(row.asset_id)
-      return { assetId: row.asset_id, albumId, disc: corrected?.disc ?? fromSql(row.disc), track: corrected?.track ?? fromSql(row.track), path: row.path }
+      const number = field => shownNumber(this.override({ kind: 'asset', id: row.asset_id }, field), corrected?.[field], fromSql(row[field]))
+      return { assetId: row.asset_id, albumId, disc: number('disc'), track: number('track'), path: row.path }
     })
   }
   setMember(assetId, place, restoring) {
@@ -685,7 +718,7 @@ export class CatalogStore {
     }
   }
   findChangeSet(id) {
-    const row = this.get('SELECT seq, body FROM change_sets WHERE id=?', id)
+    const row = id === undefined ? undefined : this.get('SELECT seq, body FROM change_sets WHERE id=?', id)
     return row && recordOf(row)
   }
   insertChangeSet(record) {
@@ -697,6 +730,10 @@ export class CatalogStore {
   changeSetsByKeys(keys) {
     return this.all(`SELECT seq, body FROM change_sets WHERE seq IN (SELECT seq FROM change_keys WHERE key IN (SELECT value FROM json_each(?))) ORDER BY seq`, JSON.stringify(keys))
       .map(recordOf)
+  }
+  // The newest change sets with a key, below a sequence number.
+  latestChangeSets({ key, before = Number.MAX_SAFE_INTEGER, limit }) {
+    return this.all('SELECT s.seq, s.body FROM change_keys k JOIN change_sets s ON s.seq=k.seq WHERE k.key=? AND k.seq<? ORDER BY k.seq DESC LIMIT ?', key, before, limit).map(recordOf)
   }
   changeSetPage({ offset, limit }) {
     const { total } = this.get('SELECT count(*) AS total FROM change_sets')
@@ -710,11 +747,11 @@ export class CatalogStore {
 
   // The read model. Rows are written by flush() in the transaction that changed them.
   listCatalogAlbums(request = {}) {
-    const { offset = 0, limit = DEFAULT_ALBUM_PAGE, sort = 'artist', artist } = request
+    const { offset = 0, limit = DEFAULT_ALBUM_PAGE, sort = 'artist', artist, all = false } = request
     if (!isCount(offset) || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_ALBUM_PAGE || !CATALOG_SORTS.includes(sort)
       || !optional(artist, value => isText(value) && value.trim() && value.length <= MAX_TAG_LENGTH)) throw invalid('album page')
     const from = artist === undefined
-      ? 'FROM album_projection a WHERE a.track_count>0'
+      ? `FROM album_projection a WHERE ${all === true ? 'a.track_count' : 'a.playable'}>0`
       : 'FROM (SELECT DISTINCT album_id FROM search_rows WHERE artist=?) credited JOIN album_projection a USING (album_id)'
     const args = artist === undefined ? [] : [artist]
     const { total } = this.get(`SELECT count(*) AS total ${from}`, ...args)
@@ -754,6 +791,7 @@ export class CatalogStore {
     return this.transaction(() => {
       this.run('DELETE FROM catalog_fts')
       this.run('DELETE FROM search_rows')
+      this.run('DELETE FROM song_rows')
       this.run('DELETE FROM album_projection WHERE album_id NOT IN (SELECT id FROM albums)')
       for (const { id } of this.all('SELECT id FROM albums')) this.dirty.add(id)
       const version = this.flush(true)

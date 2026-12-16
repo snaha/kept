@@ -55,7 +55,7 @@
   </header>
   {#if assistant.status && !ready}
     <div class="setup">
-      <p><strong>{reason}</strong> Turn it on in Settings, under Advanced, and add an Anthropic key or the address of an OpenAI-compatible model server such as Ollama.</p>
+      <p><strong>{reason}</strong> Turn it on in Settings, under Online, and add an Anthropic key or the address of an OpenAI-compatible model server such as Ollama.</p>
       <p class="help">Only your request, the names of the tools, and their results (IDs, scores, titles and artist names) are sent. Never audio, lyrics or file paths.</p>
       <Button variant="outline" onclick={openSettings}>Open Settings</Button>
     </div>

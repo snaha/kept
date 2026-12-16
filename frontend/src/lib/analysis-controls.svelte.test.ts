@@ -49,7 +49,7 @@ test('the bottom line says Analyzing, pauses and resumes, and hides until Settin
   button('Hide analysis progress')!.click()
   await tick()
   expect(button('Pause analysis')).toBeUndefined()
-  expect(document.querySelector('[role="status"]')?.textContent).toContain('Analysis progress hidden. To show it again, open Settings and choose Analysis.')
+  expect(document.querySelector('[role="status"]')?.textContent).toContain('Analysis progress hidden. To show it again, open Settings and choose Library.')
   expect(jobs.analysisHidden).toBe(true)
   cleanup()
   render(AnalysisSettings)
@@ -61,7 +61,7 @@ test('the bottom line says Analyzing, pauses and resumes, and hides until Settin
   expect(jobs.analysisHidden).toBe(false)
 })
 
-test('the Analysis page mentions Spotify only when this profile has it', async () => {
+test('the analysis settings mention Spotify only when this profile has it', async () => {
   render(AnalysisSettings)
   await vi.waitFor(() => expect(text()).toContain('30 of 40 tracks analyzed'))
   expect(text()).not.toMatch(/spotify/i)
@@ -101,6 +101,15 @@ test('Settings shows how much of the collection is analyzed and why the rest is 
   expect([meter.getAttribute('aria-valuenow'), meter.getAttribute('aria-valuemax')]).toEqual(['30', '40'])
   for (const line of ['7 tracks still to analyze', '1 track could not be read', '2 tracks not found right now', '5 tracks from sources that do not allow analysis']) expect(text()).toContain(line)
   expect(text()).toContain('Analyzing.')
+  // The summary is always there, the reasons open on request and close again.
+  const explain = document.querySelector<HTMLButtonElement>('.setting-explain')!, reasons = document.getElementById(explain.getAttribute('aria-controls')!)!
+  expect([reasons.hidden, explain.getAttribute('aria-expanded')]).toEqual([true, 'false'])
+  explain.click()
+  await tick()
+  expect([reasons.hidden, explain.getAttribute('aria-expanded'), reasons.textContent?.includes('7 tracks still to analyze')]).toEqual([false, 'true', true])
+  explain.click()
+  await tick()
+  expect(reasons.hidden).toBe(true)
   button('Pause analysis')!.click()
   await vi.waitFor(() => expect(text()).toContain('Paused. Kept keeps its place'))
   expect(button('Resume analysis')).toBeDefined()
@@ -153,6 +162,9 @@ test('a coverage read started before Start over cannot replace the restart resul
 test('a copy without the decoder or model says so instead of offering controls', async () => {
   bridge.analysisCoverage.mockResolvedValue({ ...COVERAGE, ready: false, missing: 'no sound model' })
   render(AnalysisSettings)
-  await vi.waitFor(() => expect(text()).toContain('unavailable in this copy of Kept: no sound model'))
+  await vi.waitFor(() => expect(text()).toContain('Unavailable in this copy of Kept: no sound model.'))
   expect(button('Pause analysis')).toBeUndefined()
+  // There is no progress to show, so the choice waits. It is kept as it was.
+  const toggle = document.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+  expect([toggle.disabled, toggle.checked]).toEqual([true, !jobs.analysisHidden])
 })

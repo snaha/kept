@@ -1,15 +1,26 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import Button from './ui/button.svelte'
   import type { ActivityEntry } from './activity'
   // onundo: the whole change, or one operation of it.
   let { entries, onundo }: { entries: ActivityEntry[]; onundo: (id: string, operation?: number) => void } = $props()
   const NOT_SET = 'not set'
+  // A long change shows its first parts until the rest is asked for.
+  const PARTS_SHOWN = 3
+  let opened = $state<string[]>([])
+  const partsOf = (entry: ActivityEntry) => opened.includes(entry.id) || (entry.operations?.length ?? 0) <= PARTS_SHOWN + 1 ? entry.operations ?? [] : entry.operations!.slice(0, PARTS_SHOWN)
+  // The button gives way to the parts, so the focus goes to the first new one.
+  async function showAll(entry: ActivityEntry, event: MouseEvent) {
+    const list = (event.currentTarget as HTMLElement).closest('.text')?.querySelector('.compare')
+    opened = [...opened, entry.id]
+    await tick()
+    list?.children[PARTS_SHOWN]?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
+  }
   // Who made the change, naming the route behind an automated one.
   const who = (entry: ActivityEntry) => entry.actor === 'you' ? 'You' : entry.route ? `Kept (${entry.route})` : 'Kept'
   const time = (at: number) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 </script>
-<section class="activity" aria-labelledby="activity-title">
-  <h2 id="activity-title">Activity</h2>
+<section class="activity" aria-label="Activity">
   {#if entries.length}
     <ol>
       {#each entries as entry (entry.id)}
@@ -21,17 +32,18 @@
             {#if entry.actor === 'kept' && entry.operations?.length}
               {@const parts = entry.operations.length > 1}
               <ul class="compare" aria-label="What changed">
-                {#each entry.operations as operation (operation.index)}
+                {#each partsOf(entry) as operation (operation.index)}
                   <li class:undone={operation.undone}>
-                    <span class="what">{operation.label}</span>
-                    <span class="values"><span class="before"><span class="sr">{'was '}</span>{operation.before ?? NOT_SET}</span><span class="arrow" aria-hidden="true">→</span><span class="after"><span class="sr">{'now '}</span>{operation.after ?? NOT_SET}</span></span>
+                    <span class="what">{#if operation.of}<span class="song">{operation.of}</span>{/if}{operation.label}</span>
+                    <span class="values">{#if !operation.beforeUnknown}<span class="before"><span class="sr">{'was '}</span>{operation.before ?? NOT_SET}</span><span class="arrow" aria-hidden="true">→</span>{/if}<span class="after"><span class="sr">{'now '}</span>{operation.after ?? NOT_SET}</span></span>
                     {#if parts && !entry.undone}
                       {#if operation.undone}<span class="state">Undone</span>
-                      {:else}<Button variant="outline" size="sm" disabled={entry.undoable === false} aria-label="Undo only: {operation.label}, {operation.after ?? NOT_SET}" onclick={() => onundo(entry.id, operation.index)}>Undo</Button>{/if}
+                      {:else}<Button variant="outline" size="sm" disabled={entry.undoable === false} aria-label="Undo only: {operation.of ? `${operation.of}, ` : ''}{operation.label}, {operation.after ?? NOT_SET}" onclick={() => onundo(entry.id, operation.index)}>Undo</Button>{/if}
                     {/if}
                   </li>
                 {/each}
               </ul>
+              {#if partsOf(entry).length < entry.operations.length}<button class="rest" onclick={event => void showAll(entry, event)}>Show {entry.operations.length - PARTS_SHOWN} more</button>{/if}
             {/if}
             <span class="meta">{who(entry)} · <time datetime={new Date(entry.at).toISOString()}>{time(entry.at)}</time></span>
           </div>
@@ -46,14 +58,14 @@
 </section>
 <style>
   .activity { display: flex; flex-direction: column; gap: 10px; color: var(--ui-text); font: 14px/1.4 var(--ui-font); }
-  h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.015em; }
   ol { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border: 1px solid var(--ui-border); border-radius: var(--ui-radius); overflow: hidden; }
-  ol > li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; background: var(--ui-surface); }
+  ol > li { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 12px; background: var(--ui-surface); }
   ol > li + li { border-top: 1px solid var(--ui-border); }
   .text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
   .compare { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; padding: 0; list-style: none; font-size: 13px; }
-  .compare li { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
-  .what { color: var(--ui-text-muted); }
+  .compare li { display: grid; grid-template-columns: minmax(72px, 2fr) minmax(0, 3fr) auto; align-items: center; gap: 10px; }
+  .what { color: var(--ui-text-muted); min-width: 0; overflow-wrap: anywhere; } .song { display: block; color: var(--ui-text); }
+  .rest { align-self: flex-start; min-height: 30px; margin-bottom: 4px; padding: 0; border: 0; background: none; color: var(--ui-text); font: 500 13px/20px var(--ui-font); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; } .rest:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
   .values { display: flex; flex-wrap: wrap; gap: 2px 8px; min-width: 0; overflow-wrap: anywhere; }
   .before { color: var(--ui-text-muted); text-decoration: line-through; } .arrow { color: var(--ui-text-muted); }
   .compare .undone .after { color: var(--ui-text-muted); text-decoration: line-through; } .compare .undone .before { color: var(--ui-text); text-decoration: none; }
@@ -65,5 +77,5 @@
   li :global([data-slot=button]) { flex-shrink: 0; min-width: 56px; min-height: 30px; }
   ol > li > :global([data-slot=button]), ol > li > .state { min-width: 72px; }
   .empty { margin: 0; padding: 14px 12px; border: 1px dashed var(--ui-border); border-radius: var(--ui-radius); }
-  @media (max-width: 600px) { li :global([data-slot=button]), .state { min-height: 44px; min-width: 64px; } }
+  @media (max-width: 600px) { .compare li { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; } .values { grid-row: 2; } .compare li > :global([data-slot=button]), .compare .state { grid-area: 1 / 2 / span 2; } .rest { min-height: 44px; } li :global([data-slot=button]), .state { min-height: 44px; min-width: 64px; } }
 </style>

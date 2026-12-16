@@ -10,9 +10,17 @@ interface Window {
     clear(scope: string): Promise<void>;
   };
   // The identity spine (desktop/preload.js). Absent in a browser: device preferences serve instead.
-  musicCatalog?: import('../../shared/catalog-bridge').CatalogBridge & { onChange: (callback: () => void) => () => void; onSuggestionsChange?: (callback: (assetId: string) => void) => () => void };
+  musicCatalog?: import('../../shared/catalog-bridge').CatalogBridge & { onChange: (callback: () => void) => () => void; onSuggestionsChange?: (callback: (assetId: string) => void) => () => void; saveCover?: (bytes: Uint8Array) => Promise<string> };
   // Background jobs (desktop/preload.js): playback reports go to the library worker, progress comes back.
   musicJobs?: import('./lib/jobs.svelte').JobsBridge;
+  // "Tidy up library" (desktop/preload.js).
+  musicTidy?: import('./lib/tidy.svelte').TidyBridge;
+  // Recognising songs by their sound (desktop/preload.js). The key stays in the main process.
+  musicSound?: {
+    status(): Promise<{ available: boolean; hasKey: boolean; canStoreKey: boolean; storeKeyReason?: string }>;
+    save(key: string): Promise<{ available: boolean; hasKey: boolean; canStoreKey: boolean; storeKeyReason?: string }>;
+    clear(): Promise<{ available: boolean; hasKey: boolean; canStoreKey: boolean; storeKeyReason?: string }>;
+  };
   // The optional LLM assistant (desktop/preload.js). The key is kept by the main process; the window only learns that one exists.
   // Spotify, playback only (desktop/preload.js). Tokens stay in the main process.
   musicSpotify?: import('./lib/spotify.svelte').SpotifyBridge;

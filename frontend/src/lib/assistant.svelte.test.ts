@@ -35,8 +35,9 @@ describe('prompt bar', () => {
     openAssistant(opener); await settle()
     expect(document.querySelector<HTMLDialogElement>('dialog')!.open).toBe(true)
     expect(document.activeElement).toBe(document.querySelector('.assistant-bar input'))
-    document.querySelector('dialog')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await settle()
-    expect(assistant.open).toBe(false)
+    document.querySelector('dialog')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    // The browser reports the close when it gets to it, later on a busy machine.
+    await vi.waitFor(() => expect(assistant.open).toBe(false))
     expect(document.activeElement).toBe(opener)
     opener.remove()
   })
@@ -44,7 +45,7 @@ describe('prompt bar', () => {
   it('explains how to enable the assistant when it is off or has no key', async () => {
     status = { ...ON, enabled: false, hasKey: false }
     render(AssistantBar); openAssistant(); await settle()
-    expect(document.querySelector('.assistant-bar')!.textContent).toMatch(/assistant is off.*Settings, under Advanced/s)
+    expect(document.querySelector('.assistant-bar')!.textContent).toMatch(/assistant is off.*Settings, under Online/s)
     expect(document.querySelector('.assistant-bar input')).toBeNull()
     document.querySelector<HTMLButtonElement>('.setup button')!.click(); await settle()
     expect(player.view).toBe('settings'); expect(assistant.open).toBe(false)
@@ -159,6 +160,19 @@ describe('prompt bar', () => {
 })
 
 describe('assistant settings', () => {
+  it('puts the switch back when the choice could not be saved', async () => {
+    assistant.status = status
+    api.save.mockRejectedValueOnce(new Error('The settings file could not be written'))
+    render(AssistantSettings)
+    await vi.waitFor(() => expect(document.querySelector('[role=switch]')).toBeTruthy())
+    const box = document.querySelector<HTMLInputElement>('[role=switch]')!
+    box.click()
+    expect(box.checked).toBe(false)
+    await settle()
+    expect(box.checked).toBe(true)
+    expect(document.querySelector('[role=alert]')!.textContent).toBe('The settings file could not be written')
+  })
+
   it('clears a draft key when switching providers and saves the new model without it', async () => {
     assistant.status = status
     api.save.mockImplementation(async (change: AssistantChange) => {

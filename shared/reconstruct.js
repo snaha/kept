@@ -7,6 +7,7 @@ import {
   ASSIGNMENT_POLICY, MIN_MATCHED, NAME_SIMILARITY, RELEASE_POLICY, chooseRelease, cleanTitle, discOfFolder, discOfTitle, evaluateRelease, isVarious, known, norm,
   parseFileName, primaryCredit, sameArtist, similarity, squash,
 } from './reconstruct-match.js'
+import { heardRecording, heardReleases } from './sound-match.js'
 
 export const LOCAL_POLICY = 'local-grouping/1'
 export const LADDER_POLICY = `ladder/1 ${LOCAL_POLICY} ${ASSIGNMENT_POLICY} ${RELEASE_POLICY}`
@@ -45,6 +46,8 @@ const MIN_COMPILATION_ARTISTS = 4
 const MAX_COMPILATION_SHARE = 0.5
 // An embedded release ID speaks for an album when at least this share of its tracks carry it.
 const MIN_EMBEDDED_SHARE = 0.5
+// Songs recognised by their sound speak for an album when more than this share of them are on one release.
+const MIN_HEARD_SHARE = 0.5
 const MAX_EVIDENCE = 20
 const MAX_SUMMARY = 200
 // File-name numbers are believed only up to this one: '311 - Down' starts with a band, not a position.
@@ -54,6 +57,12 @@ const MAX_RECORDING_PROBES = 2
 const MIN_RECORDING_VOTES = 2
 const FIRST_DISC = 1
 const YEAR_LENGTH = 4
+// Whether songs by these artists are a compilation, going by the artists alone.
+export const manyActs = artists => {
+  const acts = new Map()
+  for (const artist of artists) acts.set(squash(primaryCredit(artist)), (acts.get(squash(primaryCredit(artist))) ?? 0) + 1)
+  return acts.size >= MIN_COMPILATION_ARTISTS && Math.max(...acts.values()) / artists.length <= MAX_COMPILATION_SHARE
+}
 const FOLDER_ALBUM = /^(.+?)\s+[-–]\s+(.+)$/
 const FNV_OFFSET = 0x811c9dc5
 const FNV_PRIME = 0x01000193
@@ -87,7 +96,12 @@ function openState(cluster, embedded) {
     return { ...track, dir: `${track.sourceId}/${dirOf(track.path)}`, folder: baseOf(dirOf(track.path)), fileTrack: name.track, stem: name.stem, embedded: embedded.get(track.assetId) ?? {} }
   })
   const albums = new Map(cluster.albums.map(item => [item.id, { ...item, locks: item.locks ?? [], userFields: item.userFields ?? [] }]))
-  const state = { seed: cluster.seed, albums, tracks, needs: new Set(), changeSets: [], observations: [], facts: new Map() }
+  // Titles as the catalog has them. The ladder's own merges copy titles between albums and so are no evidence.
+  const titles = {
+    made: cluster.albums.filter(item => item.titleMade).map(item => item.title),
+    said: cluster.albums.flatMap(item => (item.titleMade ? item.observedTitles ?? [] : [item.title])),
+  }
+  const state = { seed: cluster.seed, titles, albums, tracks, needs: new Set(), changeSets: [], observations: [], facts: new Map() }
   state.of = id => state.tracks.filter(track => track.albumId === id)
   state.live = () => [...albums.values()].filter(item => state.of(item.id).length > 0)
   state.dirs = id => unique(state.of(id).map(track => track.dir))
@@ -199,10 +213,8 @@ function localTags(state) {
       const alike = group.every(id => sameArtist(state.albums.get(id).artist, seed().artist))
       const collision = numbersCollide(state, group)
       const flagged = tracks.every(track => track.embedded.compilation === true || isVarious(track.embedded.albumArtist))
-      const acts = new Map()
-      for (const track of tracks) acts.set(squash(primaryCredit(track.artist)), (acts.get(squash(primaryCredit(track.artist))) ?? 0) + 1)
       const wholeFolder = state.tracks.filter(track => track.dir === dir).every(track => group.includes(track.albumId))
-      const various = acts.size >= MIN_COMPILATION_ARTISTS && Math.max(...acts.values()) / tracks.length <= MAX_COMPILATION_SHARE && wholeFolder
+      const various = manyActs(tracks.map(track => track.artist)) && wholeFolder
       if (!mergeable(state, group)) notes.push('membership-locked')
       else if (alike && !collision) {
         acted = Boolean(propose(state, route, { operations: merge(state, group), evidence: evidenceOf(state, group), summary: 'Joined one album whose artist was spelled in several ways' })) || acted
@@ -468,12 +480,28 @@ async function byIdentifier(state, route, provider) {
   return { status: 'succeeded', detail: `release ${release.id}` }
 }
 
+// A title as two albums of one set share it.
+const plainTitle = title => norm(discOfTitle(title)?.title ?? title)
+export const isTitleAmong = (title, said) => said.some(other => known(other) && plainTitle(other) === plainTitle(title))
+
+// Whether an album's title may leave the computer. A name Kept made from a folder can be anything the user calls their
+// folders, so it stays here, unless a file's tag or a source says the same or the folder is named 'Artist - Album'.
+function mayAskFor(state, target) {
+  const { title } = target
+  if (!isTitleAmong(title, state.titles.made)) return true
+  return isTitleAmong(title, state.titles.said) || isTitleAmong(title, state.tracks.map(track => track.embedded.album))
+    || target.own.every(track => {
+      const match = FOLDER_ALBUM.exec(track.folder.replace(/_/g, ' '))
+      return match && isTitleAmong(title, [match[2]]) && known(target.artist) && sameArtist(match[1], target.artist)
+    })
+}
+
 // Stage 5, and the search half of stage 3: a structured search, then the tracklists compared.
 async function bySearch(state, route, provider) {
   const target = targetOf(state, false)
   const ids = []
   const add = found => { for (const id of found) if (!ids.includes(id)) ids.push(id) }
-  if (known(target.title)) {
+  if (known(target.title) && mayAskFor(state, target)) {
     const title = discOfTitle(target.title)?.title ?? target.title
     add(await provider.searchReleases({ title, artist: known(target.artist) && !isVarious(target.artist) ? target.artist : undefined }))
   }
@@ -485,6 +513,11 @@ async function bySearch(state, route, provider) {
     const needed = Math.min(MIN_RECORDING_VOTES, probes.length)
     add([...votes].filter(([, count]) => count >= needed).map(([id]) => id))
   }
+  return settle(state, route, provider, ids)
+}
+
+// Compares the album with the releases of ids, best first, and publishes the one it is.
+async function settle(state, route, provider, ids) {
   if (!ids.length) return { status: 'no-match', detail: 'nothing-found' }
   const evaluations = []
   for (const id of ids.slice(0, MAX_RELEASE_CANDIDATES)) {
@@ -499,6 +532,21 @@ async function bySearch(state, route, provider) {
   }
   publish(state, route, choice, { edition: false })
   return { status: 'succeeded', detail: `release-group ${choice.best.release.releaseGroupId ?? choice.best.release.id} editions ${choice.editions.length}` }
+}
+
+// Stage 6: the release most of the album's songs are on by their sound. It still has to fit the tracks like any other, so
+// songs that only share a compilation with this folder do not name it.
+async function bySound(state, route, provider, listen) {
+  const own = state.of(state.seed)
+  const votes = new Map()
+  for (const track of own) {
+    const matches = await listen(track)
+    track.embedded = { ...track.embedded, recordingId: track.embedded.recordingId ?? heardRecording(matches) }
+    for (const id of heardReleases(matches)) votes.set(id, (votes.get(id) ?? 0) + 1)
+  }
+  const needed = Math.max(MIN_MATCHED, Math.floor(own.length * MIN_HEARD_SHARE) + 1)
+  const ids = [...votes].filter(([, count]) => count >= needed).sort(([a, some], [b, others]) => others - some || (a < b ? -1 : 1)).map(([id]) => id)
+  return settle(state, route, provider, ids)
 }
 
 // How a tool failure is recorded. A miss in the cache-only stage is simply no cached answer.
@@ -521,7 +569,7 @@ export function clusterInputHash(cluster, embedded) {
 //   cluster      what the catalog holds: { seed, albums, tracks, permissions, previous? }
 //   tools.readEmbedded(track) -> { releaseId?, recordingId?, releaseGroupId?, compilation?, albumArtist? }, optional
 //   tools.provider            the MusicBrainz client; tools.cachedProvider answers from the cache only
-//   tools.fingerprint         the AcoustID route, optional
+//   tools.listen(track)       what a track is by its sound (sound-match.js), optional
 //   tools.rest()              awaited between slices of work, optional
 export async function runLadder(cluster, tools = {}) {
   const embedded = new Map()
@@ -582,14 +630,17 @@ export async function runLadder(cluster, tools = {}) {
     if (!assess(state).size) return result('resolved')
   }
 
-  // Stage 6: fingerprints, only with the user's own key.
+  // Stage 6: fingerprints, only with the user's own key. MusicBrainz says what is on the releases they name.
   const acoustidPermission = permission(ACOUSTID_SOURCE_ID)
   if (acoustidPermission.status !== 'permitted') record(acoustid, acoustidPermission)
-  else if (!tools.fingerprint) record(acoustid, { status: 'unavailable', detail: 'no-key-or-fingerprinter' })
+  else if (!online) record(acoustid, permission(MUSICBRAINZ_SOURCE_ID))
+  else if (!tools.listen || !tools.provider) record(acoustid, { status: 'unavailable', detail: 'no-key-or-fingerprinter' })
+  else if (tooSmall) record(acoustid, { status: 'not-applicable', detail: 'too-few-tracks' })
   else {
+    const before = requests()
     let outcome
-    try { outcome = await tools.fingerprint(state) } catch (error) { outcome = failureOf(error) }
-    record(acoustid, outcome)
+    try { outcome = await bySound(state, acoustid.id, tools.provider, tools.listen) } catch (error) { outcome = failureOf(error) }
+    record(acoustid, outcome, requests() - before)
   }
   // An unknown edition is not a defect of the album: offline, or when no route could name it, the
   // repaired album stands as it is.

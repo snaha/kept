@@ -65,6 +65,7 @@ export function norm(text) {
 }
 export const squash = text => norm(text).replace(/ /g, '')
 // A tag value that says something: not empty, not a server's placeholder, not a web address.
+export const isPlaceholder = text => typeof text === 'string' && PLACEHOLDERS.has(text.trim().toLowerCase())
 export const known = text => typeof text === 'string' && !PLACEHOLDERS.has(text.trim().toLowerCase()) && !JUNK_NAME.test(text)
 export const isVarious = text => typeof text === 'string' && VARIOUS.test(text.trim())
 // The first act of a credit: 'Glass Orchard feat. Ivo Brandt' -> 'Glass Orchard'.

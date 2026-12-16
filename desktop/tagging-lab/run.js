@@ -80,6 +80,7 @@ const loadTagsmith = () => import('../../tagsmith/src/read.ts')
 // The catalog holds copies of one recording (the same audio, tagged apart) as one asset and names it as the app's
 // projection does from all of them, scanned in path order or its reverse. tracks: [{ file, recording, tags }].
 // Returns, per file of a recording with copies, that { title, artist }.
+const NAMES = ['title', 'artist']
 export function copyNames(tracks, order = FORWARD) {
   const count = new Map()
   for (const track of tracks) count.set(track.recording, (count.get(track.recording) ?? 0) + 1)
@@ -89,7 +90,7 @@ export function copyNames(tracks, order = FORWARD) {
   // catalog ranks the copies.
   const scanned = copied.map(({ file, recording, tags }) => ({ assetId: recording, path: file, track: trackNumber(tags.track), tags: { title: tags.title?.trim() || path.basename(file, path.extname(file)), artist: tags.artist?.trim() || UNKNOWN_ARTIST, album: tags.album, albumArtist: tags.albumartist, year: Number(tags.year) || undefined } }))
   const named = new Map()
-  for (const { subject, field, value } of tagObservations(scanned, () => undefined)) named.set(subject.id, { ...named.get(subject.id), [field]: value })
+  for (const { subject, field, value } of tagObservations(scanned, () => undefined)) if (NAMES.includes(field)) named.set(subject.id, { ...named.get(subject.id), [field]: value })
   return new Map(copied.map(track => [track.file, named.get(track.recording) ?? {}]))
 }
 

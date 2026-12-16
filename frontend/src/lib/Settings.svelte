@@ -4,6 +4,10 @@
   import { isElementVisible } from './dom';
   import Button from './ui/button.svelte';
   import ProfileSettings from './ProfileSettings.svelte';
+  import LibraryFolders from './library-folders.svelte';
+  import { MediaQuery } from 'svelte/reactivity';
+  import SettingGroup from './setting-group.svelte';
+  import SettingRow from './setting-row.svelte';
   import LookupToggle from './lookup-toggle.svelte';
   import AssistantSettings from './assistant-settings.svelte';
   import SpotifySettings from './spotify-settings.svelte';
@@ -17,29 +21,37 @@
   import { desktop } from './desktop.svelte';
   import { session } from './api.svelte';
   import { catalogSource, setCatalogEnabled, type CatalogFallback } from './catalog-source.svelte';
+  import SoundSettings from './sound-settings.svelte';
   import { library, setMode } from './library.svelte';
   import { downloadPlaybackLog } from './playback-log';
   import { bg, clearBackground, importBackground } from './background.svelte';
 
-  let { coversOnly = $bindable(), motion = $bindable(), initialTab = 'appearance', onclose }: { coversOnly: boolean; motion: boolean; initialTab?: string; onclose: () => void } = $props();
+  let { coversOnly = $bindable(), motion = $bindable(), initialTab = '', onclose, onmanage }: { coversOnly: boolean; motion: boolean; initialTab?: string; onclose: () => void; onmanage?: () => void } = $props();
   let dialog = $state<HTMLDialogElement>(null!);
   let content = $state<HTMLDivElement>(null!);
-  let activeTab = $state(untrack(() => initialTab));
   let paste = $state(''), bad = $state(false);
   let backgroundFile = $state<HTMLInputElement>(null!);
-  const tabs = [
+  const manageOffered = $derived(Boolean(onmanage && window.musicCatalog?.openSongs));
+  const tabs = $derived([
+    // The folders and their metadata belong to the desktop app. A browser uses what the server has.
+    ...(window.desktop || manageOffered || window.musicJobs ? [{ id: 'library', label: 'Library' }] : []),
+    // Everything that can send something to a service is in one place.
+    { id: 'online', label: 'Online' },
     { id: 'appearance', label: 'Appearance' },
-    { id: 'advanced', label: 'Advanced' },
     // The change ledger lives in the desktop library, so there is nothing to list in a browser.
-    // Sound analysis runs in the desktop app's background worker.
-    ...(window.musicJobs ? [{ id: 'analysis', label: 'Analysis' }] : []),
     ...(window.musicCatalog ? [{ id: 'activity', label: 'Activity' }] : []),
-    { id: 'notices', label: 'Licences' }
-  ];
+    { id: 'about', label: 'About' },
+  ]);
+  // The width at which the sections move above the settings, as in the styles below.
+  const narrow = new MediaQuery('max-width: 720px');
+  // What people come for first: their music where there is a library to set up, else how it looks.
+  const firstTab = () => [initialTab, 'library'].find(id => tabs.some(tab => tab.id === id)) ?? 'appearance';
+  let activeTab = $state(untrack(firstTab));
   // The library's own catalog exists in the desktop app. Turning it on or off loads the library again, as the user asked.
   const catalogOffered = typeof window.musicCatalog?.catalogAlbums === 'function';
   const CATALOG_STATUS: Record<CatalogFallback, string> = {
-    '': 'In use.', off: '', unavailable: '',
+    // Nothing to say while the switch tells the truth.
+    '': '', off: '', unavailable: '',
     empty: 'Nothing has been read yet, so the music server\'s list is shown for now.',
     'catching-up': 'Your files are still being read, so the music server\'s list is shown for now.',
     failed: 'Your library could not be read, so the music server\'s list is shown.',
@@ -88,6 +100,7 @@
   onMount(() => {
     const previous = document.activeElement as HTMLElement | null;
     dialog.showModal();
+    document.getElementById(`settings-tab-${activeTab}`)?.focus({ preventScroll: true });
     return () => {
       dialog.close();
       const target = previous?.isConnected && !previous.closest('[inert]') ? previous : document.querySelector<HTMLElement>('[aria-label="Choose toolbar mode"]');
@@ -116,15 +129,22 @@
     content.scrollTop = 0;
   }
   function tabKeys(event: KeyboardEvent) {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
     const current = tabs.findIndex((tab) => tab.id === activeTab);
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (current + (event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1) + tabs.length) % tabs.length;
     selectTab(tabs[next].id);
     document.getElementById(`settings-tab-${tabs[next].id}`)?.focus();
   }
 </script>
+
+<!-- For the few who need it: under Advanced with the music sources, or on its own while those are not known. -->
+{#snippet albumChoice()}
+  <SettingRow label="Browse albums as Kept identified them" state={catalogSource.enabled ? CATALOG_STATUS[catalogSource.fallback] : ''} checked={catalogSource.enabled} onchange={chooseCatalogSetting}
+    help="Off shows the music server's own list."
+    details="Albums follow your files, so they keep their tags when the music server renames them, and corrections can be undone." />
+{/snippet}
 
 <dialog bind:this={dialog} class="settings-dialog" aria-labelledby="settings-title" onkeydown={(event) => {
   if (event.defaultPrevented) return;
@@ -134,87 +154,89 @@
   if (event.key === 'Escape') { event.preventDefault(); close(); }
 }} onclick={(event) => { if (event.target === dialog) close(); }} onclose={onclose}>
   <div class="frame">
-    <header class="header">
+    <div class="rail">
       <h1 id="settings-title">Settings</h1>
-      <button class="close" aria-label="Close settings" title="Close settings" onclick={close}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
-      </button>
-    </header>
-
-    <div class="tabs" role="tablist" aria-label="Settings categories" use:keyboardScope={tabKeys}>
-      {#each tabs as tab (tab.id)}
-        <button id="settings-tab-{tab.id}" role="tab" aria-selected={activeTab === tab.id} aria-controls="settings-panel" tabindex={activeTab === tab.id ? 0 : -1} onclick={() => selectTab(tab.id)}>{tab.label}</button>
-      {/each}
+      <div class="tabs" role="tablist" aria-label="Settings categories" aria-orientation={narrow.current ? 'horizontal' : 'vertical'} use:keyboardScope={tabKeys}>
+        {#each tabs as tab (tab.id)}
+          <button id="settings-tab-{tab.id}" role="tab" aria-selected={activeTab === tab.id} aria-controls="settings-panel" tabindex={activeTab === tab.id ? 0 : -1} onclick={() => selectTab(tab.id)}>{tab.label}</button>
+        {/each}
+      </div>
     </div>
-
-    <div bind:this={content} id="settings-panel" class="content" role="tabpanel" aria-labelledby="settings-tab-{activeTab}" tabindex="0">
-      <div class="panel-body">
-      {#if activeTab === 'appearance'}
-        <section aria-labelledby="appearance-title">
-          <h2 id="appearance-title">Appearance</h2>
-          <label><input type="checkbox" bind:checked={coversOnly} /> Only show albums with cover</label>
-          <label><input type="checkbox" bind:checked={motion} /> Motion</label>
-          <details>
-            <summary>Background customization</summary>
-            <div class="detail-body">
-              <label><input type="checkbox" bind:checked={bg.scroll} /> Background scrolls with the cards</label>
-              <label><input type="checkbox" bind:checked={bg.tile} disabled={bg.material !== 'custom' && bg.material !== 'noise'} /> Tile the image / SVG background</label>
-              <div class="import">
-                <span class="k">Custom image / SVG background</span>
-                <input bind:this={backgroundFile} hidden type="file" accept="image/svg+xml,image/png,image/jpeg,image/webp" onchange={(event) => { const file = event.currentTarget.files?.[0]; if (file) load(file); event.currentTarget.value = ''; }} />
-                <Button variant="outline" size="sm" onclick={() => backgroundFile.click()}>Choose file</Button>
-                <input class="text-input" type="text" aria-label="Paste SVG or CSS background" placeholder="Or paste SVG / CSS" bind:value={paste} spellcheck="false" onchange={() => paste.trim() && load(paste)} />
-                {#if bg.custom}<Button variant="outline" size="sm" onclick={clearBackground}>Clear</Button>{/if}
-                {#if bad}<span class="err" role="alert">Choose an SVG, PNG, JPEG or WebP image.</span>{/if}
-              </div>
-            </div>
-          </details>
-        </section>
-
-      {:else if activeTab === 'analysis'}
-        <AnalysisSettings />
-      {:else if activeTab === 'activity'}
-        <ActivityPanel entries={activity.entries} onundo={undo} />
-        {#if activity.error}<p class="err" role="alert">{activity.error}</p>{/if}
-        {#if activity.entries.length < activity.total}
-          <div class="activity-pagination">
-            <Button variant="outline" size="sm" aria-disabled={activity.loadingOlder} onclick={showOlder}>
-              {activity.loadingOlder ? 'Loading…' : 'Show older'}
-            </Button>
-          </div>
-        {/if}
-      {:else if activeTab === 'notices'}
-        <ThirdPartyNotices notices={THIRD_PARTY_NOTICES} />
-      {:else}
-        <section class="advanced" aria-labelledby="advanced-title">
-          <h2 id="advanced-title">Advanced &amp; network</h2>
-          {#if window.desktop}
-            <ProfileSettings portalTarget={dialog} />
-            <label><input type="checkbox" checked={desktop.status?.frame ?? true} onchange={(event) => window.desktop!.setFrame(event.currentTarget.checked)} /> Native window frame</label>
+    <button class="close" aria-label="Close settings" title="Close settings" onclick={close}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+    </button>
+    <div class="pane">
+      <h2>{tabs.find(tab => tab.id === activeTab)?.label}</h2>
+      <div bind:this={content} id="settings-panel" class="content" role="tabpanel" aria-labelledby="settings-tab-{activeTab}" tabindex="0">
+        {#if activeTab === 'library'}
+          {#if window.desktop}<LibraryFolders advanced={catalogOffered ? albumChoice : undefined} />{/if}
+          {#if manageOffered || (catalogOffered && !desktop.status)}
+            <SettingGroup title="Songs & albums">
+              {#if manageOffered}
+                <SettingRow label="Song information" help="Find and fix missing details. Your music files are never modified."
+                  details="See every song with its metadata, and correct one song or many at once. Changes are listed in Activity, where you can undo them.">
+                  {#snippet control()}<Button size="sm" onclick={() => onmanage?.()}>Manage library</Button>{/snippet}
+                </SettingRow>
+              {/if}
+              {#if catalogOffered && !desktop.status}
+                <details class="setting-disclosure"><summary>Advanced</summary>{@render albumChoice()}</details>
+              {/if}
+            </SettingGroup>
           {/if}
-          {#if catalogOffered}
-            <div class="catalog-choice">
-              <label><input type="checkbox" checked={catalogSource.enabled} onchange={(event) => chooseCatalogSetting(event.currentTarget.checked)} /> Browse albums as Kept identified them</label>
-              <p class="help">Albums follow your files, so they keep their tags when the music server renames them, and corrections can be undone. Turn off to browse the music server's own list. <span role="status">{catalogSource.enabled ? CATALOG_STATUS[catalogSource.fallback] : ''}</span></p>
-            </div>
-          {/if}
-          <LookupToggle value={consent.lookup} onchange={setLookupConsent} />
-          {#if consent.error}<p class="err" role="alert">{consent.error}</p>{/if}
+          <!-- Sound analysis runs in the desktop app's background worker. -->
+          {#if window.musicJobs}<AnalysisSettings />{/if}
+        {:else if activeTab === 'online'}
+          <SettingGroup title="Album and song details">
+            <LookupToggle value={consent.lookup} onchange={setLookupConsent} />
+            {#if consent.error}<p class="setting-error" role="alert">{consent.error}</p>{/if}
+            <SoundSettings />
+          </SettingGroup>
           {#if assistantAvailable()}<AssistantSettings />{/if}
           <SpotifySettings />
-          <div class="server">
-            <span class="k">Server</span>
-            <span class="v">{session.base}</span>
-          </div>
-            <details>
-              <summary>Playback diagnostics</summary>
-              <div class="detail-body">
-                <p class="help">The last 100 playback events stay on this device. Includes track IDs and playback state, without credentials or account details.</p>
-                <Button variant="outline" onclick={downloadPlaybackLog}>Download playback log</Button>
-              </div>
+        {:else if activeTab === 'activity'}
+          <ActivityPanel entries={activity.entries} onundo={undo} />
+          {#if activity.error}<p class="setting-error" role="alert">{activity.error}</p>{/if}
+          {#if activity.entries.length < activity.total}
+            <div class="activity-pagination">
+              <Button variant="outline" size="sm" aria-disabled={activity.loadingOlder} onclick={showOlder}>
+                {activity.loadingOlder ? 'Loading…' : 'Show older'}
+              </Button>
+            </div>
+          {/if}
+        {:else if activeTab === 'about'}
+          <ProfileSettings portalTarget={dialog} />
+          <SettingGroup title="Help and licences">
+            <SettingRow label="Server" help={session.base} />
+            <SettingRow label="Playback diagnostics" help="The last 100 playback events stay on this device. Includes track IDs and playback state, without credentials or account details.">
+              {#snippet control()}<Button variant="outline" size="sm" onclick={downloadPlaybackLog}>Download playback log</Button>{/snippet}
+            </SettingRow>
+            <details class="setting-disclosure licences">
+              <summary>Third-party licences</summary>
+              <div class="setting-more"><ThirdPartyNotices notices={THIRD_PARTY_NOTICES} /></div>
             </details>
-        </section>
-      {/if}
+          </SettingGroup>
+        {:else}
+          <SettingGroup>
+            <SettingRow label="Only show albums with cover" checked={coversOnly} onchange={checked => (coversOnly = checked)} />
+            <SettingRow label="Motion" help="The covers drift slightly as the pointer moves." checked={motion} onchange={checked => (motion = checked)} />
+            {#if window.desktop}<SettingRow label="Native window frame" help="Show your system's title bar around Kept." checked={desktop.status?.frame ?? true} onchange={checked => void window.desktop!.setFrame(checked)} />{/if}
+          </SettingGroup>
+          <SettingGroup title="Background">
+            <SettingRow label="Custom image" help="An SVG, PNG, JPEG or WebP image, or SVG or CSS copied from a generator.">
+              {#snippet control()}
+                {#if bg.custom}<Button variant="ghost" size="sm" onclick={clearBackground}>Clear</Button>{/if}
+                <Button variant="outline" size="sm" onclick={() => backgroundFile.click()}>Choose file</Button>
+              {/snippet}
+              <div class="setting-more">
+                <input bind:this={backgroundFile} hidden type="file" accept="image/svg+xml,image/png,image/jpeg,image/webp" onchange={(event) => { const file = event.currentTarget.files?.[0]; if (file) load(file); event.currentTarget.value = ''; }} />
+                <input class="setting-input" type="text" aria-label="Paste SVG or CSS background" placeholder="Or paste SVG / CSS" bind:value={paste} spellcheck="false" onchange={() => paste.trim() && load(paste)} />
+              </div>
+              {#if bad}<p class="setting-error" role="alert">Choose an SVG, PNG, JPEG or WebP image.</p>{/if}
+            </SettingRow>
+            <SettingRow label="Tile the image" checked={bg.tile} disabled={bg.material !== 'custom' && bg.material !== 'noise'} onchange={checked => (bg.tile = checked)} />
+            <SettingRow label="Scroll with the covers" checked={bg.scroll} onchange={checked => (bg.scroll = checked)} />
+          </SettingGroup>
+        {/if}
       </div>
     </div>
   </div>
@@ -228,65 +250,46 @@
     border-radius: calc(var(--ui-radius) + 4px);
     box-shadow: 0 24px 72px #0009;
     box-sizing: border-box;
-    width: min(820px, calc(100vw - 32px));
+    width: min(860px, calc(100vw - 32px));
     max-width: none;
-    height: min(640px, calc(100dvh - 64px));
+    height: min(720px, calc(100dvh - 48px));
     max-height: none;
     padding: 0;
     overflow: visible;
-    font: 14px/1.5 var(--ui-font);
+    font: 14px/20px var(--ui-font);
   }
   .settings-dialog::backdrop { background: #08080db8; }
-  .frame { display: flex; flex-direction: column; height: 100%; overflow: hidden; border-radius: inherit; }
-  .header { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 26px 16px; }
-  h1 { margin: 0; font-size: 22px; line-height: 1.2; font-weight: 650; letter-spacing: -.025em; }
-  h2 { margin: 0 0 12px; font-size: 16px; font-weight: 600; letter-spacing: -.015em; }
-  .close { display: grid; place-items: center; flex: 0 0 40px; width: 40px; height: 40px; border: 1px solid transparent; border-radius: var(--ui-radius); background: transparent; color: var(--ui-text-muted); cursor: pointer; }
+  .frame { position: relative; display: flex; height: 100%; overflow: hidden; border-radius: inherit; }
+  .rail { display: flex; flex: 0 0 176px; flex-direction: column; gap: 14px; box-sizing: border-box; padding: 18px 10px; border-right: 1px solid var(--ui-border); background: color-mix(in srgb, var(--ui-muted) 32%, var(--ui-surface)); }
+  h1 { margin: 0; padding: 0 10px; font-size: 18px; line-height: 24px; font-weight: 650; letter-spacing: -.02em; }
+  .tabs { display: flex; flex-direction: column; gap: 2px; }
+  .tabs button { min-height: 34px; padding: 0 10px; border: 0; border-radius: var(--ui-radius); background: transparent; color: var(--ui-text-muted); font: inherit; text-align: left; cursor: pointer; }
+  .tabs button:hover { color: var(--ui-text); background: color-mix(in srgb, var(--ui-muted) 60%, transparent); }
+  .tabs button[aria-selected="true"] { color: var(--ui-text); background: var(--ui-muted); font-weight: 600; }
+  .pane { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+  h2 { flex-shrink: 0; margin: 0; padding: 18px 64px 10px 24px; font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: -.015em; }
+  .close { position: absolute; top: 12px; right: 14px; z-index: 1; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--ui-radius); background: transparent; color: var(--ui-text-muted); cursor: pointer; }
   .close:hover { background: var(--ui-muted); color: var(--ui-text); }
   .close svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-  .close:focus-visible, .tabs button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
-  .tabs { flex-shrink: 0; display: flex; gap: 6px; padding: 0 26px; border-bottom: 1px solid var(--ui-border); }
-  .tabs button { position: relative; min-height: 46px; padding: 0 14px; border: 0; border-radius: var(--ui-radius) var(--ui-radius) 0 0; background: transparent; color: var(--ui-text-muted); font: inherit; cursor: pointer; }
-  .tabs button:hover { color: var(--ui-text); background: color-mix(in srgb, var(--ui-muted) 60%, transparent); }
-  .tabs button[aria-selected="true"] { color: var(--ui-text); }
-  .tabs button[aria-selected="true"]::after { position: absolute; right: 10px; bottom: -1px; left: 10px; height: 2px; background: var(--ui-accent); content: ''; }
-  .content { flex: 1; min-height: 0; margin: 6px 6px 8px; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; scrollbar-width: thin; scrollbar-color: var(--ui-border) var(--ui-surface); scroll-padding-block: 18px; }
-  .panel-body { padding: 18px 14px 24px; }
-  .activity-pagination { margin-block-start: 0.75rem; overflow-anchor: none }
-  section { display: flex; flex-direction: column; gap: 8px; }
-  label { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
-  input[type="checkbox"] { flex-shrink: 0; margin: 0; width: 18px; height: 18px; accent-color: var(--ui-accent); cursor: pointer; }
-  input:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 3px; }
-  summary:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; border-radius: var(--ui-radius); }
-  details { margin-top: 10px; border-top: 1px solid var(--ui-border); }
-  summary { min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 550; cursor: pointer; list-style: none; color: var(--ui-text-muted); }
-  summary::-webkit-details-marker { display: none; }
-  summary::after { content: ''; width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); transition: transform 180ms ease-out; margin-right: 4px; }
-  details[open] > summary::after { transform: rotate(225deg); }
-  summary:hover, details[open] > summary { color: var(--ui-text); }
-  .detail-body { display: flex; flex-direction: column; gap: 10px; padding: 6px 0 12px; }
-  .detail-body :global([data-slot="button"]) { align-self: flex-start; }
-  .help { margin: 0; color: var(--ui-text-muted); font-size: 13px; line-height: 1.6; max-width: 72ch; }
-  .import { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 14px 0 0; }
-  .import .k { flex-basis: 100%; }
-  .text-input { box-sizing: border-box; width: min(260px, 100%); min-width: 0; padding: 9px 12px; border: 1px solid var(--ui-border); border-radius: var(--ui-radius); background: var(--ui-muted); color: var(--ui-text); font: inherit; caret-color: var(--ui-accent); }
-  .text-input::placeholder { color: var(--ui-text-muted); opacity: 1; }
-  label:has(input:disabled) { color: var(--ui-text-muted); cursor: default; }
-  input:disabled { opacity: .5; }
-  .err { color: #ffb8ad; }
-  .k { color: var(--ui-text-muted); }
-  .v { min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-  .server { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
-  .catalog-choice { display: flex; flex-direction: column; gap: 2px; }
-  .catalog-choice .help { padding-left: 30px; }
-  @media (max-width: 600px) {
-    .settings-dialog { width: calc(100vw - 20px); height: min(640px, calc(100dvh - 20px)); }
-    .header { padding: 16px 18px 12px; }
-    .tabs { gap: 2px; padding: 0 12px; }
-    .tabs button { flex: 1; padding: 0 6px; }
-    .panel-body { padding: 14px 6px 20px; }
-    .content :global([data-slot="button"]), .text-input { min-height: 44px; }
-    .content :global(.library-select-field input), .content :global(.library-select-field button) { min-height: 44px; }
+  .close:focus-visible, .tabs button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+  .content { display: flex; flex: 1; flex-direction: column; gap: 20px; min-height: 0; box-sizing: border-box; padding: 4px 12px 20px 24px; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--ui-border) var(--ui-surface); scroll-padding-block: 18px; }
+  .content:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+  .content > :global(*) { flex-shrink: 0; }
+  /* Settings are read, not glanced at: their quiet text is brighter than elsewhere. */
+  .content { --ui-text-muted: color-mix(in srgb, var(--ui-text) 86%, var(--ui-surface)); }
+  .activity-pagination { overflow-anchor: none }
+  /* The sections move above the settings. */
+  @media (max-width: 720px) {
+    .settings-dialog { width: calc(100vw - 20px); height: min(680px, calc(100dvh - 20px)); }
+    .frame { flex-direction: column; }
+    .rail { flex: none; gap: 8px; padding: 14px 8px 0; border-right: 0; border-bottom: 1px solid var(--ui-border); }
+    .tabs { flex-direction: row; gap: 0; }
+    .tabs button { position: relative; flex: 1 1 auto; min-height: 44px; padding: 0 4px; text-align: center; }
+    .tabs button[aria-selected="true"] { background: transparent; }
+    .tabs button[aria-selected="true"]::after { position: absolute; right: 6px; bottom: -1px; left: 6px; height: 2px; background: var(--ui-accent); content: ''; }
+    .close { top: 4px; right: 4px; width: 44px; height: 44px; }
+    /* The selected section says the same right above. */
+    h2 { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .content { padding: 14px 8px 20px 16px; }
   }
-  @media (prefers-reduced-motion: reduce) { summary::after { transition: none; } }
 </style>

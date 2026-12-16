@@ -15,7 +15,7 @@ export const TRAIT_MIN = 0
 export const TRAIT_MAX = 100
 export const TRAIT_FIELD_PREFIX = 'trait.'
 export const CHANGE_KINDS = ['merge', 'split', 'rename', 'set-field']
-export const CHANGE_OPERATION_KINDS = ['set-field', 'lock-field', 'merge-albums', 'split-album', 'move-track', 'relink-provider']
+export const CHANGE_OPERATION_KINDS = ['set-field', 'lock-field', 'merge-albums', 'split-album', 'move-track', 'relink-provider', 'revert-fields']
 // Locking these fields of a subject locks its album membership and its provider links.
 export const MEMBERSHIP_LOCK_FIELD = 'tracks'
 export const LINKS_LOCK_FIELD = 'links'

@@ -92,7 +92,30 @@ export const catalogStandIn = () => {
   const trackOf = async assetId => { const [, albumId, n] = /^asset-(album:album-\d+)-(\d)$/.exec(assetId) ?? []; const album = (await load()).map(shape).find(a => a.id === albumId); return album && { album, n: Number(n), tags: { title: `Catalog song ${albumId.replace(/^album:album-/, '')} take ${n}`, artist: album.artist } }; };
   const applyTrack = (change, undo, only, onlyAsset) => { for (const op of change.operations) { const assetId = op.assetId ?? change.assetId; if (op.undone !== !undo || (only && op.field !== only) || (onlyAsset && assetId !== onlyAsset)) continue; const fields = trackFields[assetId] ??= {}; if (undo && op.before === op.tags) delete fields[op.field]; else fields[op.field] = undo ? op.before : op.after; op.undone = undo; } changed(); };
   const words = q => q.toLowerCase().split(/\s+/).filter(Boolean);
+  // The songs of the editor (Manage library): one row per fixture track, without genre, and a confirmed value once edited.
+  const FIELD_LIST = ['cover', 'album', 'albumArtist', 'compilation', 'title', 'artist', 'track', 'disc', 'bpm', 'genre', 'year', 'composer', 'comment'], SONG_MISSING = ['cover', 'genre', 'bpm', 'composer', 'comment', 'disc'];
+  const songEdits = {};
+  const songRows = async () => (await load()).map(shape).flatMap(album => tracksOf(album).map(track => {
+    const set = songEdits[track.assetId] ?? {}, missing = SONG_MISSING.filter(name => !set[name]);
+    return { assetId: track.assetId, albumId: album.id, filename: `0${track.track} ${track.title}.flac`, path: `Synthetic/${album.artist}/${album.title}`, available: true, hasCover: false, missing, edits: Object.keys(set).length ? ['confirmed'] : ['unedited'],
+      states: Object.fromEntries(Object.keys(set).map(name => [name, 'confirmed'])), values: { album: album.title, albumArtist: album.artist, compilation: false, title: track.title, artist: album.artist, track: track.track, year: album.year, ...set } };
+  }));
+  const songMatches = (rows, { text = '', missing = [], edits = [] } = {}) => rows.filter(row => words(text).every(word => JSON.stringify(row.values).toLowerCase().includes(word)) && (!missing.length || missing.some(name => row.missing.includes(name))) && (!edits.length || edits.some(kind => row.edits.includes(kind))));
+  const songCounts = rows => { const count = names => rows.filter(row => names.some(name => row.missing.includes(name))).length; return { songs: rows.length, incomplete: count(['genre']), missing: Object.fromEntries(FIELD_LIST.map(name => [name, count([name])])), missingGroups: { cover: count(['cover']), basic: count(['genre']), optional: count(['bpm']) }, edits: Object.fromEntries(['suggested', 'confirmed', 'unedited'].map(kind => [kind, rows.filter(row => row.edits.includes(kind)).length])) }; };
+  let songList = [];
+  const listed = async ids => { const rows = new Map((await songRows()).map(row => [row.assetId, row])); return ids.map(id => rows.get(id)); };
+  const inRanges = ranges => ranges.flatMap(([from, to]) => songList.slice(from, to + 1));
   w.musicCatalog = {
+    openSongs: async ({ query, keep }) => { const kept = keep ? inRanges(keep.ranges) : [], all = await songRows(), rows = songMatches(all, query); songList = rows.map(row => row.assetId); return { listId: 'songs', total: rows.length, ranges: kept.map(id => songList.indexOf(id)).filter(at => at >= 0).map(at => [at, at]), counts: songCounts(all) }; },
+    songCounts: async ({ query }) => { const all = await songRows(); return { total: songMatches(all, query).length, counts: songCounts(all) }; },
+    songWindow: async ({ offset, limit }) => ({ offset, rows: await listed(songList.slice(offset, offset + limit)) }),
+    songSelection: async ({ ranges }) => {
+      const rows = await listed(inRanges(ranges)), albums = [...new Set(rows.map(row => row.albumId))];
+      const fields = Object.fromEntries(FIELD_LIST.map(name => { const values = new Set(rows.map(row => row.values[name])); return [name, { value: values.size > 1 ? undefined : rows[0].values[name], mixed: values.size > 1, state: rows.every(row => row.states[name]) ? 'confirmed' : 'file', missing: rows.filter(row => row.missing.includes(name)).length }]; }));
+      return { songs: rows.length, away: 0, fields, sameArtist: 'yes', confirmable: true, edited: rows.some(row => Object.keys(row.states).length), song: rows.length === 1 ? rows[0] : undefined, albums: albums.map(albumId => ({ albumId, title: rows.find(row => row.albumId === albumId).values.album, selected: rows.filter(row => row.albumId === albumId).length, total: 2 })) };
+    },
+    editSongs: async ({ ranges, values = {}, batch }) => { const ids = inRanges(ranges); for (const id of ids) songEdits[id] = { ...songEdits[id], ...values }; (w.__auditSongBatches ??= []).push({ batch, ids, names: Object.keys(values) }); changed(); return { status: 'done', batch, done: 1, total: 1, songs: ids.length, albums: 1, changed: ids.length, version: state.version, applied: true }; },
+    undoSongEdit: async ({ batch }) => { const { ids, names } = w.__auditSongBatches.find(item => item.batch === batch); for (const id of ids) for (const name of names) delete songEdits[id][name]; changed(); return { undone: 1, skipped: 0, remaining: false, version: state.version, applied: true }; },
     // ?estimates=on gives every album an anchor and an estimated energy, the way the analysed library does.
     albums: async () => ({ albums: estimates ? Object.fromEntries((await load()).map(a => [a.links[0].externalId, { albumId: a.id, favorite: false, availability: 'available', traits: {} }])) : {} }), setTrait: async () => ({ applied: true }), setFavorite: async () => ({ applied: true }), migrate: async () => ({ migrated: [], pending: [] }),
     consent: async () => ({}), setConsent: async () => ({}), tool: async () => ({}), onChange: listener => { listeners.add(listener); return () => listeners.delete(listener); },

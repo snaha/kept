@@ -4,8 +4,8 @@ import { appendToSession, enqueue, play, player, beginCollectionOperation, queue
 import { type Collection, type Track } from './music';
 import { localCatalog } from './local-catalog';
 export { album, playlist, localTrack } from './local-catalog';
-import { browseCollections } from './browse-source';
-import { albumPages, artistAlbumsOf, catalogSource, chooseCatalog, fallBackToServer, resetCatalogChoice, trackPagesOf } from './catalog-source.svelte';
+import { browseCollections, wallAtRest } from './browse-source';
+import { albumPages, artistAlbumsOf, catalogAwaited, catalogReady, catalogSource, chooseCatalog, fallBackToServer, resetCatalogChoice, trackPagesOf } from './catalog-source.svelte';
 
 export type Tile = Collection;
 export const MODES = ['albums', 'playlists'] as const;
@@ -143,14 +143,23 @@ export function watchCatalog() {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const refresh = () => {
     timer = undefined;
-    if (catalogSource.active !== 'virtual' || !session.api) return;
+    if (!session.api) return;
+    if (catalogSource.active !== 'virtual') { void adopt(); return; }
     // A load in flight, or an artist the user opened, owns the list: come back when it is done rather than supersede it.
     if (library.loading || library.artistLoading) { timer = setTimeout(refresh, CATALOG_REFRESH_RETRY); return; }
     // An artist's albums picked from search are not a listing: only the open album and the search follow the change.
     if (listing) void setMode(library.mode, true); else library.revision++;
   };
+  // A library that was empty or still being read when it was loaded gets its own catalog once that is filled, at a
+  // moment when the wall can change without the user losing their place.
+  const adopt = async () => {
+    if (!catalogAwaited() || library.mode !== 'albums' || !(await catalogReady()) || !catalogAwaited() || stopped) return;
+    if (library.loading || library.artistLoading || !listing || !wallAtRest()) { timer ??= setTimeout(refresh, CATALOG_REFRESH_RETRY); return; }
+    void setMode('albums');
+  };
+  let stopped = false;
   const unwatch = window.musicCatalog?.onChange(() => { if (timer === undefined) timer = setTimeout(refresh, CATALOG_REFRESH_DELAY); });
-  return () => { unwatch?.(); clearTimeout(timer); };
+  return () => { stopped = true; unwatch?.(); clearTimeout(timer); };
 }
 
 const rnd = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];

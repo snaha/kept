@@ -22,7 +22,7 @@ import Settings from './Settings.svelte';
 import Bar from './Bar.svelte';
 import Grid from './Grid.svelte';
 import App from '../App.svelte';
-import ProfileSettings from './ProfileSettings.svelte';
+import LibraryFolders from './library-folders.svelte';
 import { desktop } from './desktop.svelte';
 import { jobs, setAnalysisHidden } from './jobs.svelte'
 import type { Collection, Track } from './music';
@@ -709,8 +709,8 @@ describe('review regressions', () => {
       const idle = (poll: (typeof statuses)[number], count = 0) => { poll.resolve(ok({ scanStatus: { scanning: false, count, lastScan: '1' } })); };
       const stop = watchScan();
       await vi.advanceTimersByTimeAsync(1000); idle(statuses[0]); await tick();
-      let view = render(ProfileSettings, {}); await tick();
-      const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.profile-settings .actions button')].find(b => b.textContent?.trim() === label)!;
+      let view = render(LibraryFolders, {}); await tick();
+      const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.library-folders button')].find(b => b.textContent?.trim() === label)!;
       const blocked = () => [button('Scan for changes').getAttribute('aria-disabled'), button('Full rescan').getAttribute('aria-disabled')];
       expect(blocked()).toEqual(['false', 'false']);
       button('Scan for changes').focus(); button('Scan for changes').click(); await tick();
@@ -722,9 +722,9 @@ describe('review regressions', () => {
       start.resolve(ok({})); await tick();
       idle(statuses[1]); await tick(); // that poll answers idle after the start resolved: it began before, so it proves nothing
       expect(blocked()).toEqual(['true', 'true']);
-      await view.unmount(); view = render(ProfileSettings, {}); await tick(); // closing and reopening Settings keeps the ownership
+      await view.unmount(); view = render(LibraryFolders, {}); await tick(); // closing and reopening Settings keeps the ownership
       expect(blocked()).toEqual(['true', 'true']);
-      const status = () => document.querySelector('.profile-settings .scan-status')!;
+      const status = () => document.querySelector('.library-folders .setting-state')!;
       expect(status().textContent).toBe('Starting a scan…');
       expect(status().getBoundingClientRect().height).toBeGreaterThan(0); // the line is reserved, so the sections below never move
       await vi.advanceTimersByTimeAsync(1000); statuses[2].reject(new Error('boom')); await tick(); // a failing poll says why the wait goes on
@@ -737,7 +737,7 @@ describe('review regressions', () => {
       failing.reject(new Error('start timed out')); await tick(); await tick();
       expect(status().textContent).toBe('The scan could not start: start timed out');
       expect(blocked()).toEqual(['false', 'false']); // a failed start releases the buttons without waiting for a poll
-      await view.unmount(); view = render(ProfileSettings, {}); await tick(); // the reason survives closing Settings, like the ownership
+      await view.unmount(); view = render(LibraryFolders, {}); await tick(); // the reason survives closing Settings, like the ownership
       expect(status().textContent).toBe('The scan could not start: start timed out');
       await vi.advanceTimersByTimeAsync(1000)
       statuses[4].resolve(ok({ scanStatus: { scanning: true, count: 3, lastScan: '3' } }))

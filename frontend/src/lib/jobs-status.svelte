@@ -6,14 +6,14 @@
   let announcement = $state('')
 
   // The background work line at the bottom of the library. Sound analysis can be paused here, or hidden;
-  // Settings > Analysis shows it again and has the rest.
+  // Settings > Library shows it again and has the rest.
   const text = $derived(jobsSummary(jobs.status, { analysisHidden: jobs.analysisHidden }))
   const analysing = $derived(!jobs.analysisHidden && !!analysisProgress(jobs.status))
   const paused = $derived(analysisPaused(jobs.status))
   const pauseError = $derived(jobs.analysisHidden ? '' : jobs.pauseError)
   function hide() {
     setAnalysisHidden(true)
-    announcement = 'Analysis progress hidden. To show it again, open Settings and choose Analysis.'
+    announcement = 'Analysis progress hidden. To show it again, open Settings and choose Library.'
     onhide?.()
   }
 </script>
@@ -23,7 +23,7 @@
     {#if text}<span role="status">{text}</span>{/if}
     {#if analysing}
       <button onclick={() => pauseAnalysis(!paused)} aria-disabled={jobs.busy} aria-label={paused ? 'Resume analysis' : 'Pause analysis'} title={paused ? 'Resume analysis' : 'Pause analysis'}><Icon name={paused ? 'play' : 'pause'} size={14} /></button>
-      <button onclick={hide} aria-label="Hide analysis progress" title="Hide. Settings > Analysis shows it again"><Icon name="close" size={14} /></button>
+      <button onclick={hide} aria-label="Hide analysis progress" title="Hide. Settings > Library shows it again"><Icon name="close" size={14} /></button>
     {/if}
     {#if pauseError}<span class="error" role="alert">{pauseError}</span>{/if}
   </div>

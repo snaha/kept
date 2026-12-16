@@ -156,7 +156,7 @@ test('actual local player works without randomUUID: collections, audio, queue oc
     m.play([unresolved]); await settle();
     assert.match(m.player.error, /unavailable/, 'an unresolved asset reports unavailable'); assert.equal(audioElements[0].src, stopped, 'and never loads audio');
 
-    const album = { id: 'album:partial', title: 'Orqevra', availability: 'partial', trackCount: 2, addedAt: 0, links: [] };
+    const album = { id: 'album:partial', title: 'Orqevra', availability: 'partial', trackCount: 2, playableCount: 1, awayCount: 0, addedAt: 0, links: [] };
     const missing = { id: 'occurrence:absent', assetId: 'asset:absent', position: 0, availability: 'missing', links: [] };
     const survivor = { id: 'occurrence:survivor', assetId: 'asset:survivor', position: 1, availability: 'available',
       links: [{ sourceId: 'navidrome', externalId: 'nd-survivor' }] };

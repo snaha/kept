@@ -109,9 +109,17 @@ test('the activity list compares each operation of a route change and undoes one
   assert.deepEqual([older.total, older.entries.map(receipt => receipt.id)], [2, [entry.id]])
 })
 
+test('the activity list names the song a change is about, and claims no earlier number', async () => {
+  const { service, bridge, blueId, propose } = await library()
+  const [, second] = (await service.getCatalogAlbum({ albumId: blueId })).album.tracks
+  await propose('repair-numbers', [{ kind: 'move-track', assetId: second.assetId, albumId: blueId, disc: 1, track: 4 }])
+  const [entry] = (await bridge.activity()).entries
+  assert.deepEqual(entry.operations, [{ index: 0, of: 'All Blues', label: 'Number', beforeUnknown: true, after: 'disc 1, track 4', undone: false }])
+})
+
 test('requests of the catalog and review operations are validated before they cross IPC', () => {
   const valid = [
-    ['catalog-albums', []], ['catalog-albums', [{ offset: 0, limit: 500, sort: 'artist' }]], ['catalog-album', [{ albumId: 'album:1' }]],
+    ['catalog-albums', []], ['catalog-albums', [{ offset: 0, limit: 500, sort: 'artist' }]], ['catalog-albums', [{ limit: 1, all: true }]], ['catalog-album', [{ albumId: 'album:1' }]],
     ['catalog-search', [{ query: 'blue', tracks: { offset: 50, limit: 50 } }]], ['playback-links', [{ assetIds: ['asset:1'] }]], ['album-review', [{ albumId: 'album:1' }]],
     ['set-field', [{ albumId: 'album:1', field: 'year', value: YEAR }]], ['lock-field', [{ albumId: 'album:1', field: 'title', locked: true }]],
     ['undo-field', [{ albumId: 'album:1', field: 'genre' }]], ['undo', [{ id: 'change:1', operations: [0] }]], ['set-trait', [{ albumId: 'album:1', trait: 'energy', value: 1 }]],
@@ -119,7 +127,7 @@ test('requests of the catalog and review operations are validated before they cr
   ]
   for (const [method, args] of valid) assert.doesNotThrow(() => validateCatalogBridgeRequest(method, args), method)
   const invalid = [
-    ['catalog-albums', [{ limit: 501 }]], ['catalog-album', [{ albumId: '/etc/passwd' }]], ['catalog-search', [{ query: 'blue', tracks: { offset: 0, limit: 101 } }]],
+    ['catalog-albums', [{ limit: 501 }]], ['catalog-albums', [{ all: 'yes' }]], ['catalog-album', [{ albumId: '/etc/passwd' }]], ['catalog-search', [{ query: 'blue', tracks: { offset: 0, limit: 101 } }]],
     ['catalog-search', [{ albums: { offset: 0, limit: 1 } }]], ['playback-links', [{ assetIds: ['../x'] }]], ['set-field', [{ albumId: 'album:1', field: 'trait.mood', value: 1 }]],
     ['set-field', [{ albumId: 'album:1', field: 'title', value: '   ' }]], ['set-field', [{ albumId: 'album:1', field: 'year', value: '1959' }]],
     ['lock-field', [{ albumId: 'album:1', field: 'tracks', locked: true }]], ['undo', [{ id: 'change:1', operations: [] }]],

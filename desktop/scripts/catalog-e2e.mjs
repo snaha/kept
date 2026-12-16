@@ -70,7 +70,7 @@ const bridge = createCatalogBridge(database.service)
 const resolver = createTrackPathResolver({ root: music, folders: [music], combined: false })
 const ingest = async songs => {
   const started = performance.now()
-  const result = await ingestLibrary({ catalog: database.store, folders: [music], songs, resolveFile: song => resolver.resolve(song).file, prefetchHashes: library.hashJobs.prefetch, hashFile: library.hashJobs.hash })
+  const result = await ingestLibrary({ catalog: database.store, folders: [music], songs, resolveFile: async song => (await resolver.resolve(song)).file, prefetchHashes: library.hashJobs.prefetch, hashFile: library.hashJobs.hash })
   const { conflicts, ...counts } = result
   return { ...counts, conflicts: conflicts.length, hashMs: Math.round(result.hashMs), ms: Math.round(performance.now() - started) }
 }

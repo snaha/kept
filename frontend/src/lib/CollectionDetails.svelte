@@ -225,7 +225,7 @@
   .notice { overflow-wrap: anywhere; color: var(--play-muted); margin: 16px 0 0; line-height: 1.6; }
   .art-stack { width: 100%; margin: auto 0; display: flex; flex-direction: column; align-items: center; gap: 16px; min-width: 0; }
   .detail-cover { display: block; width: min(100%, calc(100dvh - var(--botbar, 60px) - 64px)); aspect-ratio: 1; object-fit: contain; border-radius: 2px; }
-  .no-art.detail-cover { display: grid; place-items: center; background: var(--play-bar); padding: 24px; box-sizing: border-box; text-align: center; overflow-wrap: anywhere; }
+  .no-art.detail-cover { display: grid; place-items: end center; background: var(--cover-blank); padding: 24px; box-sizing: border-box; text-align: center; overflow-wrap: anywhere; }
   @media (max-width: 700px) {
     .album-header { padding: 16px 16px 0; }
     .heading { padding-top: 24px; }

@@ -40,7 +40,8 @@ type Choice = [CatalogKind, CatalogFallback]
 async function probe(client: ReturnType<typeof bridge>): Promise<Choice> {
   if (!client) return ['navidrome', 'unavailable']
   try {
-    const [page, jobs] = await Promise.all([client.catalogAlbums({ limit: 1 }), window.musicJobs?.status()])
+    // A library whose drives are all away is still the library: it is empty until one is back.
+    const [page, jobs] = await Promise.all([client.catalogAlbums({ limit: 1, all: true }), window.musicJobs?.status()])
     if (!page.total) return ['navidrome', 'empty']
     const ingest = jobs?.classes[INGEST_JOB_CLASS]
     const reading = !!ingest && ingest.queued + ingest.running > 0
@@ -95,6 +96,10 @@ export async function chooseCatalog(api: SubsonicAPI, isCurrent: () => boolean) 
   else use('navidrome', 'off')
   return deadline
 }
+// The music server's list stands in only until the library's own catalog is filled.
+const STANDING_IN: readonly CatalogFallback[] = ['empty', 'catching-up']
+export const catalogAwaited = () => catalogSource.enabled && catalogSource.active === 'navidrome' && STANDING_IN.includes(catalogSource.fallback)
+export const catalogReady = async () => (await probe(bridge()))[0] === 'virtual'
 /** The library's catalog failed while it was being loaded: the music server serves this load. */
 export function fallBackToServer() { lanReadiness = undefined; use('navidrome', 'failed') }
 export function setCatalogEnabled(enabled: boolean) {

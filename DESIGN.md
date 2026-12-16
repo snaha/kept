@@ -240,7 +240,7 @@ The cover button opens album detail. A separate upper-right transport button con
 
 ### Navigation
 
-The compact toolbar supplies search, Dig, collection/music filters, sort direction, grid size, display modes, and Settings. Cmd/Ctrl+K and `/` consistently target visible library Search, closing album detail first. Settings uses fixed Appearance and Advanced tabs; selection uses a narrow accent underline, with roving tab focus and arrow/Home/End navigation. ESC, the close button, and backdrop dismissal return focus to a connected prior control.
+The compact toolbar supplies search, Dig, collection/music filters, sort direction, grid size, display modes, and Settings. Cmd/Ctrl+K and `/` consistently target visible library Search, closing album detail first. Settings opens on Library and has five sections by task: Library, Online (everything that can send something to a service), Appearance, Activity and About. They are a side list on wide windows and a tab row on phones, with roving tab focus and arrow/Home/End navigation. ESC, the close button, and backdrop dismissal return focus to a connected prior control.
 
 Typing filters the current wall. Enter or Search all music shows grouped results with scrollable cover previews and a result type selector. Closing extended search keeps the query. Clearing it restores the original wall.
 
@@ -264,7 +264,7 @@ The player remains mounted once a song exists, including paused/loading states. 
 
 ### Settings
 
-Keep the centered modal, fixed header/tabs, single scrolling body, ESC/X close, and local folder/profile controls in Advanced. Appearance and diagnostics stay available. Labels and device fields wrap within the panel instead of widening it.
+Keep the centered modal, fixed section list, single scrolling body and ESC/X close. Every setting is one `setting-row`: its label, state and help on the left, its control on the right (buttons go below on phones). On/off settings are switches. Spacing is 4px from label to help, 8px between controls, 12px inside a row and 32px from one group to the next heading. Help text in Settings is brighter than muted text elsewhere. Library leads with actions: each row keeps one short line that says what it does or what it leaves alone, longer explanations open with Details, and rare choices (Full rescan, Replace, which album list to browse) sit under Advanced. What a service receives is said in the row that turns it on. Folders are in Library, the profile and diagnostics in About. Labels and device fields wrap within the panel instead of widening it.
 
 Motion supports state feedback: shared control color changes settle in (120ms), slider hover/focus grows the thumb in (140ms), and searchable menus arrive in (180ms). Values update synchronously. Respect reduced motion by removing the implemented movement/animations; the optional whole-grid drift starts off by default. A pending spinner stays distinguishable when its rotation is disabled.
 

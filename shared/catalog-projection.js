@@ -3,15 +3,18 @@
 
 import { catalogError } from './catalog-rules.js'
 import { isJunk } from './tag-repair.js'
+import { isPlaceholder } from './reconstruct-match.js'
 import { trackNumber } from './suggestion-sources.js'
 
 // Bump when the shape of a projected album changes: stored projections are then rebuilt on open.
-export const PROJECTION_FORMAT = 4
+export const PROJECTION_FORMAT = 7
 export const DEFAULT_SEARCH_LIMIT = 20
 export const MAX_SEARCH_LIMIT = 100
 export const CATALOG_SORTS = ['artist', 'title', 'added']
 export const SEARCH_KINDS = ['album', 'artist', 'track']
 export const MAX_REPORTED_DIFFERENCES = 20
+// How the music server's cover IDs for a song's own picture begin.
+const SONG_COVER = 'mf-'
 
 const MARKS = /\p{M}+/gu
 const WORD_BREAK = /[^\p{L}\p{N}]+/u
@@ -29,27 +32,57 @@ export const matchesTerms = (terms, ...texts) => {
 }
 
 const text = field => (typeof field?.value === 'string' && field.value.trim() ? field.value : undefined)
+// The music server's own words for a name the file does not have are no name.
+const name = field => (isPlaceholder(text(field)) ? undefined : text(field))
 const year = field => (Number.isSafeInteger(field?.value) && field.value > 0 ? field.value : undefined)
 // Album aliases are newest first so the window can find covers and recognize earlier IDs.
 const providerLinks = (links, kind) => links.filter(link => link.kind === kind)
   .sort((a, b) => b.linkedAt - a.linkedAt || compareText(a.sourceId, b.sourceId) || compareText(a.externalId, b.externalId))
   .map(link => ({ sourceId: link.sourceId, externalId: link.externalId }))
 
+// Whether a song's file is there to be played. Songs on a drive that is not connected are left out of browsing and
+// search, and come back with it.
+export const isConnected = track => track.availability === 'available'
+
+// The picture of an album: the one the user chose, else the album's own on the music server, which the window finds
+// through the album's link. An album the music server does not have, or knows only as the heap of songs without an
+// album, takes the picture inside one of its songs. artless: there is none, and the music server is not to be asked,
+// because it would answer with a picture of its own.
+function coverOf(view, songs, linked) {
+  const chosen = text(view.fields.cover)
+  if (chosen) return { cover: chosen }
+  const heap = songs.length > 0 && songs.every(fields => isPlaceholder(fields.album?.value))
+  if (linked && !heap) return view.fields.artwork?.value === false ? { artless: true } : {}
+  const covers = songs.map(fields => text(fields.cover)).filter(Boolean)
+  const cover = covers.find(id => id.startsWith(SONG_COVER)) ?? (heap ? undefined : covers[0])
+  return cover ? { cover } : { artless: true }
+}
+
+// What the user says of an album, else what most of its songs say once one of them was corrected, else what their tags said.
+function agreed(view, songs, field) {
+  const own = view.fields[field]
+  if (own?.changeSetId !== undefined || !songs.some(fields => fields[field]?.changeSetId !== undefined)) return own
+  return { value: mostCommon(songs.map(fields => fields[field]?.value)) }
+}
+
 // view: an AlbumView. assetOf: asset ID -> { duration, fields, availability, playbackLinks }. locks: locked
 // field names. addedAt: when the anchor was created.
 export function projectAlbum(view, assetOf, locks, addedAt) {
+  const songs = [], links = providerLinks(view.links, 'album')
   const tracks = view.tracks.map(occurrence => {
     const asset = assetOf(occurrence.assetId)
+    songs.push(asset.fields)
     return {
       id: occurrence.id, albumId: occurrence.albumId, assetId: occurrence.assetId, position: occurrence.position, disc: occurrence.disc, track: occurrence.track,
-      title: text(asset.fields.title), artist: text(asset.fields.artist), duration: asset.duration, availability: asset.availability,
+      title: text(asset.fields.title), artist: name(asset.fields.artist), duration: asset.duration, availability: asset.availability,
       links: asset.playbackLinks,
     }
   })
   return {
-    id: view.id, title: text(view.fields.title), artist: text(view.fields.artist), year: year(view.fields.year), genre: text(view.fields.genre),
-    favorite: view.favorite, availability: view.availability, traits: view.traits, locks: [...locks].sort(), links: providerLinks(view.links, 'album'),
-    addedAt, trackCount: tracks.length, tracks,
+    id: view.id, title: name(view.fields.title), folder: name(view.fields.title) === undefined ? view.folder : undefined, artist: name(view.fields.artist), year: year(agreed(view, songs, 'year')), genre: text(agreed(view, songs, 'genre')),
+    favorite: view.favorite, availability: view.availability, traits: view.traits, locks: [...locks].sort(), links, ...coverOf(view, songs, links.length > 0),
+    addedAt, trackCount: tracks.length, playableCount: tracks.filter(isConnected).length,
+    awayCount: tracks.filter(track => track.availability === 'unavailable').length, tracks,
   }
 }
 
@@ -59,16 +92,16 @@ export const albumDetail = (album, version) => ({ ...album, version })
 // What search indexes for one album: itself and each of its tracks. A track with no artist
 // of its own is found by its album's.
 export function searchRows(album) {
-  if (!album.trackCount) return []
+  if (!album.playableCount) return []
   return [
-    { kind: 'album', id: album.id, albumId: album.id, title: album.title ?? '', artist: album.artist ?? '' },
-    ...album.tracks.map(track => ({ kind: 'track', id: track.id, albumId: album.id, title: track.title ?? '', artist: track.artist ?? album.artist ?? '' })),
+    { kind: 'album', id: album.id, albumId: album.id, title: album.title ?? album.folder ?? '', artist: album.artist ?? '' },
+    ...album.tracks.filter(isConnected).map(track => ({ kind: 'track', id: track.id, albumId: album.id, title: track.title ?? '', artist: track.artist ?? album.artist ?? '' })),
   ]
 }
 
 const SORT_KEYS = {
-  artist: album => [sortKey(album.artist), album.year ?? 0, sortKey(album.title), album.id],
-  title: album => [sortKey(album.title), sortKey(album.artist), album.id],
+  artist: album => [sortKey(album.artist), album.year ?? 0, sortKey(album.title ?? album.folder), album.id],
+  title: album => [sortKey(album.title ?? album.folder), sortKey(album.artist), album.id],
 }
 export function compareAlbums(sort) {
   const keys = SORT_KEYS[sort]
@@ -86,14 +119,16 @@ export const compareArtists = (a, b) => compareText(sortKey(a.name), sortKey(b.n
 
 export const MAX_CATALOG_QUERY_LENGTH = 200
 export const MAX_TAG_LENGTH = 1000
-const TAG_TEXTS = ['title', 'artist', 'album', 'albumArtist', 'genre']
+const TAG_TEXTS = ['title', 'artist', 'album', 'albumArtist', 'genre', 'composer', 'comment', 'cover'], TAG_NUMBERS = ['year', 'bpm'], TAG_FLAGS = ['compilation', 'artwork']
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 const isTagText = value => value === undefined || (typeof value === 'string' && value.length <= MAX_TAG_LENGTH)
-export const isScanTags = tags => isObject(tags) && TAG_TEXTS.every(name => isTagText(tags[name])) && (tags.year === undefined || (Number.isSafeInteger(tags.year) && tags.year >= 0))
+export const isScanTags = tags => isObject(tags) && TAG_TEXTS.every(name => isTagText(tags[name]))
+  && TAG_NUMBERS.every(name => tags[name] === undefined || (Number.isSafeInteger(tags[name]) && tags[name] >= 0)) && TAG_FLAGS.every(name => tags[name] === undefined || typeof tags[name] === 'boolean')
 
+const isFilled = value => value !== undefined && value !== '' && value !== 0
 const mostCommon = values => {
   const counts = new Map()
-  for (const value of values) if (value !== undefined && value !== '' && value !== 0) counts.set(value, (counts.get(value) ?? 0) + 1)
+  for (const value of values) if (isFilled(value)) counts.set(value, (counts.get(value) ?? 0) + 1)
   let best
   for (const [value, count] of counts) if (best === undefined || count > counts.get(best)) best = value
   return best
@@ -105,7 +140,7 @@ const mostCommon = values => {
 // an extension or an address stuck to it; then junk. The number is never read from the copy it is stripped from, so
 // a reading always rests on two files. Among equals, the copy whose tags say the most (DESCRIBING), then its path.
 const DESCRIBING = ['title', 'artist', 'album', 'albumArtist', 'year']
-const says = value => value !== undefined && value !== '' && value !== 0 && !isJunk(String(value))
+const says = value => isFilled(value) && !isJunk(String(value))
 const completeness = tags => DESCRIBING.filter(field => says(tags[field])).length
 const byPath = (a, b) => (String(a.path ?? '') < String(b.path ?? '') ? -1 : String(a.path ?? '') > String(b.path ?? '') ? 1 : 0)
 const ADORNED = /^\s*\(?\d{1,3}\)?\s*[-–._)]\s*\S|\.(?:mp3|flac|m4a|ogg|opus|wav|aac)\s*$|(?:https?:\/\/|www\.)\S/i
@@ -122,9 +157,10 @@ function readings(copy, field, others) {
   const confirmed = numbered && (own === undefined || own === number) && others.some(other => trackNumber(other.track) === number)
   return [...confirmed && says(numbered[2]) && !ADORNED.test(numbered[2]) ? [{ value: numbered[2], rank: CONFIRMED }] : [], { value, rank: ADORNED_RANK }]
 }
+const rankedCopies = copies => copies.filter(copy => copy.tags).sort((a, b) => completeness(b.tags) - completeness(a.tags) || byPath(a, b))
 // copies: [{ tags, track?, path? }] of one asset. Returns { title, artist }.
 export function bestCopyTags(copies) {
-  const ranked = copies.filter(copy => copy.tags).sort((a, b) => completeness(b.tags) - completeness(a.tags) || byPath(a, b))
+  const ranked = rankedCopies(copies)
   const pick = field => {
     const all = ranked.flatMap(copy => readings(copy, field, ranked.filter(other => other !== copy)))
     return all.reduce((best, reading) => (reading.rank > best.rank ? reading : best), all[0] ?? { rank: JUNK_RANK }).value
@@ -132,12 +168,22 @@ export function bestCopyTags(copies) {
   return { title: pick('title'), artist: pick('artist') }
 }
 
-// What the tags of one scan say: a title and an artist per asset (from its best-tagged file), and per anchor the
-// album title, artist and year that most of its scanned files agree on.
+// What a song says about itself besides its title and artist.
+export const SONG_TAGS = Object.freeze(['year', 'genre', 'bpm', 'composer', 'comment'])
+// And what it says of its album, kept per file: it tells the songs that have no album tag of their own.
+const FILE_TAGS = [...SONG_TAGS, 'album', 'albumArtist', 'cover']
+// The value of a tag the file does not have. It is worth recording only over a value an earlier scan read, so that a
+// tag taken out of a file does not live on (see isNewReading).
+export const NO_VALUE = ''
+// latest: what the source last said of the field, undefined when it never spoke.
+export const isNewReading = (latest, value) => (latest === undefined ? value !== NO_VALUE : latest !== value)
+
+// What the tags of one scan say: per asset a title and an artist (from its best-tagged file) and its other tags, and
+// per anchor the album title, artist, year, genre and flags that most of its scanned files agree on.
 // files: [{ assetId, tags, path? }]. albumOf: asset ID -> its anchor, if any.
 export function tagObservations(files, albumOf) {
   const found = [], groups = new Map(), copies = new Map()
-  const add = (subject, field, value) => { if (value !== undefined && value !== '' && value !== 0) found.push({ subject, field, value }) }
+  const add = (subject, field, value) => { if (isFilled(value)) found.push({ subject, field, value }) }
   for (const file of files) {
     if (!file.tags) continue
     copies.set(file.assetId, [...copies.get(file.assetId) ?? [], file])
@@ -148,6 +194,8 @@ export function tagObservations(files, albumOf) {
     const subject = { kind: 'asset', id: assetId }, { title, artist } = bestCopyTags(held)
     add(subject, 'title', title)
     add(subject, 'artist', artist)
+    const ranked = rankedCopies(held)
+    for (const field of FILE_TAGS) found.push({ subject, field, value: ranked.find(copy => isFilled(copy.tags[field]))?.tags[field] ?? NO_VALUE })
   }
   for (const [id, tags] of groups) {
     const subject = { kind: 'album', id }
@@ -155,6 +203,7 @@ export function tagObservations(files, albumOf) {
     add(subject, 'artist', mostCommon(tags.map(item => item.albumArtist || item.artist)))
     add(subject, 'year', mostCommon(tags.map(item => item.year)))
     add(subject, 'genre', mostCommon(tags.map(item => item.genre)))
+    for (const flag of TAG_FLAGS) add(subject, flag, mostCommon(tags.map(item => item[flag])))
   }
   return found
 }

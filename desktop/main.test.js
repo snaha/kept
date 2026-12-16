@@ -2,15 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mainHarness, until } from './tests/main-harness.mjs';
 import { featuresFromArgv } from './feature-argument.js'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readlink, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
+import { folderSourceId } from './catalog-ingest.js'
 
 const HTTP_OK = 200
 const HTTP_BAD_REQUEST = 400
 const HTTP_NOT_FOUND = 404
 const HTTP_SERVER_ERROR = 500
+const LINK_DEADLINE_MS = 2000
 const SPOTIFY_CLIENT_ID_LENGTH = 32
 
 test('the renderer’s first Spotify status waits for the profile client ID', async () => {
@@ -259,4 +261,44 @@ test('a failed pause save preserves the worker and saved choice and analysis IPC
     state.restartError = new Error('fixture replacement sweep failed')
     assert.deepEqual(await state.handlers.get('analysis:restart')(event), { error: 'fixture replacement sweep failed' })
   } finally { await dispose() }
+})
+
+test('music folders are added and removed while the app keeps running', async () => {
+  const base = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'kept-main-folders-')))
+  const [music, drive, unplugged] = ['Music', 'Drive', 'Unplugged'].map(name => path.join(base, name))
+  for (const folder of [music, drive]) { await mkdir(folder); await writeFile(path.join(folder, 'song.flac'), '') }
+  const { state, dispose } = await mainHarness({ musicFolders: [music, unplugged] })
+  try {
+    state.finishMigration()
+    const { value: ready, error } = await state.invoke('start')
+    assert.equal(error, undefined, 'a drive that is not connected does not keep Kept from starting')
+    assert.deepEqual(ready.folderStates, { [music]: 'connected', [unplugged]: 'disconnected' })
+    const { env } = state.children[0].options
+    const linked = async () => (await Promise.all((await readdir(env.ND_MUSICFOLDER)).map(name => readlink(path.join(env.ND_MUSICFOLDER, name))))).sort()
+    assert.deepEqual(await linked(), [music, unplugged])
+    state.chosen = drive
+    assert.equal((await state.invoke('change-folder', 'add')).error, undefined)
+    assert.deepEqual(await linked(), [drive, music, unplugged].sort())
+    // The folder being played from is out of the library at once, but its files stay reachable until the song changes.
+    const play = songId => { for (const listener of state.listeners.get('jobs:playback')) listener(state.event(), { kind: 'track', songId }) }
+    state.songSources = { playing: [folderSourceId(drive)], other: [folderSourceId(music)] }
+    play('playing')
+    assert.equal((await state.invoke('change-folder', 'remove', drive)).error, undefined)
+    assert.deepEqual((await state.invoke('status')).value.musicFolders, [music, unplugged])
+    assert.deepEqual(await linked(), [drive, music, unplugged].sort())
+    // Another folder that changes meanwhile does not cut the stream either.
+    const second = path.join(base, 'Second')
+    await mkdir(second)
+    state.chosen = second
+    assert.equal((await state.invoke('change-folder', 'add')).error, undefined)
+    assert.deepEqual(await linked(), [drive, music, second, unplugged].sort())
+    play('other')
+    for (const end = Date.now() + LINK_DEADLINE_MS; (await readdir(env.ND_MUSICFOLDER)).length > 3;) {
+      assert.ok(Date.now() < end, 'the link was never removed')
+      await new Promise(setImmediate)
+    }
+    assert.equal(state.children.length, 1, 'the music server kept running')
+    assert.equal(state.children[0].exitCode, null)
+    assert.equal(state.windows.length, 1)
+  } finally { await dispose(); await rm(base, { recursive: true, force: true }) }
 })

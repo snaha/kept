@@ -2,21 +2,25 @@
 // sure that makes Kept, and when an answer that was kept is due again. Pure, so every mapping is
 // tested without a network or a file. A suggestion is never an observation: it is offered next to
 // the stored values and the user decides.
-import { MUSICBRAINZ_SOURCE_ID } from './reconstruct.js'
+import { ACOUSTID_SOURCE_ID, MUSICBRAINZ_SOURCE_ID } from './reconstruct.js'
 import { isJunk } from './tag-repair.js'
 import { candidateText } from './field-comparison.js'
 import { norm } from './reconstruct-match.js'
+import { heardRecordings } from './sound-match.js'
 
 export const TAGSMITH_SOURCE_ID = 'tagsmith'
 const MS_PER_DAY = 86400000
 // The recording database moves slowly: a month. A local read of the album folder is cheap, and the files may have been fixed by hand since.
 export const MUSICBRAINZ_TTL_DAYS = 30
 export const TAGSMITH_TTL_DAYS = 7
+export const ACOUSTID_TTL_DAYS = 30
 const SUGGESTION_FIELDS = ['title', 'artist']
 
 // ttlMs: how long a kept answer is served without asking again. online: needs the user's online-lookups consent.
+// sound: needs the user's AcoustID consent and key, and no title or artist.
 export const SUGGESTION_SOURCES = Object.freeze([
   Object.freeze({ id: MUSICBRAINZ_SOURCE_ID, label: 'MusicBrainz', ttlMs: MUSICBRAINZ_TTL_DAYS * MS_PER_DAY, online: true }),
+  Object.freeze({ id: ACOUSTID_SOURCE_ID, label: 'AcoustID', ttlMs: ACOUSTID_TTL_DAYS * MS_PER_DAY, online: false, sound: true }),
   Object.freeze({ id: TAGSMITH_SOURCE_ID, label: 'Tagsmith', ttlMs: TAGSMITH_TTL_DAYS * MS_PER_DAY, online: false }),
 ])
 
@@ -35,6 +39,13 @@ export const MB_FAR_FACTOR = 0.5
 export const MB_UNKNOWN_LENGTH_FACTOR = 0.8
 const MS_PER_SECOND = 1000
 const CONFIDENCE_DIGITS = 100
+
+// AcoustID.
+// One source, so it stays under certain, and above a text search (MB_CONFIDENCE_CEILING): it heard the song.
+export const SOUND_CONFIDENCE_CEILING = 0.92
+// One fingerprint can have several names, some of them typed wrong. A name counts when this share of the people who
+// submitted the recording gave it.
+export const SOUND_MIN_AGREEMENT = 0.7
 
 // Tagsmith has no confidence of its own: its score (score.ts) grades a whole library against an
 // answer key a person wrote, which a real library does not have. What it does say, per change, is
@@ -81,6 +92,27 @@ export function musicbrainzCandidates(matches, { duration } = {}) {
     }
   }
   return [...best.values()].sort((a, b) => b.confidence - a.confidence)
+}
+
+// The title and the artist most submissions agree on, as candidates of a track review. duration: the file's, in seconds.
+export function soundCandidates(matches, { duration } = {}) {
+  const recordings = heardRecordings(matches)
+  return ['title', 'artist'].flatMap(field => {
+    const named = recordings.filter(recording => recording[field] !== undefined)
+    const total = named.reduce((sum, recording) => sum + recording.sources, 0)
+    const groups = new Map()
+    for (const recording of named) {
+      const key = candidateText(recording[field])
+      groups.set(key, [...groups.get(key) ?? [], recording])
+    }
+    const weigh = group => group.reduce((sum, recording) => sum + recording.sources, 0)
+    const best = [...groups.values()].sort((a, b) => weigh(b) - weigh(a))[0]
+    if (!best || weigh(best) / total < SOUND_MIN_AGREEMENT) return []
+    const most = [...best].sort((a, b) => b.sources - a.sources)[0]
+    const fit = Math.max(...best.map(recording => durationFactor(duration, recording.length)))
+    const confidence = round(matches[0].score * SOUND_CONFIDENCE_CEILING * fit)
+    return [{ field, value: most[field], confidence }]
+  })
 }
 
 // A tagsmith plan for one file: its changes [{ field, from, to, source }]. Only the title and the
@@ -156,8 +188,8 @@ export const isStale = (entry, now) => now - entry.fetchedAt >= (sourceById(entr
 
 // What to serve of the kept answers [{ sourceId, query, candidates, fetchedAt }] and which sources to ask
 // again. An answer to another question is neither served nor kept. A stale one is served while it is asked
-// again. online: whether the user allows online lookups.
-export function planSuggestions({ entries, fields, now, online }) {
+// again. online: whether the user allows online lookups. sound: whether songs may and can be recognised by their sound.
+export function planSuggestions({ entries, fields, now, online, sound = false }) {
   const query = suggestionQuery(fields)
   const served = [], due = []
   for (const source of SUGGESTION_SOURCES) {
@@ -165,7 +197,7 @@ export function planSuggestions({ entries, fields, now, online }) {
     const current = entry !== undefined && entry.query === query
     if (current) for (const candidate of entry.candidates) served.push({ ...candidate, sourceId: source.id, label: typeof candidate.label === 'string' ? candidate.label : source.label })
     // MusicBrainz is asked with a title and an artist, and only with consent. Tagsmith reads the folder.
-    const askable = source.online ? online && isText(fields?.title) && isText(fields?.artist) : true
+    const askable = source.sound ? sound : source.online ? online && isText(fields?.title) && isText(fields?.artist) : true
     if (askable && (!current || isStale(entry, now))) due.push(source.id)
   }
   return { served, due, query }

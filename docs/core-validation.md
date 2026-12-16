@@ -92,7 +92,7 @@ GitHub builds had not been triggered at the time of this October 3 validation.
    play button. Check the listening icon, queue, history and the bottom Menu.
 5. Try Dig Random pick and your own album tags/favorites. Quit and reopen using
    the launcher; folder selections, history and saved preferences should remain.
-6. Report any problem with the build identifier in **Settings → Advanced**,
+6. Report any problem with the build identifier in **Settings → About**,
    the action taken and the expected result. Validate the core candidate independently; Spotify integration follows in its
    separate stacked branch.
 

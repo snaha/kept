@@ -112,7 +112,11 @@ export type ScanSnapshot = {
   files: ScanFile[]
 }
 // What the scanner read from the file's tags. Stored as observations of the scanned source.
-export type ScanTags = { title?: string; artist?: string; album?: string; albumArtist?: string; year?: number; genre?: string }
+export type ScanTags = {
+  title?: string; artist?: string; album?: string; albumArtist?: string; year?: number; genre?: string; bpm?: number; composer?: string; comment?: string
+  cover?: string // the music server's ID for the song's picture
+  compilation?: boolean; artwork?: boolean // of the album: whether it is by several artists, and whether it has a cover of its own
+}
 // An asset whose provider album disagrees with its anchor. Nothing is merged or split.
 export type ScanConflict = { assetId: string; albumId: string; providerAlbumId: string; linkedAlbumId?: string }
 export type ScanResult = { assetIds: string[]; albumIds: string[]; conflicts: ScanConflict[] }
@@ -159,6 +163,7 @@ export type AssetView = Asset & {
 }
 export type AlbumView = {
   id: string
+  folder?: string // the one folder the songs are in, when they share one
   favorite: boolean
   availability: Availability | 'partial'
   traits: TraitValues
@@ -181,14 +186,18 @@ export type ChangeAuthor = { kind: 'user' } | { kind: 'route'; id: string } | { 
 export type ChangeOperation =
   // 'trait.<name>' is a hand-set trait and 'favorite' the favourite: both are user decisions and
   // only the user may set them. No value clears the field.
-  | { kind: 'set-field'; subject: EntityRef; field: string; value?: JsonValue }
+  | { kind: 'set-field'; subject: EntityRef; field: string; value?: JsonValue; lock?: true } // lock: and nothing automatic changes it again; the user only
   // Only the user locks. A locked field refuses automated changes. The field 'tracks' of an
   // album locks its membership, and 'links' its provider links.
   | { kind: 'lock-field'; subject: EntityRef; field: string; locked: boolean }
   | { kind: 'merge-albums'; into: string; from: string[] }
-  | { kind: 'split-album'; albumId: string; assetIds: string[] } // the assets move to a new anchor
+  // The assets move to a new anchor, which starts with the given fields.
+  | { kind: 'split-album'; albumId: string; assetIds: string[]; fields?: Record<string, JsonValue> }
   | { kind: 'move-track'; assetId: string; albumId: string; disc?: number; track?: number }
   | { kind: 'relink-provider'; sourceId: string; linkKind: 'album' | 'track'; externalId: string; subject: EntityRef }
+  // The fields read as their sources say again: overrides and locks go, and a song's 'track' and 'disc' are the file's
+  // own. An automated value taken back this way is not applied by its route again.
+  | { kind: 'revert-fields'; subject: EntityRef; fields: string[] }
 export type ChangeOperationKind = ChangeOperation['kind']
 // Names a registered source or a stored observation. The service reads the evidence class
 // from it, so an author can never claim a class. Exactly one of the two IDs is given.
@@ -207,6 +216,8 @@ export type ChangeSetInput = {
   // still applied with nothing built on it. The value then joins that change set, which keeps
   // its ID and the value from before it. When it cannot, this one is committed on its own.
   amends?: string
+  // Change sets that are one edit to the user, such as one that is too large for a single set. undoBatch takes them all back.
+  batch?: string
 }
 // 'superseded': every effect was overwritten by later change sets. 'suppressed': an automated
 // change the user undid, which its route may not apply again.
@@ -252,6 +263,7 @@ export type UndoRequest = {
   author?: ChangeAuthor // the user when absent
   undoneAt: number
 }
+export type UndoBatchResult = { undone: number; skipped: number; remaining: boolean; before?: number; version: number }
 export type UndoResult =
   // changeSets: the one asked for, then every dependent undone with it.
   | { status: 'undone'; changeSets: ChangeSet[]; version: number }
@@ -278,6 +290,7 @@ export type CatalogTrack = {
 export type CatalogAlbum = {
   id: string
   title?: string
+  folder?: string // what to call an album without a title: the folder its songs are in
   artist?: string
   year?: number
   genre?: string
@@ -286,8 +299,12 @@ export type CatalogAlbum = {
   traits: TraitValues
   locks: string[] // locked fields, sorted
   links: CatalogLink[]
+  cover?: string // the cover to show when it is not the one behind the album's link: chosen by the user, or inside a song
+  artless?: boolean // there is no cover
   addedAt: number // when the anchor was created
   trackCount: number
+  playableCount: number // the songs whose files are there right now
+  awayCount: number // the songs on a drive that is not connected: they are left out until it is
   version: number // the catalog version at which this album last changed
 }
 export type CatalogAlbumDetail = CatalogAlbum & { tracks: CatalogTrack[] }
@@ -323,12 +340,16 @@ export interface CatalogService {
   commitChangeSet(input: ChangeSetInput): Promise<CommitResult>
   undoChangeSet(request: UndoRequest): Promise<UndoResult>
   // Undoes the newest applied operation that wrote the field.
+  // Undoes the change sets of a batch, newest first, a few per call: call again while remaining is true. What was
+  // changed since, or is built on, is left alone and counted as skipped.
+  undoBatch(request: { batch: string; undoneAt: number; before?: number }): Promise<UndoBatchResult>
   undoField(request: { subject: EntityRef; field: string; cascade?: boolean; undoneAt: number }): Promise<UndoResult>
   getChangeSet(request: { id: string }): Promise<{ changeSet?: ChangeSet }>
   // Newest first.
   listChangeSets(request: { offset?: number; limit?: number }): Promise<{ changeSets: ChangeSet[]; total: number; version: number }>
   // The read model. Albums with no track are not listed.
-  listCatalogAlbums(request: { offset?: number; limit?: number; sort?: CatalogSort; artist?: string }): Promise<{ albums: CatalogAlbum[]; total: number; version: number }>
+  // Albums with a song that can be played. all: also those whose files are not connected.
+  listCatalogAlbums(request: { offset?: number; limit?: number; sort?: CatalogSort; artist?: string; all?: boolean }): Promise<{ albums: CatalogAlbum[]; total: number; version: number }>
   getCatalogAlbum(request: { albumId: string }): Promise<{ album?: CatalogAlbumDetail; version: number }>
   // Every word of the query must start a word of the title or the artist. Case and accents are ignored.
   searchCatalog(request: { query: string; kinds?: CatalogSearchKind[]; limit?: number; offset?: number }): Promise<{ albums: CatalogAlbum[]; artists: CatalogArtist[]; tracks: CatalogTrack[]; version: number }>

@@ -146,7 +146,7 @@
       {#if player.song}
         <span class="left">
           {#if playingCover && playingCover !== failedCover}<img src={playingCover} alt="" onerror={() => (failedCover = playingCover)} />
-          {:else}<span class="cover-fallback" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="16" cy="16" r="12"/><circle cx="16" cy="16" r="8"/><circle cx="16" cy="16" r="2"/></svg></span>{/if}
+          {:else}<span class="cover-fallback" aria-hidden="true"></span>{/if}
           <span class="meta"><b>{player.song.title}</b> <span>{player.song.artist}{#if player.song.album}{' · '}{player.song.album}{/if}</span></span>
         </span>
       {:else}
@@ -202,7 +202,7 @@
   .bar .btns button, .volume button, .volume :global([data-slot=slider]) { pointer-events: auto; }
   .bar .left { flex: 1; min-width: 0; max-width: calc(50% - min(14%, 180px) - 72px); display: flex; align-items: center; align-self: stretch; gap: 8px; padding: 0 8px; margin-left: -16px; text-align: left; }
   .bar img, .cover-fallback { width: 64px; height: 64px; object-fit: cover; flex-shrink: 0; border-radius: 2px; }
-  .cover-fallback { display: grid; place-items: center; color: var(--play-muted); background: var(--play-surface); }
+  .cover-fallback { display: grid; place-items: center; background: var(--cover-blank); }
   .meta { min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 15px; } .meta b, .meta span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .meta b { font-weight: 600; } .meta span { color: #ccc; font-size: 14px; }
   .ctl { position: absolute; z-index: 1; left: 50%; top: 6px; transform: translateX(-50%); display: grid; justify-items: center; gap: 5px; }
   .btns { display: flex; align-items: center; gap: 4px; }

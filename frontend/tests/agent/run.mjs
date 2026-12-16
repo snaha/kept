@@ -327,34 +327,44 @@ try {
     run('wait', '500');
     assert(`document.querySelector(${JSON.stringify(button('Settings'))}).getAttribute('aria-pressed')==='true'`, 'Settings must show selected state');
     capture(size, 'settings');
-    assert(`document.querySelector('.settings-dialog h2')?.textContent==='Appearance'`, 'Everyday appearance controls must come first');
+    assert(`document.querySelector('.settings-dialog h2')?.textContent==='Library'`, 'Settings must open on the music library');
     assert(`Array.from(document.querySelectorAll('.settings-dialog details')).every(details=>!details.open)`, 'Secondary settings must start collapsed');
     assert(`(() => { const dialog=document.querySelector('.settings-dialog'); const r=dialog.getBoundingClientRect(); return dialog.matches(':modal') && r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight && Math.abs(r.x+r.width/2-innerWidth/2)<1 && Math.abs(r.y+r.height/2-innerHeight/2)<1; })()`, 'Settings must be a centered modal bounded by the viewport');
-    run('focus', '#settings-tab-appearance');
-    run('press', 'ArrowRight');
-    assert(`document.activeElement.id==='settings-tab-advanced' && document.activeElement.getAttribute('aria-selected')==='true'`, 'Settings arrows must focus and select core categories');
-    assert(`!window.spotify && !window.spotifyCapture && !document.querySelector('#settings-tab-spotify') && document.querySelector('.profile-settings').innerText.includes('/synthetic/Music')`, 'Core Settings must expose local folders without provider setup');
-    run('click', '.profile-settings button:text-is("Add music folder")');
+    run('focus', '#settings-tab-library');
+    run('press', 'ArrowDown');
+    assert(`document.activeElement.id==='settings-tab-online' && document.activeElement.getAttribute('aria-selected')==='true'`, 'Settings arrows must focus and select categories');
+    run('press', 'ArrowLeft');
+    assert(`document.activeElement.id==='settings-tab-library' && document.activeElement.getAttribute('aria-selected')==='true'`, 'Settings arrows must work in both directions');
+    assert(`(() => { const tabs=document.querySelector('.settings-dialog .tabs'); return tabs.scrollWidth<=tabs.clientWidth && [...tabs.children].every(tab=>tab.getBoundingClientRect().right<=innerWidth); })()`, 'Every settings category must be visible');
+    assert(`!window.spotify && !window.spotifyCapture && !document.querySelector('#settings-tab-spotify') && document.querySelector('.library-folders').innerText.includes('/synthetic/Music')`, 'Core Settings must expose local folders without provider setup');
+    run('click', '.library-folders button:text-is("Add music folder")');
     run('wait', '--fn', `document.querySelector('.consent-dialog')?.open`);
     assert(`window.__auditDesktopCommands.every(command=>command[0]!=='changeFolder') && document.querySelector('.consent-dialog').matches(':modal')`, 'Adding a folder must ask the lookup question before changing folders');
     run('click', '.consent-dialog button:text-is("Stay offline")');
     run('wait', '--fn', `window.__auditDesktopCommands.some(command=>command[0]==='changeFolder' && command[1]==='add')`);
     assert(`!document.querySelector('.consent-dialog')?.open`, 'The consent step must close after an answer');
-    run('click', '.profile-settings button:text-is("Add music folder")');
+    run('click', '.library-folders button:text-is("Add music folder")');
     run('wait', '--fn', `window.__auditDesktopCommands.filter(command=>command[0]==='changeFolder' && command[1]==='add').length===2`);
     assert(`!document.querySelector('.consent-dialog')?.open`, 'The lookup question must be asked once');
-    assert(`document.querySelector('#settings-tab-advanced').getAttribute('aria-selected')==='true' && document.querySelector('.settings-dialog .advanced')`, 'Advanced settings must be reachable');
+    assert(`document.documentElement.scrollWidth<=innerWidth && document.querySelector('.library-folders').scrollWidth<=document.querySelector('.library-folders').clientWidth`, 'The folder settings must fit the window');
+    capture(size, 'settings-folders');
+    for (const tab of ['online', 'appearance']) {
+      run('click', `#settings-tab-${tab}`);
+      capture(size, `settings-${tab}`);
+    }
+    run('click', '#settings-tab-about');
+    assert(`document.querySelector('#settings-tab-about').getAttribute('aria-selected')==='true' && document.querySelector('.settings-dialog .profile-settings')`, 'About must show the profile and build');
     assert(`document.documentElement.scrollWidth<=innerWidth`, 'Settings must fit the window');
-    capture(size, 'settings-advanced');
-    evaluate(`window.__settingsWidth=document.querySelector('.advanced').getBoundingClientRect().width`);
-    run('click', '.advanced > details:nth-of-type(1) summary');
-    assert(`(() => { const section=document.querySelector('.advanced').getBoundingClientRect(); return [...document.querySelectorAll('.advanced > details')].every(details=>Math.abs(details.getBoundingClientRect().right-section.right)<1) && Math.abs(section.width-window.__settingsWidth)<1; })()`, 'Expanded settings dividers must span the section without scrollbar layout shifts');
+    capture(size, 'settings-about');
+    evaluate(`window.__settingsWidth=document.querySelector('.profile-settings').getBoundingClientRect().width`);
+    run('click', '.profile-settings > details > summary');
+    assert(`(() => { const section=document.querySelector('.profile-settings').getBoundingClientRect(); return [...document.querySelectorAll('.settings-dialog .setting-group > details')].every(details=>Math.abs(details.getBoundingClientRect().right-section.right)<1) && Math.abs(section.width-window.__settingsWidth)<1; })()`, 'Expanded settings dividers must span the section without scrollbar layout shifts');
     evaluate(`document.querySelector('.settings-dialog .content').scrollTop=9999`);
-    assert(`(() => { const scroller=document.querySelector('.settings-dialog .content').getBoundingClientRect(); const button=document.querySelector('.advanced .detail-body button:last-child'); const r=button.getBoundingClientRect(); return r.bottom<=scroller.bottom-12 && button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)); })()`, 'The final settings action must remain reachable with bottom breathing room');
-    capture(size, 'settings-advanced-expanded');
+    assert(`(() => { const scroller=document.querySelector('.settings-dialog .content').getBoundingClientRect(); const last=document.querySelector('.settings-dialog .licences > summary'); const r=last.getBoundingClientRect(); return r.bottom<=scroller.bottom-12 && last.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)); })()`, 'The final settings action must remain reachable with bottom breathing room');
+    capture(size, 'settings-about-expanded');
     run('click', '#settings-tab-appearance');
     assert(`document.querySelector('.settings-dialog .content').scrollTop===0`, 'Switching settings categories must start at the top');
-    run('click', '#settings-tab-advanced');
+    run('click', '#settings-tab-about');
     run('focus', button('Close settings'));
     for (let index=0; index<10; index++) run('press', 'Tab');
     assert(`!!document.activeElement.closest('.settings-dialog')`, 'Tab focus must stay inside Settings');
@@ -643,7 +653,36 @@ try {
       assert(`window.__auditCommands.filter(command => command[0] === 'play').length === 1 && !document.querySelector('.browse').classList.contains('hidden')`, 'One completed touch must start playback once, then reveal chrome')
       capture(size, 'touch-first-play')
     }
-    run('reload')
+    // Manage library: from Settings, over the synthetic catalog. Select, filter, edit several songs, undo, and back to Settings' opener.
+    const baseUrl = process.env.MUSIC_AUDIT_URL || `http://127.0.0.1:${process.env.MUSIC_AUDIT_PORT || 4178}`
+    run('open', `${baseUrl}/?catalog=bridge`)
+    run('wait', '.tile-wrap')
+    run('click', button('Settings'))
+    run('click', '#settings-tab-library')
+    capture(size, 'settings-library')
+    assert(`(() => { const choices=[...document.querySelectorAll('.settings-dialog .setting')].filter(row=>row.textContent.includes('as Kept identified them')); return choices.length===1 && choices[0].closest('.library-folders details')?.open===false; })()`, 'The album list choice must be under Advanced, closed at first')
+    run('click', '.library-folders details > summary')
+    capture(size, 'settings-library-advanced')
+    run('click', '.library-folders details > summary')
+    run('click', '.settings-dialog button:text-is("Manage library")')
+    run('wait', '#song-row-3')
+    assert(`document.querySelectorAll('[id^=song-row-]').length < 100 && document.querySelector('.manage .total').textContent === '480 songs'`, 'The song list must hold every song and draw only those in view')
+    evaluate(`document.querySelector('#song-row-0').click(); document.querySelector('#song-row-1').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))`)
+    run('wait', '--fn', `document.querySelector('.manage .panel h2')?.textContent === 'Editing 2 songs'`)
+    capture(size, 'manage-library')
+    assert(`(() => { const r = document.querySelector('.manage .panel').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1 && document.documentElement.scrollWidth <= innerWidth })()`, 'The editor panel must fit the window')
+    evaluate(`(() => { const label = [...document.querySelectorAll('.manage .panel label')].find(item => item.textContent.trim() === 'Genre'); const input = document.getElementById(label.htmlFor); input.focus(); input.value = 'Dub'; input.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    run('press', 'Enter')
+    run('wait', '--fn', `document.querySelector('.manage .notice')?.textContent.includes('Changed 2 songs')`)
+    run('click', '.manage .notice button:text-is("Undo")')
+    run('wait', '--fn', `document.querySelector('.manage .notice')?.textContent.includes('Undone')`)
+    run('focus', '.manage [role="grid"]')
+    run('press', 'Escape')
+    assert(`!!document.querySelector('.manage') && !document.querySelector('.manage [aria-selected="true"]')`, 'Escape must clear the selection before it closes the editor')
+    capture(size, 'manage-library-list')
+    run('press', 'Escape')
+    assert(`!document.querySelector('.manage') && !document.querySelector('.browse').inert`, 'Escape must close the editor and give the library back')
+    run('open', baseUrl)
     run('wait', '.tile-wrap')
     run('click', button('Dig songs from current view'))
     run('wait', '.bar .btns button[aria-label="Pause"]')

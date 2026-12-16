@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { accessSync, constants, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 
+export const MAX_MUSIC_FOLDERS = 32
 export const profileMusicFolders = config => config.musicFolders ?? (config.musicFolder ? [config.musicFolder] : []);
 const contains = (parent, child) => {
   const relative = path.relative(parent, child);
@@ -9,7 +10,7 @@ const contains = (parent, child) => {
 };
 
 export function normalizeMusicFolders(folders, dataDirectory) {
-  if (!Array.isArray(folders) || !folders.length || folders.length > 32) throw new Error('Choose at least one music folder (up to 32).');
+  if (!Array.isArray(folders) || !folders.length || folders.length > MAX_MUSIC_FOLDERS) throw new Error(`Choose at least one music folder (up to ${MAX_MUSIC_FOLDERS}).`);
   const roots = folders.map(folder => {
     if (typeof folder !== 'string' || !path.isAbsolute(folder)) throw new Error('Choose an available music folder.');
     try {
@@ -24,10 +25,19 @@ export function normalizeMusicFolders(folders, dataDirectory) {
   return [...new Set(roots)].filter((root, index, unique) => !unique.some((parent, other) => other !== index && contains(parent, root)));
 }
 
+// Adds one folder to the ones there are. Only the new one has to be there: the others may be on a drive that is not.
+export function addMusicFolder(folders, folder, dataDirectory) {
+  const [added] = normalizeMusicFolders([folder], dataDirectory)
+  const all = [...new Set([...folders, added])]
+  if (all.length > MAX_MUSIC_FOLDERS) throw new Error(`Choose up to ${MAX_MUSIC_FOLDERS} music folders.`)
+  return all.filter(candidate => !all.some(parent => parent !== candidate && contains(parent, candidate)))
+}
+
 export const musicFolderLinkName = folder => `folder-${createHash('sha256').update(folder).digest('hex').slice(0, 16)}`;
 
-export function prepareMusicRoot(directory, folders, combined = false) {
-  if (folders.length === 1 && !combined) return folders[0];
+// The folder the music server reads: one link per music folder. Adding or removing a folder changes a link and needs a
+// scan, not a restart. A link may point at a drive that is not there.
+export function prepareMusicRoot(directory, folders) {
   const root = path.join(directory, 'music-folders');
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const links = new Map(folders.map(folder => [musicFolderLinkName(folder), folder]));

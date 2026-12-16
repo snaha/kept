@@ -58,6 +58,18 @@ contextBridge.exposeInMainWorld('musicCatalog', {
   applyTrackReview: request => catalogCall('apply-track-review', request),
   albumSuggestions: request => catalogCall('album-suggestions', request),
   applyAlbumSuggestions: request => catalogCall('apply-album-suggestions', request),
+  openSongs: request => catalogCall('open-songs', request),
+  songCounts: request => catalogCall('song-counts', request),
+  songWindow: request => catalogCall('song-window', request),
+  songSelection: request => catalogCall('song-selection', request),
+  editSongs: request => catalogCall('edit-songs', request),
+  continueSongEdit: request => catalogCall('continue-song-edit', request),
+  undoSongEdit: request => catalogCall('undo-song-edit', request),
+  saveCover: async bytes => {
+    const reply = await ipcRenderer.invoke('covers:save', bytes)
+    if (reply.error) throw new Error(reply.error)
+    return reply.value
+  },
   onChange: callback => {
     const listener = () => callback()
     ipcRenderer.on('catalog:changed', listener)
@@ -107,6 +119,38 @@ contextBridge.exposeInMainWorld('musicAssistant', {
   save: change => assistantCall('save', change),
   ask: request => assistantCall('ask', request),
   cancel: id => assistantCall('cancel', id),
+})
+
+// "Tidy up library", the run and what it found (desktop/tidy-up.js).
+const tidyCall = async (operation, request) => {
+  const reply = await ipcRenderer.invoke(`tidy:${operation}`, request)
+  if (reply.error) throw new Error(reply.error)
+  return reply.value
+}
+contextBridge.exposeInMainWorld('musicTidy', {
+  status: () => tidyCall('status'),
+  start: request => tidyCall('start', request),
+  stop: () => tidyCall('stop'),
+  resume: () => tidyCall('resume'),
+  close: () => tidyCall('close'),
+  closeGrouping: () => tidyCall('close-grouping'),
+  onChange: callback => {
+    const listener = (_event, status) => callback(status)
+    ipcRenderer.on('tidy:changed', listener)
+    return () => ipcRenderer.removeListener('tidy:changed', listener)
+  },
+})
+
+// Recognising songs by their sound. The AcoustID key is typed once into Settings and kept by the main process.
+const soundCall = async (operation, request) => {
+  const reply = await ipcRenderer.invoke(`sound:${operation}`, request)
+  if (reply.error) throw new Error(reply.error)
+  return reply.value
+}
+contextBridge.exposeInMainWorld('musicSound', {
+  status: () => soundCall('status'),
+  save: key => soundCall('save', key),
+  clear: () => soundCall('clear'),
 })
 
 // Spotify, playback only. The main process holds the tokens: the window gets a status and a few commands.

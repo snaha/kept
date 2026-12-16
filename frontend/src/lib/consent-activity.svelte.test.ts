@@ -46,10 +46,10 @@ describe('lookup toggle', () => {
     expect(onchange.mock.calls).toEqual([['online'], ['offline']])
   })
 
-  it('lives in Advanced settings and keeps the stored answer', async () => {
-    render(Settings, { coversOnly: false, motion: true, initialTab: 'advanced', onclose: () => {} }); await tick()
-    const box = document.querySelector<HTMLInputElement>('.lookup input')!
-    expect(document.querySelector('.lookup .help')?.textContent).toMatch(/track titles.*MusicBrainz release IDs/)
+  it('lives in Online settings and keeps the stored answer', async () => {
+    render(Settings, { coversOnly: false, motion: true, initialTab: 'online', onclose: () => {} }); await tick()
+    const box = document.querySelector<HTMLInputElement>('#settings-panel [role=switch]')!
+    expect(document.getElementById(box.getAttribute('aria-describedby')!)?.textContent).toMatch(/track titles.*MusicBrainz release IDs/)
     expect(box.checked).toBe(false)
     box.click(); await tick()
     expect(consent.lookup).toBe('online')

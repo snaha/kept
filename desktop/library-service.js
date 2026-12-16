@@ -2,7 +2,7 @@ import { createHashJobs } from './hash-jobs.js'
 import { createLibraryJobClasses } from './library-job-classes.js'
 import { LibraryWorker } from './library-worker.js'
 import { ProcessExecutor } from './library-process.js'
-import { createReconstructJobs } from './reconstruct-jobs.js'
+import { createClaims, createReconstructJobs } from './reconstruct-jobs.js'
 import { ResourcePolicy } from './resource-policy.js'
 import { SUGGEST_CLASS } from './track-suggestions.js'
 
@@ -11,17 +11,18 @@ const PLAYBACK_KINDS = ['state', 'track-start', 'stall']
 // Everything background: the job queue's worker, the resource policy that puts playback first, and the
 // scanner's hashing on top of them. store: the catalog store. fork: starts a worker process (see library-process.js).
 // analysis: from createAnalysis (analysis-jobs.js), when sound analysis is part of this profile.
+// sound: () => the tools for recognising songs by their sound, or undefined (sound-settings.js).
 // idleMs: how long a worker process with nothing to do is kept (library-process.js).
 export function createLibraryService({
-  store, fork, onProgress, onError, onCatalogChange, onSuggestionsChange, appVersion, now = Date.now,
-  policy = new ResourcePolicy({ now }), classes = createLibraryJobClasses({ onCatalogChange, onSuggestionsChange, appVersion }), analysis, idleMs,
+  store, fork, onProgress, onError, onCatalogChange, onSuggestionsChange, appVersion, sound, now = Date.now,
+  policy = new ResourcePolicy({ now }), claims = createClaims(), classes = createLibraryJobClasses({ onCatalogChange, onSuggestionsChange, appVersion, sound, claims }), analysis, idleMs,
 }) {
   const worker = new LibraryWorker({ store, classes: analysis ? [...classes, analysis.jobClass] : classes, policy, now, onProgress, onError, executorFor: name => new ProcessExecutor({ fork, name, idleMs }) })
   let analysisPaused = false, restarting
   let decision = ''
   const key = snapshot => `${snapshot.mode}:${snapshot.dutyCycle}:${snapshot.concurrency}`
   return {
-    worker, policy, hashJobs: createHashJobs(worker), reconstruct: createReconstructJobs({ worker, store }),
+    worker, policy, hashJobs: createHashJobs(worker), reconstruct: createReconstructJobs({ worker, store, claims }),
     // The track review's suggestions: running jobs are dropped when the user withdraws online lookups.
     suggest: { interrupt: () => worker.interruptClass(SUGGEST_CLASS) },
     start: () => worker.start(),

@@ -21,9 +21,10 @@ export const CATALOG_BRIDGE_METHODS = Object.freeze({
   'album-review': 'albumReview', 'set-field': 'setField', 'lock-field': 'lockField', 'undo-field': 'undoField',
   'track-review': 'trackReview', 'apply-track-review': 'applyTrackReview',
   'album-suggestions': 'albumSuggestions', 'apply-album-suggestions': 'applyAlbumSuggestions',
+  'open-songs': 'openSongs', 'song-counts': 'songCounts', 'song-window': 'songWindow', 'song-selection': 'songSelection', 'edit-songs': 'editSongs', 'continue-song-edit': 'continueSongEdit', 'undo-song-edit': 'undoSongEdit',
 })
 // The operations after which every window shows something else.
-export const CATALOG_CHANGING_OPERATIONS = Object.freeze(['undo', 'set-field', 'lock-field', 'undo-field', 'apply-track-review', 'apply-album-suggestions'])
+export const CATALOG_CHANGING_OPERATIONS = Object.freeze(['undo', 'set-field', 'lock-field', 'undo-field', 'apply-track-review', 'apply-album-suggestions', 'edit-songs', 'continue-song-edit', 'undo-song-edit'])
 // The album fields a user may correct, lock and take back in the album details.
 export const REVIEW_FIELDS = Object.freeze(['title', 'artist', 'year', 'genre'])
 // The track fields a user may review against what the sources say.
@@ -94,7 +95,7 @@ export function validateCatalogBridgeRequest(method, args) {
   if ((method === 'activity' || method === 'catalog-albums') && request === undefined) return undefined
   if (!isObject(request)) fail()
   if (method === 'catalog-albums' && !((request.offset === undefined || isCount(request.offset)) && (request.limit === undefined || isLimit(request.limit, MAX_ALBUM_PAGE))
-    && (request.sort === undefined || typeof request.sort === 'string')
+    && (request.sort === undefined || typeof request.sort === 'string') && (request.all === undefined || typeof request.all === 'boolean')
     && (request.artist === undefined || (typeof request.artist === 'string' && request.artist.trim() && request.artist.length <= MAX_TAG_LENGTH)))) fail()
   // A track's field is taken back by its asset, an album's by its anchor.
   if (method === 'undo-field' && request.albumId === undefined) return isCatalogId(request.assetId) && TRACK_REVIEW_FIELDS.includes(request.field) ? request : fail()
@@ -104,6 +105,8 @@ export function validateCatalogBridgeRequest(method, args) {
   if (method === 'apply-album-suggestions' && !(isCatalogId(request.albumId) && Array.isArray(request.items) && request.items.length > 0 && request.items.length <= MAX_ALBUM_SUGGESTIONS
     && request.items.every(isSuggestionItem) && isOncePerField(request.items) && isChangeId(request.changeId))) fail()
   if (method === 'apply-track-review' && !(isTrackValues(request.values) && isChangeId(request.changeId))) fail()
+  // The store checks the rest of what the editor asks, next to the songs it is about (desktop/song-store.js).
+  if (method === 'undo-song-edit' && !(isCatalogId(request.batch) && (request.before === undefined || isCount(request.before)))) fail()
   if (method === 'similar-albums' && (!isCatalogId(request.albumId) || Object.keys(request).length !== 1)) fail()
   if (method === 'catalog-search' && !(typeof request.query === 'string' && Object.keys(SEARCH_PAGES).every(kind => isSearchPage(request[kind])))) fail()
   if (method === 'playback-links' && !(Array.isArray(request.assetIds) && request.assetIds.length <= MAX_PLAYBACK_LINKS && request.assetIds.every(isCatalogId))) fail()
@@ -137,33 +140,45 @@ function describeOperation(operation, nameOf) {
   if (kind === 'merge-albums') return { summary: `Merged ${operation.from.length + 1} albums into ${nameOf({ kind: 'album', id: operation.into })}` }
   if (kind === 'split-album') return { summary: `Split ${operation.assetIds.length === 1 ? 'a track' : `${operation.assetIds.length} tracks`} out of ${nameOf({ kind: 'album', id: operation.albumId })}` }
   if (kind === 'move-track') return { summary: `Moved a track to ${nameOf({ kind: 'album', id: operation.albumId })}` }
+  if (kind === 'revert-fields') return { summary: `Went back to the file’s details for ${nameOf(operation.subject)}` }
   return { summary: `Linked ${nameOf(operation.subject)} to the music server` }
 }
 
+const finishedEdit = result => (result.status === 'choose' ? result : { ...result, applied: result.status === 'done' && result.changed > 0 })
 const capital = text => text.charAt(0).toUpperCase() + text.slice(1)
 const shown = value => (value === undefined || typeof value === 'object' ? undefined : typeof value === 'number' ? String(Math.round(value)) : String(value))
 const yesNo = value => (value === true ? 'Yes' : 'No')
 const lockState = locked => (locked ? 'Locked' : 'Open to changes')
+// The song an operation is about, if it is about one. A page of the activity list names this many besides those of its albums.
+const assetOf = operation => operation.assetId ?? (operation.subject?.kind === 'asset' ? operation.subject.id : undefined)
+const MAX_NAMED_SONGS = 300
 // One operation as the comparison shows it: what it is, and the value before and after.
-function compareOperation({ operation, before }, nameOf) {
+function compareOperation({ operation, before }, nameOf, songOf) {
   const { kind } = operation
+  const assetId = assetOf(operation)
+  const song = assetId === undefined ? {} : { of: songOf(assetId) }
   if (kind === 'set-field') {
     const trait = traitOfField(operation.field)
     if (operation.field === FAVORITE_FIELD) return { label: 'Favourite', before: yesNo(before), after: yesNo(operation.value) }
-    return { label: capital(trait ?? operation.field), before: shown(before), after: shown(operation.value) }
+    return { ...song, label: capital(trait ?? operation.field), before: shown(before), after: shown(operation.value) }
   }
-  if (kind === 'lock-field') return { label: `Lock on the ${operation.field}`, before: lockState(!operation.locked), after: lockState(operation.locked) }
+  if (kind === 'lock-field') return { ...song, label: `Lock on the ${operation.field}`, before: lockState(!operation.locked), after: lockState(operation.locked) }
   const albumName = id => nameOf({ kind: 'album', id })
   if (kind === 'merge-albums') return { label: 'Albums', before: [operation.into, ...operation.from].map(albumName).join(' + '), after: albumName(operation.into) }
   if (kind === 'split-album') {
     const count = operation.assetIds.length
     return { label: 'Tracks', before: albumName(operation.albumId), after: `${albumName(operation.albumId)} and a new album of ${count === 1 ? '1 track' : `${count} tracks`}` }
   }
-  if (kind === 'move-track') return { label: 'Track', after: albumName(operation.albumId) }
+  // With a number it is the track's place that changes, not only its album. The ledger does not say where it was.
+  if (kind === 'move-track') {
+    const place = [operation.disc !== undefined && `disc ${operation.disc}`, operation.track !== undefined && `track ${operation.track}`].filter(Boolean)
+    return place.length ? { ...song, label: 'Number', beforeUnknown: true, after: place.join(', ') } : { ...song, label: 'Album', beforeUnknown: true, after: albumName(operation.albumId) }
+  }
+  if (kind === 'revert-fields') return { ...song, label: 'File details', after: operation.fields.join(', ') }
   return { label: 'Music server link', after: nameOf(operation.subject) }
 }
 
-export function createCatalogBridge(service, { now = Date.now, providerSourceId = NAVIDROME_SOURCE_ID, tools, estimates, soundSimilarity, suggestions, newId = () => `${CHANGE_ID_PREFIX}${globalThis.crypto.randomUUID()}` } = {}) {
+export function createCatalogBridge(service, { now = Date.now, providerSourceId = NAVIDROME_SOURCE_ID, songs, tools, estimates, soundSimilarity, suggestions, newId = () => `${CHANGE_ID_PREFIX}${globalThis.crypto.randomUUID()}` } = {}) {
   // The anchor of a provider album, once a scan has linked it. Before the first scan the provider is not registered.
   const anchorOf = async providerAlbumId => {
     try { return (await service.resolveProviderId({ sourceId: providerSourceId, kind: 'album', externalId: providerAlbumId })).subject }
@@ -302,7 +317,7 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
     async albums() {
       const albums = {}
       for (let offset = 0; ; offset += MAX_ALBUM_PAGE) {
-        const page = await service.listCatalogAlbums({ offset, limit: MAX_ALBUM_PAGE, sort: 'added' })
+        const page = await service.listCatalogAlbums({ offset, limit: MAX_ALBUM_PAGE, sort: 'added', all: true })
         for (const album of page.albums) {
           const state = { albumId: album.id, favorite: album.favorite, availability: album.availability, traits: album.traits }
           for (const link of album.links) if (link.sourceId === providerSourceId) albums[link.externalId] = state
@@ -451,10 +466,18 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
     // Receipts of what changed, newest first.
     async activity({ offset = 0, limit = ACTIVITY_PAGE } = {}) {
       const { changeSets, total } = await service.listChangeSets({ offset, limit })
-      const titles = new Map()
+      const titles = new Map(), songTitles = new Map()
       const subjects = changeSets.flatMap(changeSet => changeSet.operations.map(item => item.operation))
         .flatMap(operation => [operation.subject, ...[operation.into, operation.albumId].filter(Boolean).map(id => ({ kind: 'album', id }))]).filter(subject => subject?.kind === 'album')
-      for (const { id } of subjects) if (!titles.has(id)) titles.set(id, (await service.getCatalogAlbum({ albumId: id })).album?.title)
+      for (const { id } of subjects) {
+        if (titles.has(id)) continue
+        const { album } = await service.getCatalogAlbum({ albumId: id })
+        titles.set(id, album?.title)
+        for (const track of album?.tracks ?? []) songTitles.set(track.assetId, track.title)
+      }
+      const unnamed = [...new Set(changeSets.flatMap(changeSet => changeSet.operations.map(item => assetOf(item.operation))))].filter(id => id !== undefined && !songTitles.get(id))
+      await Promise.all(unnamed.slice(0, MAX_NAMED_SONGS).map(async assetId => { songTitles.set(assetId, (await service.getAsset({ assetId })).asset?.fields?.title?.value) }))
+      const songOf = assetId => songTitles.get(assetId) ?? 'A song'
       const nameOf = subject => (subject.kind === 'album' ? titles.get(subject.id) ?? 'an album' : 'a track')
       const entries = changeSets.map(changeSet => {
         const [first, ...others] = changeSet.operations
@@ -468,7 +491,7 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
           route: author.kind === 'user' ? undefined : author.route ?? author.id,
           summary: changeSet.summary ?? (others.length ? `${described.summary} and ${others.length} more` : described.summary),
           detail: blocked ? BLOCKED_DETAIL : changeSet.state === 'suppressed' ? SUPPRESSED_DETAIL : described.detail, undone, undoable: !undone && !blocked,
-          operations: changeSet.operations.map((item, index) => ({ index, ...compareOperation(item, nameOf), undone: item.state === 'undone' })),
+          operations: changeSet.operations.map((item, index) => ({ index, ...compareOperation(item, nameOf, songOf), undone: item.state === 'undone' })),
         }
       })
       return { entries, total }
@@ -477,6 +500,18 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
     async undo({ id, operations }) {
       const result = await service.undoChangeSet({ id, operations, undoneAt: now() })
       return result.status === 'undone' ? { status: 'undone' } : { status: 'blocked', reason: result.reason, blockedBy: result.blockedBy }
+    },
+    // The editor's list of songs. applied: the change is complete, so every window shows something else.
+    openSongs: request => songs.openSongs(request),
+    songCounts: request => songs.songCounts(request),
+    songWindow: request => songs.songWindow(request),
+    songSelection: request => songs.songSelection(request),
+    editSongs: async request => finishedEdit(await songs.editSongs({ ...request, now: now() })),
+    continueSongEdit: async ({ batch }) => finishedEdit(await songs.continueSongEdit({ batch })),
+    // Undoes a part of an edit: called again with before until nothing remains.
+    async undoSongEdit({ batch, before }) {
+      const result = await service.undoBatch({ batch, before, undoneAt: now() })
+      return { ...result, applied: !result.remaining }
     },
     // Traits computed from the sound of each analysed album, by anchor ID. A view for display and Dig, not a decision.
     estimatedTraits: async () => ({ albums: estimates ? await estimates.estimate() : {} }),

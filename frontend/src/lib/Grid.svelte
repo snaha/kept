@@ -4,7 +4,7 @@
   import { onDestroy, onMount, untrack, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { createBrowseView } from './browse-view.svelte';
-  import { registerBrowseSource } from './browse-source';
+  import { registerBrowseSource, registerWallRest } from './browse-source';
   import { followJobs } from './jobs.svelte';
   import JobsStatus from './jobs-status.svelte';
   import { readPreference, writePreference } from './preferences';
@@ -30,6 +30,9 @@
   import { hasSource } from './traits';
   import { albumPlays, catalog, dig, digActive, digScore, resetDig, metadata, hasTraitReadings, traitReadings, warmColors, coverRevision } from './discovery.svelte';
   import CollectionDetails from './CollectionDetails.svelte';
+  import ManageLibrary from './manage-library.svelte';
+  import TidyCard from './tidy-card.svelte';
+  import { tidy } from './tidy.svelte';
   import Settings from './Settings.svelte';
   import { assistantAvailable, openAssistant } from './assistant.svelte';
   import { desktop } from './desktop.svelte';
@@ -157,7 +160,7 @@
   // the album view stays under the visualizer, as the expanded player does
   $effect(() => { if (player.queueOpen) library.details = undefined; }); // share and the visualizer open over the album, it stays underneath
   const docked = $derived(player.queueOpen && wideQueue.current)
-  const covered = $derived(!!library.details || (player.queueOpen && !docked))
+  const covered = $derived(!!library.details || player.view === 'songs' || (player.queueOpen && !docked))
   const currentDetails = $derived.by(() => { const selected = library.details; return selected ? library.tiles.find(tile => tile.id === selected.id) || selected : null; });
   const filtersOpen = $derived(toolbar.mode === 'filters');
   let discoveryId = $state('');
@@ -190,6 +193,7 @@
       randomSeed, showFilter, favoritesOnly, coversOnly, dig.moodOn, dig.mood, dig.energy, dig.familiarity, dig.acoustic, dig.vocal]),
   }));
   const shown = $derived(view.collections);
+  onMount(() => registerWallRest(() => !extended && !query.trim() && !library.details && (!scroller || scroller.scrollTop === 0)));
   onMount(() => registerBrowseSource(() => extended ? catalogSearch.collections : view.collections));
   onMount(followJobs);
   function filterChanged() { cancelReveal(); previousBrowse = undefined; revealMessage = ''; scrollTop = 0; library.details = undefined; player.view = ''; scroller?.scrollTo({ top: 0 }); }
@@ -425,8 +429,14 @@
     controlsFocused = target instanceof Element && !!target.closest('.browse, .library-select-menu') && target.matches(':focus-visible');
     if (target instanceof Element && target.matches('[aria-label="Search library"]')) { library.details = undefined; toolbar.mode = 'library'; }
   }
-  let settingsTab = $state('appearance');
-  function open(view: 'settings') { settingsTab = 'appearance'; player.viewFrom = 'right'; player.view = rightView === view ? '' : view; closeModes(); }
+  // Empty: Settings opens where it thinks best.
+  let settingsTab = $state('');
+  function open(view: 'settings') { settingsTab = ''; player.viewFrom = 'right'; player.view = rightView === view ? '' : view; closeModes(); }
+  // Every music folder is on a drive that is not there.
+  const foldersAway = $derived.by(() => {
+    const states = Object.values(desktop.status?.folderStates ?? {})
+    return states.length > 0 && states.every(state => state === 'disconnected' || state === 'empty')
+  })
   async function chooseMusicFolder() {
     try { await window.desktop!.changeFolder('add'); }
     catch (error) { library.error = (error as Error).message; }
@@ -605,7 +615,7 @@
       <p>Add a music folder to start your collection.</p>
       <button onclick={chooseMusicFolder}>Add music folder</button>
     {:else if window.desktop && desktop.status?.musicFolder && !library.tiles.length && library.mode === 'albums'}
-      <p>{library.scan.error || library.error ? 'Your music folder could not be loaded.' : !library.scan.checked ? 'Checking your music folder…' : library.scan.scanning ? 'Your collection is being indexed. Albums will appear here as they’re found.' : 'No music was found in this folder.'}</p>
+      <p>{foldersAway ? 'Your music folder is not connected. Connect its drive and your albums will return.' : library.scan.error || library.error ? 'Your music folder could not be loaded.' : !library.scan.checked ? 'Checking your music folder…' : library.scan.scanning ? 'Your collection is being indexed. Albums will appear here as they’re found.' : 'No music was found in this folder.'}</p>
       {#each desktop.status.musicFolders as folder (folder)}<p style:overflow-wrap="anywhere">{folder}</p>{/each}
       <button onclick={chooseMusicFolder}>Add music folder</button>
     {:else}
@@ -621,7 +631,9 @@
 {#if currentDetails}{#key currentDetails.id}<CollectionDetails tile={currentDetails} onclose={() => (library.details = undefined)} />{/key}{/if}
 {#if library.error || library.scan.error}<div class="library-status" role="alert">{library.error || library.scan.error}</div>{/if}
 
-{#if player.view === 'settings'}<Settings bind:coversOnly bind:motion initialTab={settingsTab} onclose={() => (player.view = '')} />{/if}
+{#if player.view === 'settings'}<Settings bind:coversOnly bind:motion initialTab={settingsTab} onclose={() => { if (player.view === 'settings') player.view = ''; }} onmanage={() => { settingsTab = 'library'; player.view = 'songs'; }} />{/if}
+{#if player.view === 'songs'}<ManageLibrary onclose={() => (player.view = '')} />{/if}
+{#if window.musicTidy}<TidyCard left={player.view === 'songs'} onreview={query => { tidy.query = query; player.view = 'songs'; }} onsettings={() => { settingsTab = 'online'; player.view = 'settings'; }} />{/if}
 
 <style>
   .scroll {
@@ -723,6 +735,7 @@
 
   }
   .tile { all: unset; display: block; cursor: pointer; position: relative; width: 100%; height: 100%; overflow: hidden; background: #191919; border-radius: 2px; box-shadow: 0 3px 6px #0004; }
+  .coverless .tile, .coverless .result-art { background: var(--cover-blank); }
   .playlist .tile { background: repeating-linear-gradient(45deg, #303570 0 2px, #525caa 2px 4px); }
   .playlist-title {
     position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);

@@ -39,11 +39,13 @@ interaction assertions do not establish a comparison pass against approved art.
 
 ## Settings and display
 
-- [ ] Settings is centered with fixed Appearance/Advanced tabs, one scroll area,
+- [ ] Settings is centered with a fixed list of sections (a tab row on phones), one scroll area,
       full-width dividers and accessible bottom actions. ESC/X/backdrop close it.
 - [ ] Arrow/Home/End navigate category tabs; Tab/Shift+Tab stay in the modal,
       excluding controls inside closed disclosures. Close restores its trigger.
-- [ ] Folder/profile controls show actual roots, selected profile and build.
+- [ ] Library shows the actual music folders and Scan for changes; Full rescan, Replace and
+      the album list choice are under Advanced, and each Details opens and closes without moving what is above it; Online shows what
+      each service receives and whether it is on; About shows the selected profile and build.
 - [ ] Library/Layout/Background/Theme menus open on click, dismiss outside/Escape,
       and keep focus visible. Simple/Advanced sliders answer input immediately.
 - [ ] Studio, Classic, Neon and Coss fit at all four sizes. No clipping, overlap,

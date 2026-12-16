@@ -260,7 +260,7 @@
   .clear-history { border: 0; background: transparent; color: var(--play-muted); font-size: 12px; min-height: 44px; padding: 8px; border-radius: 4px; }
   .recent-song { grid-template-columns: 44px minmax(0, 1fr) auto; }
   .history-cover { width: 44px; height: 44px; object-fit: contain; border-radius: 2px; }
-  .placeholder { background: var(--play-line); }
+  .placeholder { background: var(--cover-blank); }
   time { color: var(--play-muted); font-size: 11px; max-width: 90px; text-align: right; font-variant-numeric: tabular-nums; }
   .pending { display: grid; place-items: center; } .pending svg { animation: spin 900ms linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .pending svg { animation: none; } }
