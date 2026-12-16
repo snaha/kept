@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, type Snippet } from 'svelte';
   import { dig, digActive, resetDig, choosePreset, presets } from './discovery.svelte';
   import Slider from './ui/slider.svelte';
   import Icon from './ui/icon.svelte';
   import TraitMarker from './trait-marker.svelte';
-  let { matches, total, tagged, estimated = 0, onrandom }: { matches: number; total: number; tagged: number; estimated?: number; onrandom: () => void } = $props();
+  let { matches, total, tagged, estimated = 0, onrandom, children }: { children?: Snippet; matches: number; total: number; tagged: number; estimated?: number; onrandom: () => void } = $props();
   // The marker follows the pointer without publishing a library-wide filter change.
   let dragging = $state(false);
   let draftMood = $state(50), draftEnergy = $state(50);
@@ -68,6 +68,10 @@
     <button onclick={onrandom} disabled={!matches}>Random pick</button>
     {#each presets as preset (preset[0])}<button class:selected={dig.preset === preset[0]} aria-pressed={dig.preset === preset[0]} onclick={() => { finishDrag(); choosePreset(preset); }}>{preset[0]}</button>{/each}
   </div>
+  <div class="guide">
+    <span>Click or drag to explore a mood.</span>
+    {@render children?.()}
+  </div>
   <div class="dig-body">
     <div class="mood-control">
       <button class="mood-map" class:active={dig.moodOn || dragging} aria-label="Mood map: {mood}% happy, {energy}% intense. Use arrow keys to adjust, Home to center." onkeydown={key}
@@ -84,19 +88,21 @@
       {/each}
       <div class="dig-footer"><span role="status">{digActive() ? `${matches} matching` : total} {matches === 1 ? 'album' : 'albums'}</span><button onclick={() => { finishDrag(); resetDig(); }} disabled={!digActive()}><Icon name="reset" /> Reset</button></div>
       {#if estimated}<p class="legend"><span><TraitMarker source="hand" /> {tagged} tagged by you</span> <span><TraitMarker source="estimated" /> {estimated} estimated</span></p>{/if}
-      <p>Mood and sound use your album tags ({tagged} tagged){estimated ? ' and Kept’s estimate of energy for the rest. Your tags always win' : ''}. Familiarity uses your listening history. Add tags from an album’s menu.</p>
+      <p>Mood and sound use your album tags ({tagged} tagged){estimated ? ' and Kept’s estimate of energy for the rest. Your tags always win' : ''}. Familiarity uses your listening history.</p>
     </div>
   </div>
 </section>
 <style>
   section { padding: 8px 16px 16px; color: var(--ui-text); border-top: 1px solid var(--ui-border); font: 12px/1.5 var(--ui-font); }
   button { font: inherit; color: inherit; cursor: pointer; }
+  .guide { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 0 auto 12px; max-width: 1200px; font-size: 14px; }
+  .guide :global(.library-select-field) { box-sizing: border-box; width: min(100%, 280px); min-height: 40px; border: 1px solid var(--ui-text-muted); border-radius: var(--ui-radius); }
   .presets { display: flex; gap: 6px; overflow-x: auto; padding: 6px 0 12px; scrollbar-width: thin; scrollbar-color: var(--ui-border) transparent; }
   .presets button { white-space: nowrap; border: 0; background: var(--ui-muted); padding: 6px 9px; border-radius: 4px; min-height: 32px; }
   .presets .selected { background: var(--ui-text); color: var(--ui-surface); }
   .dig-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; max-width: 1200px; margin: auto; }
   .mood-map { display: block; position: relative; width: 100%; height: 190px; padding: 0; border: 0; background: linear-gradient(0deg, #164047a6, transparent), linear-gradient(90deg, #493351, #53512f); touch-action: none; cursor: crosshair; color: #fff; }
-  .corner, .axis { position: absolute; font-size: 10px; pointer-events: none; }
+  .corner, .axis { position: absolute; font-size: 12px; pointer-events: none; }
   .tl { top: 10px; left: 12px; } .tr { top: 10px; right: 12px; } .bl { bottom: 10px; left: 12px; } .br { bottom: 10px; right: 12px; }
   .axis.left { left: 12px; top: calc(50% - 7px); } .axis.right { right: 12px; top: calc(50% - 7px); }
   .axis.top { top: 10px; left: 50%; transform: translateX(-50%); } .axis.bottom { bottom: 10px; left: 50%; transform: translateX(-50%); }
@@ -110,6 +116,6 @@
   .dig-footer button { display: inline-flex; align-items: center; gap: 5px; background: transparent; border: 0; min-height: 32px; }
   button:disabled { opacity: .45; cursor: default; } button:focus-visible { outline: 2px solid var(--ui-text); outline-offset: 3px; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--ui-text); } .legend span { display: inline-flex; align-items: center; gap: 6px; }
-  p { margin: 0; color: var(--ui-text-muted); max-width: 65ch; font-size: 11px; }
+  p { margin: 0; color: var(--ui-text-muted); max-width: 65ch; font-size: 13px; }
   @media (max-width: 700px) { section { padding: 8px 12px 12px; max-height: calc(100dvh - 170px); overflow-y: auto; } .dig-body { grid-template-columns: 1fr; gap: 16px; } .mood-map { height: 170px; } .presets button, .dig-footer button { min-height: 44px; } }
 </style>

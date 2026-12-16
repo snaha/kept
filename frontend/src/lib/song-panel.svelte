@@ -14,10 +14,11 @@
   const COVER_SIZE = 600, MAX_TEXT = 1000;
   const selection = $derived(editor.selection), many = $derived((selection?.songs ?? 0) > 1), row = $derived(selection?.song);
   const countText = $derived(`${(selection?.songs ?? 0).toLocaleString()} ${many ? 'songs' : 'song'}`);
+  let enlarged = $state(false)
   let invalid = $state.raw<FieldName[]>([]), coverFile = $state<HTMLInputElement>(), coverError = $state(''), savingCover = $state(false);
   // The artist box opens once the user says the artist is somebody else.
   let ownArtist = $state(false);
-  $effect(() => { void editor.selected; invalid = []; coverError = ''; ownArtist = false; });
+  $effect(() => { void editor.selected; enlarged = false; invalid = []; coverError = ''; ownArtist = false; });
   // What the sources say about one song that is not shown: to use or to leave. Asked once the selection rests, since asking
   // sets lookups going.
   const OFFER_DELAY_MS = 400;
@@ -116,9 +117,9 @@
     {:else}
       <div class="fields">
         {#if selection.away}<p class="note">{selection.away === 1 ? '1 song is' : `${selection.away.toLocaleString()} songs are`} not connected and left out.</p>{/if}
-        <div class="cover" class:mixed={cover?.mixed && !editor.drafts.cover}>
+        <div class="cover" class:enlarged class:mixed={cover?.mixed && !editor.drafts.cover}>
           {#if cover?.mixed && !editor.drafts.cover}<span>Multiple covers</span>
-          {:else if shownCover}<img src={coverUrl(shownCover, COVER_SIZE)} alt={`Cover of ${selection.fields.album.value ?? 'the album'}`} />
+          {:else if shownCover}<button class="preview" aria-label={enlarged ? 'Reduce cover' : 'Enlarge cover'} aria-expanded={enlarged} onclick={() => (enlarged = !enlarged)}><img src={coverUrl(shownCover, COVER_SIZE)} alt={`Cover of ${selection.fields.album.value ?? 'the album'}`} /></button>
           {:else}<span class="sr">No cover</span>{/if}
           {#if saveCover}
             <input bind:this={coverFile} hidden type="file" accept="image/jpeg,image/png,image/webp" onchange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; void upload(file); }} />
@@ -126,13 +127,6 @@
           {/if}
         </div>
         {#if coverError}<p class="error" role="alert">{coverError}</p>{/if}
-        <SongField {editor} name="album" oncommit={commit} hint={!many && row?.folder ? `Folder: ${row.folder}` : ''} />
-        <div class="check" class:suggested={compilationState === 'suggested'}>
-          <input id="song-compilation" type="checkbox" checked={compilation === true} indeterminate={selection.fields.compilation.mixed && editor.drafts.compilation === undefined} aria-describedby="song-compilation-help" onchange={event => setCompilation(event.currentTarget.checked)} />
-          <div><label for="song-compilation" title={compilationState === 'file' ? undefined : STATE_LABELS[compilationState]}>Compilation{#if compilationState === 'confirmed'}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" role="img" aria-label="Confirmed"><path d="m5 13 4 4L19 7" /></svg>{/if}</label>
-          <p id="song-compilation-help">Album is a compilation of songs by various artists</p></div>
-        </div>
-        <SongField {editor} name="albumArtist" oncommit={commit} />
         {#if !many}<SongField {editor} name="title" offer={offers.title} oncommit={commit} />{/if}
         <div class="artist">
           <div class="same">
@@ -142,6 +136,13 @@
           </div>
           <SongField {editor} name="artist" disabled={sameArtist} offer={sameArtist ? undefined : offers.artist} oncommit={commit} />
         </div>
+        <SongField {editor} name="album" oncommit={commit} hint={!many && row?.folder ? `Folder: ${row.folder}` : ''} />
+        <div class="check" class:suggested={compilationState === 'suggested'}>
+          <input id="song-compilation" type="checkbox" checked={compilation === true} indeterminate={selection.fields.compilation.mixed && editor.drafts.compilation === undefined} aria-describedby="song-compilation-help" onchange={event => setCompilation(event.currentTarget.checked)} />
+          <div><label for="song-compilation" title={compilationState === 'file' ? undefined : STATE_LABELS[compilationState]}>Compilation{#if compilationState === 'confirmed'}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" role="img" aria-label="Confirmed"><path d="m5 13 4 4L19 7" /></svg>{/if}</label>
+          <p id="song-compilation-help">Album is a compilation of songs by various artists</p></div>
+        </div>
+        <SongField {editor} name="albumArtist" oncommit={commit} />
         <div class="line">
           {#if !many}<SongField {editor} name="track" invalid={invalid.includes('track')} oncommit={commit} />{/if}
           <SongField {editor} name="disc" invalid={invalid.includes('disc')} oncommit={commit} />
@@ -154,7 +155,7 @@
         <SongField {editor} name="composer" oncommit={commit} />
         <SongField {editor} name="comment" oncommit={commit} />
         {#if row}
-          <dl><dt>Filename</dt><dd>{row.filename}</dd><dt>Path</dt><dd>{row.path}</dd></dl>
+          <details><summary>File details</summary><dl><dt>Filename</dt><dd>{row.filename}</dd><dt>Path</dt><dd>{row.path}</dd></dl></details>
         {/if}
       </div>
       {#if many && editor.dirty}
@@ -172,9 +173,14 @@
   .close { display: none; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; background: none; color: var(--ui-text); cursor: pointer; }
   .fields { display: flex; flex-direction: column; gap: 14px; flex: 1; min-height: 0; overflow-y: auto; padding: 16px; scrollbar-width: thin; scrollbar-color: #ffffff40 transparent; overscroll-behavior: contain; }
   .fields > :global(*) { flex-shrink: 0; }
-  .cover { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1; background: var(--cover-blank); color: var(--ui-text-muted); }
+  summary { cursor: pointer; padding: 10px 0; font-weight: 500; }
+  .preview { position: absolute; inset: 0; padding: 0; border: 0; background: none; cursor: zoom-in; }
+  .enlarged .preview { cursor: zoom-out; }
+  .cover { position: relative; display: grid; place-items: center; width: min(100%, 136px); flex: none; aspect-ratio: 1; background: var(--cover-blank); color: var(--ui-text-muted); }
+  .cover.enlarged { width: 100%; }
+  @media (max-width: 700px) { .cover:not(.enlarged) { width: 96px; } }
   .cover.mixed { box-sizing: border-box; border: 1px solid var(--song-line); background: none; }
-  .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; top: 0; left: 0; }
   .upload { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 9px; background: #1b1b1b; color: var(--ui-text); cursor: pointer; }
   .upload:hover { background: #303030; } .upload:disabled { opacity: .5; }
   .check { display: flex; gap: 10px; } .check label { display: flex; align-items: center; gap: 4px; min-height: 20px; font-weight: 500; } .check p { margin: 2px 0 0; color: var(--ui-text-muted); }

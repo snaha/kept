@@ -173,7 +173,7 @@ describe('assistant settings', () => {
     expect(document.querySelector('[role=alert]')!.textContent).toBe('The settings file could not be written')
   })
 
-  it('clears a draft key when switching providers and saves the new model without it', async () => {
+  it('isolates draft keys until Save and clears stale confirmation on edit', async () => {
     assistant.status = status
     api.save.mockImplementation(async (change: AssistantChange) => {
       const provider = change.provider ?? status.provider
@@ -189,6 +189,7 @@ describe('assistant settings', () => {
     const [, local] = document.querySelectorAll<HTMLInputElement>('input[name=assistant-provider]')
     local.click()
     await vi.waitFor(() => expect(document.querySelector('input[type=url]')).toBeTruthy())
+    expect(api.save).not.toHaveBeenCalled()
     expect(document.querySelector<HTMLInputElement>('input[type=password]')?.value).toBe('')
     const model = document.querySelector<HTMLInputElement>('input[type=text]')!
     model.value = 'fixture-model'
@@ -196,6 +197,12 @@ describe('assistant settings', () => {
     const save = [...document.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Save')!
     save.click()
     expect(api.save.mock.calls.at(-1)?.[0]).toEqual({ provider: 'local', model: 'fixture-model', baseUrl: status.baseUrl })
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Saved.'))
+    model.value = 'edited'
+    model.dispatchEvent(new Event('input', { bubbles: true }))
+    await tick()
+    expect(document.body.textContent).toContain('Unsaved changes')
+    expect(document.body.textContent).not.toContain('Saved.')
   })
 
   it('explains where a configured model server receives the request and key', async () => {

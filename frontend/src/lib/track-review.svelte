@@ -146,12 +146,10 @@
   </div>
   {#each rows as row (row.field)}
     <fieldset data-field={row.field} data-agreement={row.agreement}>
-      <legend>{LABELS[row.field]}</legend>
-      <span class="agreement">{AGREEMENT[row.agreement]}</span>
+      <legend><span>{LABELS[row.field]}</span><span class="agreement">{AGREEMENT[row.agreement]}</span></legend>
       {#each row.options as option (option.value)}
         <label class="option" data-kind={kind(option)} class:suggested={row.suggested === option.value}>
           <input type="radio" name="track-review-{row.field}" checked={checked(row, option)} onchange={() => { picks[row.field] = { own: false, value: option.value } }} />
-          <span class="marker" aria-hidden="true"></span>
           <span class="value">{option.value}</span>
           <span class="who">{who(row, option)}</span>
         </label>
@@ -166,30 +164,29 @@
   {/each}
   <button class="apply" disabled={!changes} onclick={apply}>{changes > 1 ? `Apply ${changes} changes` : 'Apply'}</button>
   <p id="track-review-note" class="note" class:failed role="status">{note || (refreshing ? 'Refreshing…' : '')}</p>
-  <p>A solid dot is yours, a dashed ring is what a service or Kept says, a plain ring is what the files say. Sources that read the same file tags count once. Every change is listed in Settings, Activity.</p>
+  <p>Sources that read the same file tags count once. Every change is listed in Settings, Activity.</p>
 </section>
 <style>
   /* Scrolled into view, the end of the panel clears the edge of the view, which stops at the player bar. */
-  .review { scroll-margin-block-end: 2.5em; width: 100%; box-sizing: border-box; border-top: 1px solid var(--play-line); padding: 16px 8px 4px; font: 12px/1.5 var(--ui-font); }
+  .review { scroll-margin-block-end: 2.5em; width: 100%; box-sizing: border-box; border-top: 1px solid var(--play-line); padding: 16px 8px 4px; font: 14px/1.5 var(--ui-font); }
   .top { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; }
-  h3 { flex: 1; min-width: 0; font-size: 13px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; outline: none; }
+  h3 { flex: 1; min-width: 0; font-size: 15px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; outline: none; }
   fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 12px 0; padding: 0; border: 0; min-width: 0; }
-  legend { float: left; padding: 0; font-weight: 600; }
-  .agreement { justify-self: end; margin-top: -1.5em; color: var(--play-muted); }
+  legend { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; width: 100%; gap: 4px; padding: 0 0 4px; font-weight: 600; }
+  .agreement { font-size: 13px; font-weight: 400; color: var(--play-muted); }
   [data-agreement=disagree] .agreement { color: var(--play-text); }
-  .option { display: grid; grid-template-columns: auto auto minmax(0, 1fr); grid-template-areas: 'radio marker value' '. . who'; gap: 0 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--play-line); border-radius: 3px; cursor: pointer; }
+  .option { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'radio value' '. who'; gap: 0 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--play-line); border-radius: 3px; cursor: pointer; }
   .option:hover, .option:focus-within { background: var(--play-line); }
   .option.suggested { border-color: var(--play-muted); }
   .option input { grid-area: radio; margin: 0; }
-  .marker { grid-area: marker; box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--play-muted); }
-  [data-kind=user] .marker { border-color: var(--play-text); background: var(--play-text); }
-  [data-kind=service] .marker { border-style: dashed; }
+  .option:has(input:checked) { background: var(--play-line); }
+  input::placeholder { color: var(--play-muted); opacity: 1; }
   .value { grid-area: value; min-width: 0; overflow-wrap: anywhere; }
-  .who { grid-area: who; color: var(--play-muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .who { grid-area: who; color: var(--play-muted); font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
   .own { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; padding-left: 9px; }
   .own input[type=radio] { margin: 0; }
-  input[type=text] { font: inherit; padding: 8px; min-width: 0; color: inherit; background: var(--play-surface); border: 1px solid var(--play-line); border-radius: 3px; }
-  button { box-sizing: border-box; min-width: 64px; min-height: 34px; padding: 0 10px; font: inherit; color: inherit; background: transparent; border: 1px solid var(--play-line); border-radius: 3px; cursor: pointer; }
+  input[type=text] { box-sizing: border-box; min-height: 40px; font: inherit; padding: 8px; min-width: 0; color: inherit; background: var(--play-surface); border: 1px solid var(--play-line); border-radius: 3px; }
+  button { box-sizing: border-box; min-width: 64px; min-height: 40px; padding: 0 10px; font: inherit; color: inherit; background: transparent; border: 1px solid var(--play-line); border-radius: 3px; cursor: pointer; }
   button:hover:not(:disabled) { background: var(--play-line); }
   button:disabled { opacity: .4; cursor: default; }
   .apply { width: 100%; font-weight: 600; }

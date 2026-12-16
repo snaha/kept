@@ -7,42 +7,55 @@
 
   // Opt-in for the optional assistant. The key is sent to the desktop process once, stored there with the system's
   // secure storage, and cleared from this field. The window is only ever told that a key exists.
-  let key = $state(''), model = $state(''), baseUrl = $state(''), error = $state(''), saving = $state(false), saved = $state(false)
+  let error = $state(''), saving = $state(false), saved = $state(false)
   const status = $derived(assistant.status)
   onMount(() => { void loadAssistantStatus() })
-  // The fields load once per provider; a later update of the stored status never overwrites what is being typed.
-  let loadedFor = ''
+  // Drafts stay local to this settings view. Never send a key to a different provider.
+  let provider = $state<AssistantProvider>('anthropic')
+  let models = $state({ anthropic: '', local: '' })
+  let keys = $state({ anthropic: '', local: '' })
+  let baseUrl = $state('')
+  let initialized = $state(false)
   $effect(() => {
-    if (!status || loadedFor === status.provider) return
-    loadedFor = status.provider
-    key = ''
-    model = status.model
+    if (!status || initialized) return
+    initialized = true
+    provider = status.provider
+    models = { ...status.models }
     baseUrl = status.baseUrl
   })
+  const dirty = $derived(status && (provider !== status.provider || models[provider] !== status.model ||
+    (provider === 'local' && baseUrl !== status.baseUrl) || !!keys[provider]))
+  function edit() {
+    saved = false
+    error = ''
+  }
 
   async function apply(change: Parameters<typeof saveAssistantSettings>[0]) {
     saving = true
     error = ''
     saved = false
     try {
-      await saveAssistantSettings(change)
-      saved = true
+      const result = await saveAssistantSettings(change)
+      if (!result) throw new Error('Assistant settings are unavailable.')
+      if (change.model !== undefined) {
+        models[provider] = result.model
+        keys[provider] = ''
+        if (provider === 'local') baseUrl = result.baseUrl
+        saved = true
+      }
     } catch (failure) {
       error = failure instanceof Error ? failure.message : String(failure)
     } finally {
       saving = false
     }
   }
-  function choose(provider: AssistantProvider) {
-    key = ''
-    return apply({ provider })
+  function choose(next: AssistantProvider) {
+    edit()
+    provider = next
   }
-  async function save() {
-    const provider = status?.provider
-    if (!provider || loadedFor !== provider) return
-    const typed = key
-    await apply({ provider, model, ...(provider === 'local' ? { baseUrl } : {}), ...(typed.trim() ? { apiKey: typed } : {}) })
-    if (!error && key === typed) key = ''
+  function save() {
+    const apiKey = keys[provider].trim()
+    return apply({ provider, model: models[provider], ...(provider === 'local' ? { baseUrl } : {}), ...(apiKey ? { apiKey } : {}) })
   }
 </script>
 
@@ -53,24 +66,24 @@
       {#if status.enabled}
         <div class="setting-more">
           <div class="radios" role="radiogroup" aria-label="Where the model runs">
-            <label><input type="radio" name="assistant-provider" checked={status.provider === 'anthropic'} disabled={saving} onchange={() => choose('anthropic')} /> Anthropic, with your own key</label>
-            <label><input type="radio" name="assistant-provider" checked={status.provider === 'local'} disabled={saving} onchange={() => choose('local')} /> Model server (OpenAI-compatible, such as Ollama)</label>
+            <label><input type="radio" name="assistant-provider" checked={provider === 'anthropic'} disabled={saving} onchange={() => choose('anthropic')} /> Anthropic, with your own key</label>
+            <label><input type="radio" name="assistant-provider" checked={provider === 'local'} disabled={saving} onchange={() => choose('local')} /> Model server (OpenAI-compatible, such as Ollama)</label>
           </div>
           <div class="setting-fields">
-            {#if status.provider === 'local'}
-              <label class="setting-field"><span>Model server address</span><input class="setting-input" type="url" bind:value={baseUrl} spellcheck="false" autocomplete="off" aria-describedby="model-server-help" /></label>
+            {#if provider === 'local'}
+              <label class="setting-field"><span>Model server address</span><input class="setting-input" type="url" bind:value={baseUrl} oninput={edit} disabled={saving} spellcheck="false" autocomplete="off" aria-describedby="model-server-help" /></label>
             {/if}
-            <label class="setting-field"><span>Model</span><input class="setting-input" type="text" bind:value={model} spellcheck="false" autocomplete="off" placeholder={status.provider === 'local' ? 'for example llama3.1' : 'claude-sonnet-5-5'} /></label>
-            <label class="setting-field"><span>{status.provider === 'local' ? 'Key (only if the server asks for one)' : 'API key'}</span>
-              <input class="setting-input" type="password" bind:value={key} autocomplete="off" spellcheck="false" placeholder={status.hasKey ? 'A key is saved. Type to replace it.' : status.provider === 'local' ? '' : 'sk-ant-…'} disabled={saving || !status.canStoreKey} /></label>
+            <label class="setting-field"><span>Model</span><input class="setting-input" type="text" bind:value={models[provider]} oninput={edit} disabled={saving} spellcheck="false" autocomplete="off" placeholder={provider === 'local' ? 'for example llama3.1' : 'claude-sonnet-5-5'} /></label>
+            <label class="setting-field"><span>{provider === 'local' ? 'Key (only if the server asks for one)' : 'API key'}</span>
+              <input class="setting-input" type="password" bind:value={keys[provider]} oninput={edit} autocomplete="off" spellcheck="false" placeholder={provider === status.provider && status.hasKey ? 'A key is saved. Type to replace it.' : provider === 'local' ? '' : 'sk-ant-…'} disabled={saving || !status.canStoreKey} /></label>
           </div>
-          {#if status.provider === 'local'}<p id="model-server-help" class="setting-help">Requests and any server key go to this address. HTTP sends them unencrypted.</p>{/if}
+          {#if provider === 'local'}<p id="model-server-help" class="setting-help">Requests and any server key go to this address. HTTP sends them unencrypted.</p>{/if}
           {#if !status.canStoreKey}<p class="setting-error" role="alert">{status.storeKeyReason || 'Secure storage is not available on this computer, so a key cannot be saved.'}</p>{/if}
           <p class="setting-help">What leaves your computer: the text you type, the tool names and their results (IDs, scores, titles and artist names). Never audio, lyrics or file paths. Your key is kept encrypted by this app and is never shown again.</p>
           <div class="setting-actions">
             <Button variant="outline" size="sm" disabled={saving} onclick={save}>Save</Button>
-            {#if status.hasKey}<Button variant="ghost" size="sm" disabled={saving} onclick={() => apply({ provider: status.provider, clearKey: true })}>Remove key</Button>{/if}
-            <span class="setting-state" role="status">{saved && !error ? 'Saved.' : ''}</span>
+            {#if provider === status.provider && status.hasKey}<Button variant="ghost" size="sm" disabled={saving} onclick={() => apply({ provider: status.provider, clearKey: true })}>Remove key</Button>{/if}
+            <span class="setting-state" role="status">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : saved && !error ? 'Saved.' : ''}</span>
           </div>
         </div>
       {/if}

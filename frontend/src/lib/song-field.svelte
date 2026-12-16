@@ -41,7 +41,8 @@
   .box:has(.empty) input { padding-right: 30px; }
   input::placeholder { color: var(--ui-text-muted); opacity: 1; }
   input:focus-visible { outline: none; border-color: #8a8a8a; box-shadow: 0 0 0 3px #7373733d; }
-  input:disabled { color: var(--ui-text-muted); opacity: .7; }
+  input:disabled { color: var(--ui-text-muted); opacity: 1; }
+  @media (pointer: coarse) { input { height: 44px; } }
   input.suggested { color: var(--song-suggested); }
   .invalid input { border-color: var(--song-danger); }
   .empty { position: absolute; inset: 0 0 0 auto; width: 30px; padding: 0; border: 0; background: none; color: var(--ui-text); font: 16px/1 var(--ui-font); cursor: pointer; }
