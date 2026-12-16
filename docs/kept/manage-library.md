@@ -64,6 +64,18 @@ in the ledger.
 - A song's title and artist are suggested when the match is strong and its recordings agree. An album is suggested only
   when most of a group's songs share a release.
 
+## Tidy up
+
+- `desktop/tidy-up.js` goes through the songs with a missing title, artist, album, track or year, for the library or the
+  chosen songs. It asks about a song first and then about its album, since an album is found by its songs.
+- The asking is background jobs, so playback comes first. A failed question is not waited for again: the queue retries it
+  later and its answer is kept for the next run. Several in a row stop the run with what it has.
+- A run is one batch, with one Undo. Stop keeps what was filled in and Resume goes on from there. A run does not survive a
+  restart; starting again uses the answers already kept.
+- The card also says once that songs without an album were grouped by folder, with Review and Undo.
+- A value that is likely but not sure enough to fill in is offered under the field of a single song, with "Use".
+
 ## Left out
 
-Play counts, covers for single songs, writing tags to files, assistant offers in tidy-up, and the full table on phones.
+Play counts, covers for single songs, fetching covers online, a filter for offered values, writing tags to files, assistant
+offers in tidy-up, and the full table on phones.
