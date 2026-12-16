@@ -1,5 +1,5 @@
 import { session } from './api.svelte';
-import { library } from './library.svelte';
+import { library, mountedCollections } from './library.svelte';
 import { metadata } from './discovery.svelte';
 import { localCatalog } from './local-catalog';
 import { catalogSearchFor, type SearchCatalog } from './catalog-source.svelte'
@@ -41,7 +41,8 @@ const reconcile = <T extends { id: string }>(previous: T[], next: T[]) => {
 function publish() {
   const collections = localReady ? incoming.collections : catalogSearch.collections.filter(item => item.kind !== 'playlist');
   const playlists = playlistsReady ? incoming.playlists : catalogSearch.collections.filter(item => item.kind === 'playlist');
-  catalogSearch.collections = reconcile(catalogSearch.collections, merge(collections, playlists));
+  catalogSearch.collections = reconcile(catalogSearch.collections, merge(merge(collections, playlists),
+    catalogSearch.collections.filter(item => item.source === 'spotify')));
   if (localReady) { catalogSearch.artists = reconcile(catalogSearch.artists, incoming.artists); catalogSearch.tracks = reconcile(catalogSearch.tracks, incoming.tracks); }
 }
 let generation = 0, timer: ReturnType<typeof setTimeout> | undefined;
@@ -192,11 +193,15 @@ export function startCatalogSearch(query: string, source: Source | 'all') {
   searchSpotify(query, words)
   if (!words.length) { catalogSearch.collections = []; catalogSearch.artists = []; catalogSearch.tracks = []; catalogSearch.loading = false; return; }
   const allowed = (item: { source: Source }) => source === 'all' || item.source === source;
-  const immediate = library.tiles.filter(tile => tile.kind !== 'playlist' && allowed(tile) && collectionMatches(tile, words));
+  const mounted = mountedCollections().filter(tile => allowed(tile) && collectionMatches(tile, words))
+  const immediate = library.tiles.filter(tile => tile.source === 'local' && tile.kind !== 'playlist' && allowed(tile) && collectionMatches(tile, words));
   localReady = false; playlistsReady = false;
   incoming = { collections: immediate, playlists: [], tracks: [], artists: [] };
+  catalogSearch.collections = reconcile(catalogSearch.collections, merge(
+    changed ? immediate : catalogSearch.collections.filter(item => item.source === 'local'), mounted,
+  ))
   if (changed) {
-    catalogSearch.collections = immediate; catalogSearch.artists = [];
+    catalogSearch.artists = [];
     catalogSearch.tracks = merge(previous, player.queue).filter(track => track.source !== 'spotify' && allowed(track) && trackMatches(track, words));
   } // Retain the visible snapshot until this refresh successfully responds.
   catalogSearch.loading = true;

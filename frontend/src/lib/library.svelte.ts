@@ -4,7 +4,7 @@ import { setOrder, continueQueue, appendToSession, enqueue, play, player, beginC
 import { type Collection, type Track } from './music';
 import { localCatalog } from './local-catalog';
 export { album, playlist, localTrack } from './local-catalog';
-import { spotifyReady } from './spotify.svelte'
+import { spotifyPages, spotifyReady } from './spotify.svelte'
 import { browseItems, wallAtRest, type BrowseItem } from './browse-source';
 import { albumPages, artistAlbumsOf, catalogAwaited, catalogReady, catalogSource, chooseCatalog, fallBackToServer, resetCatalogChoice, trackPagesOf } from './catalog-source.svelte';
 
@@ -30,8 +30,20 @@ let viewAccount: typeof session.api
 /** The tile a collection ID names here: itself, or the catalog album the music server knows by that ID. */
 export const tileIdOf = (id: string | undefined) => (id === undefined ? undefined : library.aliases.get(id) ?? id);
 
+let mounted: Tile[] = []
+export const mountedCollections = () => mounted
+
+export function mountCollections(items: Tile[]) {
+  mounted = items
+  const selected = library.details
+  if (selected?.source === 'spotify' && !items.some(tile => tile.id === selected.id)) library.details = undefined
+  if (listing) publish(true)
+  library.revision++
+}
+
 function publish(preserve: boolean) {
-  const next = localTiles;
+  const kind = library.mode === 'albums' ? 'album' : 'playlist'
+  const next = [...localTiles, ...mounted.filter(tile => tile.kind === kind)]
   library.aliases = new Map(next.flatMap(tile => (tile.aliases ?? []).map(alias => [alias, tile.id] as const)));
   if (preserve) {
     const map = new Map(next.map((t) => [t.id, t]));
@@ -170,6 +182,10 @@ export async function songsOf(t: Tile): Promise<Track[]> {
   return tracks;
 }
 export async function* trackPages(t: Tile): AsyncGenerator<Track[]> {
+  if (t.source === 'spotify') {
+    yield* spotifyPages(t)
+    return
+  }
   if (t.indexing) throw new Error('This album is still being indexed. Its included tracks will appear shortly.');
   if (!t.available) throw new Error('This collection has no playable tracks. Check your music folders in Settings.');
   const api = session.api; if (!api) throw new Error('Your library is not connected.');

@@ -102,7 +102,6 @@
       "assistant-privacy.js",
       "assistant-service.js",
       "assistant-settings.js",
-      "spotify.js",
       "features.js",
       "feature-argument.js",
       "preload.bundle.cjs",

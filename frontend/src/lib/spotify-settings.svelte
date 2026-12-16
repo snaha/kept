@@ -3,7 +3,7 @@
   import Button from './ui/button.svelte'
   import SettingGroup from './setting-group.svelte'
   import SettingRow from './setting-row.svelte'
-  import { spotify, spotifyBridge, connectSpotify, cancelSpotifySignIn, disconnectSpotify, refreshSpotifyDevices, chooseSpotifyDevice, searchSpotify } from './spotify.svelte'
+  import { spotify, spotifyBridge, connectSpotify, cancelSpotifySignIn, disconnectSpotify, refreshSpotifyDevices, chooseSpotifyDevice, refreshSpotifyLibrary, searchSpotify } from './spotify.svelte'
   import { play, enqueue } from './player.svelte'
 
   // Opt-in, playback only. Kept supplies its Spotify client ID when it has one; anyone can use their own app
@@ -46,6 +46,12 @@
       {/if}
     </SettingRow>
     {#if spotify.connected}
+      <SettingRow label="Spotify library" state={spotify.collectionCount === 1 ? '1 collection' : `${spotify.collectionCount} collections`} help="Saved albums appear in Albums. Find Liked Songs and your playlists in Playlists. Signing out hides them.">
+        {#snippet control()}
+          <Button variant="outline" size="sm" disabled={spotify.refreshing || spotify.signingOut} onclick={refreshSpotifyLibrary}>{spotify.refreshing ? 'Refreshing…' : 'Refresh library'}</Button>
+        {/snippet}
+        {#if spotify.libraryError}<p class="setting-error" role="alert">{spotify.libraryError} If you previously connected, sign out and reconnect to grant library access.</p>{/if}
+      </SettingRow>
       <SettingRow label="Play on" help={spotify.deviceId ? undefined : 'Open Spotify on a device, then choose it to play. Not listed? Play something in Spotify once, then choose Find devices.'}>
         {#snippet control()}
           <select class="setting-input device" aria-label="Play on" value={spotify.deviceId} onchange={event => chooseSpotifyDevice(event.currentTarget.value)} disabled={spotify.busy}>

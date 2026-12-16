@@ -1,28 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
-import { FEATURES_FILE, readFeatures } from './features.js'
+import { installedAdapter } from './features.js'
 import { featureArgument, featuresFromArgv } from './feature-argument.js'
 
-async function withFile(contents, check) {
+test('absent and modified modules stay disabled', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'kept-features-'))
-  try {
-    if (contents !== undefined) await writeFile(path.join(directory, FEATURES_FILE), contents)
-    await check(directory)
-  } finally { await rm(directory, { recursive: true, force: true }) }
-}
-
-test('trial features stay off unless the profile turns them on with true', async () => {
-  await withFile(undefined, directory => assert.deepEqual(readFeatures(directory), { spotify: false }))
-  await withFile('{ "spotify": true }', directory => assert.deepEqual(readFeatures(directory), { spotify: true }))
-  for (const contents of ['{ "spotify": "yes" }', 'null', '[]', '{ not json', '{ "spotify": 1, "unknown": true }']) {
-    await withFile(contents, directory => assert.deepEqual(readFeatures(directory), { spotify: false }, contents))
-  }
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  assert.equal(installedAdapter(directory), undefined)
+  const root = path.join(directory, 'adapters', 'spotify')
+  await mkdir(root, { recursive: true })
+  await writeFile(path.join(root, 'enabled.sha256'), 'untrusted')
+  await writeFile(path.join(root, 'adapter.mjs'), 'throw new Error()')
+  assert.equal(installedAdapter(directory), undefined)
 })
 
 test('a window learns exactly the features that are on', () => {

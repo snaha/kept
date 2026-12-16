@@ -3,6 +3,7 @@
   import { fly } from 'svelte/transition';
   import { prefersReducedMotion } from 'svelte/motion';
   import { keyboardScope } from './keyboard';
+  import { spotifyBridge } from './spotify.svelte'
   import { session } from './api.svelte';
   import { library, trackPages, pick, addCollection, grid, type Tile } from './library.svelte';
   import { collectionTrackIsCurrent, play, player, toggle, enqueue, setOrder } from './player.svelte';
@@ -48,7 +49,7 @@
     const title = heading.getBoundingClientRect(), row = heading.closest('.album-view')?.querySelector('header')?.getBoundingClientRect().bottom ?? 0;
     collapsed = title.top + title.height / 2 <= row;
   }
-  $effect(() => { const cover = tile.cover; let active = true; void artworkPalette(cover).then(value => { if (active) palette = value; }); return () => { active = false; }; });
+  $effect(() => { const cover = tile.source === 'local' ? tile.cover : ''; let active = true; void artworkPalette(cover).then(value => { if (active) palette = value; }); return () => { active = false; }; });
   $effect(() => {
     requestKey
     retryRevision
@@ -159,6 +160,9 @@
     <h1 bind:this={heading}>{tile.title}</h1>
     <div class="heading-meta">
       <p class="artist">{tile.sub}</p>
+      {#if tile.source === 'spotify'}
+        <button class="spotify-link" onclick={() => spotifyBridge()?.open?.({ kind: tile.kind, id: tile.rawId }).catch(reason => { error = reason.message })}>Open in Spotify ↗</button>
+      {/if}
       {#if genreYear}<p class="genre-year">{genreYear}</p>{/if}
     </div>
   </div>
@@ -216,6 +220,7 @@
   .compact-title { min-width: 0; font-size: 18px; line-height: 28px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .heading { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding-top: 32px; }
   h1 { margin: 0; font-size: 30px; line-height: 36px; font-weight: 700; overflow-wrap: anywhere; }
+  .spotify-link { background: transparent; border: 0; padding: 6px 0; color: var(--play-text); text-decoration: underline; }
   .heading-meta { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .artist { flex: 1 1 0; min-width: 0; margin: 0; font-size: 18px; line-height: 28px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .genre-year { flex: 1 1 0; min-width: 0; margin: 0; text-align: right; font-size: 14px; line-height: 20px; color: var(--play-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

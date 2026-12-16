@@ -576,14 +576,14 @@
             <span class="result-art" class:glossy-sleeve={gloss && !!t.cover}>
               {#if t.cover}<img src={t.cover} alt="" draggable="false" loading="lazy" />{/if}
             </span>
-            <span class="tile-info"><span class="tile-title">{t.title}<small>{t.sub}</small></span></span>
+            <span class="tile-info"><span class="tile-title">{t.title}<small>{t.sub}{t.source === 'spotify' ? ' · Spotify' : ''}</small></span></span>
           {:else if t.cover && (warmed.has(t.cover) || near(index))}<img src={t.cover} alt="" draggable="false" onload={() => warmed.add(t.cover)} />{/if}
         </button>
         <div class="tile-play"><CollectionPlayback collection={t} compact ononly={() => onpick(t)} onplay={() => { if (!t.available) library.details = t; else pick(t); }} /></div>
         {#if t.kind === 'playlist'}
-          <span class="playlist-title" aria-hidden="true">{t.title}</span>
+          <span class="playlist-title" aria-hidden="true">{t.title}{t.source === 'spotify' ? ' · Spotify' : ''}</span>
         {:else if !extended}
-          <div class="tile-info"><span class="tile-title">{t.title}<small>{t.sub}</small></span></div>
+          <div class="tile-info"><span class="tile-title">{t.title}<small>{t.sub}{t.source === 'spotify' ? ' · Spotify' : ''}</small></span></div>
         {/if}
       </div>
 {/snippet}

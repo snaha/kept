@@ -31,8 +31,7 @@ import { createHistoryStats } from './tool-services.js'
 import { createAssistant } from './assistant.js'
 import { createAssistantService } from './assistant-service.js'
 import { createAssistantSettings } from './assistant-settings.js'
-import { createSpotifyService, defaultSpotifyClientId, loopbackAuthorize } from './spotify.js'
-import { readFeatures } from './features.js'
+import { installedAdapter } from './features.js'
 import { featureArgument } from './feature-argument.js'
 import { SPOTIFY_CONSENT, SPOTIFY_SOURCE } from '../shared/spotify-source.js'
 import { CatalogDatabase } from './catalog-database.js'
@@ -63,11 +62,14 @@ async function fetchDevServer(target, tries = 50) { // Vite may still be startin
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
 const build = readJSON(path.join(here, 'build-info.json'), { version: app.getVersion(), channel: 'stable', commit: '', branch: '', builtAt: '', runUrl: '' });
 app.setName(build.channel === 'preview' ? 'Kept Preview' : 'Kept')
-let profile, config, trialFeatures = {}, launchError = '', hasInstanceLock = false;
+const trialFeatures = {}
+let adapter
+let profile, config, launchError = '', hasInstanceLock = false;
 try {
   profile = launchProfile({ argv: process.argv.slice(1), env: process.env, appData: app.getPath('appData'), channel: build.channel });
   mkdirSync(profile.directory, { recursive: true, mode: 0o700 });
-  trialFeatures = readFeatures(profile.directory);
+  adapter = installedAdapter(profile.directory)
+  trialFeatures.spotify = !!adapter
   app.setPath('userData', profile.directory);
   app.setPath('sessionData', profile.directory);
   hasInstanceLock = app.requestSingleInstanceLock();
@@ -431,33 +433,37 @@ app.whenReady().then(async () => {
     trusted(event)
     try { return { value: await call(request, event.sender) } } catch (error) { return { error: error.message } }
   })
-  // Spotify is a trial feature: without "spotify": true in the profile's features.json it is never started and the
-  // window gets no bridge, so nothing of it shows.
-  if (trialFeatures.spotify) {
-    // Spotify, playback only and off until the user signs in. Signing in is the consent; signing out withdraws it.
-    // Its tokens are encrypted here and never reach the window. A known client ID makes sign-in one button.
-    const spotifyService = createSpotifyService({
+  if (adapter) {
+    // Load only the explicitly installed module. Its API client and credentials stay outside the renderer.
+    const service = adapter().then(({ createAdapter }) => createAdapter({
       directory: path.join(profile.directory, 'spotify'), safeStorage,
-      defaultClientId: () => defaultSpotifyClientId({ env: process.env, build, existingDirectory: profile.existing ? '' : profile.existingDirectory }),
-      authorize: loopbackAuthorize({ openExternal: url => shell.openExternal(url) }),
+      openExternal: url => shell.openExternal(url),
       onChange: status => sendToWindows('spotify:changed', status),
       onConsent: async value => {
         await catalogDatabase.service.registerSource(SPOTIFY_SOURCE)
         await catalogDatabase.service.setConsent({ consent: SPOTIFY_CONSENT, value, decidedAt: Date.now() })
       },
+    })).then(async provider => {
+      await provider.init()
+      return provider
     })
-    const spotifyInitialized = spotifyService.init()
-    void spotifyInitialized.catch(error => console.error('Kept Spotify:', error.message))
+    void service.catch(error => console.error('Kept adapter:', error.message))
     const spotifyRequests = {
-      status: () => spotifyService.status(), connect: clientId => spotifyService.connect(clientId), disconnect: () => spotifyService.disconnect(),
-      devices: () => spotifyService.devices(), 'select-device': id => spotifyService.selectDevice(id), search: query => spotifyService.search(query),
-      command: ({ action, value }) => spotifyService.command(action, value), playback: () => spotifyService.playback(),
+      status: provider => provider.status(),
+      connect: (provider, id) => provider.connect(id),
+      disconnect: provider => provider.disconnect(),
+      devices: provider => provider.devices(),
+      'select-device': (provider, id) => provider.selectDevice(id),
+      search: (provider, query) => provider.search(query),
+      open: (provider, ref) => provider.open(ref),
+      library: (provider, page) => provider.library(page),
+      command: (provider, { action, value }) => provider.command(action, value),
+      playback: provider => provider.playback(),
     }
     for (const [name, call] of Object.entries(spotifyRequests)) ipcMain.handle(`spotify:${name}`, async (event, request) => {
       trusted(event)
       try {
-        await spotifyInitialized
-        return { value: await call(request) }
+        return { value: await call(await service, request) }
       } catch (error) { return { error: error.message } }
     })
   }

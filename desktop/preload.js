@@ -167,6 +167,8 @@ if (featuresFromArgv(process.argv).has('spotify')) {
     disconnect: () => spotifyCall('disconnect'),
     devices: () => spotifyCall('devices'),
     selectDevice: id => spotifyCall('select-device', id),
+    open: ref => spotifyCall('open', ref),
+    library: page => spotifyCall('library', page),
     search: query => spotifyCall('search', query),
     command: (action, value) => spotifyCall('command', { action, value }),
     playback: () => spotifyCall('playback'),

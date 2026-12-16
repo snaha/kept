@@ -3,7 +3,7 @@ import type { PlaybackAdapter } from './playback-controller'
 import type { Track } from './music'
 import type { PlaybackRef } from './playback-ref'
 
-// What the main process offers (desktop/spotify.js through preload.js). The adapter never sees a token.
+// What the main process offers (the installed provider through preload.js). The adapter never sees a token.
 export type SpotifyRemoteState = { deviceId: string; playing: boolean; progress: number; trackId: string; duration: number }
 export type SpotifyPlayback = SpotifyRemoteState | { retryAfterMs: number } | undefined
 export type SpotifyCommands = {
