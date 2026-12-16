@@ -143,6 +143,11 @@ function playbackFor(provider: Provider) {
     if (!api) throw new Error(`${state.info.name} is not installed.`)
     return api
   }
+  function syncPlaying(trackId: string, value: boolean) {
+    if (controller.active !== source || player.pending || player.song?.source !== source || player.song.rawId !== trackId) return
+    player.suspended = false
+    playing(value)
+  }
   const adapter = createProviderAdapter({
     name: () => state.info.name,
     commands: {
@@ -158,9 +163,15 @@ function playbackFor(provider: Provider) {
         if (!devicePlaying) controller.releaseSource(source)
         if (!player.pending && player.song?.rawId === trackId) {
           // Autoplay needs to stop even if the queue cannot start a successor.
-          if (devicePlaying) void controller.retire(source).catch(() => {})
+          const retiring = devicePlaying ? controller.retire(source) : undefined
           playing(false)
           next()
+          const mine = intent
+          void retiring?.catch(error => {
+            if (mine !== intent || player.song?.source !== source || player.song.rawId !== trackId) return
+            const reason = error instanceof Error ? error.message : String(error)
+            player.error = [player.error, reason].filter(Boolean).join(' ')
+          })
         }
       },
       lost(message) {
@@ -168,8 +179,8 @@ function playbackFor(provider: Provider) {
         controller.releaseSource(source)
         if (!player.pending) fail(new Error(message))
       },
-      paused(trackId) { if (controller.active === source && !player.pending && player.song?.rawId === trackId) playing(false); },
-      resumed(trackId) { if (controller.active === source && !player.pending && player.song?.rawId === trackId) playing(true); },
+      paused(trackId) { syncPlaying(trackId, false) },
+      resumed(trackId) { syncPlaying(trackId, true) },
     },
   })
   provider.onSignOut(async () => {

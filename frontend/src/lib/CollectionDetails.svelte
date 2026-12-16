@@ -57,7 +57,7 @@
     if (selected.id !== loadedId) tracks = [];
     loadedId = selected.id; loading = true; error = '';
     void (async () => {
-      try { let nextTracks: Track[] = []; for await (const page of trackPages(selected)) { if (canceled) return; nextTracks = [...nextTracks, ...page]; tracks = nextTracks; } }
+      try { let nextTracks: Track[] = []; for await (const page of trackPages(selected, () => !canceled)) { if (canceled) return; nextTracks = [...nextTracks, ...page]; tracks = nextTracks; } }
       catch (e) { if (!canceled) error = (e as Error).message; }
       finally { if (!canceled) loading = false; }
     })();

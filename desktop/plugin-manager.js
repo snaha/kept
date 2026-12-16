@@ -14,7 +14,7 @@ const MAX_NAME = 64
 const REVISION = /^[0-9a-f]{40}$/
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const metadata = item => JSON.stringify({ repo: item.repo, name: item.name, sha: item.sha })
-const files = ['adapter.mjs', 'github.json', 'enabled.sha256', 'disabled.sha256']
+const files = ['.DS_Store', 'previous.json', 'adapter.mjs', 'github.json', 'enabled.sha256', 'disabled.sha256']
 const missing = error => error.code === 'ENOENT'
 
 export function repository(value) {
@@ -82,14 +82,21 @@ export function pluginManager(profile, loaded, request = github) {
   const root = path.join(profile, 'adapters')
   const initial = new Map([...loaded].map(([id, loader]) => [id, loader.hash]))
   let pending
-  let busy = false
+  let tail = Promise.resolve()
+  let disk = Promise.resolve()
+  function serializeDisk(operation) {
+    const task = disk.then(operation)
+    disk = task.catch(() => {})
+    return task
+  }
 
   async function read(id) {
     if (!validAdapterId(id)) throw new Error('Invalid plugin ID.')
     const folder = path.join(root, id)
     if (!await directory(root) || !await directory(folder)) return
     const entries = await readdir(folder, { withFileTypes: true })
-    if (entries.some(entry => !files.includes(entry.name) || !entry.isFile())) throw new Error('Unexpected files in the plugin folder. No changes made.')
+    const extras = entries.some(entry => !files.includes(entry.name) || !entry.isFile())
+    if (entries.some(entry => files.includes(entry.name) && !entry.isFile())) throw new Error('Unexpected files in the plugin folder. No changes made.')
     const has = name => entries.some(entry => entry.name === name)
     if (!entries.length) return
     if (!has('adapter.mjs') || (has('enabled.sha256') && has('disabled.sha256'))) throw new Error('Incomplete plugin installation.')
@@ -99,7 +106,18 @@ export function pluginManager(profile, loaded, request = github) {
     const marker = enabled ? 'enabled.sha256' : 'disabled.sha256'
     const verified = has(marker) && (await readFile(path.join(folder, marker), 'utf8')).trim() === hash
     const meta = has('github.json') ? JSON.parse(await readFile(path.join(folder, 'github.json'), 'utf8')) : {}
-    return { id, name: meta.name ?? (id === 'spotify' ? 'Spotify' : id), repo: meta.repo && repository(meta.repo),
+    let previous
+    if (has('previous.json')) {
+      const saved = JSON.parse(await readFile(path.join(folder, 'previous.json'), 'utf8'))
+      const bytes = Buffer.from(saved.content, 'base64')
+      if (saved.repo !== meta.repo || !REVISION.test(saved.sha) || bytes.length > MAX_MODULE || digest(bytes) !== saved.hash) {
+        throw new Error('Invalid backup.')
+      }
+      previous = { name: saved.name, repo: saved.repo, sha: saved.sha, hash: saved.hash, bytes }
+    }
+    const runtime = loaded.get(id)
+    const failed = runtime?.hash === hash && runtime.failed === true
+    return { id, extras, failed, previous, wantsEnabled: enabled, name: meta.name ?? (id === 'spotify' ? 'Spotify' : id), repo: meta.repo && repository(meta.repo),
       sha: meta.sha, enabled: verified && enabled, verified, hash, bytes }
   }
 
@@ -111,9 +129,9 @@ export function pluginManager(profile, loaded, request = github) {
       try {
         const item = await read(id)
         if (!item) continue
-        const { bytes, hash, ...summary } = item
+        const { bytes, hash, previous, wantsEnabled, ...summary } = item
         if (item.enabled) active.set(id, hash)
-        plugins.push(summary)
+        plugins.push({ ...summary, previousSha: previous?.sha })
       } catch { plugins.push({ id, name: id, error: 'Cannot manage this folder. Check the files and permissions.' }) }
     }
     return { plugins, restart: active.size !== initial.size || [...active].some(([id, hash]) => initial.get(id) !== hash) }
@@ -134,6 +152,10 @@ export function pluginManager(profile, loaded, request = github) {
         const write = (file, data) => writeFile(path.join(next, file), data, { mode: 0o600 })
         await write('adapter.mjs', item.bytes)
         await write(item.enabled ? 'enabled.sha256' : 'disabled.sha256', item.hash)
+        if (item.previous) {
+          const { bytes, hash, name, repo, sha } = item.previous
+          await write('previous.json', JSON.stringify({ hash, name, repo, sha, content: bytes.toString('base64') }))
+        }
         if (item.repo) await write('github.json', metadata(item))
       }
       if (await directory(target)) {
@@ -152,15 +174,18 @@ export function pluginManager(profile, loaded, request = github) {
     }
   }
 
-  const fingerprint = item => JSON.stringify(item && [item.hash, item.repo, item.sha, item.enabled, item.verified])
+  const fingerprint = item => JSON.stringify(item && [item.hash, item.repo, item.sha, item.wantsEnabled, item.verified, item.previous?.sha, item.previous?.hash, item.extras])
+  function checkFolder(item) {
+    if (item?.extras) throw new Error('Unexpected files in the plugin folder. No changes made.')
+  }
   async function manage(action, value, confirm, open) {
-    if (action === 'list') return list()
     if (action === 'review' || action === 'update') {
       pending = undefined
       const source = action === 'update' ? (await read(value))?.repo : value
       const item = await download(repository(source), request)
       if (action === 'update' && item.id !== value) throw new Error('The repository changed its plugin ID.')
       const before = await read(item.id)
+      checkFolder(before)
       if (before && (before.repo ? before.repo !== item.repo : !before.verified || before.hash !== item.hash)) {
         throw new Error('Another plugin already uses this ID. Remove it first if you want to replace it.')
       }
@@ -184,11 +209,27 @@ export function pluginManager(profile, loaded, request = github) {
       if (fingerprint(before) !== snapshot) throw new Error('The installation changed. Review it again.')
       if (review.mode === 'Link') {
         await writeFile(path.join(root, item.id, 'github.json'), metadata(item), { flag: 'wx', mode: 0o600 })
-      } else await replace(item.id, { ...item, enabled: before?.enabled ?? true })
+      } else {
+        // Never overwrite a working backup with an untried or failed revision.
+        const active = loaded.get(item.id)
+        const started = active?.started && active.hash === before?.hash
+        const previous = before?.verified && !before.failed && before.hash !== item.hash && (started || !before.previous)
+          ? before : before?.previous
+        await replace(item.id, { ...item, enabled: before?.wantsEnabled ?? true, previous })
+      }
     } else {
       const item = await read(value)
       if (!item) throw new Error('Plugin not found.')
-      if (action === 'remove') {
+      if (action === 'restore') {
+        checkFolder(item)
+        if (!item.previous) throw new Error('No previous version is available.')
+        const { name, sha, repo } = item.previous
+        if (await confirm({ mode: 'Restore', name, sha, repo })) {
+          if (fingerprint(await read(value)) !== fingerprint(item)) throw new Error('The installation changed. Review it again.')
+          await replace(value, { ...item.previous, enabled: item.wantsEnabled })
+        }
+      } else if (action === 'remove') {
+        checkFolder(item)
         if (await confirm({ name: item.name, mode: 'Remove' })) {
           if (fingerprint(await read(value)) !== fingerprint(item)) throw new Error('The installation changed. Review it again.')
           await replace(value, undefined)
@@ -204,9 +245,12 @@ export function pluginManager(profile, loaded, request = github) {
     }
     return list()
   }
-  return async (...args) => {
-    if (busy) throw new Error('A plugin operation is already running.')
-    busy = true
-    try { return await manage(...args) } finally { busy = false }
+  // Listing shares the disk lock with swaps, never with network requests.
+  return (action, ...args) => {
+    if (action === 'list') return serializeDisk(list)
+    const run = () => manage(action, ...args)
+    const task = tail.then(() => action === 'review' || action === 'update' ? run() : serializeDisk(run))
+    tail = task.catch(() => {})
+    return task
   }
 }

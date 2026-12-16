@@ -17,8 +17,12 @@ const SIGNED_OUT: SpotifyStatus = { connected: false, deviceId: '', account: '',
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>(done => { resolve = done })
-  return { promise, resolve }
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done
+    reject = fail
+  })
+  return { promise, resolve, reject }
 }
 
 class TestAudio extends EventTarget {
@@ -191,4 +195,44 @@ test('local Play starts when Spotify moves devices before the next poll and the 
   expect(player.playing).toBe(true)
   expect(player.song?.id).toBe(LOCAL.id)
   expect(command.mock.calls.map(([action]) => action)).toEqual(['play', 'pause'])
+})
+
+test('rejected pause follows the actual device and abandons recovery on local handoff', async () => {
+  vi.useFakeTimers()
+  const playback = vi.fn(async () => ({ deviceId: spotify.deviceId, trackId: REMOTE.rawId, playing: true, progress: PROGRESS, duration: DURATION }))
+  command.mockImplementation(async action => {
+    if (action === 'pause') throw new Error('Pause rejected')
+    return spotify.deviceId
+  })
+  vi.stubGlobal('musicSpotify', { command, playback })
+  play([REMOTE])
+  await vi.waitFor(() => expect(player.playing).toBe(true))
+  await pause()
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  expect(player.playing).toBe(true)
+  expect(player.suspended).toBe(false)
+  expect(player.time).toBe(PROGRESS)
+  play([LOCAL])
+  await vi.waitFor(() => expect(player.playing && player.song?.id === LOCAL.id).toBe(true))
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  expect(playback).toHaveBeenCalledOnce()
+})
+
+test('a Pause superseding a local handoff still addresses the outgoing device', async () => {
+  vi.useFakeTimers()
+  play([REMOTE])
+  await vi.waitFor(() => expect(player.playing).toBe(true))
+  const pending = deferred<undefined>()
+  const started = deferred<void>()
+  command.mockImplementationOnce(() => {
+    started.resolve()
+    return pending.promise
+  })
+  play([LOCAL])
+  await started.promise
+  const paused = pause()
+  pending.reject(new Error('lost response'))
+  await paused
+  expect(command.mock.calls.map(([action]) => action)).toEqual(['play', 'pause', 'pause'])
+  expect(player.playing).toBe(false)
 })

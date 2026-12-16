@@ -80,6 +80,8 @@ test('two plugins own separate IDs and shutdown even when a sibling fails initia
     assert.equal(collections[0].id, `plugin:${id}:album:same`)
     assert.equal(await operations.command(service, { action: 'play', value: 'same' }), `plugin:${id}`)
     await assert.rejects(operations.library(service, { kind: 'albums', offset: 1 }), /offset/)
+    const limited = { library() { throw Object.assign(new Error('limited'), { retryAfterMs: 1 }) } }
+    assert.deepEqual(await operations.library(limited, { kind: 'playlist', offset: 0 }), { retryAfterMs: 1 })
     await dispose()
     await dispose()
   }

@@ -5,6 +5,9 @@ export type Plugin = {
   sha?: string
   enabled: boolean
   verified: boolean
+  failed?: boolean
+  extras?: boolean
+  previousSha?: string
   error?: string
 }
 export type Installation = { plugins: Plugin[]; restart: boolean }
@@ -16,7 +19,7 @@ export type Review = {
   mode: 'Install' | 'Link' | 'Update' | 'Current'
   token: string
 }
-export type Change = 'enable' | 'disable' | 'remove' | 'apply'
+export type Change = 'enable' | 'disable' | 'remove' | 'restore' | 'apply'
 export interface PluginManager {
   (action: 'list' | Change, id?: string): Promise<Installation>
   (action: 'review' | 'update', value: string): Promise<Review>

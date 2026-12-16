@@ -87,6 +87,7 @@ export function startAdapter(id, load, context) {
       devices: !!provider.devices && !!provider.selectDevice, search: !!provider.search, open: !!provider.open,
     }
     await provider.init?.()
+    load.started = true
     return provider
   })
   const operations = {
@@ -102,7 +103,14 @@ export function startAdapter(id, load, context) {
     library: async (provider, request) => {
       const { kind, offset } = request
       if (!['albums', 'playlists', 'album', 'playlist'].includes(kind) || !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid library request')
-      const page = await provider.library(request)
+      let page
+      try {
+        page = await provider.library(request)
+      } catch (error) {
+        // Electron strips custom Error fields. Preserve the retry deadline as a plain result.
+        if (Number.isFinite(error?.retryAfterMs) && error.retryAfterMs > 0) return { retryAfterMs: error.retryAfterMs }
+        throw error
+      }
       const next = page.next
       if (next !== undefined && (!Number.isSafeInteger(next) || next <= offset)) throw new Error('Invalid next library offset')
       if (kind === 'albums' || kind === 'playlists') {
@@ -133,6 +141,7 @@ export function startAdapter(id, load, context) {
     await instance?.dispose?.()
   }
   void ready.catch(error => {
+    load.failed = true
     console.error(`Kept: ${id} initialization failed`, error.message)
     void dispose().catch(() => {})
   })

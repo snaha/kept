@@ -18,7 +18,8 @@ export type ProviderBridge = ProviderCommands & {
 
 type LibraryRequest = { kind: 'albums' | 'playlists' | 'album' | 'playlist'; id?: string; offset: number }
 type ProviderInfo = { name: string; devices: boolean; search: boolean; open: boolean }
-type LibraryPage = { collections?: Collection[]; tracks?: Song[]; next?: number }
+const CHECK_OWNER_MS = 1000
+type LibraryPage = { retryAfterMs?: number; collections?: Collection[]; tracks?: Song[]; next?: number }
 
 // A separate session owns each provider's library, device list and outstanding operations.
 function createProvider(source: ProviderSource, name: string, bridgeFor: () => ProviderBridge | undefined) {
@@ -39,7 +40,32 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
   let refreshGeneration = 0
   let publish: ((items: Collection[]) => void) | undefined
 
+  const waiting = new Set<() => void>()
+  async function readPage(request: LibraryRequest, current: () => boolean, wait = true) {
+    const bridge = bridgeFor()
+    if (!bridge?.library) return
+    while (current()) {
+      const page = await bridge.library(request)
+      if (!current()) return
+      if (!page.retryAfterMs) return page
+      if (!wait) throw new Error(`${state.info.name} is rate-limiting requests. Try again later.`)
+      const until = Date.now() + Math.max(CHECK_OWNER_MS, page.retryAfterMs)
+      while (current() && Date.now() < until) {
+        await new Promise<void>(resolve => {
+          const wake = () => {
+            clearTimeout(timer)
+            waiting.delete(wake)
+            resolve()
+          }
+          const timer = setTimeout(wake, Math.min(CHECK_OWNER_MS, until - Date.now()))
+          waiting.add(wake)
+        })
+      }
+    }
+  }
+
   function clearLibrary() {
+    for (const wake of waiting) wake()
     state.collectionCount = 0
     accountGeneration++
     refreshGeneration++
@@ -60,8 +86,8 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
       for (const kind of ['albums', 'playlists'] as const) {
         let offset = 0
         while (true) {
-          const page = await bridge.library({ kind, offset })
-          if (mine !== refreshGeneration) return
+          const page = await readPage({ kind, offset }, () => mine === refreshGeneration)
+          if (!page || mine !== refreshGeneration) return
           for (const tile of page.collections ?? []) items.set(tile.id, tile)
           // On first connection show the first page promptly. A refresh keeps the
           // previous snapshot until both lists finish successfully.
@@ -82,14 +108,14 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     }
   }
 
-  async function* pages(tile: Collection): AsyncGenerator<Track[]> {
+  async function* pages(tile: Collection, current = () => true, wait = false): AsyncGenerator<Track[]> {
     const bridge = bridgeFor()
     if (tile.source !== source || !bridge?.library || !state.connected || tile.kind === 'artist') throw new Error(`${state.info.name} is disconnected.`)
     const mine = accountGeneration
     let offset = 0
     while (mine === accountGeneration) {
-      const page = await bridge.library({ kind: tile.kind, id: tile.rawId, offset })
-      if (mine !== accountGeneration) return
+      const page = await readPage({ kind: tile.kind, id: tile.rawId, offset }, () => mine === accountGeneration && current(), wait)
+      if (!page || mine !== accountGeneration || !current()) return
       const tracks = (page.tracks ?? []).map(item => {
         const track = toTrack(item)
         return tile.kind === 'album' ? { ...track, album: tile.title, albumId: tile.id } : track

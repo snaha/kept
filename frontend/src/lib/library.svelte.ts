@@ -181,11 +181,11 @@ export async function songsOf(t: Tile): Promise<Track[]> {
   for await (const page of trackPages(t)) tracks.push(...page);
   return tracks;
 }
-export async function* trackPages(t: Tile): AsyncGenerator<Track[]> {
+export async function* trackPages(t: Tile, current = () => true, wait = false): AsyncGenerator<Track[]> {
   if (t.source !== 'local') {
     const provider = providerFor(t.source)
     if (!provider) throw new Error('This library plugin is not installed.')
-    yield* provider.pages(t)
+    yield* provider.pages(t, current, wait)
     return
   }
   if (t.indexing) throw new Error('This album is still being indexed. Its included tracks will appear shortly.');
@@ -220,7 +220,7 @@ async function* displayedPages(items: BrowseItem[], current: () => boolean) {
     }
     let started = false
     try {
-      for await (const page of trackPages(item)) {
+      for await (const page of trackPages(item, current, true)) {
         if (!current()) return
         const included = page.filter(track => track.available).map(track => ({ ...track, playbackOrigin: item }))
         if (included.length) {
@@ -298,7 +298,7 @@ export function addCollection(t: Tile, { revealQueue = true } = {}) {
     let includedTracks = false;
     try {
       if (version !== queueSession() || api !== session.api) return;
-      for await (const tracks of trackPages(t)) {
+      for await (const tracks of trackPages(t, () => version === queueSession() && api === session.api)) {
         if (version !== queueSession() || api !== session.api) return;
         const included = tracks.filter(track => track.available).map(track => ({ ...track, playbackOrigin: t }));
         if (!included.length) continue;

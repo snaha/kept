@@ -8,14 +8,17 @@ const TRACK_DURATION = 120
 const TRACK_PROGRESS = 30
 const track = spotifyTrack({ id: TRACK_ID, title: '', artist: '', album: '', duration: TRACK_DURATION })
 
-function setup() {
+function setup(rejectPause = false) {
   vi.useFakeTimers()
   let ready = true
   const playback = vi.fn<() => Promise<ProviderPlayback>>()
   const observer = { progress: vi.fn(), ended: vi.fn(), lost: vi.fn(), paused: vi.fn(), resumed: vi.fn() }
   const adapter = createProviderAdapter({
     name: () => 'Spotify',
-    commands: { command: async action => action === 'play' ? 'test-device' : undefined, playback },
+    commands: { command: async action => {
+      if (rejectPause && action === 'pause') throw new Error('rate limited')
+      return action === 'play' ? 'test-device' : undefined
+    }, playback },
     observer,
     ready: () => ready,
     resolve: () => ({ kind: 'spotify-track', trackId: TRACK_ID }),
@@ -63,4 +66,41 @@ test('a revoked sign-in stops polling and reports lost playback', async () => {
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * 2)
   expect(playback).toHaveBeenCalledTimes(1)
   expect(observer.lost).toHaveBeenCalledTimes(1)
+})
+
+test('a rejected pause reconciles with the device and release cancels recovery', async () => {
+  const { adapter, playback, observer } = setup(true)
+  playback.mockResolvedValue({ deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: TRACK_PROGRESS, duration: TRACK_DURATION })
+  await adapter.start(track)
+  await expect(adapter.pause()).rejects.toThrow('rate limited')
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  expect(observer.resumed).toHaveBeenCalledWith(TRACK_ID)
+  expect(observer.progress).toHaveBeenCalledOnce()
+  await expect(adapter.pause()).rejects.toThrow('rate limited')
+  adapter.stop()
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  expect(playback).toHaveBeenCalledOnce()
+})
+
+test('a lost pause reply and delayed poll do not infer queue advance', async () => {
+  const { adapter, playback, observer } = setup(true)
+  playback.mockResolvedValueOnce({ retryAfterMs: TRACK_DURATION * PROVIDER_POLL_MS })
+  playback.mockResolvedValue(undefined)
+  await adapter.start(track)
+  await expect(adapter.pause()).rejects.toThrow()
+  await vi.advanceTimersByTimeAsync((TRACK_DURATION + 1) * PROVIDER_POLL_MS)
+  expect(observer.ended).not.toHaveBeenCalled()
+  expect(observer.lost).toHaveBeenCalledOnce()
+})
+
+test('explicit resume clears pause recovery before the next genuine track ending', async () => {
+  const { adapter, playback, observer } = setup(true)
+  playback.mockResolvedValueOnce({ retryAfterMs: TRACK_DURATION * PROVIDER_POLL_MS })
+  playback.mockResolvedValue(undefined)
+  await adapter.start(track)
+  await expect(adapter.pause()).rejects.toThrow()
+  await adapter.resume()
+  await vi.advanceTimersByTimeAsync((TRACK_DURATION + 1) * PROVIDER_POLL_MS)
+  expect(observer.ended).toHaveBeenCalledWith(TRACK_ID, false)
+  expect(observer.lost).not.toHaveBeenCalled()
 })

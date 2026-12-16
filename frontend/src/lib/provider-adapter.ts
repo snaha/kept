@@ -42,11 +42,12 @@ const MAX_TIMER_MS = 2_147_483_647
 // audio never passes through the app, so nothing here can analyse, cache or capture it.
 export function createProviderAdapter({ name, commands, observer, ready, connected = ready, resolve, pollMs = PROVIDER_POLL_MS, setTimer = (run, ms) => setTimeout(run, ms), clearTimer = handle => clearTimeout(handle as ReturnType<typeof setTimeout>), clock = Date.now }: ProviderAdapterOptions): PlaybackAdapter & { stop(): void } {
   let owner = 0
+  let reconciling = false
   let timer: unknown
   let current: { trackId: string; duration: number; deviceId: string } | undefined
   let last: { progress: number; playing: boolean; at: number } | undefined
 
-  const stopPolling = () => { owner++; clearTimer(timer); timer = undefined; last = undefined }
+  const stopPolling = () => { owner++; reconciling = false; clearTimer(timer); timer = undefined; last = undefined }
   const stop = () => { stopPolling(); current = undefined }
   const idOf = (track: Track) => {
     const ref = resolve(track)
@@ -83,7 +84,7 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
       return
     }
     if (!state || state.trackId !== expected.trackId) {
-      const finished = last?.playing && last.progress + (clock() - last.at) / MS_PER_SECOND >= expected.duration - END_JITTER_SECONDS && expected.duration > 0
+      const finished = !reconciling && last?.playing && last.progress + (clock() - last.at) / MS_PER_SECOND >= expected.duration - END_JITTER_SECONDS && expected.duration > 0
       if (finished && state?.playing) {
         // The provider autoplayed on the same device. Keep control so the queue can pause it.
         stopPolling()
@@ -95,10 +96,12 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
       }
       return
     }
+    const recovering = reconciling
+    reconciling = false
     if (state.playing) {
-      if (last && !last.playing) observer.resumed(state.trackId)
+      if (recovering || (last && !last.playing)) observer.resumed(state.trackId)
       observer.progress(state.trackId, state.progress, state.duration || expected.duration)
-    } else if (last?.playing && expected.duration > 0 && last.progress >= expected.duration - END_WINDOW_SECONDS && state.progress < END_JITTER_SECONDS) {
+    } else if (!recovering && last?.playing && expected.duration > 0 && last.progress >= expected.duration - END_WINDOW_SECONDS && state.progress < END_JITTER_SECONDS) {
       stop(); observer.ended(expected.trackId, false); return
     } else if (last?.playing) observer.paused(state.trackId)
     last = { progress: state.progress, playing: state.playing, at: clock() }
@@ -124,7 +127,9 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
       schedule(mine)
     },
     async pause() {
+      const previous = last
       stopPolling()
+      const mine = owner
       if (!current) return
       let deadline: ReturnType<typeof setTimeout> | undefined
       try {
@@ -134,12 +139,24 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
             deadline = setTimeout(() => reject(new Error(`${name()} did not confirm the pause.`)), PAUSE_TIMEOUT_MS)
           }),
         ])
+      } catch (error) {
+        if (mine === owner && current && connected()) {
+          last = previous
+          reconciling = true
+          schedule(mine)
+        }
+        throw error
       } finally { clearTimeout(deadline) }
     },
     async resume() {
       if (!current) return
       await commands.command('resume')
-      if (current) { const mine = ++owner; last = { progress: last?.progress ?? 0, playing: true, at: clock() }; schedule(mine) }
+      if (current) {
+        const progress = last?.progress ?? 0
+        stopPolling()
+        last = { progress, playing: true, at: clock() }
+        schedule(owner)
+      }
     },
     async seek(seconds) { if (current) await commands.command('seek', seconds) },
     stop,

@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-import { library, mountCollections, setMode, songsOf } from './library.svelte'
+import { library, mountCollections, setMode, songsOf, trackPages } from './library.svelte'
 import { initSpotify, refreshSpotifyLibrary, spotify, type SpotifyStatus } from './spotify.svelte'
 import type { Collection } from './music'
 
@@ -43,5 +43,39 @@ test('a mounted library pages tracks, retains a failed refresh and drops late re
     dispose()
     vi.unstubAllGlobals()
     await setMode('albums')
+  }
+})
+
+test('retry the exact provider page after cooldown unless the queue changed', async () => {
+  const status = { connected: true, account: 'fixture', deviceId: '', deviceName: '', clientId: '', error: '' }
+  const delay = 1500
+  const page = vi.fn(async ({ kind }: { kind: string }): Promise<{ tracks?: typeof song[], collections?: Collection[], retryAfterMs?: number }> => kind === 'album' ? { tracks: [song] } : { collections: [] })
+  vi.stubGlobal('musicSpotify', { status: async () => status, library: page, onChange: () => () => {} })
+  const dispose = initSpotify()
+  try {
+    await vi.waitFor(() => expect(spotify.connected && !spotify.refreshing).toBe(true))
+    vi.useFakeTimers()
+    const limited = async () => ({ retryAfterMs: delay })
+    page.mockClear().mockImplementationOnce(limited)
+    const pending = trackPages(album, () => true, true).next()
+    await vi.advanceTimersByTimeAsync(delay - 1)
+    expect(page).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    expect((await pending).value).toHaveLength(1)
+    expect(page.mock.calls[0]).toEqual(page.mock.calls[1])
+    let current = true
+    page.mockClear().mockImplementationOnce(limited)
+    const cancelled = trackPages(album, () => current, true).next()
+    await vi.advanceTimersByTimeAsync(1)
+    current = false
+    await vi.advanceTimersByTimeAsync(delay)
+    expect((await cancelled).done).toBe(true)
+    expect(page).toHaveBeenCalledOnce()
+    page.mockImplementationOnce(limited)
+    await expect(songsOf(album)).rejects.toThrow('rate-limiting')
+  } finally {
+    dispose()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
   }
 })

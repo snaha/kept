@@ -9,6 +9,7 @@ In the desktop app, open **Settings → Plugins**, paste a GitHub repository URL
 Use **View code** to inspect the exact commit. Choose **Install** and confirm only if you trust the publisher and code. Use **Restart Kept** when ready to stop playback, then connect the service in **Settings → Online**. Restarting applies changes across the profile. You can install plugins without rebuilding Kept.
 
 - **Check for updates** compares the installed version to the latest commit on the default branch. Review and confirm each update. Disabled plugins remain disabled.
+- **Restore** returns to the saved revision if an update fails. Confirm the previous commit and restart. The backup stays in this profile and is removed with the plugin.
 - **Disable** keeps the plugin and its settings. **Enable** restores it on restart.
 - **Remove** deletes the module and installation records. Sign out in **Online** first to clear credentials. Sign out alone to hide the collection while keeping the plugin available.
 - For a local installation, review its repository and choose **Link**. Kept only links verified, byte-identical modules.
