@@ -20,7 +20,7 @@ colors:
   coss-muted: "#202020"
   coss-border: "#ffffff0f"
   coss-text: "#f5f5f5"
-  playback-bar: "#0d0d0df5"
+  playback-bar: "#0d0d0d"
   playback-text: "#fff"
   playback-muted: "#b6b6b6"
   playback-line: "#ffffff24"
@@ -33,10 +33,10 @@ typography:
     lineHeight: 1.4
   settings-title:
     fontFamily: '"Avenir Next", "Segoe UI", system-ui, sans-serif'
-    fontSize: "22px"
+    fontSize: "18px"
     fontWeight: 650
-    lineHeight: 1.2
-    letterSpacing: "-.025em"
+    lineHeight: "24px"
+    letterSpacing: "-.02em"
   section:
     fontFamily: '"Avenir Next", "Segoe UI", system-ui, sans-serif'
     fontSize: "16px"
@@ -49,7 +49,7 @@ typography:
   settings-body:
     fontFamily: '"Avenir Next", "Segoe UI", system-ui, sans-serif'
     fontSize: "14px"
-    lineHeight: 1.5
+    lineHeight: "20px"
   label:
     fontFamily: '"Avenir Next", "Segoe UI", system-ui, sans-serif'
     fontSize: "12px"
@@ -126,8 +126,9 @@ components:
     backgroundColor: "transparent"
     textColor: "{colors.ui-text-muted}"
     typography: "{typography.settings-body}"
-    padding: "0 14px"
-    height: "46px"
+    rounded: "{rounded.studio}"
+    padding: "0 10px"
+    height: "34px"
 ---
 
 # Design System: Music
@@ -138,11 +139,11 @@ components:
 
 The approved direction is the Music Figma file's [Current page](https://www.figma.com/design/OfsKpzlMZkLzzoHMWA4FHg/Music?node-id=52-871): square cover artwork, a restrained charcoal ground, compact neutral controls, and direct playback. “Artwork leads” repeats the supplied direction; it is not a newly invented brand metaphor. Descriptive token names and the named rules below are documentation labels inferred from the implemented system.
 
-This records the Svelte interface shared by web and Electron after the five scored implementation fixes received a ship disposition. Ground truth is `frontend/src/components.css`, `app.css`, `coss.css`, `Grid.svelte`, `album-view.svelte`, `AlbumView.svelte`, `CollectionDetails.svelte`, `CollectionPlayback.svelte`, `Queue.svelte`, `Bar.svelte`, `DigPanel.svelte`, and the Settings implementation. Preserve the already polished tabbed Settings structure. Studio is the fresh-install component preset; saved Classic, Neon, Coss, materials, density, and motion preferences remain supported.
+This records the Svelte interface shared by web and Electron after the five scored implementation fixes received a ship disposition. Ground truth is `frontend/src/components.css`, `app.css`, `coss.css`, `Grid.svelte`, `album-view.svelte`, `CollectionDetails.svelte`, `CollectionPlayback.svelte`, `Queue.svelte`, `Bar.svelte`, `DigPanel.svelte`, and the Settings implementation. Preserve the sectioned Settings structure. Studio is the fresh-install component preset; saved Classic, Neon, Coss, materials, density, and motion preferences remain supported.
 
-Album detail follows the Music Figma album frame on its own `AlbumView` shell: the top row over the list column, the full-height cover beside it, stacked on phone with a compact (96px) cover so controls remain near the top; scrolled, the heading goes and the title moves into the row while rows fade under it (Figma 109:21480). The playback bar opens the playing album or source playlist. With no linked collection the bar body stays inactive. The bottom-right queue key toggles Playing next and History and shows X while open. The two tabs remember their scroll positions and playback options remain in the header overflow menu anchored below its measured trigger. Share closes the expanded player before opening its drawer.
+Album detail follows the Music Figma album frame on its own `album-view.svelte` shell: the top row over the list column, the full-height cover beside it, stacked on phone with a compact (96px) cover so controls remain near the top; scrolled, the heading goes and the title moves into the row while rows fade under it (Figma 109:21480). The playback bar opens the playing album or source playlist. With no linked collection the bar body stays inactive. The bottom-right queue key toggles Playing next and History and shows X while open. The two tabs remember their scroll positions and playback options remain in the header overflow menu anchored below its measured trigger. Share closes the expanded player before opening its drawer.
 
-Evidence is the source plus the synthetic desktop and phone captures in `.impeccable/review/`, with scope and disposition in `.audit-results/figma-current/review-packet.md` and `finish-verdict.md`. No PRODUCT.md, QUALITY BAR card, approved comp, or comp-diff exists; this is an implementation record, not a pixel-match certification or a product requirements document. Physical touch, 60 fps performance, physical audio output, delayed history-write execution, and native Mac rendering remain untested. The ship disposition covers the five scored fixes, not a complete surface certification. The subsequent unified album/player extension is recorded in `.audit-results/unified-player/review-packet.md`, with synthetic captures in `.impeccable/review/unified-player/`. That scope covers the shared artwork view, queue/history tabs, and relocated playback options; history timing under load and queue mutation remain untested alongside the native, physical-touch, performance, and live-provider limits above.
+Evidence is the source. No approved comp or comp-diff exists; this is an implementation record, not a pixel-match certification or a product requirements document (see `PRODUCT.md`). Physical touch, 60 fps performance, physical audio output, delayed history-write execution, history timing under load, queue mutation, live-provider behavior, and native Mac rendering remain untested. The ship disposition covers the five scored fixes, not a complete surface certification.
 
 **Key Characteristics:**
 
@@ -182,10 +183,10 @@ Text remains compact so artwork carries the composition. The frontmatter capture
 
 - **Title:** album header; narrows to (18px) on phone.
 - **Settings title:** modal heading with its distinct weight and tighter tracking.
-- **Section:** Settings subsection headings.
-- **Body / Settings body:** track content and modal content; Settings uses the looser line height.
+- **Section:** the name of the open Settings section. Group headings inside it are (13px / 600).
+- **Body / Settings body:** track content and modal content.
 - **Label:** compact toolbar, playback bar, and tile information. Dig uses (12px / 1.5).
-- **Caption:** subordinate metadata; tile artist text drops to (10px) on phone. Settings help text uses (13px / 1.6) and a (72ch) maximum; Dig explanation uses a (65ch) maximum.
+- **Caption:** subordinate metadata; tile artist text drops to (10px) on phone. Settings help text uses (13px / 20px) and a (68ch) maximum; Dig explanation uses a (65ch) maximum.
 
 **The Legible Control Rule.** Use the active theme's muted foreground for secondary control text and the library Search placeholder at opacity 1; a quiet control still needs visible text.
 
@@ -199,17 +200,16 @@ Album detail follows the Music Figma file's ALBUM, PLAYLIST & ARTIST PAGES album
 
 The playback bar is (80px) high on desktop and (68px) on phone. Desktop transport is centered; cover and metadata occupy the left, output/volume/menu the right. Between (701px) and (1100px), the hidden provider must leave volume aligned right, clear of transport. Phone uses inline transport, hides previous and the volume slider, and retains mute/menu controls. Safe-area bottom padding is supported.
 
-Settings is centered, bounded to (820px) width and (640px) height, with viewport margins. At (600px) and below its outer margins shrink. Header and tabs remain fixed; one body scrolls with a stable scrollbar gutter. Tab selection explicitly resets that body's scroll to the top.
+Settings is centered, bounded to (860px) width and (720px) height, with viewport margins. Its section list is a (176px) side column; at (720px) and below it becomes a tab row above the settings and the outer margins shrink. The list and section name remain fixed; one body scrolls with a stable scrollbar gutter. Choosing a section explicitly resets that body's scroll to the top.
 
 **The Stable Wall Rule.** Background refresh replaces tiles in place and appends new matches; only explicit filtering, sorting, or density actions may change the user's browsing arrangement. Apply warmed cover-color order through the explicit Apply action.
 
 ## Elevation & Depth
 
-The interface combines tonal layers and small ambient shadows. Album covers have a low shadow at rest and a stronger one on hover/focus. Floating menus and Settings use depth to separate them from the wall. The default ground is restrained noise; existing Vinyl, Grille, Fabric, Custom, and Viz materials remain selectable. Their physical effects are optional appearance choices, not requirements for new controls.
+The interface combines tonal layers and small ambient shadows. Album covers have a low shadow at rest; hover and focus are shown by the cover's edge, information and transport, not by more depth. Floating menus and Settings use depth to separate them from the wall. The default ground is restrained noise; existing Vinyl, Grille, Fabric, Custom, and Viz materials remain selectable. Their physical effects are optional appearance choices, not requirements for new controls.
 
 - **Cover rest:** (`0 3px 6px #0004`).
-- **Cover hover/focus:** (`0 4px 18px #0009`).
-- **Searchable menu:** (`0 12px 36px #0009`).
+- **Menus:** (`0 10px 28px #0006`), shared as `--menu-shadow`.
 - **Settings modal:** (`0 24px 72px #0009`) with a dark translucent backdrop.
 
 **The State Depth Rule.** Keep strong separation on floating surfaces and direct interaction states; do not add decorative elevation to every toolbar control.
@@ -266,7 +266,7 @@ The player remains mounted once a song exists, including paused/loading states. 
 
 Keep the centered modal, fixed section list, single scrolling body and ESC/X close. Every setting is one `setting-row`: its label, state and help on the left, its control on the right (buttons go below on phones). On/off settings are switches. Spacing is 4px from label to help, 8px between controls, 12px inside a row and 32px from one group to the next heading. Help text in Settings is brighter than muted text elsewhere. Library leads with actions: each row keeps one short line that says what it does or what it leaves alone, longer explanations open with Details, and rare choices (Full rescan, Replace, which album list to browse) sit under Advanced. What a service receives is said in the row that turns it on. Folders are in Library, the profile and diagnostics in About. Labels and device fields wrap within the panel instead of widening it.
 
-Motion supports state feedback: shared control color changes settle in (120ms), slider hover/focus grows the thumb in (140ms), and searchable menus arrive in (180ms). Values update synchronously. Respect reduced motion by removing the implemented movement/animations; the optional whole-grid drift starts off by default. A pending spinner stays distinguishable when its rotation is disabled.
+Motion supports state feedback: shared control color changes settle in (120ms), slider hover/focus grows the thumb in (140ms), and menus arrive in (160ms). Values update synchronously. Respect reduced motion by removing the implemented movement/animations; the optional whole-grid drift starts off by default. A pending spinner stays distinguishable when its rotation is disabled.
 
 ## Do's and Don'ts
 
@@ -277,7 +277,7 @@ Motion supports state feedback: shared control color changes settle in (120ms), 
 - **Do** keep cover opening and playback as distinct controls with visible keyboard feedback.
 - **Do** preserve wall order, scroll, and queue while background data settles.
 - **Do** state the manual-tag and confirmed-history basis of Dig.
-- **Do** preserve the fixed Settings header/tabs and single scrolling body.
+- **Do** preserve the fixed Settings section list and single scrolling body.
 
 ### Don't:
 
