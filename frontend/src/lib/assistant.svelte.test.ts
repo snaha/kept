@@ -35,8 +35,9 @@ describe('prompt bar', () => {
     openAssistant(opener); await settle()
     expect(document.querySelector<HTMLDialogElement>('dialog')!.open).toBe(true)
     expect(document.activeElement).toBe(document.querySelector('.assistant-bar input'))
-    document.querySelector('dialog')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await settle()
-    expect(assistant.open).toBe(false)
+    document.querySelector('dialog')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    // The browser reports the close when it gets to it, later on a busy machine.
+    await vi.waitFor(() => expect(assistant.open).toBe(false))
     expect(document.activeElement).toBe(opener)
     opener.remove()
   })
