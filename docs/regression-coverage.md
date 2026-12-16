@@ -111,6 +111,7 @@ Component cases below live in
 | Songs without an album are filed per artist, or grouping by folder overrides the user | [folder-store.test.js](../desktop/folder-store.test.js) | Synthetic folders |
 | A song is named by a weak or disputed fingerprint, a file name or key leaves with the request, or a fingerprint is sent without consent | [sound-match.test.js](../desktop/sound-match.test.js) with a stand-in `fpcalc` and service; [sound-settings.svelte.test.ts](../frontend/src/lib/sound-settings.svelte.test.ts) | Real AcoustID answers and the real `fpcalc` need Kept's application key and are not exercised |
 | Tidy-up overwrites a value, fills a confirmed or undone field again, goes on after Stop or hides that services fail | [tidy-up.test.js](../desktop/tidy-up.test.js), [tidy-card.svelte.test.ts](../frontend/src/lib/tidy-card.svelte.test.ts) | Live services are not exercised. Who owns a repair, and what it may change, is checked in [reconstruct-jobs.test.js](../desktop/reconstruct-jobs.test.js) |
+| Dragging a column sorts, reorders songs, closes the editor on Escape or leaves listeners behind; a stored layout hides or doubles a column | Component `dragging the edge of a column`, `Escape and a lost pointer`, `a header dragged past others`, `closing while a column is dragged`, `a stored layout` in [manage-library.svelte.test.ts](../frontend/src/lib/manage-library.svelte.test.ts) | Scrolling on at the edge of the list is checked by hand |
 
 ## Guidance and review decisions
 

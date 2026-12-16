@@ -2,6 +2,7 @@ import { cleanup, render } from 'vitest-browser-svelte'
 import { page, userEvent } from 'vitest/browser'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import ManageLibrary from './manage-library.svelte'
+import { COLUMNS, defaultLayout, placeColumn, readLayout } from './song-columns'
 import { addRange, rangesSize, togglePosition } from './song-ranges'
 import type { SongEdit, SongRow } from '../../../shared/song-rows'
 import { FIELD_NAMES, summarise } from '../../../shared/song-rows.js'
@@ -217,4 +218,101 @@ test('reading the list again asks what becomes of a draft first', async () => {
   await page.getByRole('button', { name: 'Keep editing' }).click()
   await expect.element(field('Genre')).toHaveValue('Dub')
   expect(openSongs).toHaveBeenCalledOnce()
+})
+
+const header = (label: string) => [...document.querySelectorAll<HTMLElement>('[role=columnheader]')].find(cell => cell.querySelector('.label')?.textContent === label)!
+const headers = () => [...document.querySelectorAll('[role=columnheader] .label')].map(label => label.textContent)
+const widthOf = (label: string) => Math.round(header(label).getBoundingClientRect().width)
+const storedLayout = () => JSON.parse(localStorage.getItem('song-columns') ?? '{}') as ReturnType<typeof readLayout>
+const pointer = (target: EventTarget, type: string, clientX: number) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX, clientY: 20 }))
+const middle = (element: Element) => { const { left, width } = element.getBoundingClientRect(); return left + width / 2 }
+const frames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+
+test('a stored layout keeps only what is known, with the cover first and every column once', () => {
+  const all = COLUMNS.map(column => column.id)
+  for (const broken of [undefined, [], 'x', { order: 5, widths: 'x', shown: [] }]) expect(readLayout(broken)).toEqual(defaultLayout())
+  const read = readLayout({ order: ['year', 'gone', 'cover', 'year'], widths: { year: 5, genre: 1e9, title: 'x', gone: 90, cover: 300 }, shown: ['year', 'gone'] })
+  expect(read.order.slice(0, 3)).toEqual(['cover', 'year', 'filename'])
+  expect([...read.order].sort()).toEqual([...all].sort())
+  expect([read.widths, read.shown]).toEqual([{ year: 56, genre: 900 }, ['year']])
+  expect(placeColumn(['cover', 'title', 'year'], 'year', 'cover', 'before')).toEqual(['cover', 'year', 'title'])
+  expect(placeColumn(['cover', 'title', 'year'], 'cover', 'year', 'after')).toEqual(['cover', 'title', 'year'])
+})
+
+test('dragging the edge of a column changes only its width, keeps the order of the songs and is remembered', async () => {
+  await open()
+  const before = Object.fromEntries(headers().map(label => [label, widthOf(label!)])), asked = openSongs.mock.calls.length
+  const edge = header('Album title').querySelector('.edge')!, from = edge.getBoundingClientRect().left
+  pointer(edge, 'pointerdown', from); pointer(window, 'pointermove', from + 60); await frames()
+  expect(widthOf('Album title')).toBe(before['Album title'] + 60)
+  expect(localStorage.getItem('song-columns')).toBeNull()
+  pointer(window, 'pointerup', from + 60); await frames()
+  expect(Object.fromEntries(headers().map(label => [label, widthOf(label!)]))).toEqual({ ...before, 'Album title': before['Album title'] + 60 })
+  expect([openSongs.mock.calls.length, storedLayout().widths.album]).toEqual([asked, before['Album title'] + 60])
+  cleanup(); await open()
+  expect(widthOf('Album title')).toBe(before['Album title'] + 60)
+})
+
+test('Escape and a lost pointer end a drag without changing anything, and the editor stays open', async () => {
+  const onclose = await open()
+  const names = headers(), width = widthOf('Genre'), edge = header('Genre').querySelector('.edge')!, from = edge.getBoundingClientRect().left
+  pointer(edge, 'pointerdown', from); pointer(window, 'pointermove', from + 90); await frames()
+  expect(widthOf('Genre')).toBe(width + 90)
+  await userEvent.keyboard('{Escape}'); await frames()
+  expect([widthOf('Genre'), onclose.mock.calls.length]).toEqual([width, 0])
+  const start = middle(header('Album title'))
+  pointer(header('Album title').querySelector('button')!, 'pointerdown', start); pointer(window, 'pointermove', start + 400); await frames()
+  expect(document.querySelector('.mark')).not.toBeNull()
+  const grid = page.getByRole('grid').element(), listWidth = grid.scrollWidth
+  pointer(window, 'pointermove', start + 5000); await frames()
+  expect(grid.scrollWidth).toBe(listWidth)
+  pointer(window, 'pointercancel', start + 5000); await frames()
+  expect([headers(), document.querySelector('.mark')]).toEqual([names, null])
+})
+
+test('a header dragged past others lands there without sorting, a click still sorts', async () => {
+  await open()
+  const asked = openSongs.mock.calls.length, title = header('Song title').querySelector('button')!, start = middle(title)
+  const target = header('Filename').getBoundingClientRect().left + 10
+  pointer(title, 'pointerdown', start); pointer(window, 'pointermove', target); pointer(window, 'pointerup', target); title.click(); await frames()
+  expect(headers().slice(0, 3)).toEqual(['Song title', 'Filename', 'Path'])
+  expect(document.querySelector('#song-row-0 > :nth-child(2)')!.textContent).toBe('Song 0')
+  expect([openSongs.mock.calls.length, storedLayout().order.slice(0, 3)]).toEqual([asked, ['cover', 'title', 'filename']])
+  await new Promise(resolve => setTimeout(resolve)); header('Song title').querySelector('button')!.click()
+  await vi.waitFor(() => expect(openSongs.mock.calls.length).toBe(asked + 1))
+})
+
+test('closing while a column is dragged leaves nothing behind', async () => {
+  await open()
+  const start = middle(header('Path'))
+  pointer(header('Path').querySelector('button')!, 'pointerdown', start); pointer(window, 'pointermove', start + 300); await frames()
+  cleanup()
+  pointer(window, 'pointerup', start + 300); await frames()
+  expect(localStorage.getItem('song-columns')).toBeNull()
+})
+
+test('a double click fits a column to its text', async () => {
+  rows = rows.map(item => ({ ...item, values: { ...item.values, genre: 'Dub' } })); rows[2].values.genre = 'A very long genre that needs far more room than its column has'
+  await open()
+  header('Genre').querySelector('.edge')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); await frames()
+  const cell = [...document.querySelectorAll<HTMLElement>('#song-row-2 > *')].find(item => item.textContent?.startsWith('A very long'))!
+  expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth)
+  expect(widthOf('Genre')).toBeLessThan(600)
+})
+
+test('the keyboard moves, resizes and resets columns from the menu, and keeps its place', async () => {
+  await open()
+  const names = headers(), width = widthOf('Path')
+  await page.getByRole('button', { name: 'Columns', exact: true }).click()
+  await vi.waitFor(() => expect(document.activeElement).toBe(page.getByRole('checkbox', { name: 'Cover', exact: true }).element()))
+  const box = page.getByRole('checkbox', { name: 'Path', exact: true })
+  ;(box.element() as HTMLElement).focus()
+  await userEvent.keyboard('{Alt>}{ArrowUp}{ArrowUp}{ArrowRight}{/Alt}'); await frames()
+  expect(headers().slice(0, 2)).toEqual(['Path', 'Filename'])
+  expect(widthOf('Path')).toBe(width + 16)
+  expect(document.activeElement).toBe(box.element())
+  await box.click(); expect(headers()).not.toContain('Path')
+  await box.click(); expect(headers()[0]).toBe('Path')
+  await page.getByRole('button', { name: 'Reset columns' }).click(); await frames()
+  expect([headers(), widthOf('Path')]).toEqual([names, width])
 })

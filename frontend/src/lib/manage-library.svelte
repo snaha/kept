@@ -6,22 +6,25 @@
   import SongPanel from './song-panel.svelte';
   import SongScope from './song-scope.svelte';
   import SongTable from './song-table.svelte';
-  import { COLUMNS, defaultColumns, isColumnId, type ColumnId } from './song-columns';
+  import { COLUMNS, defaultColumns, defaultLayout, isFixed, placeColumn, readLayout, type ColumnId, type ColumnLayout } from './song-columns';
   import { createSongEditor } from './song-editor.svelte';
   import { ask, tidy } from './tidy.svelte';
   import { readJsonPreference, writePreference } from './preferences';
 
   let { onclose }: { onclose: () => void } = $props();
-  const COLUMNS_PREFERENCE = 'song-columns', SEARCH_DELAY_MS = 150, NOTICE_MS = 4000;
+  const COLUMNS_PREFERENCE = 'song-columns', WIDTH_STEP = 16, SEARCH_DELAY_MS = 150, NOTICE_MS = 4000;
   const bridge = window.musicCatalog!;
   const editor = createSongEditor(bridge, untrack(() => tidy.query));
   untrack(() => { tidy.query = undefined; });
   // A link of the tidy-up card while this is open.
   $effect(() => { const { query } = tidy; if (query) untrack(() => { tidy.query = undefined; editor.show(query); }); });
-  const stored = readJsonPreference<unknown[]>(COLUMNS_PREFERENCE, []);
-  let picked = $state<ColumnId[] | undefined>(Array.isArray(stored) && stored.some(isColumnId) ? stored.filter(isColumnId) : undefined);
+  let layout = $state.raw<ColumnLayout>(readLayout(readJsonPreference<unknown>(COLUMNS_PREFERENCE, {})));
   let windowWidth = $state(window.innerWidth);
-  const columns = $derived(picked ?? defaultColumns(windowWidth));
+  // Apart from the widths, so that resizing draws no cell again.
+  const order = $derived(layout.order), picked = $derived(layout.shown);
+  const shown = $derived(picked ?? defaultColumns(windowWidth));
+  const ordered = $derived(order.flatMap(id => COLUMNS.find(column => column.id === id) ?? []));
+  const columns = $derived(ordered.filter(column => shown.includes(column.id)));
   let root = $state<HTMLElement>(), table = $state<SongTable>(), searchTimer: ReturnType<typeof setTimeout> | undefined;
   const count = (value: number, one: string, more: string) => `${value.toLocaleString()} ${value === 1 ? one : more}`;
 
@@ -37,9 +40,23 @@
     };
   });
   function toggleColumn(id: ColumnId) {
-    const next = columns.includes(id) ? columns.filter(item => item !== id) : [...columns, id];
-    picked = next;
-    writePreference(COLUMNS_PREFERENCE, JSON.stringify(next));
+    arrange({ ...layout, shown: shown.includes(id) ? shown.filter(item => item !== id) : [...shown, id] });
+  }
+  function arrange(next: ColumnLayout, done = true) {
+    layout = next;
+    if (done) writePreference(COLUMNS_PREFERENCE, JSON.stringify(next));
+  }
+  // What dragging the header does, for the keyboard.
+  async function columnKeys(event: KeyboardEvent, id: ColumnId) {
+    if (!event.altKey || !event.key.startsWith('Arrow') || isFixed(id)) return;
+    event.preventDefault(); event.stopPropagation();
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { table?.resizeBy(id, event.key === 'ArrowLeft' ? -WIDTH_STEP : WIDTH_STEP); return; }
+    const box = event.currentTarget as HTMLElement, up = event.key === 'ArrowUp';
+    const neighbour = layout.order[layout.order.indexOf(id) + (up ? -1 : 1)];
+    if (!neighbour || isFixed(neighbour)) return;
+    arrange({ ...layout, order: placeColumn(layout.order, id, neighbour, up ? 'before' : 'after') });
+    await tick();
+    box.focus();
   }
   // A notice with nothing to undo goes by itself.
   $effect(() => {
@@ -81,13 +98,15 @@
         <SongMenu label="Columns" align="end" width={280}>
           {#snippet button()}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M4 10h16M10 4v16M15 10v10" /></svg>{/snippet}
           {#snippet children()}
-            <p class="menu-title">Toggle columns</p>
-            {#each COLUMNS as column (column.id)}<label class="column"><input type="checkbox" checked={columns.includes(column.id)} disabled={columns.length === 1 && columns.includes(column.id)} onchange={() => toggleColumn(column.id)} /> {column.label}</label>{/each}
+            <div class="menu-title"><span>Columns</span><Button variant="ghost" size="sm" aria-label="Reset columns" onclick={() => arrange(defaultLayout())}>Reset</Button></div>
+            {#each ordered as column (column.id)}<label class="column"><input type="checkbox" checked={shown.includes(column.id)} disabled={columns.length === 1 && shown.includes(column.id)} aria-describedby="columns-help" onkeydown={event => void columnKeys(event, column.id)} onchange={() => toggleColumn(column.id)} /> {column.label}</label>{/each}
+            <p class="menu-help" id="columns-help">Drag a column's header to move it, or its edge to resize it. With the keyboard: Alt with ↑ ↓ moves the column, Alt with ← → resizes it.</p>
           {/snippet}
         </SongMenu>
       </div>
       {#if editor.error}<p class="problem" role="alert">The songs could not be listed. <Button variant="outline" size="sm" onclick={() => void editor.open()}>Try again</Button></p>{/if}
-      <SongTable bind:this={table} {editor} {columns} onleave={close} />
+      <SongTable bind:this={table} {editor} {columns} widths={layout.widths} onleave={close}
+        onresize={(widths, done) => arrange({ ...layout, widths }, done)} onmove={(id, neighbour, side) => arrange({ ...layout, order: placeColumn(layout.order, id, neighbour, side) })} />
     </div>
     <SongPanel {editor} saveCover={bridge.saveCover} onclose={() => { editor.clearSelection(); table?.focus(); }} />
     {#if editor.busy || editor.notice}
@@ -117,7 +136,8 @@
   .search::placeholder { color: var(--ui-text-muted); opacity: 1; }
   .search:focus-visible { outline: none; border-color: #8a8a8a; box-shadow: 0 0 0 3px #7373733d; }
   .total { color: var(--ui-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; } .space { flex: 1; }
-  .menu-title { margin: 2px 6px 6px; color: var(--ui-text-muted); font-size: 13px; }
+  .menu-title { display: flex; align-items: center; justify-content: space-between; margin: 0 0 6px 6px; color: var(--ui-text-muted); font-size: 13px; }
+  .menu-help { margin: 8px 6px 4px; color: var(--ui-text-muted); font-size: 13px; line-height: 18px; }
   .column { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 6px; border-radius: 6px; cursor: pointer; } .column:hover { background: #ffffff0a; }
   .problem { margin: 0; padding: 12px 16px; color: var(--song-danger); }
   .notice { position: absolute; bottom: 16px; left: 50%; z-index: 5; display: flex; align-items: center; gap: 12px; transform: translateX(-50%); max-width: calc(100% - 32px); box-sizing: border-box; min-height: 40px; padding: 0 8px 0 16px; border: 1px solid var(--song-line); border-radius: 10px; background: var(--song-raised); box-shadow: 0 12px 32px #0009; white-space: nowrap; font-variant-numeric: tabular-nums; }

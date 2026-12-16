@@ -11,7 +11,9 @@
     open = !open;
     if (!open) return;
     await tick();
-    panel?.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true });
+    // A choice rather than a button that clears or resets them.
+    const first = panel?.querySelector<HTMLElement>('input:not(:disabled)') ?? panel?.querySelector<HTMLElement>('button:not(:disabled)');
+    first?.focus({ preventScroll: true });
   }
   function close(refocus = true) { open = false; if (refocus) trigger?.focus({ preventScroll: true }); }
   // A button that goes away when it is pressed, such as Clear filters, leaves the focus in the panel.
@@ -36,7 +38,7 @@
   .menu { position: relative; flex-shrink: 0; }
   .trigger { display: flex; align-items: center; gap: 8px; min-height: 32px; box-sizing: border-box; padding: 0 11px; border: 1px solid var(--song-line); border-radius: 8px; background: var(--song-raised); color: var(--ui-text); font: 500 14px/20px var(--ui-font); cursor: pointer; }
   .trigger:hover, .trigger[aria-expanded=true] { background: #ffffff14; }
-  .panel { position: absolute; top: calc(100% + 6px); z-index: 5; max-width: calc(100vw - 24px); max-height: min(640px, calc(100vh - 200px)); overflow-y: auto; box-sizing: border-box; padding: 10px; border: 1px solid var(--song-line); border-radius: 10px; background: var(--song-raised); box-shadow: 0 12px 32px #0009; font: 14px/20px var(--ui-font); }
+  .panel { position: absolute; top: calc(100% + 6px); z-index: 5; max-width: calc(100vw - 24px); max-height: min(640px, calc(100vh - 200px)); overflow-y: auto; scrollbar-width: thin; scrollbar-color: #ffffff40 transparent; box-sizing: border-box; padding: 10px; border: 1px solid var(--song-line); border-radius: 10px; background: var(--song-raised); box-shadow: 0 12px 32px #0009; font: 14px/20px var(--ui-font); }
   .panel:focus { outline: none; }
   .start { left: 0; } .end { right: 0; }
 </style>

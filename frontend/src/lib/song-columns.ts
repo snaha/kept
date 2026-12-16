@@ -38,6 +38,38 @@ export const ALL_COLUMNS_MIN_WIDTH = 1280
 export const defaultColumns = (width: number): ColumnId[] => (width >= ALL_COLUMNS_MIN_WIDTH ? COLUMNS.map(column => column.id) : [...COMPACT])
 export const isColumnId = (value: unknown): value is ColumnId => COLUMNS.some(column => column.id === value)
 
+// How the user arranged the columns. shown: undefined until they pick some. widths: empty until they resize one, and the
+// columns share the width of the window; from then on every column keeps its own.
+export type ColumnWidths = Partial<Record<ColumnId, number>>
+export type ColumnLayout = { order: ColumnId[]; widths: ColumnWidths; shown?: ColumnId[] }
+export type Side = 'before' | 'after'
+export const MIN_COLUMN_WIDTH = 56
+export const MAX_COLUMN_WIDTH = 900
+// The cover stays first: it is what the list keeps in view while it scrolls sideways.
+export const isFixed = (id: ColumnId) => id === 'cover'
+export const clampWidth = (width: number) => Math.round(Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, width)))
+export const defaultLayout = (): ColumnLayout => ({ order: COLUMNS.map(column => column.id), widths: {} })
+
+// What was stored, without what this version does not know. A column it does not mention goes last.
+export function readLayout(stored: unknown): ColumnLayout {
+  const { order, widths, shown } = (typeof stored === 'object' && stored ? stored : {}) as Record<string, unknown>
+  const ids = (value: unknown) => [...new Set(Array.isArray(value) ? value.filter(isColumnId) : [])]
+  const all = COLUMNS.map(column => column.id), picked = ids(shown)
+  const sizes = Object.entries(typeof widths === 'object' && widths ? widths : {})
+    .filter(([id, width]) => isColumnId(id) && !isFixed(id) && Number.isFinite(width)).map(([id, width]) => [id, clampWidth(width)])
+  return {
+    order: [...new Set([...all.filter(isFixed), ...ids(order), ...all])],
+    widths: Object.fromEntries(sizes),
+    ...picked.length ? { shown: picked } : {},
+  }
+}
+export function placeColumn(order: readonly ColumnId[], id: ColumnId, neighbour: ColumnId, side: Side): ColumnId[] {
+  if (id === neighbour || isFixed(id) || !order.includes(neighbour)) return [...order]
+  const rest = order.filter(item => item !== id)
+  rest.splice(rest.indexOf(neighbour) + (side === 'after' || isFixed(neighbour) ? 1 : 0), 0, id)
+  return rest
+}
+
 export function cellText(row: SongRow, id: ColumnId): string {
   if (id === 'filename' || id === 'path') return row[id]
   if (id === 'missing') return row.missing.map((name: MissingField) => FIELD_LABELS[name]).join(', ')

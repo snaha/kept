@@ -16,6 +16,13 @@ in the ledger.
   agree on. That consensus reads only tags and song overrides, never an inherited value.
 - **Several songs** commit on Enter or Apply, never on blur. A draft is never applied by changing the selection.
 
+## Columns
+
+- A header is dragged to move its column and its edge to resize it; a double click on the edge fits the text. The Columns
+  menu hides, moves (Alt with ↑ ↓) and resizes (Alt with ← →) with the keyboard, and resets everything.
+- Columns share the window until one is resized. From then on each keeps its own width, so resizing one never moves the
+  edges of another. The cover stays first. The layout is kept on the device.
+
 ## Value states
 
 | State | Meaning | Shown as |
@@ -59,8 +66,8 @@ in the ledger.
   is kept for a month by audio content; the fingerprint is not kept.
 - AcoustID needs an application key, the user's own key (from 1 January 2027) and its own consent. Without any of them the
   route is unavailable and everything else works. Only the fingerprint and the length are sent.
-- `ACOUSTID_APPLICATION_KEY` in `shared/third-party.js` is Kept's own key. While it is empty `fpcalc` is neither downloaded
-  nor shipped and the setting is hidden. A checkout can try it with `KEPT_ACOUSTID_CLIENT` and an installed `fpcalc`.
+- `ACOUSTID_APPLICATION_KEY` in `shared/third-party.js` is Kept's own key, registered for non-commercial use. It identifies
+  the app and is public. If it is empty `fpcalc` is neither downloaded nor shipped and the setting is hidden.
 - A song's title and artist are suggested when the match is strong and its recordings agree. An album is suggested only
   when most of a group's songs share a release.
 
