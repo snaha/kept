@@ -13,7 +13,8 @@ export type MigrationAlbum = { providerAlbumId: string; favorite?: boolean; trai
 // applied is false while the provider album has no anchor yet (it has not been scanned).
 export type DecisionReceipt = { applied: boolean }
 // One operation of a change set, compared: what it changed, with the value before and after.
-export type OperationReceipt = { index: number; label: string; before?: string; after?: string; undone: boolean }
+// of: the song it is about, if it is about one. beforeUnknown: there was a value before, but it was not recorded.
+export type OperationReceipt = { index: number; label: string; of?: string; beforeUnknown?: boolean; before?: string; after?: string; undone: boolean }
 // One change set as the Activity list shows it. undone entries stay listed as a receipt.
 // route: the route that proposed an automated change.
 export type ActivityReceipt = {

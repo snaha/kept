@@ -195,12 +195,13 @@ describe('which catalog the window browses', () => {
   it('offers the choice in Settings on the desktop and loads the library again when it changes', async () => {
     install(); jobs(0)
     await setMode('albums')
-    render(Settings, { coversOnly: false, motion: false, initialTab: 'advanced', onclose: () => {} })
-    const box = () => [...document.querySelectorAll<HTMLLabelElement>('.catalog-choice label')].find(label => label.textContent?.includes('as Kept identified them'))!.querySelector('input')!
-    expect([box().checked, document.querySelector('.catalog-choice [role=status]')?.textContent]).toEqual([true, 'In use.'])
+    render(Settings, { coversOnly: false, motion: false, initialTab: 'library', onclose: () => {} })
+    const row = () => [...document.querySelectorAll('.setting')].find(item => item.textContent?.includes('as Kept identified them'))!
+    const box = () => row().querySelector('input')!
+    expect([box().checked, row().querySelector('[role=status]')?.textContent]).toEqual([true, 'In use.'])
     box().click()
     await vi.waitFor(() => expect(library.tiles.map(tile => tile.title)).toEqual(['Record (server)', 'Another (server)']))
-    expect([catalogSource.active, localStorage.getItem('library.catalog'), document.querySelector('.catalog-choice [role=status]')?.textContent]).toEqual(['navidrome', 'navidrome', ''])
+    expect([catalogSource.active, localStorage.getItem('library.catalog'), row().querySelector('[role=status]')?.textContent]).toEqual(['navidrome', 'navidrome', ''])
     box().click()
     await vi.waitFor(() => expect(library.tiles.map(tile => tile.title)).toEqual(['Another', 'Record']))
     expect(localStorage.getItem('library.catalog')).toBeNull()

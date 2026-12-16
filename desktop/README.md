@@ -1,7 +1,7 @@
 # Kept desktop app
 
 Electron shell that runs a bundled Navidrome in the background and shows the frontend in a
-window with the OS's native frame (switchable to frameless under Settings → Advanced; the
+window with the OS's native frame (switchable to frameless under Settings → Appearance; the
 window is rebuilt, since a frame can't be added to an open one). Fresh startup selects your system Music folder and offers **Add music folder**, **Open my library**, and **Explore first**. It creates an admin account with a
 random password and logs the frontend in silently. Existing installations retain their library and preferences.
 Navidrome and the small static frontend server listen on the network so phones can use the Share QR code.
@@ -43,7 +43,7 @@ Preview builds use the **Kept Preview** application identity and an independent 
 
 - **Fresh**: open the default Music folder, add custom folders alongside it, or explore an empty collection. Remove any unwanted folder before opening. Kept scans files in place; audio is not copied.
 - **Copy existing**: quit normal Kept first, then copy its index, history, tags and preferences into a new preview profile. The copy remains independent.
-- **Continue**: Settings → Advanced → Profile → Preview profiles switches between saved profiles. Switching restarts the app.
+- **Continue**: Settings → About → Preview profiles switches between saved profiles. Switching restarts the app.
 - **Use existing directly**: an advanced option opens normal Kept data after a warning. Quit other versions first; preview database changes may not be compatible with older builds. Prefer a copy.
 
 Each profile has a process lock and separate ports. Separate profiles can run together; two processes cannot write one profile.

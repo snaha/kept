@@ -429,8 +429,9 @@
     controlsFocused = target instanceof Element && !!target.closest('.browse, .library-select-menu') && target.matches(':focus-visible');
     if (target instanceof Element && target.matches('[aria-label="Search library"]')) { library.details = undefined; toolbar.mode = 'library'; }
   }
-  let settingsTab = $state('appearance');
-  function open(view: 'settings') { settingsTab = 'appearance'; player.viewFrom = 'right'; player.view = rightView === view ? '' : view; closeModes(); }
+  // Empty: Settings opens where it thinks best.
+  let settingsTab = $state('');
+  function open(view: 'settings') { settingsTab = ''; player.viewFrom = 'right'; player.view = rightView === view ? '' : view; closeModes(); }
   // Every music folder is on a drive that is not there.
   const foldersAway = $derived.by(() => {
     const states = Object.values(desktop.status?.folderStates ?? {})
@@ -632,7 +633,7 @@
 
 {#if player.view === 'settings'}<Settings bind:coversOnly bind:motion initialTab={settingsTab} onclose={() => { if (player.view === 'settings') player.view = ''; }} onmanage={() => { settingsTab = 'library'; player.view = 'songs'; }} />{/if}
 {#if player.view === 'songs'}<ManageLibrary onclose={() => (player.view = '')} />{/if}
-{#if window.musicTidy}<TidyCard left={player.view === 'songs'} onreview={query => { tidy.query = query; player.view = 'songs'; }} onsettings={() => { settingsTab = 'library'; player.view = 'settings'; }} />{/if}
+{#if window.musicTidy}<TidyCard left={player.view === 'songs'} onreview={query => { tidy.query = query; player.view = 'songs'; }} onsettings={() => { settingsTab = 'online'; player.view = 'settings'; }} />{/if}
 
 <style>
   .scroll {

@@ -2,9 +2,9 @@
 // read and used here and never goes back. One request runs at a time: a new one cancels the old one.
 import { createProvider } from './assistant-providers.js'
 
-export const DISABLED_MESSAGE = 'The assistant is off. Turn it on in Settings, under Advanced, and add your own key or a local model.'
-export const NO_KEY_MESSAGE = 'Add your Anthropic API key in Settings, under Advanced, to use the assistant.'
-export const NO_MODEL_MESSAGE = 'Enter the name of the model your local server should use in Settings, under Advanced.'
+export const DISABLED_MESSAGE = 'The assistant is off. Turn it on in Settings, under Online, and add your own key or a local model.'
+export const NO_KEY_MESSAGE = 'Add your Anthropic API key in Settings, under Online, to use the assistant.'
+export const NO_MODEL_MESSAGE = 'Enter the name of the model your local server should use in Settings, under Online.'
 
 export function createAssistantService({ settings, assistant, folders = () => [], makeProvider = createProvider, fetch: fetchImpl }) {
   let running

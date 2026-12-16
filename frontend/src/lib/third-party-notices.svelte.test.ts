@@ -18,11 +18,11 @@ describe('third-party notices', () => {
   it('lists every bundled piece with its licence, source and terms', async () => {
     render(ThirdPartyNotices, { notices: THIRD_PARTY_NOTICES }); await tick()
     const items = [...document.querySelectorAll('li')]
-    const headings = items.map(item => item.querySelector('h3')?.textContent?.trim())
+    const headings = items.map(item => item.querySelector('h4')?.textContent?.trim())
     expect(headings).toEqual(expect.arrayContaining(['Navidrome 0.64.2', 'ONNX Runtime Web 1.20.1', 'OpenL3 music, 512 dimensions', 'Interface libraries']))
     expect(headings.some(heading => /^FFmpeg \d/.test(heading ?? ''))).toBe(true)
     expect(headings.some(heading => /^Electron \d/.test(heading ?? ''))).toBe(true)
-    const text = (name: string) => items.find(item => item.querySelector('h3')?.textContent?.startsWith(name))!.textContent ?? ''
+    const text = (name: string) => items.find(item => item.querySelector('h4')?.textContent?.startsWith(name))!.textContent ?? ''
     expect(text('Navidrome')).toContain('GPL-3.0')
     expect(text('FFmpeg')).toContain('LGPL-2.1-or-later')
     expect(text('FFmpeg')).toContain('Source offer')
@@ -32,19 +32,21 @@ describe('third-party notices', () => {
     expect(text('OpenL3')).toContain('CC BY 4.0')
     expect(text('OpenL3')).toMatch(/Attribution.*Cramer.*Bello/)
     // Each entry is named for assistive technology by its own heading.
-    for (const item of items) expect(document.getElementById(item.getAttribute('aria-labelledby')!)?.tagName).toBe('H3')
+    for (const item of items) expect(document.getElementById(item.getAttribute('aria-labelledby')!)?.tagName).toBe('H4')
   })
 
-  it('opens from its own Settings tab and fits a narrow window without scrolling sideways', async () => {
-    // The desktop app also has the Activity tab: four tabs is the widest strip.
+  it('opens under About in Settings and fits a narrow window without scrolling sideways', async () => {
+    // The desktop app has every section: five is the widest strip.
+    window.musicJobs = { status: async () => ({}), onChange: () => () => {}, analysisCoverage: async () => undefined } as unknown as typeof window.musicJobs
     window.musicCatalog = { onChange: () => () => {}, activity: async () => ({ entries: [], total: 0 }) } as unknown as typeof window.musicCatalog
     await page.viewport(NARROW_WIDTH, NARROW_HEIGHT)
     render(Settings, { coversOnly: false, motion: true, onclose: () => {} }); await tick()
-    expect([...document.querySelectorAll('[role="tab"]')].map(item => item.textContent?.trim())).toEqual(['Appearance', 'Advanced', 'Activity', 'Licences'])
-    tab('Licences').click(); await tick()
-    expect(document.querySelector('#settings-panel h2')?.textContent).toBe('Third-party notices')
+    expect([...document.querySelectorAll('[role="tab"]')].map(item => item.textContent?.trim())).toEqual(['Library', 'Online', 'Appearance', 'Activity', 'About'])
+    tab('About').click(); await tick()
+    document.querySelector<HTMLElement>('.licences summary')!.click(); await tick()
+    expect(document.querySelector('.settings-dialog h2')?.textContent).toBe('About')
     expect(document.querySelector('#settings-panel')?.textContent).toContain('MP3, FLAC, MP4/M4A (AAC or ALAC), Ogg (Vorbis or Opus), and PCM WAV and AIFF')
-    expect(document.querySelector('#settings-panel')?.getAttribute('aria-labelledby')).toBe('settings-tab-notices')
+    expect(document.querySelector('#settings-panel')?.getAttribute('aria-labelledby')).toBe('settings-tab-about')
     const strip = document.querySelector<HTMLElement>('[role="tablist"]')!, panel = document.querySelector<HTMLElement>('#settings-panel')!
     expect(strip.scrollWidth).toBeLessThanOrEqual(strip.clientWidth)
     expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth)

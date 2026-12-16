@@ -710,7 +710,7 @@ describe('review regressions', () => {
       const stop = watchScan();
       await vi.advanceTimersByTimeAsync(1000); idle(statuses[0]); await tick();
       let view = render(LibraryFolders, {}); await tick();
-      const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.library-folders .actions button')].find(b => b.textContent?.trim() === label)!;
+      const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.library-folders button')].find(b => b.textContent?.trim() === label)!;
       const blocked = () => [button('Scan for changes').getAttribute('aria-disabled'), button('Full rescan').getAttribute('aria-disabled')];
       expect(blocked()).toEqual(['false', 'false']);
       button('Scan for changes').focus(); button('Scan for changes').click(); await tick();
@@ -724,7 +724,7 @@ describe('review regressions', () => {
       expect(blocked()).toEqual(['true', 'true']);
       await view.unmount(); view = render(LibraryFolders, {}); await tick(); // closing and reopening Settings keeps the ownership
       expect(blocked()).toEqual(['true', 'true']);
-      const status = () => document.querySelector('.library-folders .scan-status')!;
+      const status = () => document.querySelector('.library-folders .setting-state')!;
       expect(status().textContent).toBe('Starting a scan…');
       expect(status().getBoundingClientRect().height).toBeGreaterThan(0); // the line is reserved, so the sections below never move
       await vi.advanceTimersByTimeAsync(1000); statuses[2].reject(new Error('boom')); await tick(); // a failing poll says why the wait goes on

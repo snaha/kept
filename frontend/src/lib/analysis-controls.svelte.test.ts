@@ -49,7 +49,7 @@ test('the bottom line says Analyzing, pauses and resumes, and hides until Settin
   button('Hide analysis progress')!.click()
   await tick()
   expect(button('Pause analysis')).toBeUndefined()
-  expect(document.querySelector('[role="status"]')?.textContent).toContain('Analysis progress hidden. To show it again, open Settings and choose Analysis.')
+  expect(document.querySelector('[role="status"]')?.textContent).toContain('Analysis progress hidden. To show it again, open Settings and choose Library.')
   expect(jobs.analysisHidden).toBe(true)
   cleanup()
   render(AnalysisSettings)
@@ -61,7 +61,7 @@ test('the bottom line says Analyzing, pauses and resumes, and hides until Settin
   expect(jobs.analysisHidden).toBe(false)
 })
 
-test('the Analysis page mentions Spotify only when this profile has it', async () => {
+test('the analysis settings mention Spotify only when this profile has it', async () => {
   render(AnalysisSettings)
   await vi.waitFor(() => expect(text()).toContain('30 of 40 tracks analyzed'))
   expect(text()).not.toMatch(/spotify/i)

@@ -20,21 +20,27 @@ function setup({ available = true, refuse = false } = {}) {
 }
 afterEach(() => { cleanup(); delete window.musicSound; delete window.musicCatalog })
 const key = () => page.getByLabelText('Your AcoustID key')
+const add = () => page.getByRole('button', { name: 'Add key…' }).click()
 
 test('a key turns it on with the consent, and turning it off takes both back', async () => {
   const { consents } = setup()
+  await add()
+  await expect.element(key()).toHaveFocus()
   await expect.element(page.getByRole('button', { name: 'Turn on' })).toBeDisabled()
   await key().fill('user-key-1')
   await page.getByRole('button', { name: 'Turn on' }).click()
   await expect.element(page.getByRole('status')).toHaveTextContent('On')
+  await expect.element(page.getByRole('button', { name: 'Turn off and remove key' })).toHaveFocus()
   expect(consents.acoustid).toBe('granted')
   await page.getByRole('button', { name: 'Turn off and remove key' }).click()
+  await add()
   await expect.element(key()).toHaveValue('')
   expect(consents.acoustid).toBe('denied')
 })
 
 test('a refused key says so, stays in the field and grants nothing', async () => {
   const { setConsent } = setup({ refuse: true })
+  await add()
   await key().fill('user-key-1')
   await page.getByRole('button', { name: 'Turn on' }).click()
   await expect.element(page.getByRole('alert')).toHaveTextContent('AcoustID does not accept your key')

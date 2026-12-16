@@ -149,23 +149,32 @@ const capital = text => text.charAt(0).toUpperCase() + text.slice(1)
 const shown = value => (value === undefined || typeof value === 'object' ? undefined : typeof value === 'number' ? String(Math.round(value)) : String(value))
 const yesNo = value => (value === true ? 'Yes' : 'No')
 const lockState = locked => (locked ? 'Locked' : 'Open to changes')
+// The song an operation is about, if it is about one. A page of the activity list names this many besides those of its albums.
+const assetOf = operation => operation.assetId ?? (operation.subject?.kind === 'asset' ? operation.subject.id : undefined)
+const MAX_NAMED_SONGS = 300
 // One operation as the comparison shows it: what it is, and the value before and after.
-function compareOperation({ operation, before }, nameOf) {
+function compareOperation({ operation, before }, nameOf, songOf) {
   const { kind } = operation
+  const assetId = assetOf(operation)
+  const song = assetId === undefined ? {} : { of: songOf(assetId) }
   if (kind === 'set-field') {
     const trait = traitOfField(operation.field)
     if (operation.field === FAVORITE_FIELD) return { label: 'Favourite', before: yesNo(before), after: yesNo(operation.value) }
-    return { label: capital(trait ?? operation.field), before: shown(before), after: shown(operation.value) }
+    return { ...song, label: capital(trait ?? operation.field), before: shown(before), after: shown(operation.value) }
   }
-  if (kind === 'lock-field') return { label: `Lock on the ${operation.field}`, before: lockState(!operation.locked), after: lockState(operation.locked) }
+  if (kind === 'lock-field') return { ...song, label: `Lock on the ${operation.field}`, before: lockState(!operation.locked), after: lockState(operation.locked) }
   const albumName = id => nameOf({ kind: 'album', id })
   if (kind === 'merge-albums') return { label: 'Albums', before: [operation.into, ...operation.from].map(albumName).join(' + '), after: albumName(operation.into) }
   if (kind === 'split-album') {
     const count = operation.assetIds.length
     return { label: 'Tracks', before: albumName(operation.albumId), after: `${albumName(operation.albumId)} and a new album of ${count === 1 ? '1 track' : `${count} tracks`}` }
   }
-  if (kind === 'move-track') return { label: 'Track', after: albumName(operation.albumId) }
-  if (kind === 'revert-fields') return { label: 'File details', after: operation.fields.join(', ') }
+  // With a number it is the track's place that changes, not only its album. The ledger does not say where it was.
+  if (kind === 'move-track') {
+    const place = [operation.disc !== undefined && `disc ${operation.disc}`, operation.track !== undefined && `track ${operation.track}`].filter(Boolean)
+    return place.length ? { ...song, label: 'Number', beforeUnknown: true, after: place.join(', ') } : { ...song, label: 'Album', beforeUnknown: true, after: albumName(operation.albumId) }
+  }
+  if (kind === 'revert-fields') return { ...song, label: 'File details', after: operation.fields.join(', ') }
   return { label: 'Music server link', after: nameOf(operation.subject) }
 }
 
@@ -457,10 +466,18 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
     // Receipts of what changed, newest first.
     async activity({ offset = 0, limit = ACTIVITY_PAGE } = {}) {
       const { changeSets, total } = await service.listChangeSets({ offset, limit })
-      const titles = new Map()
+      const titles = new Map(), songTitles = new Map()
       const subjects = changeSets.flatMap(changeSet => changeSet.operations.map(item => item.operation))
         .flatMap(operation => [operation.subject, ...[operation.into, operation.albumId].filter(Boolean).map(id => ({ kind: 'album', id }))]).filter(subject => subject?.kind === 'album')
-      for (const { id } of subjects) if (!titles.has(id)) titles.set(id, (await service.getCatalogAlbum({ albumId: id })).album?.title)
+      for (const { id } of subjects) {
+        if (titles.has(id)) continue
+        const { album } = await service.getCatalogAlbum({ albumId: id })
+        titles.set(id, album?.title)
+        for (const track of album?.tracks ?? []) songTitles.set(track.assetId, track.title)
+      }
+      const unnamed = [...new Set(changeSets.flatMap(changeSet => changeSet.operations.map(item => assetOf(item.operation))))].filter(id => id !== undefined && !songTitles.get(id))
+      await Promise.all(unnamed.slice(0, MAX_NAMED_SONGS).map(async assetId => { songTitles.set(assetId, (await service.getAsset({ assetId })).asset?.fields?.title?.value) }))
+      const songOf = assetId => songTitles.get(assetId) ?? 'A song'
       const nameOf = subject => (subject.kind === 'album' ? titles.get(subject.id) ?? 'an album' : 'a track')
       const entries = changeSets.map(changeSet => {
         const [first, ...others] = changeSet.operations
@@ -474,7 +491,7 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
           route: author.kind === 'user' ? undefined : author.route ?? author.id,
           summary: changeSet.summary ?? (others.length ? `${described.summary} and ${others.length} more` : described.summary),
           detail: blocked ? BLOCKED_DETAIL : changeSet.state === 'suppressed' ? SUPPRESSED_DETAIL : described.detail, undone, undoable: !undone && !blocked,
-          operations: changeSet.operations.map((item, index) => ({ index, ...compareOperation(item, nameOf), undone: item.state === 'undone' })),
+          operations: changeSet.operations.map((item, index) => ({ index, ...compareOperation(item, nameOf, songOf), undone: item.state === 'undone' })),
         }
       })
       return { entries, total }

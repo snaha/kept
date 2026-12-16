@@ -1,5 +1,7 @@
 <script lang="ts">
   import Button from './ui/button.svelte'
+  import SettingGroup from './setting-group.svelte'
+  import SettingRow from './setting-row.svelte'
   import { assistant, loadAssistantStatus, saveAssistantSettings, type AssistantProvider } from './assistant.svelte'
   import { onMount } from 'svelte'
 
@@ -45,46 +47,42 @@
 </script>
 
 {#if status}
-  <section class="assistant" aria-labelledby="assistant-settings-title">
-    <h3 id="assistant-settings-title">Assistant (optional)</h3>
-    <label class="row"><input type="checkbox" checked={status.enabled} disabled={saving} onchange={event => apply({ enabled: event.currentTarget.checked })} /> Ask for music in words</label>
-    <p class="help">Off by default. Open it with the button next to Settings or {navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl'} J. It chooses between the library's own tools; it does not play anything itself.</p>
-    {#if status.enabled}
-      <div class="radios" role="radiogroup" aria-label="Where the model runs">
-        <label><input type="radio" name="assistant-provider" checked={status.provider === 'anthropic'} disabled={saving} onchange={() => choose('anthropic')} /> Anthropic, with your own key</label>
-        <label><input type="radio" name="assistant-provider" checked={status.provider === 'local'} disabled={saving} onchange={() => choose('local')} /> Model server (OpenAI-compatible, such as Ollama)</label>
-      </div>
-      <label class="field"><span>Model</span><input class="text-input" type="text" bind:value={model} spellcheck="false" autocomplete="off" placeholder={status.provider === 'local' ? 'for example llama3.1' : 'claude-sonnet-5-5'} /></label>
-      {#if status.provider === 'local'}
-        <label class="field"><span>Model server address</span><input class="text-input" type="url" bind:value={baseUrl} spellcheck="false" autocomplete="off" aria-describedby="model-server-help" /></label>
-        <p id="model-server-help" class="help">Requests and any server key go to this address. HTTP sends them unencrypted.</p>
+  <SettingGroup title="Assistant" name="assistant">
+    <SettingRow label="Ask for music in words" checked={status.enabled} disabled={saving} onchange={enabled => apply({ enabled })}
+      help="Off by default. Open it with the button next to Settings or {navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl'} J. It chooses between the library's own tools; it does not play anything itself.">
+      {#if status.enabled}
+        <div class="setting-more">
+          <div class="radios" role="radiogroup" aria-label="Where the model runs">
+            <label><input type="radio" name="assistant-provider" checked={status.provider === 'anthropic'} disabled={saving} onchange={() => choose('anthropic')} /> Anthropic, with your own key</label>
+            <label><input type="radio" name="assistant-provider" checked={status.provider === 'local'} disabled={saving} onchange={() => choose('local')} /> Model server (OpenAI-compatible, such as Ollama)</label>
+          </div>
+          <div class="setting-fields">
+            {#if status.provider === 'local'}
+              <label class="setting-field"><span>Model server address</span><input class="setting-input" type="url" bind:value={baseUrl} spellcheck="false" autocomplete="off" aria-describedby="model-server-help" /></label>
+            {/if}
+            <label class="setting-field"><span>Model</span><input class="setting-input" type="text" bind:value={model} spellcheck="false" autocomplete="off" placeholder={status.provider === 'local' ? 'for example llama3.1' : 'claude-sonnet-5-5'} /></label>
+            <label class="setting-field"><span>{status.provider === 'local' ? 'Key (only if the server asks for one)' : 'API key'}</span>
+              <input class="setting-input" type="password" bind:value={key} autocomplete="off" spellcheck="false" placeholder={status.hasKey ? 'A key is saved. Type to replace it.' : status.provider === 'local' ? '' : 'sk-ant-…'} disabled={saving || !status.canStoreKey} /></label>
+          </div>
+          {#if status.provider === 'local'}<p id="model-server-help" class="setting-help">Requests and any server key go to this address. HTTP sends them unencrypted.</p>{/if}
+          {#if !status.canStoreKey}<p class="setting-error" role="alert">{status.storeKeyReason || 'Secure storage is not available on this computer, so a key cannot be saved.'}</p>{/if}
+          <p class="setting-help">What leaves your computer: the text you type, the tool names and their results (IDs, scores, titles and artist names). Never audio, lyrics or file paths. Your key is kept encrypted by this app and is never shown again.</p>
+          <div class="setting-actions">
+            <Button variant="outline" size="sm" disabled={saving} onclick={save}>Save</Button>
+            {#if status.hasKey}<Button variant="ghost" size="sm" disabled={saving} onclick={() => apply({ provider: status.provider, clearKey: true })}>Remove key</Button>{/if}
+            <span class="setting-state" role="status">{saved && !error ? 'Saved.' : ''}</span>
+          </div>
+        </div>
       {/if}
-      <label class="field"><span>{status.provider === 'local' ? 'Key (only if the server asks for one)' : 'API key'}</span>
-        <input class="text-input" type="password" bind:value={key} autocomplete="off" spellcheck="false" placeholder={status.hasKey ? 'A key is saved. Type to replace it.' : status.provider === 'local' ? '' : 'sk-ant-…'} disabled={saving || !status.canStoreKey} /></label>
-      {#if !status.canStoreKey}<p class="err" role="alert">{status.storeKeyReason || 'Secure storage is not available on this computer, so a key cannot be saved.'}</p>{/if}
-      <div class="buttons">
-        <Button variant="outline" disabled={saving} onclick={save}>Save</Button>
-        {#if status.hasKey}<Button variant="outline" disabled={saving} onclick={() => apply({ provider: status.provider, clearKey: true })}>Remove key</Button>{/if}
-        <span role="status">{saved && !error ? 'Saved.' : ''}</span>
-      </div>
-      <p class="help">What leaves your computer: the text you type, the tool names and their results (IDs, scores, titles and artist names). Never audio, lyrics or file paths. Your key is kept encrypted by this app and is never shown again.</p>
-    {/if}
-    {#if error}<p class="err" role="alert">{error}</p>{/if}
-  </section>
+      {#if error}<p class="setting-error" role="alert">{error}</p>{/if}
+    </SettingRow>
+  </SettingGroup>
 {/if}
 
 <style>
-  .assistant { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--ui-border); }
-  h3 { margin: 4px 0; font-size: 15px; font-weight: 600; }
-  .row, .radios label { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
-  .radios { display: flex; flex-direction: column; }
-  input[type="checkbox"], input[type="radio"] { flex-shrink: 0; width: 18px; height: 18px; margin: 0; accent-color: var(--ui-accent); }
-  .field { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-height: 0; cursor: default; }
-  .field span { color: var(--ui-text-muted); }
-  .text-input { box-sizing: border-box; width: min(360px, 100%); min-height: 40px; padding: 9px 12px; border: 1px solid var(--ui-border); border-radius: var(--ui-radius); background: var(--ui-muted); color: var(--ui-text); font: inherit; caret-color: var(--ui-accent); }
-  .text-input::placeholder { color: var(--ui-text-muted); opacity: 1; }
-  input:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 3px; }
-  .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; }
-  .help { margin: 0; color: var(--ui-text-muted); font-size: 13px; line-height: 1.6; max-width: 72ch; }
-  .err { margin: 0; color: #ffb8ad; }
+  .radios { display: flex; flex-wrap: wrap; gap: 0 20px; }
+  .radios label { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
+  input[type="radio"] { flex-shrink: 0; width: 16px; height: 16px; margin: 0; accent-color: var(--ui-accent); }
+  input[type="radio"]:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 3px; }
+  @media (max-width: 600px) { .radios label { min-height: 44px; } }
 </style>

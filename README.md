@@ -69,7 +69,7 @@ sudo apt install ./kept-desktop_*_amd64.deb
 
 ## Preview builds
 
-Previews have their own library and preferences. You can start fresh, copy an existing Kept profile after quitting it, or continue a previous preview. Settings → Advanced → Profile shows the active build and lets you switch profiles. Music folders are under Settings → Library.
+Previews have their own library and preferences. You can start fresh, copy an existing Kept profile after quitting it, or continue a previous preview. Settings → About shows the active build and lets you switch profiles. Music folders are under Settings → Library.
 
 A portable download keeps its profiles inside an adjacent `Data` folder. Extract the whole archive and use **Open Kept.command** (Mac) or **Open Kept.sh** (Linux). When upgrading from Music, replace the app and launcher together and keep `Data`. For later updates, keep Data; duplicate the complete folder to compare builds independently.
 
@@ -108,7 +108,7 @@ again. If the message returns, reset the app as described below.
 It needs WebGL 2 graphics support. Updating the graphics drivers usually helps, especially on Linux.
 
 **The window has no title bar, or you want to hide it.**
-Turn **native window frame** on or off under **Settings → Advanced**, reached from the top-right menu.
+Turn **native window frame** on or off under **Settings → Appearance**, reached from the top-right menu.
 
 **Starting over.**
 Quit the app and delete its data folder. It holds only the app's own index, settings and passwords, never

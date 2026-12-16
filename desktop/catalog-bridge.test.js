@@ -109,6 +109,14 @@ test('the activity list compares each operation of a route change and undoes one
   assert.deepEqual([older.total, older.entries.map(receipt => receipt.id)], [2, [entry.id]])
 })
 
+test('the activity list names the song a change is about, and claims no earlier number', async () => {
+  const { service, bridge, blueId, propose } = await library()
+  const [, second] = (await service.getCatalogAlbum({ albumId: blueId })).album.tracks
+  await propose('repair-numbers', [{ kind: 'move-track', assetId: second.assetId, albumId: blueId, disc: 1, track: 4 }])
+  const [entry] = (await bridge.activity()).entries
+  assert.deepEqual(entry.operations, [{ index: 0, of: 'All Blues', label: 'Number', beforeUnknown: true, after: 'disc 1, track 4', undone: false }])
+})
+
 test('requests of the catalog and review operations are validated before they cross IPC', () => {
   const valid = [
     ['catalog-albums', []], ['catalog-albums', [{ offset: 0, limit: 500, sort: 'artist' }]], ['catalog-albums', [{ limit: 1, all: true }]], ['catalog-album', [{ albumId: 'album:1' }]],
