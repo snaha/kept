@@ -77,9 +77,9 @@
 <style>
   ul { margin: 0; padding: 0; list-style: none; }
   li { display: flex; align-items: center; gap: 12px; }
-  .place { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+  .place { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
   .name { font-weight: 500; overflow-wrap: anywhere; }
-  .path { overflow: hidden; color: var(--ui-text-muted); font-size: 13px; line-height: 19px; text-overflow: ellipsis; white-space: nowrap; }
+  .path { overflow: hidden; color: var(--ui-text-muted); font-size: 13px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
   .away .name, .away .path { opacity: .6; }
-  .note { font-size: 13px; line-height: 19px; }
+  .note { font-size: 13px; line-height: 20px; }
 </style>

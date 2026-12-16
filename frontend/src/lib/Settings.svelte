@@ -264,9 +264,11 @@
   .close:hover { background: var(--ui-muted); color: var(--ui-text); }
   .close svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
   .close:focus-visible, .tabs button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
-  .content { display: flex; flex: 1; flex-direction: column; gap: 22px; min-height: 0; box-sizing: border-box; padding: 4px 12px 20px 24px; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--ui-border) var(--ui-surface); scroll-padding-block: 18px; }
+  .content { display: flex; flex: 1; flex-direction: column; gap: 20px; min-height: 0; box-sizing: border-box; padding: 4px 12px 20px 24px; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--ui-border) var(--ui-surface); scroll-padding-block: 18px; }
   .content:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
   .content > :global(*) { flex-shrink: 0; }
+  /* Settings are read, not glanced at: their quiet text is brighter than elsewhere. */
+  .content { --ui-text-muted: color-mix(in srgb, var(--ui-text) 86%, var(--ui-surface)); }
   .activity-pagination { overflow-anchor: none }
   /* The sections move above the settings. */
   @media (max-width: 720px) {

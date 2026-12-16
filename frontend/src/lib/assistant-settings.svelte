@@ -80,7 +80,7 @@
 {/if}
 
 <style>
-  .radios { display: flex; flex-wrap: wrap; gap: 0 20px; }
+  .radios { display: flex; flex-wrap: wrap; gap: 0 16px; }
   .radios label { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
   input[type="radio"] { flex-shrink: 0; width: 16px; height: 16px; margin: 0; accent-color: var(--ui-accent); }
   input[type="radio"]:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 3px; }

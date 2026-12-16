@@ -96,6 +96,6 @@
   .meter { height: 4px; margin: 8px 0; border-radius: 2px; background: var(--ui-muted); overflow: hidden; }
   .meter span { display: block; height: 100%; background: var(--ui-accent); transition: width .4s ease; }
   @media (prefers-reduced-motion: reduce) { .meter span { transition: none; } }
-  .confirm { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; padding: 12px; border: 1px solid var(--ui-border); border-radius: var(--ui-radius); }
+  .confirm { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; padding: 12px; border: 1px solid var(--ui-border); border-radius: var(--ui-radius); }
   .confirm p { margin: 0; }
 </style>
