@@ -39,7 +39,7 @@ The launcher keeps library indexes, history, preferences in Data/profiles/. Audi
 
 Fresh startup selects your Music folder. Add custom music folders, choose Open my library, or Explore first. If Kept already exists on this computer, quit it before choosing Copy existing profile.
 
-Settings → Advanced → Library & profile shows the build and data folder and lets you create or switch profiles.
+Settings → Advanced → Profile shows the build and data folder and lets you create or switch profiles. Music folders are under Settings → Library.
 
 ## Compare builds or update
 

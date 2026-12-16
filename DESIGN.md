@@ -240,7 +240,7 @@ The cover button opens album detail. A separate upper-right transport button con
 
 ### Navigation
 
-The compact toolbar supplies search, Dig, collection/music filters, sort direction, grid size, display modes, and Settings. Cmd/Ctrl+K and `/` consistently target visible library Search, closing album detail first. Settings uses fixed Appearance and Advanced tabs; selection uses a narrow accent underline, with roving tab focus and arrow/Home/End navigation. ESC, the close button, and backdrop dismissal return focus to a connected prior control.
+The compact toolbar supplies search, Dig, collection/music filters, sort direction, grid size, display modes, and Settings. Cmd/Ctrl+K and `/` consistently target visible library Search, closing album detail first. Settings uses fixed Appearance, Library (desktop) and Advanced tabs; selection uses a narrow accent underline, with roving tab focus and arrow/Home/End navigation. ESC, the close button, and backdrop dismissal return focus to a connected prior control.
 
 Typing filters the current wall. Enter or Search all music shows grouped results with scrollable cover previews and a result type selector. Closing extended search keeps the query. Clearing it restores the original wall.
 

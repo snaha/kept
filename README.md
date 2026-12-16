@@ -69,7 +69,7 @@ sudo apt install ./kept-desktop_*_amd64.deb
 
 ## Preview builds
 
-Previews have their own library and preferences. You can start fresh, copy an existing Kept profile after quitting it, or continue a previous preview. Settings → Advanced → Library & profile shows the active build and lets you switch profiles or choose a music folder.
+Previews have their own library and preferences. You can start fresh, copy an existing Kept profile after quitting it, or continue a previous preview. Settings → Advanced → Profile shows the active build and lets you switch profiles. Music folders are under Settings → Library.
 
 A portable download keeps its profiles inside an adjacent `Data` folder. Extract the whole archive and use **Open Kept.command** (Mac) or **Open Kept.sh** (Linux). When upgrading from Music, replace the app and launcher together and keep `Data`. For later updates, keep Data; duplicate the complete folder to compare builds independently.
 

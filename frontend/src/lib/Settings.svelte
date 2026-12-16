@@ -4,6 +4,7 @@
   import { isElementVisible } from './dom';
   import Button from './ui/button.svelte';
   import ProfileSettings from './ProfileSettings.svelte';
+  import LibraryFolders from './library-folders.svelte';
   import LookupToggle from './lookup-toggle.svelte';
   import AssistantSettings from './assistant-settings.svelte';
   import SpotifySettings from './spotify-settings.svelte';
@@ -28,9 +29,11 @@
   let activeTab = $state(untrack(() => initialTab));
   let paste = $state(''), bad = $state(false);
   let backgroundFile = $state<HTMLInputElement>(null!);
+  const manageOffered = $derived(Boolean(onmanage && window.musicCatalog?.openSongs));
   const tabs = $derived([
     { id: 'appearance', label: 'Appearance' },
-    ...(onmanage && window.musicCatalog?.openSongs ? [{ id: 'library', label: 'Library' }] : []),
+    // The folders and their metadata belong to the desktop app. A browser uses what the server has.
+    ...(window.desktop || manageOffered ? [{ id: 'library', label: 'Library' }] : []),
     { id: 'advanced', label: 'Advanced' },
     // The change ledger lives in the desktop library, so there is nothing to list in a browser.
     // Sound analysis runs in the desktop app's background worker.
@@ -179,10 +182,13 @@
         </section>
 
       {:else if activeTab === 'library'}
-        <section aria-labelledby="library-title">
-          <h2 id="library-title">Library</h2>
-          <p class="help">See every song with its metadata, find what is missing, and correct one song or many at once. Your music files are never modified.</p>
-          <Button onclick={() => onmanage?.()}>Manage library</Button>
+        {#if window.desktop}<LibraryFolders />{/if}
+        <section class="metadata" aria-labelledby="metadata-title">
+          <h2 id="metadata-title">Song information</h2>
+          {#if manageOffered}
+            <p class="help">See every song with its metadata, find what is missing, and correct one song or many at once. Your music files are never modified.</p>
+            <Button onclick={() => onmanage?.()}>Manage library</Button>
+          {/if}
           {@render lookups()}
           <SoundSettings />
         </section>
@@ -268,6 +274,8 @@
   .panel-body { padding: 18px 14px 24px; }
   .activity-pagination { margin-block-start: 0.75rem; overflow-anchor: none }
   section { display: flex; flex-direction: column; gap: 8px; }
+  .metadata:not(:first-child) { margin-top: 16px; padding-top: 24px; border-top: 1px solid var(--ui-border); }
+  .metadata > :global([data-slot="button"]) { align-self: flex-start; }
   label { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
   input[type="checkbox"] { flex-shrink: 0; margin: 0; width: 18px; height: 18px; accent-color: var(--ui-accent); cursor: pointer; }
   input:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 3px; }
