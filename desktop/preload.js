@@ -121,6 +121,18 @@ contextBridge.exposeInMainWorld('musicAssistant', {
   cancel: id => assistantCall('cancel', id),
 })
 
+// Recognising songs by their sound. The AcoustID key is typed once into Settings and kept by the main process.
+const soundCall = async (operation, request) => {
+  const reply = await ipcRenderer.invoke(`sound:${operation}`, request)
+  if (reply.error) throw new Error(reply.error)
+  return reply.value
+}
+contextBridge.exposeInMainWorld('musicSound', {
+  status: () => soundCall('status'),
+  save: key => soundCall('save', key),
+  clear: () => soundCall('clear'),
+})
+
 // Spotify, playback only. The main process holds the tokens: the window gets a status and a few commands.
 const spotifyCall = async (operation, request) => {
   const reply = await ipcRenderer.invoke(`spotify:${operation}`, request)

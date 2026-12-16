@@ -1,7 +1,8 @@
 import path from 'node:path'
-import { MUSICBRAINZ_SOURCE_ID } from '../../shared/reconstruct.js'
-import { TAGSMITH_SOURCE_ID, fileStem, heldToShown, musicbrainzCandidates, pooledCandidates, standInMarks } from '../../shared/suggestion-sources.js'
+import { ACOUSTID_SOURCE_ID, MUSICBRAINZ_SOURCE_ID } from '../../shared/reconstruct.js'
+import { TAGSMITH_SOURCE_ID, fileStem, heldToShown, musicbrainzCandidates, pooledCandidates, soundCandidates, standInMarks } from '../../shared/suggestion-sources.js'
 import { createMusicBrainz } from '../musicbrainz.js'
+import { createSoundMatcher } from '../sound-matcher.js'
 import { RELEASE_LOOKUPS, albumKey, albumQuery, albumReleases, releaseCandidates, wantsRelease } from '../../shared/release-suggestions.js'
 import { candidateText } from '../../shared/field-comparison.js'
 import { cleanTitle } from '../../shared/reconstruct-match.js'
@@ -77,7 +78,7 @@ export const forgetAlbumReleases = () => albumReleasesKept.clear()
 // second from Kept, whoever asks. Result: { query, candidates } to keep, with album (albumKey) when its album was
 // read, or { skipped } to keep nothing.
 // What leaves this computer: the title and the artist, to MusicBrainz, and only when allowed; for a track whose
-// title says nothing, its album's title and artist instead.
+// title says nothing, its album's title and artist instead. To AcoustID, when that is allowed: a fingerprint and a length.
 export const SUGGESTION_REQUEST_BUDGET = 2
 // By album: the release search (its exact and its fuzzy spelling) and the releases it names.
 export const ALBUM_REQUEST_BUDGET = SUGGESTION_REQUEST_BUDGET + RELEASE_LOOKUPS
@@ -103,6 +104,8 @@ export default async ctx => {
   const files = [location, ...copies].filter(copy => copy && roots[copy.sourceId]).map(copy => path.join(roots[copy.sourceId], ...copy.path.split('/')))
   if (sourceId === MUSICBRAINZ_SOURCE_ID) {
     if (!online) return { skipped: 'not-permitted' }
+    // Its drive was taken away since: nothing is asked about it until it is back.
+    if (location && !location.available) return { skipped: 'unavailable' }
     // A track whose title says nothing is asked about by its album, where the album can tell its release.
     const own = { id: assetId, title, artist, duration, ...album?.tracks.find(track => track.id === assetId) }
     if (wantsRelease(album, own)) {
@@ -112,6 +115,13 @@ export default async ctx => {
     if (!title || !artist || await isFileName(title, files, ctx.tagsmith)) return { skipped: 'no-query' }
     const provider = ctx.musicbrainz ?? createMusicBrainz({ appVersion, signal: ctx.signal, budget: SUGGESTION_REQUEST_BUDGET })
     return { query, candidates: musicbrainzCandidates(await provider.matchRecordings({ title, artist }), { duration }) }
+  }
+  if (sourceId === ACOUSTID_SOURCE_ID) {
+    const { sound, soundMatches } = ctx.payload
+    if (!sound) return { skipped: 'not-permitted' }
+    const matcher = createSoundMatcher({ ...sound, known: soundMatches, rest: ctx.rest, signal: ctx.signal, appVersion })
+    const matches = await matcher.match({ assetId, file: location?.available ? files[0] : undefined })
+    return matches === undefined ? { skipped: 'unavailable' } : { query, candidates: soundCandidates(matches, { duration }), heard: matcher.fresh() }
   }
   if (sourceId === TAGSMITH_SOURCE_ID) {
     const root = location?.available ? roots[location.sourceId] : undefined

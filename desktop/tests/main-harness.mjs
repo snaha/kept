@@ -137,6 +137,7 @@ export async function mainHarness({ setupComplete = false, musicFolders = [], mi
       }
     `,
     child: `${access}
+      export const execFile = () => { throw new Error('main runs no program in these tests') }
       import { EventEmitter } from 'node:events';
       export function spawn(_file, _args, options) {
         const child = new EventEmitter();

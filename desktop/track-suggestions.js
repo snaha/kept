@@ -18,14 +18,17 @@ export const suggestionSubject = (assetId, sourceId) => `${assetId}${SUBJECT_SEP
 
 // What a job is handed when it starts: the track as it is now, and the consent as it is now.
 // A track whose title or artist changed since the job was queued answers the new question.
-export async function prepareSuggestion(job, store, appVersion) {
+// sound: () => the tools for recognising songs by their sound, or undefined without them (sound-settings.js).
+export async function prepareSuggestion(job, store, appVersion, sound) {
   const context = await store.suggestionContext({ assetId: job.payload.assetId, sourceId: job.payload.sourceId })
-  return { ...job.payload, ...context, appVersion }
+  return { ...job.payload, ...context, appVersion, sound: context.soundAllowed ? sound?.() : undefined }
 }
 
 // A stale answer throws, so the queue retries the job and it asks the question as it is now.
 // The result names the question it answered: the track as it was when the job started.
 export async function commitSuggestion(job, result, store, now = Date.now) {
+  // Kept before the answer is judged: a song that was retitled meanwhile still sounds the same.
+  if (result?.heard?.length) await store.storeSoundMatches({ entries: result.heard, now: now() })
   if (!result?.candidates) return { status: 'skipped' }
   const stored = await store.storeSuggestions({ assetId: job.payload.assetId, sourceId: job.payload.sourceId, query: result.query, candidates: result.candidates, fetchedAt: now(), issued: job.payload.issued, places: result.places, album: result.album })
   if (stored.status === 'stale') throw new Error('The track changed while its suggestions were being fetched')
@@ -34,15 +37,15 @@ export async function commitSuggestion(job, result, store, now = Date.now) {
 
 // store: the catalog store. enqueue: worker.enqueue. folders: the music folders now.
 // An answer that changed is announced with onChanged, so an open review replaces its options in place.
-export function createTrackSuggestions({ store, enqueue, folders = () => [], now = Date.now }) {
+export function createTrackSuggestions({ store, enqueue, folders = () => [], sound, now = Date.now }) {
   let lastIssued = 0
   // Strictly increasing, so two refreshes asked for in one millisecond still have an order.
   const issue = () => (lastIssued = Math.max(now(), lastIssued + 1))
   return {
     // The hook of createCatalogBridge: { candidates, refreshing }. Never waits for a service.
     async suggestions({ assetId, fields }) {
-      const { entries, online } = await store.suggestionCache({ assetId })
-      const { served, due, query } = planSuggestions({ entries, fields, now: now(), online })
+      const { entries, online, soundAllowed } = await store.suggestionCache({ assetId })
+      const { served, due, query } = planSuggestions({ entries, fields, now: now(), online, sound: soundAllowed && sound?.() !== undefined })
       let refreshing = false
       if (due.length) {
         const roots = Object.fromEntries(folders().map(folder => [folderSourceId(folder), folder]))

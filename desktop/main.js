@@ -20,6 +20,9 @@ import { COVER_PATH } from '../shared/covers.js'
 import { CATALOG_BRIDGE_METHODS, CATALOG_CHANGING_OPERATIONS, NAVIDROME_SOURCE_ID, createCatalogBridge, validateCatalogBridgeRequest } from '../shared/catalog-bridge.js'
 import { createLibraryService } from './library-service.js'
 import { createTrackSuggestions } from './track-suggestions.js'
+import { createSoundSettings } from './sound-settings.js'
+import { resolveFpcalc } from './sound-matcher.js'
+import { ACOUSTID_APPLICATION_KEY } from '../shared/third-party.js'
 import { ResourcePolicy } from './resource-policy.js'
 import { createLanCatalog, createLanShare, LAN_PREFIX } from './lan-catalog.js'
 import { createToolRunner } from '../shared/tool-runner.js'
@@ -119,6 +122,8 @@ function lanIp() {
 }
 
 // HTTP frontend for sharing on the user's trusted home network or Tailscale.
+// Withdrawing one of these stops the lookups that are running.
+const LOOKUP_CONSENTS = ['online-lookups', 'acoustid']
 const MIME = { '.html': 'text/html', '.webmanifest': 'application/manifest+json', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.woff2': 'font/woff2' };
 const HTTP_OK = 200
 const HTTP_BAD_REQUEST = 400
@@ -277,13 +282,19 @@ app.whenReady().then(async () => {
       stats: async () => (musicDatabase && st ? musicDatabase.call('stats', { scope: `desktop:${st.username}` }) : {}),
     }),
   })
+  const locations = { packaged: app.isPackaged, resources: process.resourcesPath, desktop: here }
+  // Recognising songs by their sound: off until the user adds a key and agrees.
+  const sound = createSoundSettings({
+    directory: profile.directory, safeStorage, fpcalc: resolveFpcalc(locations),
+    client: ACOUSTID_APPLICATION_KEY || (app.isPackaged ? undefined : process.env.KEPT_ACOUSTID_CLIENT),
+  })
   catalogBridge = createCatalogBridge(catalogDatabase.service, {
     songs: catalogDatabase.store,
     tools: toolRunner,
     estimates: createEstimatedTraits({ features: featureDatabase.store, method }),
     soundSimilarity: createSoundSimilarity({ catalog: catalogDatabase.service, features: featureDatabase.store, method }),
     // What MusicBrainz and Tagsmith say about a track: kept answers at once, the rest fetched by background jobs that wait for playback.
-    suggestions: createTrackSuggestions({ store: catalogDatabase.store, enqueue: jobs => library.worker.enqueue(jobs), folders: () => profileMusicFolders(config) }).suggestions,
+    suggestions: createTrackSuggestions({ store: catalogDatabase.store, enqueue: jobs => library.worker.enqueue(jobs), folders: () => profileMusicFolders(config), sound: sound.tools }).suggestions,
   })
   lanCatalog = createLanCatalog({ bridge: catalogBridge, sharePassword: () => st?.sharePassword, shareAddresses })
   // A drive that is not connected keeps its albums, edits and playlists: its songs are left out until it is back.
@@ -297,7 +308,7 @@ app.whenReady().then(async () => {
       if (CATALOG_CHANGING_OPERATIONS.includes(operation) && (value.status === 'undone' || value.applied)) for (const win of BrowserWindow.getAllWindows()) win.webContents.send('catalog:changed')
       if (operation === 'set-consent') {
         // Running jobs must drop their saved permission and reread the cluster.
-        if (request.consent === 'online-lookups' && request.value === 'denied') await Promise.all([library.reconstruct.interrupt(), library.suggest.interrupt()])
+        if (LOOKUP_CONSENTS.includes(request.consent) && request.value === 'denied') await Promise.all([library.reconstruct.interrupt(), library.suggest.interrupt()])
         void queueReconstruction()
       }
       return { value }
@@ -309,7 +320,6 @@ app.whenReady().then(async () => {
   policy.enabled = process.env.KEPT_JOBS_POLICY !== 'off'
   // Sound analysis: its own low-priority process, the bundled decoder and a model that never leaves this computer.
   // KEPT_ANALYSIS=off leaves it out, to measure the app without it.
-  const locations = { packaged: app.isPackaged, resources: process.resourcesPath, desktop: here }
   const analysis = process.env.KEPT_ANALYSIS === 'off' ? undefined : createAnalysis({
     catalog: catalogDatabase.store, features: featureDatabase.store, folders: () => profileMusicFolders(config),
     ffmpeg: resolveFfmpeg(locations)?.file, modelDir: resolveModelDir(locations),
@@ -317,7 +327,7 @@ app.whenReady().then(async () => {
   })
   if (analysis?.missing) console.error(`Kept analysis: off, ${analysis.missing}`)
   library = createLibraryService({
-    store: catalogDatabase.store, fork: electronFork, policy, appVersion: app.getVersion(), analysis,
+    store: catalogDatabase.store, fork: electronFork, policy, appVersion: app.getVersion(), analysis, sound: sound.tools,
     onProgress: status => sendToWindows('jobs:changed', status),
     onCatalogChange: broadcastRepairs,
     onSuggestionsChange: assetId => { if (!shuttingDown) sendToWindows('catalog:suggestions-changed', { assetId }) },
@@ -346,6 +356,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('jobs:status', async event => {
     trusted(event)
     try { return { value: await library.status() } } catch (error) { return { error: error.message } }
+  })
+  const soundRequests = { status: () => sound.status(), save: key => sound.save(key), clear: () => sound.clear() }
+  for (const [name, call] of Object.entries(soundRequests)) ipcMain.handle(`sound:${name}`, async (event, request) => {
+    trusted(event)
+    try { return { value: await call(request) } } catch (error) { return { error: error.message } }
   })
   const analysisRequests = {
     coverage: () => library.analysisCoverage(),

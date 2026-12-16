@@ -17,6 +17,7 @@
   import { desktop } from './desktop.svelte';
   import { session } from './api.svelte';
   import { catalogSource, setCatalogEnabled, type CatalogFallback } from './catalog-source.svelte';
+  import SoundSettings from './sound-settings.svelte';
   import { library, setMode } from './library.svelte';
   import { downloadPlaybackLog } from './playback-log';
   import { bg, clearBackground, importBackground } from './background.svelte';
@@ -177,6 +178,7 @@
           <h2 id="library-title">Library</h2>
           <p class="help">See every song with its metadata, find what is missing, and correct one song or many at once. Your music files are never modified.</p>
           <Button onclick={() => onmanage?.()}>Manage library</Button>
+          <SoundSettings />
         </section>
       {:else if activeTab === 'analysis'}
         <AnalysisSettings />

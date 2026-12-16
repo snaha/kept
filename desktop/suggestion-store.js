@@ -1,4 +1,4 @@
-import { MUSICBRAINZ_SOURCE_ID } from '../shared/reconstruct.js'
+import { ACOUSTID_SOURCE_ID, MUSICBRAINZ_SOURCE_ID } from '../shared/reconstruct.js'
 import { isCatalogId } from '../shared/catalog-rules.js'
 import { MAX_TAG_LENGTH } from '../shared/catalog-projection.js'
 import { MAX_COPIES, TAGSMITH_SOURCE_ID, byPlace, sourceById, suggestionQuery } from '../shared/suggestion-sources.js'
@@ -9,7 +9,7 @@ import { isJunk } from '../shared/tag-repair.js'
 // offline. A suggestion is not an observation: it lives in a table of its own, is never read by
 // the projection or the ledger, and can be fetched again. Runs on the catalog worker, inside CatalogStore.
 
-export const SUGGESTION_METHODS = Object.freeze(['suggestionCache', 'suggestionContext', 'storeSuggestions'])
+export const SUGGESTION_METHODS = Object.freeze(['suggestionCache', 'suggestionContext', 'storeSuggestions', 'storeSoundMatches'])
 
 // Entry for the MIGRATIONS list of catalog-store.js.
 // One row per track and source: the question it answered (the shown title and artist, see
@@ -25,7 +25,13 @@ export const SUGGESTION_ALBUM_MIGRATION = `
   ALTER TABLE suggestion_cache ADD COLUMN album TEXT;
 `
 
+// One row per recording: what AcoustID said its sound is, reduced (shared/sound-match.js). The fingerprint is not kept.
+export const SOUND_MIGRATION = `
+  CREATE TABLE sound_matches(asset_id TEXT PRIMARY KEY, matches TEXT NOT NULL, fetched_at INTEGER NOT NULL) STRICT;
+`
+
 const MAX_CANDIDATES = 20
+const SOUND_KEEP_MS = sourceById(ACOUSTID_SOURCE_ID).ttlMs
 // A source's label or rule name: a short name, not text a source could fill the cache with.
 const MAX_NAME_LENGTH = 80
 const FIELDS = ['title', 'artist']
@@ -51,6 +57,23 @@ export class SuggestionStore {
   // Whether the user allows online lookups, read as every MusicBrainz caller reads it.
   online() { return this.store.reconstruct.permissions()[MUSICBRAINZ_SOURCE_ID]?.status === 'permitted' }
 
+  // Whether the user allows songs to be recognised by their sound. Whether it is possible is for the main process to say.
+  soundAllowed() { return this.store.reconstruct.permissions()[ACOUSTID_SOURCE_ID]?.status === 'permitted' }
+
+  // What these recordings are known to be by their sound: [{ assetId, matches }]. An old answer is left out, to be asked again.
+  soundMatches(assetIds, now = Date.now()) {
+    return assetIds.flatMap(assetId => {
+      const row = this.store.get('SELECT matches, fetched_at FROM sound_matches WHERE asset_id=?', assetId)
+      return row && now - row.fetched_at < SOUND_KEEP_MS ? [{ assetId, matches: JSON.parse(row.matches) }] : []
+    })
+  }
+
+  storeSoundMatches({ entries, now }) {
+    if (!Array.isArray(entries) || !isTime(now) || !entries.every(entry => isCatalogId(entry?.assetId) && Array.isArray(entry.matches))) throw invalid('sound-matches')
+    for (const { assetId, matches } of entries) if (this.assetOf(assetId)) this.store.run('INSERT OR REPLACE INTO sound_matches(asset_id, matches, fetched_at) VALUES(?,?,?)', assetId, JSON.stringify(matches), now)
+    return { stored: entries.length }
+  }
+
   // Every kept answer for a track, and whether the user allows online lookups now. An answer read by the track's
   // album is left out once the album reads otherwise (a track renamed, moved, renumbered), so it is asked again.
   suggestionCache(request) {
@@ -60,7 +83,7 @@ export class SuggestionStore {
     const album = rows.some(row => typeof row.album === 'string') ? this.albumKeyOf(assetId) : undefined
     const entries = rows.filter(row => typeof row.album !== 'string' || row.album === album)
       .map(row => ({ sourceId: row.source_id, query: row.query, candidates: JSON.parse(row.candidates), fetchedAt: row.fetched_at }))
-    return { entries, online: this.online() }
+    return { entries, online: this.online(), soundAllowed: this.soundAllowed() }
   }
 
   albumKeyOf(assetId) { const album = this.albumContext(assetId); return album && albumKey(album) }
@@ -106,12 +129,13 @@ export class SuggestionStore {
   // sent to a service: the track's, or its album's.
   suggestionContext(request) {
     const asset = this.assetOf(request?.assetId)
-    if (!asset) return { known: false, online: this.online() }
+    if (!asset) return { known: false, online: this.online(), soundAllowed: false }
     const shown = this.shownOf(asset)
     const online = this.online(), files = this.localFiles(request.assetId)
     // The album is read only for the question that uses it: a whole album per job would be its square of reads.
     const byAlbum = request.sourceId === MUSICBRAINZ_SOURCE_ID && online && isJunk(shown.title)
-    return { known: true, ...shown, duration: asset.duration, query: suggestionQuery(shown), online, ...files, album: byAlbum ? this.albumContext(request.assetId) : undefined }
+    return { known: true, ...shown, duration: asset.duration, query: suggestionQuery(shown), online, soundAllowed: this.soundAllowed(),
+      soundMatches: request.sourceId === ACOUSTID_SOURCE_ID ? this.soundMatches([request.assetId]) : [], ...files, album: byAlbum ? this.albumContext(request.assetId) : undefined }
   }
 
   // Keeps a refresh's answer. It is dropped as stale when the track now shows another title or artist

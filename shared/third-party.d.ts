@@ -20,6 +20,10 @@ export const FFMPEG_SOURCE_URL: string
 export const FFMPEG_SOURCE_SHA256: string
 export const FFMPEG_CONFIGURE: readonly string[]
 export const NAVIDROME_VERSION: string
+export const ACOUSTID_APPLICATION_KEY: string
+export const FPCALC_VERSION: string
+export const FPCALC_DOWNLOAD: string
+export const FPCALC_ARCHIVES: Readonly<Record<string, { name: string; sha256: string }>>
 export const ONNXRUNTIME_WEB_VERSION: string
 export const ELECTRON_VERSION: string
 export const THIRD_PARTY_NOTICES: readonly ThirdPartyNotice[]

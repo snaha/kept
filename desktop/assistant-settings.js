@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { DEFAULT_ANTHROPIC_MODEL, DEFAULT_LOCAL_URL, PROVIDER_KINDS } from './assistant-providers.js'
+import { secretStorage } from './secret-storage.js'
 
 const readJSON = file => {
   if (!existsSync(file)) return {}
@@ -28,12 +29,7 @@ function validAddress(value) {
 const originOf = value => { try { return new URL(value).origin } catch { return undefined } }
 
 export function createAssistantSettings({ directory, safeStorage }) {
-  // On Linux without a secret store Electron still says encryption works, with a key anyone can read.
-  const storage = () => {
-    if (!safeStorage?.isEncryptionAvailable?.()) return { ok: false, reason: 'Secure storage is not available on this computer, so Kept will not save the key.' }
-    if (safeStorage.getSelectedStorageBackend?.() === 'basic_text') return { ok: false, reason: 'This computer has no secret store (such as GNOME Keyring or KWallet), so Kept will not save the key.' }
-    return { ok: true, reason: '' }
-  }
+  const storage = () => secretStorage(safeStorage)
   const file = path.join(directory, ASSISTANT_FILE)
   const read = () => {
     const saved = readJSON(file)

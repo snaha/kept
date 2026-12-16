@@ -22,6 +22,19 @@ export const FFMPEG_CONFIGURE = Object.freeze([
 ])
 
 export const NAVIDROME_VERSION = '0.64.2'
+
+// Kept's own key at AcoustID, registered at https://acoustid.org/new-application for non-commercial use. It names the
+// application and is not a secret. Without it songs are not recognised by their sound and fpcalc is not shipped.
+export const ACOUSTID_APPLICATION_KEY = ''
+// The programs the Chromaprint project publishes, with the checksums of its release page.
+export const FPCALC_VERSION = '1.6.2'
+export const FPCALC_DOWNLOAD = `https://github.com/acoustid/chromaprint/releases/download/v${FPCALC_VERSION}`
+export const FPCALC_ARCHIVES = Object.freeze(Object.fromEntries([
+  ['darwin-arm64', 'macos-arm64.tar.gz', 'f3bc56cb42d89a01237bb3f3629329e4ec75f7c1b0217acf6e9bf952ac47979b'],
+  ['darwin-x64', 'macos-x86_64.tar.gz', '5f7b21964163e9e1719ca76d89e71873e2bdba87e9c01d1bcb06da67132da2bb'],
+  ['linux-arm64', 'linux-arm64.tar.gz', '3aa1498126ed272d805bc9d081c77965c9e1e1a0891bb112c13b56ef2ad47bad'],
+  ['linux-x64', 'linux-x86_64.tar.gz', 'c968ad4a0821592a79b158fb2e1f46cbe0a22a0a1dbc0743c67d68e75d15d2bb'],
+].map(([platform, file, sha256]) => [platform, Object.freeze({ name: `chromaprint-fpcalc-${FPCALC_VERSION}-${file}`, sha256 })])))
 export const ONNXRUNTIME_WEB_VERSION = '1.20.1'
 export const ELECTRON_VERSION = '44.4.5'
 
@@ -51,6 +64,15 @@ export const THIRD_PARTY_NOTICES = Object.freeze([
     ],
     configure: `./configure ${FFMPEG_CONFIGURE.join(' ')}`,
   },
+  ...ACOUSTID_APPLICATION_KEY ? [{
+    id: 'chromaprint', name: 'Chromaprint', version: FPCALC_VERSION, licence: 'LGPL-2.1-or-later',
+    use: 'Makes the fingerprint that AcoustID recognises a song by. It runs as a separate program and nothing in Kept is linked with it.',
+    source: `https://github.com/acoustid/chromaprint/tree/v${FPCALC_VERSION}`,
+    terms: [
+      'Shipped unmodified, as the fpcalc program published by the Chromaprint project. It contains code of FFmpeg under the LGPL version 2.1 or later.',
+      'You may replace it: Kept runs the fpcalc file in its resources folder.',
+    ],
+  }] : [],
   {
     id: 'onnxruntime-web', name: 'ONNX Runtime Web', version: ONNXRUNTIME_WEB_VERSION, licence: 'MIT',
     use: 'Runs the sound model on this computer, in WebAssembly. Nothing is sent anywhere.',

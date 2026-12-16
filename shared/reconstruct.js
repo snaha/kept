@@ -7,6 +7,7 @@ import {
   ASSIGNMENT_POLICY, MIN_MATCHED, NAME_SIMILARITY, RELEASE_POLICY, chooseRelease, cleanTitle, discOfFolder, discOfTitle, evaluateRelease, isVarious, known, norm,
   parseFileName, primaryCredit, sameArtist, similarity, squash,
 } from './reconstruct-match.js'
+import { heardRecording, heardReleases } from './sound-match.js'
 
 export const LOCAL_POLICY = 'local-grouping/1'
 export const LADDER_POLICY = `ladder/1 ${LOCAL_POLICY} ${ASSIGNMENT_POLICY} ${RELEASE_POLICY}`
@@ -45,6 +46,8 @@ const MIN_COMPILATION_ARTISTS = 4
 const MAX_COMPILATION_SHARE = 0.5
 // An embedded release ID speaks for an album when at least this share of its tracks carry it.
 const MIN_EMBEDDED_SHARE = 0.5
+// Songs recognised by their sound speak for an album when more than this share of them are on one release.
+const MIN_HEARD_SHARE = 0.5
 const MAX_EVIDENCE = 20
 const MAX_SUMMARY = 200
 // File-name numbers are believed only up to this one: '311 - Down' starts with a band, not a position.
@@ -489,6 +492,11 @@ async function bySearch(state, route, provider) {
     const needed = Math.min(MIN_RECORDING_VOTES, probes.length)
     add([...votes].filter(([, count]) => count >= needed).map(([id]) => id))
   }
+  return settle(state, route, provider, ids)
+}
+
+// Compares the album with the releases of ids, best first, and publishes the one it is.
+async function settle(state, route, provider, ids) {
   if (!ids.length) return { status: 'no-match', detail: 'nothing-found' }
   const evaluations = []
   for (const id of ids.slice(0, MAX_RELEASE_CANDIDATES)) {
@@ -503,6 +511,21 @@ async function bySearch(state, route, provider) {
   }
   publish(state, route, choice, { edition: false })
   return { status: 'succeeded', detail: `release-group ${choice.best.release.releaseGroupId ?? choice.best.release.id} editions ${choice.editions.length}` }
+}
+
+// Stage 6: the release most of the album's songs are on by their sound. It still has to fit the tracks like any other, so
+// songs that only share a compilation with this folder do not name it.
+async function bySound(state, route, provider, listen) {
+  const own = state.of(state.seed)
+  const votes = new Map()
+  for (const track of own) {
+    const matches = await listen(track)
+    track.embedded = { ...track.embedded, recordingId: track.embedded.recordingId ?? heardRecording(matches) }
+    for (const id of heardReleases(matches)) votes.set(id, (votes.get(id) ?? 0) + 1)
+  }
+  const needed = Math.max(MIN_MATCHED, Math.floor(own.length * MIN_HEARD_SHARE) + 1)
+  const ids = [...votes].filter(([, count]) => count >= needed).sort(([a, some], [b, others]) => others - some || (a < b ? -1 : 1)).map(([id]) => id)
+  return settle(state, route, provider, ids)
 }
 
 // How a tool failure is recorded. A miss in the cache-only stage is simply no cached answer.
@@ -525,7 +548,7 @@ export function clusterInputHash(cluster, embedded) {
 //   cluster      what the catalog holds: { seed, albums, tracks, permissions, previous? }
 //   tools.readEmbedded(track) -> { releaseId?, recordingId?, releaseGroupId?, compilation?, albumArtist? }, optional
 //   tools.provider            the MusicBrainz client; tools.cachedProvider answers from the cache only
-//   tools.fingerprint         the AcoustID route, optional
+//   tools.listen(track)       what a track is by its sound (sound-match.js), optional
 //   tools.rest()              awaited between slices of work, optional
 export async function runLadder(cluster, tools = {}) {
   const embedded = new Map()
@@ -586,14 +609,17 @@ export async function runLadder(cluster, tools = {}) {
     if (!assess(state).size) return result('resolved')
   }
 
-  // Stage 6: fingerprints, only with the user's own key.
+  // Stage 6: fingerprints, only with the user's own key. MusicBrainz says what is on the releases they name.
   const acoustidPermission = permission(ACOUSTID_SOURCE_ID)
   if (acoustidPermission.status !== 'permitted') record(acoustid, acoustidPermission)
-  else if (!tools.fingerprint) record(acoustid, { status: 'unavailable', detail: 'no-key-or-fingerprinter' })
+  else if (!online) record(acoustid, permission(MUSICBRAINZ_SOURCE_ID))
+  else if (!tools.listen || !tools.provider) record(acoustid, { status: 'unavailable', detail: 'no-key-or-fingerprinter' })
+  else if (tooSmall) record(acoustid, { status: 'not-applicable', detail: 'too-few-tracks' })
   else {
+    const before = requests()
     let outcome
-    try { outcome = await tools.fingerprint(state) } catch (error) { outcome = failureOf(error) }
-    record(acoustid, outcome)
+    try { outcome = await bySound(state, acoustid.id, tools.provider, tools.listen) } catch (error) { outcome = failureOf(error) }
+    record(acoustid, outcome, requests() - before)
   }
   // An unknown edition is not a defect of the album: offline, or when no route could name it, the
   // repaired album stands as it is.

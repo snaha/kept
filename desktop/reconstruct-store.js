@@ -130,7 +130,9 @@ export class ReconstructStore {
       }
       const cache = albumIds.flatMap(id => store.all('SELECT key, body FROM provider_cache WHERE source_id=? AND scope=?', MUSICBRAINZ_SOURCE.id, id))
         .map(entry => ({ key: entry.key, ...JSON.parse(entry.body) }))
-      return { seed, version, permissions, previous, albums, tracks, cache }
+      // What the album's own songs are known to be by their sound: only they are listened to.
+      const heard = permissions[ACOUSTID_SOURCE.id]?.status === 'permitted' ? store.suggestions.soundMatches(tracks.filter(track => track.albumId === seed).map(track => track.assetId)) : []
+      return { seed, version, permissions, previous, albums, tracks, cache, heard }
     })
   }
 

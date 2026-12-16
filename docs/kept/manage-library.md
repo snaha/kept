@@ -55,10 +55,12 @@ in the ledger.
 
 ## Sound identification
 
-- Chromaprint's `fpcalc` fingerprints one file at a time at low priority and gives way to playback. Fingerprints are kept
-  by audio content.
+- Chromaprint's `fpcalc` fingerprints one file at a time at low priority and gives way to playback. What AcoustID answered
+  is kept for a month by audio content; the fingerprint is not kept.
 - AcoustID needs an application key, the user's own key (from 1 January 2027) and its own consent. Without any of them the
   route is unavailable and everything else works. Only the fingerprint and the length are sent.
+- `ACOUSTID_APPLICATION_KEY` in `shared/third-party.js` is Kept's own key. While it is empty `fpcalc` is neither downloaded
+  nor shipped and the setting is hidden. A checkout can try it with `KEPT_ACOUSTID_CLIENT` and an installed `fpcalc`.
 - A song's title and artist are suggested when the match is strong and its recordings agree. An album is suggested only
   when most of a group's songs share a release.
 

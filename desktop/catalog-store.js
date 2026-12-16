@@ -4,7 +4,7 @@ import { JOB_METHODS, JOB_MIGRATION, JobQueue } from './job-queue.js'
 import { FOLDER_METHODS, FOLDER_MIGRATION, FolderStore } from './folder-store.js'
 import { SONG_METHODS, SONG_MIGRATION, SongStore } from './song-store.js'
 import { RECONSTRUCT_METHODS, RECONSTRUCT_MIGRATION, ReconstructStore } from './reconstruct-store.js'
-import { SUGGESTION_ALBUM_MIGRATION, SUGGESTION_METHODS, SUGGESTION_MIGRATION, SuggestionStore } from './suggestion-store.js'
+import { SOUND_MIGRATION, SUGGESTION_ALBUM_MIGRATION, SUGGESTION_METHODS, SUGGESTION_MIGRATION, SuggestionStore } from './suggestion-store.js'
 import { MAX_PLAYBACK_LINKS } from '../shared/catalog-bridge.js'
 import {
   APPROVING_CLASSES, CONSENT_KEYS, TRAIT_FIELD_PREFIX, TRAIT_NAMES, USER_SOURCE, USER_SOURCE_ID, catalogError, isCatalogId,
@@ -98,7 +98,9 @@ FOLDER_MIGRATION, `
   ALTER TABLE album_projection ADD COLUMN playable INTEGER NOT NULL DEFAULT 0;
 `,
 // One row per song, for the editor (song-store.js).
-SONG_MIGRATION]
+SONG_MIGRATION,
+// What songs were recognised as by their sound (suggestion-store.js).
+SOUND_MIGRATION]
 export const CATALOG_SCHEMA_VERSION = MIGRATIONS.length
 
 const SUBJECT_KINDS = ['album', 'asset']

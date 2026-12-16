@@ -2,6 +2,7 @@ import type {
   ChangeOperation, ConsentKey, EntityRef, JsonValue, ReconstructionNeed, ReconstructionStatus, RouteAttempt, RouteId, RouteOutcome, RouteStatus, SourceInput,
 } from './catalog'
 import type { ProviderRelease } from './reconstruct-match'
+import type { SoundMatch } from './sound-match'
 
 export const LOCAL_POLICY: string
 export const LADDER_POLICY: string
@@ -64,7 +65,7 @@ export type LadderTools = {
   readEmbedded?: (track: ClusterTrack) => EmbeddedTags | undefined | Promise<EmbeddedTags | undefined>
   provider?: ReconstructionProvider
   cachedProvider?: ReconstructionProvider // answers from the cache only
-  fingerprint?: (state: unknown) => Promise<{ status: RouteStatus; detail?: string }>
+  listen?: (track: ClusterTrack) => Promise<SoundMatch[] | undefined>
   rest?: () => Promise<void>
 }
 // Evidence names a stored observation, a registered source, or an observation of this result by its key.
