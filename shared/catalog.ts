@@ -186,7 +186,7 @@ export type ChangeAuthor = { kind: 'user' } | { kind: 'route'; id: string } | { 
 export type ChangeOperation =
   // 'trait.<name>' is a hand-set trait and 'favorite' the favourite: both are user decisions and
   // only the user may set them. No value clears the field.
-  | { kind: 'set-field'; subject: EntityRef; field: string; value?: JsonValue }
+  | { kind: 'set-field'; subject: EntityRef; field: string; value?: JsonValue; lock?: true } // lock: and nothing automatic changes it again; the user only
   // Only the user locks. A locked field refuses automated changes. The field 'tracks' of an
   // album locks its membership, and 'links' its provider links.
   | { kind: 'lock-field'; subject: EntityRef; field: string; locked: boolean }

@@ -278,6 +278,7 @@ app.whenReady().then(async () => {
     }),
   })
   catalogBridge = createCatalogBridge(catalogDatabase.service, {
+    songs: catalogDatabase.store,
     tools: toolRunner,
     estimates: createEstimatedTraits({ features: featureDatabase.store, method }),
     soundSimilarity: createSoundSimilarity({ catalog: catalogDatabase.service, features: featureDatabase.store, method }),

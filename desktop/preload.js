@@ -58,6 +58,17 @@ contextBridge.exposeInMainWorld('musicCatalog', {
   applyTrackReview: request => catalogCall('apply-track-review', request),
   albumSuggestions: request => catalogCall('album-suggestions', request),
   applyAlbumSuggestions: request => catalogCall('apply-album-suggestions', request),
+  openSongs: request => catalogCall('open-songs', request),
+  songWindow: request => catalogCall('song-window', request),
+  songSelection: request => catalogCall('song-selection', request),
+  editSongs: request => catalogCall('edit-songs', request),
+  continueSongEdit: request => catalogCall('continue-song-edit', request),
+  undoSongEdit: request => catalogCall('undo-song-edit', request),
+  saveCover: async bytes => {
+    const reply = await ipcRenderer.invoke('covers:save', bytes)
+    if (reply.error) throw new Error(reply.error)
+    return reply.value
+  },
   onChange: callback => {
     const listener = () => callback()
     ipcRenderer.on('catalog:changed', listener)

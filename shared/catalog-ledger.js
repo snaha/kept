@@ -82,7 +82,8 @@ const normalOperation = operation => {
   const { kind } = operation
   if (kind === 'set-field') {
     if (!isText(operation.field)) throw invalid('field')
-    return { kind, subject: normalSubject(operation.subject), field: operation.field, value: operation.value }
+    if (!optional(operation.lock, value => value === true)) throw invalid('lock')
+    return { kind, subject: normalSubject(operation.subject), field: operation.field, value: operation.value, lock: operation.lock }
   }
   if (kind === 'lock-field') {
     if (!isText(operation.field) || typeof operation.locked !== 'boolean') throw invalid('lock')
@@ -133,7 +134,7 @@ const normalInput = input => {
   if (!optional(input.batch, isCatalogId)) throw invalid('batch')
   for (const operation of operations) {
     const decision = operation.kind === 'set-field' && (operation.field.startsWith(TRAIT_FIELD_PREFIX) || operation.field === FAVORITE_FIELD)
-    if ((decision || operation.kind === 'lock-field' || operation.kind === 'revert-fields') && automated) throw invalid('only the user locks or reverts a field, sets a trait by hand or picks a favourite')
+    if ((decision || operation.lock || operation.kind === 'lock-field' || operation.kind === 'revert-fields') && automated) throw invalid('only the user locks or reverts a field, sets a trait by hand or picks a favourite')
     if (decision && operation.field === FAVORITE_FIELD && typeof operation.value !== 'boolean') throw invalid('favourite')
     if (operation.kind === 'set-field' && operation.field.startsWith(TRAIT_FIELD_PREFIX) && !(traitOfField(operation.field) && optional(operation.value, isTraitValue))) throw invalid('trait')
   }
@@ -239,7 +240,9 @@ export function createLedger(store) {
       // What the catalog showed until now: an earlier override, or what the sources observed.
       const before = store.fieldValue(subject, operation.field)
       const value = operation.value === undefined ? undefined : overrideOf(operation.value, context)
-      return { writes: [write('field', [subject.kind, subject.id, operation.field], value)], reads, before }
+      const writes = [write('field', [subject.kind, subject.id, operation.field], value)]
+      if (operation.lock) writes.push(write('lock', [subject.kind, subject.id, operation.field], context.id))
+      return { writes, reads, before }
     },
     'revert-fields'(operation, context) {
       const subject = store.requireSubject(operation.subject), writes = []

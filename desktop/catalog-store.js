@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { JOB_METHODS, JOB_MIGRATION, JobQueue } from './job-queue.js'
 import { FOLDER_METHODS, FOLDER_MIGRATION, FolderStore } from './folder-store.js'
+import { SONG_METHODS, SONG_MIGRATION, SongStore } from './song-store.js'
 import { RECONSTRUCT_METHODS, RECONSTRUCT_MIGRATION, ReconstructStore } from './reconstruct-store.js'
 import { SUGGESTION_ALBUM_MIGRATION, SUGGESTION_METHODS, SUGGESTION_MIGRATION, SuggestionStore } from './suggestion-store.js'
 import { MAX_PLAYBACK_LINKS } from '../shared/catalog-bridge.js'
@@ -29,7 +30,7 @@ export const CATALOG_METHODS = Object.freeze([
 ])
 // Not part of CatalogService: the scanner's memory of which file had which payload hash.
 // analysisCandidates is the analyser's view of the assets.
-export const STORE_METHODS = Object.freeze([...CATALOG_METHODS, 'fileHashes', 'storeFileHashes', 'songSources', 'analysisCandidates', ...JOB_METHODS, ...RECONSTRUCT_METHODS, ...SUGGESTION_METHODS, ...FOLDER_METHODS])
+export const STORE_METHODS = Object.freeze([...CATALOG_METHODS, 'fileHashes', 'storeFileHashes', 'songSources', 'analysisCandidates', ...JOB_METHODS, ...RECONSTRUCT_METHODS, ...SUGGESTION_METHODS, ...FOLDER_METHODS, ...SONG_METHODS])
 export const MAX_CANDIDATE_PAGE = 500
 
 // Entry n takes the schema from version n to n + 1. Never edit a released entry: add one.
@@ -95,7 +96,9 @@ SUGGESTION_MIGRATION, SUGGESTION_ALBUM_MIGRATION,
 // Which songs without an album were placed with the others of their folder (folder-store.js).
 FOLDER_MIGRATION, `
   ALTER TABLE album_projection ADD COLUMN playable INTEGER NOT NULL DEFAULT 0;
-`]
+`,
+// One row per song, for the editor (song-store.js).
+SONG_MIGRATION]
 export const CATALOG_SCHEMA_VERSION = MIGRATIONS.length
 
 const SUBJECT_KINDS = ['album', 'asset']
@@ -157,6 +160,7 @@ export class CatalogStore {
     this.reconstruct = new ReconstructStore(this)
     this.suggestions = new SuggestionStore(this)
     this.folders = new FolderStore(this)
+    this.songs = new SongStore(this)
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;')
     this.migrate()
     this.run('INSERT OR IGNORE INTO sources(id, kind, label, evidence_class, licence, analysis_allowed, network) VALUES(?,?,?,?,?,?,?)',
@@ -188,7 +192,7 @@ export class CatalogStore {
     if (!STORE_METHODS.includes(method)) throw new Error('Unknown catalog operation')
     const input = request === undefined ? undefined : plain(request)
     const owner = JOB_METHODS.includes(method) ? this.jobs : RECONSTRUCT_METHODS.includes(method) ? this.reconstruct : SUGGESTION_METHODS.includes(method) ? this.suggestions
-      : FOLDER_METHODS.includes(method) ? this.folders : this
+      : FOLDER_METHODS.includes(method) ? this.folders : SONG_METHODS.includes(method) ? this.songs : this
     return plain(owner[method](input) ?? {})
   }
   close() { this.db.close() }
@@ -230,13 +234,18 @@ export class CatalogStore {
     const albumId = subject.kind === 'album' ? subject.id : this.albumOf(subject.id)
     return albumId === undefined ? 0 : this.get('SELECT version FROM album_projection WHERE album_id=?', albumId)?.version ?? 0
   }
-  project(id) {
+  // described: collects what the catalog says of each song, for a caller that needs more than the album shows.
+  project(id, described = new Map()) {
     const locks = this.all('SELECT field FROM field_locks WHERE subject_kind=? AND subject_id=?', 'album', id).map(row => row.field)
-    return projectAlbum(this.albumView(id), assetId => ({
-      duration: fromSql(this.get('SELECT duration FROM assets WHERE id=?', assetId).duration), fields: this.describe({ kind: 'asset', id: assetId }).fields,
-      availability: availabilityOf(this.all('SELECT availability FROM locations WHERE asset_id=?', assetId).map(row => row.availability)),
-      playbackLinks: this.playbackLinksOf(assetId),
-    }), locks, this.get('SELECT created_at FROM albums WHERE id=?', id).created_at)
+    return projectAlbum(this.albumView(id), assetId => {
+      const { fields } = this.describe({ kind: 'asset', id: assetId })
+      described.set(assetId, fields)
+      return {
+        duration: fromSql(this.get('SELECT duration FROM assets WHERE id=?', assetId).duration), fields,
+        availability: availabilityOf(this.all('SELECT availability FROM locations WHERE asset_id=?', assetId).map(row => row.availability)),
+        playbackLinks: this.playbackLinksOf(assetId),
+      }
+    }, locks, this.get('SELECT created_at FROM albums WHERE id=?', id).created_at)
   }
   index(album) {
     this.run('DELETE FROM catalog_fts WHERE rowid IN (SELECT row FROM search_rows WHERE album_id=?)', album.id)
@@ -254,7 +263,8 @@ export class CatalogStore {
     for (const id of this.dirty) {
       const album = this.get('SELECT seq FROM albums WHERE id=?', id)
       if (!album) continue
-      const projected = this.project(id), body = JSON.stringify(projected)
+      const described = new Map(), projected = this.project(id, described), body = JSON.stringify(projected)
+      this.songs.refresh(id, projected, described)
       if (this.get('SELECT body FROM album_projection WHERE album_id=?', id)?.body === body) {
         if (reindex) this.index(projected)
         continue
@@ -775,6 +785,7 @@ export class CatalogStore {
     return this.transaction(() => {
       this.run('DELETE FROM catalog_fts')
       this.run('DELETE FROM search_rows')
+      this.run('DELETE FROM song_rows')
       this.run('DELETE FROM album_projection WHERE album_id NOT IN (SELECT id FROM albums)')
       for (const { id } of this.all('SELECT id FROM albums')) this.dirty.add(id)
       const version = this.flush(true)

@@ -7,7 +7,7 @@ import { isPlaceholder } from './reconstruct-match.js'
 import { trackNumber } from './suggestion-sources.js'
 
 // Bump when the shape of a projected album changes: stored projections are then rebuilt on open.
-export const PROJECTION_FORMAT = 5
+export const PROJECTION_FORMAT = 6
 export const DEFAULT_SEARCH_LIMIT = 20
 export const MAX_SEARCH_LIMIT = 100
 export const CATALOG_SORTS = ['artist', 'title', 'added']
@@ -58,6 +58,13 @@ function coverOf(view, songs, linked) {
   return cover ? { cover } : { artless: true }
 }
 
+// What the user says of an album, else what most of its songs say once one of them was corrected, else what their tags said.
+function agreed(view, songs, field) {
+  const own = view.fields[field]
+  if (own?.changeSetId !== undefined || !songs.some(fields => fields[field]?.changeSetId !== undefined)) return own
+  return { value: mostCommon(songs.map(fields => fields[field]?.value)) }
+}
+
 // view: an AlbumView. assetOf: asset ID -> { duration, fields, availability, playbackLinks }. locks: locked
 // field names. addedAt: when the anchor was created.
 export function projectAlbum(view, assetOf, locks, addedAt) {
@@ -72,7 +79,7 @@ export function projectAlbum(view, assetOf, locks, addedAt) {
     }
   })
   return {
-    id: view.id, title: name(view.fields.title), folder: name(view.fields.title) === undefined ? view.folder : undefined, artist: name(view.fields.artist), year: year(view.fields.year), genre: text(view.fields.genre),
+    id: view.id, title: name(view.fields.title), folder: name(view.fields.title) === undefined ? view.folder : undefined, artist: name(view.fields.artist), year: year(agreed(view, songs, 'year')), genre: text(agreed(view, songs, 'genre')),
     favorite: view.favorite, availability: view.availability, traits: view.traits, locks: [...locks].sort(), links, ...coverOf(view, songs, links.length > 0),
     addedAt, trackCount: tracks.length, playableCount: tracks.filter(isConnected).length,
     awayCount: tracks.filter(track => track.availability === 'unavailable').length, tracks,

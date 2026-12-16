@@ -1,3 +1,4 @@
+import type { SongChoice, SongEdit, SongEditChoice, SongEditProgress, SongList, SongQuery, SongSelection, SongUndo, SongWindow } from './song-rows.js'
 import type { ToolRun, ToolRunRequest } from './tools'
 import type { ToolRunner } from './tool-runner'
 import type { FieldCandidate } from './field-comparison'
@@ -80,12 +81,26 @@ export type CatalogBridge = {
   albumSuggestions(request: { albumId: string }): Promise<AlbumSuggestions>
   // The reviewed changes as one change set, named by changeId so a resend applies nothing twice.
   applyAlbumSuggestions(request: { albumId: string; items: AlbumSuggestionItem[]; changeId?: string }): Promise<AlbumSuggestionsReceipt>
+  // The editor's songs: a query keeps its order as a list, and songs are named by their positions in it. An edit that is
+  // still 'running' is continued with its batch, and one Undo takes the whole batch back.
+  openSongs(request: { query: SongQuery; keep?: SongChoice }): Promise<SongList>
+  songWindow(request: { listId: string; offset: number; limit: number }): Promise<SongWindow>
+  songSelection(request: SongChoice): Promise<SongSelection>
+  editSongs(request: SongEdit): Promise<SongEditProgress | SongEditChoice>
+  continueSongEdit(request: { batch: string }): Promise<SongEditProgress>
+  undoSongEdit(request: { batch: string; before?: number }): Promise<SongUndo>
   consent(): Promise<ConsentRecord>
   setConsent(request: { consent: ConsentKey; value: 'granted' | 'denied' }): Promise<ConsentRecord>
+}
+// The catalog store's side of the editor (desktop/song-store.js).
+export type SongEditor = Pick<CatalogBridge, 'openSongs' | 'songWindow' | 'songSelection'> & {
+  editSongs(request: SongEdit & { now: number }): Promise<Omit<SongEditProgress, 'applied'> | SongEditChoice>
+  continueSongEdit(request: { batch: string }): Promise<Omit<SongEditProgress, 'applied'>>
 }
 export type CatalogBridgeOperation = 'albums' | 'set-trait' | 'set-favorite' | 'migrate' | 'consent' | 'set-consent' | 'activity' | 'undo' | 'tool' | 'estimated-traits' | 'similar-albums'
   | 'catalog-albums' | 'catalog-album' | 'catalog-search' | 'playback-links' | 'album-review' | 'set-field' | 'lock-field' | 'undo-field'
   | 'track-review' | 'apply-track-review' | 'album-suggestions' | 'apply-album-suggestions'
+  | 'open-songs' | 'song-window' | 'song-selection' | 'edit-songs' | 'continue-song-edit' | 'undo-song-edit'
 
 export const NAVIDROME_SOURCE_ID: string
 export const CATALOG_BRIDGE_METHODS: Readonly<Record<CatalogBridgeOperation, keyof CatalogBridge>>
@@ -108,6 +123,7 @@ export function createCatalogBridge(service: CatalogService, options?: {
   now?: () => number
   providerSourceId?: string
   newId?: () => string
+  songs?: SongEditor
   tools?: ToolRunner
   estimates?: { estimate(): Promise<EstimatedAlbums> }
   soundSimilarity?: (albumId: string) => Promise<SimilarAlbums>
