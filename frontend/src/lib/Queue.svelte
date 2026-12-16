@@ -224,7 +224,7 @@
   header { display: flex; align-items: center; gap: 4px; padding: 8px 12px; }
   header :global(.detail-icon) { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
   header :global(.detail-icon:hover) { background: var(--play-line); }
-  .list { flex: 1; min-height: 0; padding: 8px 12px 16px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--play-line) transparent; }
+  .list { container-type: inline-size; flex: 1; min-height: 0; padding: 8px 12px 16px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--play-line) transparent; }
   .thumb { position: relative; display: grid; place-items: center; width: 48px; height: 48px; background: var(--play-line); }
   .playing, .thumb .pending { position: absolute; inset: 0; display: grid; place-items: center; color: white; background: #0008; }
   .dig-up { display: inline-flex; gap: 6px; align-items: center; margin-top: 16px; padding: 8px 12px; border: 0; border-radius: 8px; color: #111; background: var(--play-accent); }
@@ -245,7 +245,7 @@
   .select-song { border: 0; background: transparent; display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 8px; min-height: 64px; align-items: center; flex: 1; min-width: 0; padding: 8px 4px; text-align: left; }
   .t, .t small { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .t { font-size: 15px; font-weight: 600; }
-  .t small { display: block; font-size: 12px; color: var(--play-muted); font-weight: 400; margin-top: 3px; }
+  .t small { display: block; font-size: 13px; color: var(--play-muted); font-weight: 400; margin-top: 3px; }
   .d { color: var(--play-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
   .track-menu { display: grid; place-items: center; flex-shrink: 0; width: 40px; min-height: 40px; padding: 0; background: transparent; border: 0; border-radius: 4px; }
   .track-menu:hover { background: var(--play-line); }
@@ -261,7 +261,7 @@
   .recent-song { grid-template-columns: 44px minmax(0, 1fr) auto; }
   .history-cover { width: 44px; height: 44px; object-fit: contain; border-radius: 2px; }
   .placeholder { background: var(--cover-blank); }
-  time { color: var(--play-muted); font-size: 11px; max-width: 90px; text-align: right; font-variant-numeric: tabular-nums; }
+  time { color: var(--play-muted); font-size: 12px; max-width: 100px; text-align: right; font-variant-numeric: tabular-nums; }
   .pending { display: grid; place-items: center; } .pending svg { animation: spin 900ms linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .pending svg { animation: none; } }
   #player-track-list:has(.queue-empty) { height: 100%; }
@@ -272,9 +272,13 @@
   @media (max-width: 700px) {
     header :global(.detail-icon) { width: 44px; height: 44px; }
     .list-tabs button { min-height: 44px; }
+  }
+  @container (max-width: 440px) {
     .recent-song { grid-template-columns: 36px minmax(0, 1fr); }
     .history-cover { width: 36px; height: 36px; }
     time { grid-column: 2; max-width: none; text-align: left; }
+  }
+  @media (max-width: 700px) {
     .select-song { padding: 8px 4px; gap: 8px; }
     .track-menu { width: 44px; min-height: 44px; }
     .history-search { min-height: 44px; }

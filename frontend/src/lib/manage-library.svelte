@@ -19,10 +19,10 @@
   // A link of the tidy-up card while this is open.
   $effect(() => { const { query } = tidy; if (query) untrack(() => { tidy.query = undefined; editor.show(query); }); });
   let layout = $state.raw<ColumnLayout>(readLayout(readJsonPreference<unknown>(COLUMNS_PREFERENCE, {})));
-  let windowWidth = $state(window.innerWidth);
+  let listWidth = $state(window.innerWidth);
   // Apart from the widths, so that resizing draws no cell again.
   const order = $derived(layout.order), picked = $derived(layout.shown);
-  const shown = $derived(picked ?? defaultColumns(windowWidth));
+  const shown = $derived(picked ?? defaultColumns(listWidth));
   const ordered = $derived(order.flatMap(id => COLUMNS.find(column => column.id === id) ?? []));
   const columns = $derived(ordered.filter(column => shown.includes(column.id)));
   let root = $state<HTMLElement>(), table = $state<SongTable>(), searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -76,7 +76,7 @@
   }
 </script>
 
-<svelte:window bind:innerWidth={windowWidth} />
+
 <!-- Svelte hands keys out from the root, so a listener on this element itself would take them before the table and the fields. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div class="manage" bind:this={root} aria-labelledby="manage-title" role="region" tabindex="-1" onkeydown={keys}>
@@ -87,7 +87,7 @@
     <button class="close" aria-label="Close Manage library" title="Close" onclick={close}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
   </header>
   <div class="work">
-    <div class="list">
+    <div class="list" bind:clientWidth={listWidth}>
       <div class="tools">
         <input class="search" type="search" placeholder="Search everything…" aria-label="Search songs" autocomplete="off" spellcheck="false" maxlength="200" value={editor.query.text}
           oninput={event => { const text = event.currentTarget.value; clearTimeout(searchTimer); searchTimer = setTimeout(() => editor.search(text), SEARCH_DELAY_MS); }} />
@@ -122,7 +122,7 @@
 
 <style>
   .manage {
-    --song-line: #ffffff14; --song-raised: #262626; --song-hover: #272727; --song-selected: #0f0f0f; --song-suggested: #6ea8fe; --song-suggested-soft: #6ea8fe1f; --song-danger: #f87171; --ui-surface: #212121;
+    --song-line: #ffffff14; --song-raised: #262626; --song-hover: #272727; --song-selected: #354761; --song-suggested: #6ea8fe; --song-suggested-soft: #6ea8fe1f; --song-danger: #f87171; --ui-surface: #212121;
     position: fixed; inset: 0 0 var(--botbar, 60px); z-index: 7; display: flex; flex-direction: column; background: var(--ui-surface); color: var(--ui-text); font: 14px/20px var(--ui-font); outline: none;
   }
   header { display: flex; align-items: center; gap: 12px; height: 44px; flex-shrink: 0; padding: 0 8px 0 16px; background: #0c0c0c; }

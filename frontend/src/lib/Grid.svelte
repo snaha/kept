@@ -46,6 +46,10 @@
     return Number.isFinite(value) ? Math.max(min, Math.min(max, Math.round(value))) : fallback;
   }
   let cols = $state(savedNumber('grid.cols', 6, 1, 10));
+  const CAPTION_HEIGHT = 50
+  let details = $state(readPreference('grid.details', readPreference('grid.cols') ? '0' : '1') === '1')
+  const captions = $derived(details && library.mode === 'albums')
+  $effect(() => { writePreference('grid.details', details ? '1' : '0') })
   let advancedLayout = $state(false);
   let gloss = $state(readPreference('grid.gloss') === '1')
   $effect(() => { writePreference('grid.gloss', gloss ? '1' : '0') })
@@ -179,6 +183,28 @@
   const modeLabels: Record<Mode, string> = { albums: 'Albums', playlists: 'Playlists' };
   const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
   const sourceTiles = $derived(tiles.filter((t) => library.source === 'all' || t.source === library.source));
+  let tagId = $state('')
+  let tagChoice = $state('')
+  function tagAlbum() {
+    const album = sourceTiles.find(tile => tile.id === tagChoice && tile.kind === 'album')
+    tagChoice = ''
+    if (!album) return
+    cancelReveal()
+    tagId = album.id
+    player.queueOpen = false
+    player.view = ''
+    library.details = album
+  }
+  async function closeDetails() {
+    const returnToDig = library.details?.id === tagId
+    library.details = undefined
+    if (!returnToDig) return
+    await tick()
+    if (!covered && dig.open && !player.view && !player.visOpen) {
+      document.querySelector<HTMLInputElement>('.dig-panel .library-select-field input')?.focus({ preventScroll: true })
+    }
+  }
+  $effect(() => { if (!library.details) tagId = '' })
   const genres = $derived([...new Set(sourceTiles.flatMap(tile => metadata(tile).genres))].sort(collator.compare));
   const tagged = $derived(sourceTiles.filter(tile => hasSource(traitReadings(tile.id), 'hand')).length);
   const estimated = $derived(sourceTiles.filter(tile => hasSource(traitReadings(tile.id), 'estimated')).length);
@@ -208,9 +234,6 @@
   $effect(() => {
     if (!extended) viewportWidth = scroller.clientWidth
   })
-  // The transient toolbar floats above the wall. Only persistent panels
-  // reserve space, so their controls never cover filtered results.
-  const wallInset = $derived(searching || dig.open || toolbar.mode !== 'library' ? filterHeight : 0)
   let windowWidth = $state(innerWidth)
   const DESIGN_WIDTH = 3312
   const MIN_GAP = 0.2
@@ -218,19 +241,20 @@
   const MIN_TILE_WIDTH = 140
   const preferredCols = $derived(docked ? Math.round(cols * Math.min(1, viewportWidth / windowWidth)) : cols)
   const effectiveCols = $derived(Math.max(1, Math.min(preferredCols, Math.floor(viewportWidth / MIN_TILE_WIDTH))))
-  const rowStep = $derived(Math.max(1, (viewportWidth - pixelGap * (effectiveCols + 1)) / effectiveCols + pixelGap));
+  const captionHeight = $derived(captions ? CAPTION_HEIGHT : 0)
+  const rowStep = $derived(Math.max(1, (viewportWidth - pixelGap * (effectiveCols + 1)) / effectiveCols + pixelGap + captionHeight))
   const totalRows = $derived(Math.ceil(shown.length / effectiveCols));
   // a bounded window of rows is mounted: a couple of viewports each side so a fling lands on mounted rows, while the
   // cover warming below primes the cache far beyond it. Mounting more makes every scroll step and warmed update dearer
   const BUFFER_VIEWPORTS = 2;
   const bufferRows = $derived(Math.ceil(BUFFER_VIEWPORTS * viewportHeight / rowStep));
-  const firstRow = $derived(Math.max(0, Math.min(totalRows, Math.floor((scrollTop - wallInset - pixelGap) / rowStep) - bufferRows)));
-  const lastRow = $derived(Math.min(totalRows, Math.ceil((scrollTop + viewportHeight - wallInset) / rowStep) + bufferRows));
+  const firstRow = $derived(Math.max(0, Math.min(totalRows, Math.floor((scrollTop - filterHeight - pixelGap) / rowStep) - bufferRows)));
+  const lastRow = $derived(Math.min(totalRows, Math.ceil((scrollTop + viewportHeight - filterHeight) / rowStep) + bufferRows));
   const visibleTiles = $derived(shown.slice(firstRow * effectiveCols, lastRow * effectiveCols));
   // Covers near the viewport load at once; the rest get their src only once warmed into the cache,
   // nearest to the current scroll position first, so a fling meets loaded images instead of a queue.
   const NEAR_VIEWPORTS = 1, WARM_PARALLEL = 6;
-  const centerRow = $derived((scrollTop - wallInset + viewportHeight / 2) / rowStep);
+  const centerRow = $derived((scrollTop - filterHeight + viewportHeight / 2) / rowStep);
   const near = (index: number) => index < 0 || Math.abs(Math.floor(index / effectiveCols) - centerRow) <= NEAR_VIEWPORTS * viewportHeight / rowStep;
   // One pool of WARM_PARALLEL loads outlives list changes: a new list only replaces the queue, a load already in flight
   // finishes and counts for every list (a cover is the same cover), and no URL is loaded twice. Unmount releases them:
@@ -290,7 +314,7 @@
     navigationFrame = requestAnimationFrame(() => {
       if (mine !== navigationGeneration || activeId !== id) return
       if (browseLayout === 'flow' && coverFlow?.reveal(id)) return
-      scroller.scrollTo({ top: Math.max(0, wallInset + pixelGap + Math.floor(index / effectiveCols) * rowStep + rowStep / 2 - viewportHeight / 2), behavior: 'instant' })
+      scroller.scrollTo({ top: Math.max(0, filterHeight + pixelGap + Math.floor(index / effectiveCols) * rowStep + rowStep / 2 - viewportHeight / 2), behavior: 'instant' })
       scrollTop = scroller.scrollTop
       navigationFrame = requestAnimationFrame(() => {
         if (mine !== navigationGeneration) return
@@ -376,13 +400,13 @@
   let scroller: HTMLDivElement;
   // A resize can arrive in several passes as the dock and toolbar are measured.
   // Keep the same collection through those passes, even when its column changes.
-  type WallLayout = { columns: number, step: number, inset: number, gap: number }
+  type WallLayout = { columns: number, step: number, inset: number, gap: number, captionHeight: number }
   let previousLayout: WallLayout | undefined
   let anchor: { index: number, offset: number, top: number } | undefined
   $effect(() => {
     const before = previousLayout
     const after = !extended && browseLayout === 'grid'
-      ? { columns: effectiveCols, step: rowStep, inset: wallInset, gap: pixelGap }
+      ? { columns: effectiveCols, step: rowStep, inset: filterHeight, gap: pixelGap, captionHeight }
       : undefined
     previousLayout = after
     const top = untrack(() => scrollTop)
@@ -391,7 +415,9 @@
       return
     }
     if (!anchor || Math.abs(anchor.top - top) > 1) {
-      const row = Math.max(0, Math.floor((top - before.inset) / before.step))
+      // A caption may still be visible after its cover has left the viewport.
+      // Anchor the first remaining cover when reflow changes the column count.
+      const row = Math.max(0, Math.floor((top - before.inset + before.captionHeight) / before.step))
       anchor = { index: row * before.columns, offset: before.inset + before.gap + row * before.step - top, top }
     }
     const row = Math.floor(anchor.index / after.columns)
@@ -479,7 +505,7 @@
       {:else}
       <div class="show-filter"><LibrarySelect {covered} label="Show music" bind:value={showFilter} onchange={filterChanged} options={[{ value: 'all', label: 'All music' }, { value: 'favorites', label: 'Favorites' }, { value: 'mood', label: 'Tagged for Dig' }, ...genres.map(genre => ({ value: `genre:${genre}`, label: genre }))]} /></div>
       <div class="collection-filter"><LibrarySelect {covered} label="Collection type" bind:value={collectionMode} onchange={() => { showFilter = 'all'; changeMode(collectionMode as Mode); }} options={[{ value: 'albums', label: 'Albums' }, { value: 'playlists', label: 'Playlists' }]} /></div>
-      <div class="sort-filter"><LibrarySelect {covered} label="Sort library" bind:value={sort} onchange={sortChanged} options={[{ value: 'title', label: 'Album title' }, { value: 'artist', label: 'Artist name' }, { value: 'year', label: 'Release year' }, { value: 'plays', label: 'Number of plays' }, { value: 'color', label: 'Cover color' }, { value: 'random', label: 'Random order' }, { value: 'recent', label: 'Recently added' }, { value: 'library', label: 'Library order' }]} /></div>
+      <div class="sort-filter"><LibrarySelect {covered} label="Sort library" bind:value={sort} onchange={sortChanged} options={[{ value: 'title', label: library.mode === 'playlists' ? 'Playlist title' : 'Album title' }, { value: 'artist', label: 'Artist name' }, { value: 'year', label: 'Release year' }, { value: 'plays', label: 'Number of plays' }, { value: 'color', label: 'Cover color' }, { value: 'random', label: 'Random order' }, { value: 'recent', label: 'Recently added' }, { value: 'library', label: 'Library order' }]} /></div>
       <button class="sort-direction icon-button" aria-label="Reverse sort order" aria-pressed={sortDirection === -1} disabled={sort === 'random'} title="Reverse sort order" onclick={() => { sortDirection *= -1; applySort(); }}><Icon name="sort" /></button>
       {/if}
       </div>
@@ -507,7 +533,12 @@
         <button onclick={extendSearch} aria-label="Search all music" aria-keyshortcuts="Enter">Search all music <kbd aria-hidden="true">↵</kbd></button>
       </div>
     {/if}
-    {#if dig.open && !searching}<DigPanel matches={shown.length} total={sourceTiles.length} {tagged} {estimated} onrandom={discover} />{/if}
+    {#if dig.open && !searching}<DigPanel matches={shown.length} total={sourceTiles.length} {tagged} {estimated} onrandom={discover}>
+      {#if library.mode === 'albums' && sourceTiles.length}
+        <LibrarySelect label="Tag an album" {covered} bind:value={tagChoice} onchange={tagAlbum}
+          options={sourceTiles.map(tile => ({ value: tile.id, label: `${tile.title} — ${tile.sub}` }))} />
+      {/if}
+    </DigPanel>{/if}
     {#if toolbar.mode !== 'library'}
       <div class="secondary-controls"><button class="icon-button" aria-label="Back to library" onclick={() => { toolbar.mode = 'library'; toolbar.selecting = false; }}><Icon name="back" /></button>
       {#if filtersOpen}
@@ -520,6 +551,7 @@
         <div class="controls">
           <div class="group" aria-label="Library view"><button aria-pressed={browseLayout === 'grid'} onclick={() => void changeLayout('grid')}>Grid</button><button aria-pressed={browseLayout === 'flow'} onclick={() => void changeLayout('flow')}>Cover Flow</button></div>
           {#if browseLayout === 'grid'}
+          <Button variant="outline" size="sm" aria-pressed={details} onclick={() => (details = !details)}>Album details</Button>
           {#if advancedLayout}<label class="slider-control"><span>Columns</span><Slider type="single" min={1} max={10} step={1} value={cols} onValueChange={value => (cols = value)} aria-label="Album columns" /><output>{cols}</output></label><label class="slider-control"><span>Gap</span><Slider type="single" min={0} max={160} step={1} value={gap} onValueChange={value => (gap = value)} aria-label="Album spacing" /><output>{gap}</output></label>
           {:else}<label class="slider-control"><span>Grid size</span><Slider type="single" min={1} max={10} step={1} value={11 - cols} onValueChange={resizeGrid} aria-label="Advanced grid size" /><output>{effectiveCols} across</output></label>{/if}
           <Button variant="outline" size="sm" aria-pressed={advancedLayout} onclick={() => (advancedLayout = !advancedLayout)}>{advancedLayout ? 'Simple' : 'Advanced'}</Button>
@@ -598,9 +630,9 @@
   {:else if browseLayout === 'flow'}
     <CoverFlow {gloss} bind:this={coverFlow} tiles={shown} top={filterHeight} bind:selectedId={flowId} onplay={pick} ononly={onpick} onopen={tile => { cancelReveal(); library.details = tile; player.queueOpen = false; player.view = '' }} />
   {:else}
-  <div class="grid" class:m-vinyl={bg.scroll && bg.material === 'vinyl'} class:m-grille={bg.scroll && bg.material === 'grille'}
+  <div class="grid" class:captions style:--caption-height="{CAPTION_HEIGHT}px" class:m-vinyl={bg.scroll && bg.material === 'vinyl'} class:m-grille={bg.scroll && bg.material === 'grille'}
     class:m-fabric={bg.scroll && bg.material === 'fabric'} class:m-custom={bg.scroll && (bg.material === 'custom' || bg.material === 'noise')} style:--cols={effectiveCols} style:--gap="{pixelGap}px"
-    style:padding-top="{wallInset + pixelGap + firstRow * rowStep}px" style:padding-bottom="calc(var(--botbar, 60px) + {pixelGap + (totalRows - lastRow) * rowStep}px)"
+    style:padding-top="{filterHeight + pixelGap + firstRow * rowStep}px" style:padding-bottom="calc(var(--botbar, 60px) + {pixelGap + (totalRows - lastRow) * rowStep}px)"
     style:transform="translate3d({drift.current.x * -8}px, {drift.current.y * -6}px, 0)">
     {#each visibleTiles as t, i (t.id)}
       {@render collectionCard(t, firstRow * effectiveCols + i)}
@@ -610,8 +642,20 @@
 </div>
 
 {#if !searching && !shown.length && !library.loading && !library.artistLoading}
-  <div class="empty-library" inert={covered}>
-    {#if window.desktop && !library.tiles.length && !desktop.status?.musicFolder}
+  <div class="empty-library" class:dig-empty={dig.open} style:--filter-height="{filterHeight}px" inert={covered}>
+    {#if library.mode === 'playlists'}
+      {#if library.error}
+        <h2>Couldn’t load playlists</h2>
+        <button onclick={() => void setMode('playlists', true)}>Retry</button>
+      {:else if !tiles.length}
+        <h2>No playlists yet</h2>
+        <p>Playlists from your music server appear here. Create one there, then refresh this view.</p>
+        <button onclick={() => void setMode('playlists', true)}>Refresh playlists</button>
+      {:else}
+        <p>No playlists match these filters.</p>
+        <button onclick={resetFilters}>Reset filters</button>
+      {/if}
+    {:else if window.desktop && !library.tiles.length && !desktop.status?.musicFolder}
       <h2>Your music starts here.</h2>
       <p>Add a music folder to start your collection.</p>
       <button onclick={chooseMusicFolder}>Add music folder</button>
@@ -621,7 +665,7 @@
       <button onclick={chooseMusicFolder}>Add music folder</button>
     {:else}
       <p>{library.scan.scanning ? 'Your collection is being indexed. Albums will appear here as they’re found.' : 'No music matches this view.'}</p>
-      {#if digActive()}<p>Add mood and sound tags from an album’s menu, or clear Dig to see all music.</p><button onclick={resetDig}>Clear Dig</button>{:else if !library.scan.scanning}<button onclick={resetFilters}>Reset filters</button>{/if}
+      {#if digActive()}<p>Try another mood or tag an album to refine your matches.</p>{#if !dig.open}<button onclick={() => (dig.open = true)}>Open Dig</button>{/if}<button onclick={resetDig}>Clear Dig</button>{:else if !library.scan.scanning}<button onclick={resetFilters}>Reset filters</button>{/if}
     {/if}
   </div>
 {/if}
@@ -629,7 +673,7 @@
 
 {#if library.scan.scanning}<div class="scan">Indexing… {library.scan.count} songs</div>{:else}<JobsStatus covered={covered || player.view === 'settings'} onhide={() => searchInput.focus({ preventScroll: true })} />{/if}
 {#if library.loading || library.artistLoading}<div class="library-status" role="status">Loading music…</div>{/if}
-{#if currentDetails}{#key currentDetails.id}<CollectionDetails tile={currentDetails} onclose={() => (library.details = undefined)} />{/key}{/if}
+{#if currentDetails}{#key currentDetails.id}<CollectionDetails startTagging={tagId === currentDetails.id} tile={currentDetails} onclose={closeDetails} />{/key}{/if}
 {#if library.error || library.scan.error}<div class="library-status" role="alert">{library.error || library.scan.error}</div>{/if}
 
 {#if player.view === 'settings'}<Settings bind:coversOnly bind:motion initialTab={settingsTab} onclose={() => { if (player.view === 'settings') player.view = ''; }} onmanage={() => { settingsTab = 'library'; player.view = 'songs'; }} />{/if}
@@ -749,6 +793,10 @@
   .tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .tile:focus-visible { outline: 2px solid white; outline-offset: 3px; }
   .tile-play { position: absolute; z-index: 3; top: 8px; right: 8px; opacity: 0; pointer-events: none; }
+  @container (max-width: 150px) {
+    .playlist-title { top: 65%; }
+    .tile-play { top: 4px; right: 4px; }
+  }
   .tile-wrap:hover .tile-play, .tile-wrap:focus-within .tile-play, .tile-wrap.current .tile-play { opacity: 1; pointer-events: auto; }
   .tile-info { position: absolute; z-index: 2; bottom: 0; left: 0; right: 0; min-height: 50%; box-sizing: border-box; padding: 30px 8px 8px; display: flex; align-items: flex-end; gap: 8px; background: linear-gradient(transparent, #000000b3); color: #fafafa; pointer-events: none; opacity: 0; transition: opacity 120ms ease-out; font: 14px/1.43 var(--ui-font); }
   .tile-wrap:hover .tile-info, .tile-wrap:focus-within .tile-info, .discovered .tile-info, .coverless .tile-info { opacity: 1; }
@@ -758,6 +806,9 @@
   .no-filter-results p { margin: 0; padding: 8px 12px; border-radius: var(--ui-radius); background: var(--ui-surface); }
   .no-filter-results button { cursor: pointer; min-height: 44px; padding: 8px 14px; background: var(--ui-accent); color: #111; border: 0; border-radius: var(--ui-radius); font: inherit; }
   .empty-library { position: fixed; inset: 35% calc(10% + var(--sidebar, 0px)) auto 10%; text-align: center; color: var(--ui-text); font: 16px/1.5 var(--ui-font); }
+  .empty-library.dig-empty { inset: var(--filter-height) var(--sidebar, 0px) var(--botbar, 60px) 0; overflow: auto; padding: 8px 12px; }
+  .empty-library.dig-empty p { margin: 4px; }
+  @media (max-width: 700px) { .empty-library.dig-empty p + p { display: none; } }
   .empty-library p + p { color: var(--ui-text-muted); font-size: 13px; } .empty-library button { color: inherit; background: var(--ui-surface); border: 1px solid var(--ui-border); border-radius: 4px; padding: 10px 14px; cursor: pointer; font: inherit; margin: 4px; }
   .empty-library h2 { margin: 0 0 12px; font-size: 24px; font-weight: 600; letter-spacing: -.025em; }
   .empty-library button { min-height: 44px; }
@@ -821,5 +872,8 @@
     @container (max-width: 115px) { .grid .tile-title small { display: none; } }
   }
   @media (hover: none) { .tile-play { opacity: 1; pointer-events: auto; } }
+  .grid.captions .tile-wrap { align-self: start; margin-bottom: var(--caption-height); }
+  .grid.captions .tile-wrap .tile-info { top: 100%; bottom: auto; height: var(--caption-height); min-height: 0; opacity: 1; align-items: start; padding: 8px 0 0; background: none; font: 14px/18px var(--ui-font); text-shadow: 0 1px 3px #000; }
+  .grid.captions .tile-title small { display: block; font-size: 13px; color: #e4e4e7; }
   @media (prefers-reduced-motion: reduce) { .browse, .browse.hidden, .tile-info { transition: none; transform: none; } }
 </style>

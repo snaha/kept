@@ -30,7 +30,7 @@
 
 <svelte:window onpointerdown={event => { if (open && !root?.contains(event.target as Node)) close(false); }} />
 <div class="menu" bind:this={root} onkeydown={keys} onclick={keepFocus} onfocusout={event => { if (open && event.relatedTarget instanceof Node && !root?.contains(event.relatedTarget)) close(false); }} role="presentation">
-  <button bind:this={trigger} class="trigger" aria-label={label} aria-expanded={open} aria-controls={open ? id : undefined} onclick={toggle}>{@render button()}</button>
+  <button bind:this={trigger} class="trigger" title={label} aria-label={label} aria-expanded={open} aria-controls={open ? id : undefined} onclick={toggle}>{@render button()}</button>
   {#if open}<div bind:this={panel} {id} class="panel {align}" role="group" aria-label={label} tabindex="-1" style:width="{width}px">{@render children(close)}</div>{/if}
 </div>
 

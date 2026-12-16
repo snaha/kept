@@ -19,7 +19,15 @@
   import Icon from './ui/icon.svelte';
   import AlbumView from './album-view.svelte';
   import type { Track } from './music';
-  let { tile, onclose }: { tile: Tile; onclose: () => void } = $props();
+  let { tile, onclose, startTagging = false }: { startTagging?: boolean; tile: Tile; onclose: () => void } = $props();
+  const playlist = $derived(tile.kind === 'playlist')
+  let tagPanel = $state<HTMLDivElement>()
+  $effect(() => {
+    if (!preferences || !tagPanel) return
+    const control = tagPanel.querySelector<HTMLInputElement>('input[type=checkbox]')
+    control?.focus({ preventScroll: true })
+    tagPanel.scrollIntoView({ block: 'nearest' })
+  })
   const info = $derived(metadata(tile));
   const coverUrl = $derived(tile.cover);
   let coverImage = $derived({ url: coverUrl, failed: false });
@@ -29,7 +37,7 @@
   let retryRevision = $state(0)
   let trackSearch = $state<HTMLInputElement>()
   let loadedId = '';
-  let tracks = $state.raw<Track[]>([]), loading = $state(true), error = $state(''), query = $state(''), actions = $state(false), preferences = $state(false), reviewing = $state(false), palette = $state(fallbackPalette);
+  let tracks = $state.raw<Track[]>([]), loading = $state(true), error = $state(''), query = $state(''), actions = $state(false), preferences = $state(untrack(() => startTagging)), reviewing = $state(false), palette = $state(fallbackPalette);
   const shown = $derived(tracks.map((track, index) => ({ track, index })).filter(({ track }) => `${track.title} ${track.artist ?? ''}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())));
   const totalSeconds = $derived(tracks.reduce((sum, track) => sum + (track.duration ?? 0), 0));
   const genreYear = $derived([...info.genres, ...(info.year ? [String(info.year)] : [])].join(' • '));
@@ -77,7 +85,7 @@
     if (actions) {
       actions = false
       menuTrigger?.focus({ preventScroll: true })
-    } else if (preferences) preferences = false
+    } else if (preferences) { preferences = false; menuTrigger?.focus({ preventScroll: true }) }
     else if (reviewing) reviewing = false
     else if (reviewedTrack) closeTrackReview()
     else if (query) query = ''
@@ -89,7 +97,8 @@
   const trackReviewable = $derived(reviewable && typeof window.musicCatalog?.trackReview === 'function');
   let reviewedTrack = $state<Track>(), reviewOpener: HTMLButtonElement | undefined;
   function reviewTrack(track: Track, opener: HTMLButtonElement) {
-    const same = reviewedTrack?.id === track.id;
+    preferences = false
+    const same = reviewedTrack?.id === track.id
     reviewedTrack = same ? undefined : track; reviewOpener = same ? undefined : opener; reviewing = false;
   }
   // A refresh replaces the track rows: the open review names the track as the list shows it now. Only its
@@ -114,12 +123,12 @@
         <button class="icon-btn back" onclick={onclose} aria-label="Back to music"><Icon name="back" size={16} /></button>
         {#if collapsed}<span class="compact-title" aria-hidden="true" transition:fly={{ y: 12, duration: prefersReducedMotion.current ? 0 : 200 }}>{tile.title}</span>{/if}
         <div class="menu-anchor">
-          <button bind:this={menuTrigger} class="icon-btn menu-trigger" aria-label="Album menu" aria-expanded={actions} aria-controls="album-actions" aria-haspopup="menu" onclick={toggleActions}><Icon name="more-vertical" size={16} /></button>
-          {#if actions}<div class="action-menu" id="album-actions" role="menu" aria-label="Album actions" use:keyboardScope={actionKeys}>
+          <button bind:this={menuTrigger} class="icon-btn menu-trigger" aria-label={playlist ? 'Playlist menu' : 'Album menu'} title={playlist ? 'Playlist menu' : 'Album menu'} aria-expanded={actions} aria-controls="album-actions" aria-haspopup="menu" onclick={toggleActions}><Icon name="more-vertical" size={16} /></button>
+          {#if actions}<div class="action-menu" id="album-actions" role="menu" aria-label={playlist ? 'Playlist actions' : 'Album actions'} use:keyboardScope={actionKeys}>
             <button role="menuitem" disabled={!tracks.some(track => track.available)} onclick={() => { void addCollection(tile); actions = false; }}>Add to queue</button>
-            <button role="menuitem" onclick={() => { preferences = !preferences; actions = false; }}>Album preferences &amp; Dig tags</button>
+            {#if !playlist}<button role="menuitem" onclick={() => { preferences = !preferences; actions = false; menuTrigger?.focus({ preventScroll: true }) }}>Album preferences &amp; Dig tags</button>{/if}
             {#if similarOffered}<button role="menuitem" onclick={() => { actions = false; menuTrigger?.focus({ preventScroll: true }); void findSimilarAlbums(tile); }}>More like this</button>{/if}
-            {#if reviewable}<button role="menuitem" onclick={() => { reviewing = !reviewing; reviewedTrack = undefined; actions = false; menuTrigger?.focus({ preventScroll: true }); }}>Album details &amp; changes</button>{/if}
+            {#if reviewable}<button role="menuitem" onclick={() => { preferences = false; reviewing = !reviewing; reviewedTrack = undefined; actions = false; menuTrigger?.focus({ preventScroll: true }); }}>Album details &amp; changes</button>{/if}
             {#if session.admin}<button role="menuitem" onclick={() => openOverlay('share')}>Share</button>{/if}
             <button role="menuitem" onclick={() => openOverlay('visualizer')}>Visualizer</button>
           </div>{/if}
@@ -128,16 +137,22 @@
     </div>
   {/snippet}
   {#snippet artwork()}
-    <div class="art-stack">
+    <div class="art-stack" class:editing={preferences || reviewing || !!reviewedAsset}>
       {#if coverImage.url && !coverImage.failed}
         <img class="detail-cover" src={coverImage.url} alt="{tile.title} cover" onerror={event => {
           if (!artworkActive) return;
           if (event.currentTarget.getAttribute('src') === coverImage.url) coverImage = { ...coverImage, failed: true };
         }} />
       {:else}<div class="no-art detail-cover" role="img" aria-label="Artwork unavailable for {tile.title}">{tile.title}</div>{/if}
+      {#if preferences}
+        <div class="tag-panel" bind:this={tagPanel}>
+          <AlbumTraits {tile} />
+          <button class="done" onclick={() => { if (startTagging) onclose(); else { preferences = false; menuTrigger?.focus({ preventScroll: true }) } }}>{startTagging ? 'Back to Dig' : 'Done'}</button>
+        </div>
+      {/if}
       {#if reviewing && reviewable}<AlbumReview albumId={tile.rawId} title={tile.title} />{#if trackReviewable}<AlbumSuggestions albumId={tile.rawId} title={tile.title} />{/if}{/if}
       {#if reviewedAsset && trackReviewable}<TrackReview assetId={reviewedAsset} title={reviewedTitle} onclose={closeTrackReview} />{/if}
-      {#if preferences}<AlbumTraits {tile} />{/if}
+
     </div>
   {/snippet}
   <div class="heading">
@@ -160,18 +175,19 @@
       {#if loading && !tracks.length}<p class="notice" role="status">Loading tracks…</p>{/if}
       {#each shown as { track, index } (`${index}:${track.id}`)}
         {@const current = collectionTrackIsCurrent(tile, tracks, index)}
-        <div class="track-row" class:current>
-          <button class="track" disabled={!track.available} aria-label="{current && player.playing ? 'Pause' : 'Play'} {track.title}" onclick={() => listen(index)}>
+        {@const identity = playlist ? `${track.title} — ${track.artist || 'Unknown artist'}, track ${index + 1}` : track.title}
+        <div class="track-row" class:playlist class:current class:editing-track={reviewedTrack?.id === track.id}>
+          <button class="track" disabled={!track.available} aria-label="{current && player.playing ? 'Pause' : 'Play'} {identity}" onclick={() => listen(index)}>
             <span class="number">
               {#if current && player.playing}<Icon name="listening" size={16} />
               {:else if current}<Icon name="play" size={16} />
               {:else}{index + 1}{/if}
             </span>
-            <span class="track-name">{track.title}{#if track.artist && (tile.kind === 'playlist' || track.artist !== tile.sub)}<span class="track-artist"> · {track.artist}</span>{/if}{#if !track.available}<span class="unavailable"> · Unavailable</span>{/if}</span>
+            <span class="track-name">{track.title}{#if track.artist && (tile.kind === 'playlist' || track.artist !== tile.sub)}<span class="track-artist">{playlist ? '' : ' · '}{track.artist}</span>{/if}{#if !track.available}<span class="unavailable"> · Unavailable</span>{/if}</span>
             <span class="duration">{fmt(track.duration)}</span>
           </button>
           {#if trackReviewable && track.catalogRef?.kind === 'asset'}<button class="track-add" aria-pressed={reviewedTrack?.id === track.id} aria-label="Details and suggestions for {track.title}" title="Details & suggestions" onclick={event => reviewTrack(track, event.currentTarget)}><Icon name="info" size={16} /></button>{/if}
-          <button class="track-add" disabled={!track.available} aria-label="Add {track.title} to queue" title="Add to queue" onclick={() => enqueue([{ ...track, playbackOrigin: tile }])}><Icon name="plus" size={16} /></button>
+          <button class="track-add" disabled={!track.available} aria-label="Add {identity} to queue" title="Add to queue" onclick={() => enqueue([{ ...track, playbackOrigin: tile }])}><Icon name="plus" size={16} /></button>
         </div>
       {/each}
       {#if !shown.length && !loading && !error}
@@ -212,7 +228,7 @@
   .track-search input { background: transparent; border: 0; color: var(--play-text); font: 400 14px/20px var(--ui-font); width: 100%; min-width: 0; } .track-search input::placeholder { color: var(--play-muted); opacity: 1; }
   .track-list { margin-top: 32px; }
   .track-row { display: flex; align-items: center; gap: 8px; padding: 8px; border-bottom: 1px solid var(--play-line); } .track-row:first-child { border-top: 1px solid var(--play-line); }
-  .track-row:hover, .track-row:focus-within, .track-row.current { background: var(--play-line); }
+  .track-row.editing-track, .track-row:hover, .track-row:focus-within, .track-row.current { background: var(--play-line); }
   .track { flex: 1; min-width: 0; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: 32px; border: 0; background: transparent; padding: 0; text-align: left; }
   .number { display: grid; place-items: center; min-width: 24px; color: var(--play-muted); font-size: 14px; font-variant-numeric: tabular-nums; } .current .number { color: var(--play-text); }
   .track-name { min-width: 0; font-size: 16px; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .track-artist, .unavailable { color: var(--play-muted); }
@@ -225,6 +241,17 @@
   .notice { overflow-wrap: anywhere; color: var(--play-muted); margin: 16px 0 0; line-height: 1.6; }
   .art-stack { width: 100%; margin: auto 0; display: flex; flex-direction: column; align-items: center; gap: 16px; min-width: 0; }
   .detail-cover { display: block; width: min(100%, calc(100dvh - var(--botbar, 60px) - 64px)); aspect-ratio: 1; object-fit: contain; border-radius: 2px; }
+  .editing.art-stack { margin: 0; }
+  .editing .detail-cover { width: min(128px, 18dvh); height: auto; }
+  .editing .no-art { display: none; }
+  .tag-panel { width: 100%; scroll-margin-top: 80px; }
+  .done { min-height: 44px; padding: 0 14px; border: 1px solid var(--play-line); background: var(--play-bar); border-radius: var(--ui-radius); }
+  .playlist .track-artist { display: block; font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+  @media (min-width: 1200px) {
+    .track-add { display: flex; align-items: center; gap: 4px; padding: 0 6px; width: auto; font-size: 13px; }
+    .track-add::after { content: 'Queue'; }
+    .track-add[aria-pressed]::after { content: 'Details'; }
+  }
   .no-art.detail-cover { display: grid; place-items: end center; background: var(--cover-blank); padding: 24px; box-sizing: border-box; text-align: center; overflow-wrap: anywhere; }
   @media (max-width: 700px) {
     .album-header { padding: 16px 16px 0; }
@@ -236,6 +263,7 @@
     .icon-btn, .toggle { min-width: 44px; min-height: 44px; }
     .track-search { height: 44px; }
     .track-add { width: 44px; height: 44px; }
+    .editing .detail-cover { width: 64px; }
     .detail-cover { width: 96px; height: 96px; }
     .track-row { padding: 8px 4px; }
   }

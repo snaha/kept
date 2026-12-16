@@ -613,7 +613,26 @@ describe('review regressions', () => {
       expect(document.activeElement).toBe(input);
     } finally { dialog.close(); dialog.remove(); lower.remove(); upper.remove(); }
   });
-  it('keeps the same horizontal and vertical gap when a small library leaves spare height', async () => {
+  it('explains an empty playlist source and offers retry on failure', async () => {
+    library.mode = 'playlists'
+    library.error = ''
+    library.loading = false
+    try {
+      render(Grid, { tiles: [], onpick: () => {}, hidden: false })
+      await tick()
+      const empty = document.querySelector('.empty-library')!
+      expect(empty.textContent).toContain('No playlists yet')
+      expect(empty.textContent).not.toContain('Reset filters')
+      library.error = 'Offline'
+      await tick()
+      expect(empty.querySelector('button')?.textContent).toBe('Retry')
+    } finally {
+      library.mode = 'albums'
+      library.error = ''
+    }
+  })
+  it.each(['0', '1'])('keeps the same horizontal and vertical gap with caption preference %s', async preference => {
+    localStorage.setItem('grid.details', preference)
     const tiles = ['a', 'b', 'c'].map(rawId => ({ ...tile, rawId, id: `local:album:${rawId}` }))
     render(Grid, { tiles, onpick: () => {}, hidden: false })
     await tick()
@@ -622,7 +641,13 @@ describe('review regressions', () => {
     wall.style.width = '390px'
     wall.style.minHeight = '844px'
     const [first, second, third] = Array.from(wall.querySelectorAll('.tile-wrap'), card => card.getBoundingClientRect())
-    expect(Math.abs((third.top - first.bottom) - (second.left - first.right))).toBeLessThan(1)
+    const caption = wall.querySelector<HTMLElement>('.tile-info')!
+    const labelled = preference === '1'
+    expect(wall.classList.contains('captions')).toBe(labelled)
+    if (labelled) expect(caption.getBoundingClientRect().top).toBeCloseTo(first.bottom)
+    const bottom = labelled ? caption.getBoundingClientRect().bottom : first.bottom
+    expect(Math.abs((third.top - bottom) - (second.left - first.right))).toBeLessThan(1)
+    localStorage.removeItem('grid.details')
   })
   it('mounts a bounded window of a large library and warms covers through one deduplicated pool', async () => {
     class TestImage extends EventTarget {

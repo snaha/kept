@@ -128,7 +128,7 @@
   {@const current = player.song?.id === track.id}
   {@const listening = current && player.playing && !player.pending}
   <div class="song-row" class:current>
-    <button class="song" onclick={() => listen(track)} disabled={!track.available} aria-label="{current && (player.playing || player.pending) ? 'Pause' : 'Play'} {track.title}">
+    <button class="song" title={current ? 'Toggle playback' : 'Play from here and continue through these results'} onclick={() => listen(track)} disabled={!track.available} aria-label="{current && (player.playing || player.pending) ? 'Pause' : 'Play'} {track.title}">
       <span class="song-cover" class:blank={!track.cover}>{#if track.cover}<img src={track.cover} alt="" loading="lazy" />{/if}<span class="song-state">{#if current && player.pending}<svg class="pending" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="28 22" /></svg>{:else}{#if listening}<span class="listening"><Icon name="listening" /></span><span class="pause"><Icon name="pause" /></span>{:else}<Icon name="play" />{/if}{/if}</span></span>
       <span class="song-name">{track.title}<small>{track.artist || 'Unknown artist'}{#if track.album} · {track.album}{/if}{#if !track.available} · Unavailable{/if}</small></span>
       <span class="song-source">{source}</span><span class="duration">{fmt(track.duration)}</span>

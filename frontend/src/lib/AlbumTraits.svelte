@@ -60,11 +60,11 @@
   {#if catalog.error}<p role="alert">{catalog.error}</p>{/if}
 </div>
 <style>
-  .traits { border-top: 1px solid var(--play-line); padding: 16px 8px 4px; font: 12px/1.5 var(--ui-font); }
+  .traits { border-top: 1px solid var(--play-line); padding: 16px 8px 4px; font: 14px/1.5 var(--ui-font); }
   h3 { font-size: 13px; margin: 0 0 12px; } label { display: grid; grid-template-columns: 85px minmax(0, 1fr); align-items: center; gap: 8px; margin: 10px 0; }
   input { font: inherit; padding: 8px; min-width: 0; color: inherit; background: var(--play-surface); border: 1px solid var(--play-line); border-radius: 3px; }
   .enable { display: flex; gap: 8px; } .enable input { accent-color: var(--play-accent); }
-  .trait { display: grid; grid-template-columns: 10px 74px minmax(80px, 1fr) 74px; gap: 8px; align-items: center; margin: 10px 0; }
+  .trait { display: grid; grid-template-columns: 10px 74px minmax(36px, 1fr) 82px; gap: 8px; align-items: center; margin: 10px 0; }
   .trait > span:last-child { text-align: right; } .trait :global([data-slot=slider]) { width: 100%; }
   .trait[data-source=estimated] :global([data-slot=slider-range]) { background: repeating-linear-gradient(90deg, var(--ui-text-muted) 0 4px, transparent 4px 7px); }
   .trait[data-source=estimated] :global([data-slot=slider-thumb]) { border-style: dashed; border-color: var(--ui-text-muted); background: transparent; }

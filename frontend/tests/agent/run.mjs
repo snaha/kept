@@ -105,7 +105,7 @@ try {
       run('press', 'Escape')
       run('wait', '--fn', `!document.querySelector('.library-select-menu')`)
     }
-    assert(`getComputedStyle(document.querySelector('.tile-info')).opacity === '0'`, 'Details must be hidden initially');
+    assert(`getComputedStyle(document.querySelector('.tile-info')).opacity === '1' && getComputedStyle(document.querySelector('.tile-title small')).display !== 'none'`, 'Album and artist must be visible at rest');
     evaluate('document.activeElement?.blur()');
     run('mouse', 'move', String(width / 2), String(height / 2));
     run('wait', '3200');
@@ -294,6 +294,8 @@ try {
     run('wait', '.tile[aria-label^="Open Quiet evenings"]');
     assert(`document.querySelector('[aria-label="Collection type"]').value==='Playlists' && document.querySelector('.bar .meta').innerText===${playingBeforeViews}`, 'Switching to playlists must preserve playback');
     assert(`document.querySelector('.playlist-title')?.innerText.includes('Quiet evenings')`, 'Playlists must show their name without hover')
+    assert(`['.playlist-title','.playlist .collection-play','.playlist .only'].every(selector => document.querySelector(selector).getBoundingClientRect().top >= document.querySelector('.browse').clientHeight)`, 'The toolbar must clear playlist titles and both playback actions')
+    assert(`document.querySelector('.playlist .only').getBoundingClientRect().bottom <= document.querySelector('.playlist-title').getBoundingClientRect().top`, 'Play only must clear the title')
     capture(size, 'playlists');
     run('fill', '[aria-label="Collection type"]', 'Albums');
     run('wait', '--fn', 'document.querySelectorAll("[role=option]").length === 1');
@@ -554,11 +556,11 @@ try {
     run('wait', '2100');
     assert(`document.querySelector('.browse').classList.contains('hidden')`, 'Scroll reveal must settle back to the unobstructed wall');
     const firstInset = `document.querySelector('.tile-wrap').getBoundingClientRect().top-document.querySelector('.scroll').getBoundingClientRect().top-new DOMMatrix(getComputedStyle(document.querySelector('.grid')).transform).m42`
-    assert(`Math.abs((${firstInset})-parseFloat(getComputedStyle(document.querySelector('.grid')).rowGap))<1`, 'Hidden toolbar must leave only the regular tile gap')
+    assert(`Math.abs((${firstInset})-parseFloat(getComputedStyle(document.querySelector('.grid')).rowGap)-document.querySelector('.browse').clientHeight)<1`, 'Idle toolbar must preserve first-row clearance')
     capture(size, 'collapsed-toolbar')
     run('mouse', 'move', String(width / 2), '35')
     run('wait', '350')
-    assert(`!document.querySelector('.browse').classList.contains('hidden') && Math.abs((${firstInset})-parseFloat(getComputedStyle(document.querySelector('.grid')).rowGap))<1 && document.querySelector('.scroll').scrollTop===0`, 'Returning toolbar must overlay the first row without shifting the wall')
+    assert(`!document.querySelector('.browse').classList.contains('hidden') && Math.abs((${firstInset})-parseFloat(getComputedStyle(document.querySelector('.grid')).rowGap)-document.querySelector('.browse').clientHeight)<1 && document.querySelector('.scroll').scrollTop===0`, 'Returning toolbar must clear the first row without shifting the wall')
     capture(size, 'overlay-toolbar')
     run('focus', button('Library'))
     const commandsBeforeModes = run('eval', 'window.__auditCommands.length').trim();
@@ -661,6 +663,20 @@ try {
     const baseUrl = process.env.MUSIC_AUDIT_URL || `http://127.0.0.1:${process.env.MUSIC_AUDIT_PORT || 4178}`
     run('open', `${baseUrl}/?catalog=bridge`)
     run('wait', '.tile-wrap')
+    run('click', button('Dig into your music'))
+    run('click', '.presets button:nth-child(2)')
+    const mood = evaluate("document.querySelector('.presets .selected').textContent")
+    run('click', 'input[aria-label="Tag an album"]')
+    run('press', 'ArrowDown')
+    run('press', 'Enter')
+    run('wait', '.tag-panel .enable input')
+    run('click', '.tag-panel .enable input')
+    run('click', '.tag-panel .done')
+    run('wait', '--fn', `document.activeElement.ariaLabel === 'Tag an album' && document.querySelector('.preferences').textContent.includes('1 tagged')`)
+    assert(`document.querySelector('.presets .selected').textContent === ${mood}`, 'Tagging must restore the selected mood')
+    capture(size, 'dig-after-tagging')
+    run('click', '.dig-footer button')
+    run('click', button('Dig into your music'))
     run('click', button('Settings'))
     run('click', '#settings-tab-library')
     capture(size, 'settings-library')
