@@ -13,6 +13,8 @@ export const MAX_SEARCH_LIMIT = 100
 export const CATALOG_SORTS = ['artist', 'title', 'added']
 export const SEARCH_KINDS = ['album', 'artist', 'track']
 export const MAX_REPORTED_DIFFERENCES = 20
+// How the music server's cover IDs for a song's own picture begin.
+const SONG_COVER = 'mf-'
 
 const MARKS = /\p{M}+/gu
 const WORD_BREAK = /[^\p{L}\p{N}]+/u
@@ -42,11 +44,27 @@ const providerLinks = (links, kind) => links.filter(link => link.kind === kind)
 // search, and come back with it.
 export const isConnected = track => track.availability === 'available'
 
+// The picture of an album: the one the user chose, else the album's own on the music server, which the window finds
+// through the album's link. An album the music server does not have, or knows only as the heap of songs without an
+// album, takes the picture inside one of its songs. artless: there is none, and the music server is not to be asked,
+// because it would answer with a picture of its own.
+function coverOf(view, songs, linked) {
+  const chosen = text(view.fields.cover)
+  if (chosen) return { cover: chosen }
+  const heap = songs.length > 0 && songs.every(fields => isPlaceholder(fields.album?.value))
+  if (linked && !heap) return view.fields.artwork?.value === false ? { artless: true } : {}
+  const covers = songs.map(fields => text(fields.cover)).filter(Boolean)
+  const cover = covers.find(id => id.startsWith(SONG_COVER)) ?? (heap ? undefined : covers[0])
+  return cover ? { cover } : { artless: true }
+}
+
 // view: an AlbumView. assetOf: asset ID -> { duration, fields, availability, playbackLinks }. locks: locked
 // field names. addedAt: when the anchor was created.
 export function projectAlbum(view, assetOf, locks, addedAt) {
+  const songs = [], links = providerLinks(view.links, 'album')
   const tracks = view.tracks.map(occurrence => {
     const asset = assetOf(occurrence.assetId)
+    songs.push(asset.fields)
     return {
       id: occurrence.id, albumId: occurrence.albumId, assetId: occurrence.assetId, position: occurrence.position, disc: occurrence.disc, track: occurrence.track,
       title: text(asset.fields.title), artist: name(asset.fields.artist), duration: asset.duration, availability: asset.availability,
@@ -55,7 +73,7 @@ export function projectAlbum(view, assetOf, locks, addedAt) {
   })
   return {
     id: view.id, title: name(view.fields.title), folder: name(view.fields.title) === undefined ? view.folder : undefined, artist: name(view.fields.artist), year: year(view.fields.year), genre: text(view.fields.genre),
-    favorite: view.favorite, availability: view.availability, traits: view.traits, locks: [...locks].sort(), links: providerLinks(view.links, 'album'),
+    favorite: view.favorite, availability: view.availability, traits: view.traits, locks: [...locks].sort(), links, ...coverOf(view, songs, links.length > 0),
     addedAt, trackCount: tracks.length, playableCount: tracks.filter(isConnected).length,
     awayCount: tracks.filter(track => track.availability === 'unavailable').length, tracks,
   }
@@ -94,7 +112,7 @@ export const compareArtists = (a, b) => compareText(sortKey(a.name), sortKey(b.n
 
 export const MAX_CATALOG_QUERY_LENGTH = 200
 export const MAX_TAG_LENGTH = 1000
-const TAG_TEXTS = ['title', 'artist', 'album', 'albumArtist', 'genre', 'composer', 'comment'], TAG_NUMBERS = ['year', 'bpm'], TAG_FLAGS = ['compilation', 'artwork']
+const TAG_TEXTS = ['title', 'artist', 'album', 'albumArtist', 'genre', 'composer', 'comment', 'cover'], TAG_NUMBERS = ['year', 'bpm'], TAG_FLAGS = ['compilation', 'artwork']
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 const isTagText = value => value === undefined || (typeof value === 'string' && value.length <= MAX_TAG_LENGTH)
 export const isScanTags = tags => isObject(tags) && TAG_TEXTS.every(name => isTagText(tags[name]))
@@ -146,7 +164,7 @@ export function bestCopyTags(copies) {
 // What a song says about itself besides its title and artist.
 export const SONG_TAGS = Object.freeze(['year', 'genre', 'bpm', 'composer', 'comment'])
 // And what it says of its album, kept per file: it tells the songs that have no album tag of their own.
-const FILE_TAGS = [...SONG_TAGS, 'album', 'albumArtist']
+const FILE_TAGS = [...SONG_TAGS, 'album', 'albumArtist', 'cover']
 // The value of a tag the file does not have. It is worth recording only over a value an earlier scan read, so that a
 // tag taken out of a file does not live on (see isNewReading).
 export const NO_VALUE = ''

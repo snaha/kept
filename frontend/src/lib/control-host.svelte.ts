@@ -1,4 +1,5 @@
 import { desktop } from './desktop.svelte'
+import { coverHash, uploadedCover } from '../../../shared/covers.js'
 import { coverUrl, session } from './api.svelte'
 import { primePlayback } from './catalog-source.svelte'
 import { resolveTrackPlayback } from './playback-ref'
@@ -66,7 +67,8 @@ function readCatalogRef(value: unknown, source: Source): CatalogRef | undefined 
 function coverIdFromUrl(value: unknown) {
   if (typeof value !== 'string' || !value) return undefined
   try {
-    const url = new URL(value)
+    const url = new URL(value, location.href), hash = coverHash(url.pathname)
+    if (hash) return uploadedCover(hash)
     return url.pathname === '/rest/getCoverArt' ? url.searchParams.get('id') ?? undefined : undefined
   } catch {
     return undefined

@@ -729,6 +729,7 @@
 
   }
   .tile { all: unset; display: block; cursor: pointer; position: relative; width: 100%; height: 100%; overflow: hidden; background: #191919; border-radius: 2px; box-shadow: 0 3px 6px #0004; }
+  .coverless .tile, .coverless .result-art { background: var(--cover-blank); }
   .playlist .tile { background: repeating-linear-gradient(45deg, #303570 0 2px, #525caa 2px 4px); }
   .playlist-title {
     position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);

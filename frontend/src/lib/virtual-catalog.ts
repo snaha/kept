@@ -38,7 +38,10 @@ export function createVirtualCatalog(options: VirtualCatalogOptions) {
   const { resolver, playbackSourceId, cover } = options
   const linked = (links: CatalogLink[]) => links.filter(link => link.sourceId === playbackSourceId).map(link => link.externalId)
   // The album's cover as the music server serves it, found through the newest link.
-  const coverId = (album: CatalogAlbum) => { const [id] = linked(album.links); return id === undefined ? undefined : `al-${id}` }
+  const coverId = (album: CatalogAlbum) => {
+    const [id] = linked(album.links)
+    return album.cover ?? (album.artless || id === undefined ? undefined : `al-${id}`)
+  }
 
   const album = (item: CatalogAlbum): Collection => ({
     id: localId('album', item.id), rawId: item.id, source: 'local', kind: 'album', cover: cover(coverId(item)),

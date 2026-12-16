@@ -31,6 +31,7 @@
   li { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 4px 8px 4px 4px; border-radius: 10px; }
   li:hover { background: var(--play-line); }
   img, .no-cover { width: 44px; height: 44px; flex-shrink: 0; border-radius: 6px; object-fit: cover; background: var(--play-line); }
+  .no-cover { background: var(--cover-blank); }
   .names { display: flex; flex-direction: column; min-width: 0; flex: 1; }
   .name, .artist { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .artist { color: var(--play-muted); font-size: 13px; }

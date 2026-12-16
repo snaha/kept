@@ -114,7 +114,7 @@
   {@const listening = current && player.playing && !player.pending}
   <div class="song-row" class:current>
     <button class="song" onclick={() => listen(track)} disabled={!track.available} aria-label="{current && (player.playing || player.pending) ? 'Pause' : 'Play'} {track.title}">
-      <span class="song-cover">{#if track.cover}<img src={track.cover} alt="" loading="lazy" />{/if}<span class="song-state">{#if current && player.pending}<svg class="pending" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="28 22" /></svg>{:else}{#if listening}<span class="listening"><Icon name="listening" /></span><span class="pause"><Icon name="pause" /></span>{:else}<Icon name="play" />{/if}{/if}</span></span>
+      <span class="song-cover" class:blank={!track.cover}>{#if track.cover}<img src={track.cover} alt="" loading="lazy" />{/if}<span class="song-state">{#if current && player.pending}<svg class="pending" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="28 22" /></svg>{:else}{#if listening}<span class="listening"><Icon name="listening" /></span><span class="pause"><Icon name="pause" /></span>{:else}<Icon name="play" />{/if}{/if}</span></span>
       <span class="song-name">{track.title}<small>{track.artist || 'Unknown artist'}{#if track.album} · {track.album}{/if}{#if !track.available} · Unavailable{/if}</small></span>
       <span class="song-source">{source}</span><span class="duration">{fmt(track.duration)}</span>
     </button>
@@ -169,6 +169,7 @@
   .song-row.current { background: var(--ui-muted); }
   .song { min-height: 64px; padding: 8px; display: flex; align-items: center; flex: 1; min-width: 0; gap: 12px; text-align: left; }
   .song-cover { position: relative; display: grid; place-items: center; width: 48px; height: 48px; flex-shrink: 0; background: var(--ui-muted); }
+  .song-cover.blank { background: var(--cover-blank); }
   img { display: block; width: 48px; height: 48px; object-fit: cover; } .song-state { position: absolute; inset: 0; display: grid; place-items: center; color: white; background: #0009; opacity: 0; }
   .song:hover .song-state, .song:focus-visible .song-state, .current .song-state { opacity: 1; }
   .pause { display: none; } .song:hover .listening, .song:focus-visible .listening { display: none; } .song:hover .pause, .song:focus-visible .pause { display: flex; }

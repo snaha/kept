@@ -114,6 +114,7 @@ export type ScanSnapshot = {
 // What the scanner read from the file's tags. Stored as observations of the scanned source.
 export type ScanTags = {
   title?: string; artist?: string; album?: string; albumArtist?: string; year?: number; genre?: string; bpm?: number; composer?: string; comment?: string
+  cover?: string // the music server's ID for the song's picture
   compilation?: boolean; artwork?: boolean // of the album: whether it is by several artists, and whether it has a cover of its own
 }
 // An asset whose provider album disagrees with its anchor. Nothing is merged or split.
@@ -298,6 +299,8 @@ export type CatalogAlbum = {
   traits: TraitValues
   locks: string[] // locked fields, sorted
   links: CatalogLink[]
+  cover?: string // the cover to show when it is not the one behind the album's link: chosen by the user, or inside a song
+  artless?: boolean // there is no cover
   addedAt: number // when the anchor was created
   trackCount: number
   playableCount: number // the songs whose files are there right now

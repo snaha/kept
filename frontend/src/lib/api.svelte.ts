@@ -4,6 +4,7 @@ import { serverUrl } from './connection-security'
 import { randomId } from './random-id'
 import { rememberLanShare, type LanShare } from './lan-catalog'
 import { playbackResolver } from './playback-ref'
+import { isUploadedCover, uploadedCoverPath } from '../../../shared/covers.js'
 import { rememberShareMode } from './control-mode.svelte'
 
 type Creds = { url: string; username: string; password: string; controlSecret?: string };
@@ -99,7 +100,7 @@ export async function restore() {
 }
 
 export const coverUrl = (id: string | undefined, size = 300) =>
-  id ? `${session.base}/rest/getCoverArt?id=${encodeURIComponent(id)}&size=${size}&${session.authQs}` : '';
+  isUploadedCover(id) ? uploadedCoverPath(id) : id ? `${session.base}/rest/getCoverArt?id=${encodeURIComponent(id)}&size=${size}&${session.authQs}` : '';
 
 export const streamUrl = (id: string) =>
   `${session.base}/rest/stream?id=${encodeURIComponent(id)}&${session.authQs}`;

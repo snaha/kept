@@ -57,7 +57,7 @@ const tagText = value => (typeof value === 'string' && value.length > 0 && value
 export const songTags = song => ({
   title: tagText(song.title), artist: tagText(song.artist), album: tagText(song.album), albumArtist: tagText(song.displayAlbumArtist),
   year: Number.isSafeInteger(song.year) && song.year > 0 ? song.year : undefined, genre: tagText(song.genre),
-  bpm: Number.isSafeInteger(song.bpm) && song.bpm > 0 ? song.bpm : undefined, composer: tagText(song.displayComposer), comment: tagText(song.comment),
+  bpm: Number.isSafeInteger(song.bpm) && song.bpm > 0 ? song.bpm : undefined, composer: tagText(song.displayComposer), comment: tagText(song.comment), cover: tagText(song.coverArt),
 })
 
 // What only the album list says: whether an album is a compilation, and whether it has artwork of its own. Navidrome

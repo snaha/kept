@@ -551,6 +551,22 @@ export function runCatalogContractSuite(label, createService) {
     await consistent(service)
   })
 
+  run('an album shows the cover the user chose, else its own, else the one inside a song, else none', async service => {
+    for (const source of [folder, navidrome]) await service.registerSource(source)
+    const chosen = `kept:${'a'.repeat(64)}`
+    const song = (name, albumId, tags) => tagged(name, albumId, 1, { title: name, artist: 'Ines Corvo', ...tags })
+    const { albumIds: [own, none, heap, bare] } = await service.ingestScan(scan([
+      song('a', 'nd-own', { album: 'Held Notes', artwork: true, cover: 'al-nd-own' }), song('b', 'nd-none', { album: 'Reels', artwork: false }),
+      song('c', 'nd-heap', { album: '[Unknown Album]', artwork: true, cover: 'mf-c' }), song('d', 'nd-bare', { album: '[Unknown Album]', artwork: true, cover: 'al-nd-bare' }),
+    ]))
+    const look = async albumId => { const { cover, artless } = (await service.getCatalogAlbum({ albumId })).album; return cover ?? (artless ? 'none' : 'its own') }
+    assert.deepEqual(await Promise.all([own, none, heap, bare].map(look)), ['its own', 'none', 'mf-c', 'none'])
+    await applied(service, 'cover-1', [{ kind: 'set-field', subject: { kind: 'album', id: none }, field: 'cover', value: chosen }])
+    assert.equal(await look(none), chosen)
+    await service.undoChangeSet({ id: 'cover-1', undoneAt: T4 })
+    assert.equal(await look(none), 'none')
+  })
+
   run('reverts fields to what the file says in one change, numbers included, and undoes that', async service => {
     const { blueId, assetIds: [assetId] } = await library(service)
     const song = { kind: 'asset', id: assetId }, field = (name, value) => ({ kind: 'set-field', subject: song, field: name, value })

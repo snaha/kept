@@ -15,6 +15,8 @@ import { assertProfileClosed, copyProfile, launchProfile, listProfiles, loadProf
 import { migrateStorage } from './storage-migration.js';
 import { addMusicFolder, normalizeMusicFolders, prepareMusicRoot, profileMusicFolders } from './music-folders.js';
 import { createMusicRoots } from './music-roots.js'
+import { createCoverStore } from './cover-store.js'
+import { COVER_PATH } from '../shared/covers.js'
 import { CATALOG_BRIDGE_METHODS, CATALOG_CHANGING_OPERATIONS, NAVIDROME_SOURCE_ID, createCatalogBridge, validateCatalogBridgeRequest } from '../shared/catalog-bridge.js'
 import { createLibraryService } from './library-service.js'
 import { createTrackSuggestions } from './track-suggestions.js'
@@ -134,6 +136,7 @@ function createFrontend() {
         res.end('Unable to serve this request')
       }
     }
+    if (covers.handle(req, res, (req.url ?? '').split('?')[0])) return
     let pathname
     try {
       pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname)
@@ -217,6 +220,7 @@ const desktopStatus = () => ({
   canCopy: !profile.existing && existsSync(path.join(profile.existingDirectory, 'navidrome', 'credentials.json')),
 });
 // Songs of a folder that is not there are hidden, and the work on them stops. One that is back is read again.
+const covers = createCoverStore(path.join(profile?.directory ?? '', 'covers'))
 const roots = createMusicRoots({
   onChange: (_folder, state) => {
     if (state === 'checking') return
@@ -249,6 +253,7 @@ app.whenReady().then(async () => {
   protocol.handle('app', request => {
     const url = new URL(request.url);
     if (url.hostname !== 'music') return new Response('Not found', { status: 404 });
+    if (url.pathname.startsWith(COVER_PATH)) return covers.respond(url.pathname)
     if (url.pathname === '/__music_starting') return new Response('<!doctype html><meta name=viewport content="width=device-width"><title>Kept</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#18181b;color:#eee;font:16px system-ui}</style><p role=status>Opening your library…</p>', { headers: { 'content-type': 'text/html' } });
     if (url.pathname === '/__music_storage_migration') return new Response('<!doctype html><title>Kept storage migration</title>', { headers: { 'content-type': 'text/html' } });
     if (devServer) return fetchDevServer(devServer + url.pathname + url.search);
@@ -329,6 +334,11 @@ app.whenReady().then(async () => {
   // What earlier launches left unanalysed is queued again at once; a finished scan queues what is new.
   void library.pauseAnalysis(readAnalysisSettings().paused)
     .then(() => library.start()).then(() => library.analyse()).catch(error => console.error('Kept jobs:', error.message))
+  // A cover the user chose. It shows once an edit names it.
+  ipcMain.handle('covers:save', async (event, bytes) => {
+    trusted(event)
+    try { return { value: await covers.save(bytes) } } catch (error) { return { error: error.message } }
+  })
   ipcMain.on('jobs:playback', (event, report) => {
     try { trusted(event); library.reportPlayback(report) } catch (error) { console.error('Kept jobs:', error.message) }
   })
