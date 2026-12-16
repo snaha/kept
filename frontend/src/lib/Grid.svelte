@@ -31,6 +31,8 @@
   import { albumPlays, catalog, dig, digActive, digScore, resetDig, metadata, hasTraitReadings, traitReadings, warmColors, coverRevision } from './discovery.svelte';
   import CollectionDetails from './CollectionDetails.svelte';
   import ManageLibrary from './manage-library.svelte';
+  import TidyCard from './tidy-card.svelte';
+  import { tidy } from './tidy.svelte';
   import Settings from './Settings.svelte';
   import { assistantAvailable, openAssistant } from './assistant.svelte';
   import { desktop } from './desktop.svelte';
@@ -630,6 +632,7 @@
 
 {#if player.view === 'settings'}<Settings bind:coversOnly bind:motion initialTab={settingsTab} onclose={() => { if (player.view === 'settings') player.view = ''; }} onmanage={() => { settingsTab = 'library'; player.view = 'songs'; }} />{/if}
 {#if player.view === 'songs'}<ManageLibrary onclose={() => (player.view = '')} />{/if}
+{#if window.musicTidy}<TidyCard left={player.view === 'songs'} onreview={query => { tidy.query = query; player.view = 'songs'; }} onsettings={() => { settingsTab = 'library'; player.view = 'settings'; }} />{/if}
 
 <style>
   .scroll {

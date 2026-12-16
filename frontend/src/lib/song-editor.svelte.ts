@@ -21,8 +21,10 @@ const FAILED = 'The change could not be made.'
 
 const songsText = (count: number) => (count === 1 ? '1 song' : `${count.toLocaleString()} songs`)
 
-export function createSongEditor(bridge: Bridge) {
-  let query = $state.raw<Required<SongQuery>>({ text: '', missing: [], edits: [], sort: 'path', descending: false })
+const ALL: Required<SongQuery> = { text: '', missing: [], edits: [], sort: 'path', descending: false }
+
+export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {}) {
+  let query = $state.raw<Required<SongQuery>>({ ...ALL, ...first })
   let listId = $state(''), total = $state(0), matching = $state(0), counts = $state.raw<SongCounts>()
   let pages = $state.raw(new Map<number, SongRow[]>()), selected = $state.raw<SongRanges>([]), current = $state(0)
   let selection = $state.raw<SongSelection>(), drafts = $state.raw<Drafts>({}), choice = $state.raw<PendingChoice>(), notice = $state.raw<Notice>()
@@ -169,7 +171,7 @@ export function createSongEditor(bridge: Bridge) {
   }
 
   return {
-    get query() { return query }, get total() { return total }, get matching() { return matching }, get counts() { return counts }, get loading() { return loading }, get error() { return error },
+    get query() { return query }, get listId() { return listId }, get total() { return total }, get matching() { return matching }, get counts() { return counts }, get loading() { return loading }, get error() { return error },
     get selected() { return selected }, get selectedCount() { return rangesSize(selected) }, get current() { return current }, get selection() { return selection },
     get drafts() { return drafts }, get dirty() { return isDirty() }, get choice() { return choice }, get notice() { return notice }, get busy() { return busy }, get leaving() { return waiting !== undefined },
     open, loadRows, rowAt, refresh, change, undo, setQuery,
@@ -183,6 +185,8 @@ export function createSongEditor(bridge: Bridge) {
     search: (text: string) => setQuery({ text }),
     filterMissing: (missing: MissingField[]) => setQuery({ missing }),
     filterEdits: (edits: EditKind[]) => setQuery({ edits }),
+    // The list for a link from elsewhere: only what it asks for.
+    show(next: Partial<SongQuery>) { setQuery({ ...ALL, ...next }) },
     setDraft(name: SongField | 'sameArtist', value: string | boolean | undefined) {
       const next = { ...drafts, [name]: value }
       if (value === undefined) delete next[name]

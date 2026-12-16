@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import Button from './ui/button.svelte';
   import SongFilters from './song-filters.svelte';
   import SongMenu from './song-menu.svelte';
@@ -8,12 +8,16 @@
   import SongTable from './song-table.svelte';
   import { COLUMNS, defaultColumns, isColumnId, type ColumnId } from './song-columns';
   import { createSongEditor } from './song-editor.svelte';
+  import { ask, tidy } from './tidy.svelte';
   import { readJsonPreference, writePreference } from './preferences';
 
   let { onclose }: { onclose: () => void } = $props();
   const COLUMNS_PREFERENCE = 'song-columns', SEARCH_DELAY_MS = 150, NOTICE_MS = 4000;
   const bridge = window.musicCatalog!;
-  const editor = createSongEditor(bridge);
+  const editor = createSongEditor(bridge, untrack(() => tidy.query));
+  untrack(() => { tidy.query = undefined; });
+  // A link of the tidy-up card while this is open.
+  $effect(() => { const { query } = tidy; if (query) untrack(() => { tidy.query = undefined; editor.show(query); }); });
   const stored = readJsonPreference<unknown[]>(COLUMNS_PREFERENCE, []);
   let picked = $state<ColumnId[] | undefined>(Array.isArray(stored) && stored.some(isColumnId) ? stored.filter(isColumnId) : undefined);
   let windowWidth = $state(window.innerWidth);
@@ -62,6 +66,7 @@
   <header>
     <h1 id="manage-title">Manage library</h1>
     {#if editor.counts}<p class="incomplete">{editor.counts.incomplete ? `${count(editor.counts.incomplete, 'song is', 'songs are')} missing information` : 'Nothing is missing'}</p>{/if}
+    {#if window.musicTidy}<Button variant="outline" size="sm" disabled={tidy.status.state === 'running'} title="Look for missing information in your files and the services you allow" onclick={() => void ask(tidyUp => tidyUp.start())}>Tidy up library</Button>{/if}
     <button class="close" aria-label="Close Manage library" title="Close" onclick={close}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
   </header>
   <div class="work">

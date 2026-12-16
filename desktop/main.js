@@ -20,6 +20,7 @@ import { COVER_PATH } from '../shared/covers.js'
 import { CATALOG_BRIDGE_METHODS, CATALOG_CHANGING_OPERATIONS, NAVIDROME_SOURCE_ID, createCatalogBridge, validateCatalogBridgeRequest } from '../shared/catalog-bridge.js'
 import { createLibraryService } from './library-service.js'
 import { createTrackSuggestions } from './track-suggestions.js'
+import { createTidyUp } from './tidy-up.js'
 import { createSoundSettings } from './sound-settings.js'
 import { resolveFpcalc } from './sound-matcher.js'
 import { ACOUSTID_APPLICATION_KEY } from '../shared/third-party.js'
@@ -122,6 +123,8 @@ function lanIp() {
 }
 
 // HTTP frontend for sharing on the user's trusted home network or Tailscale.
+// The songs of an editor's list, or nothing for the whole library. The store checks the positions.
+const tidyRequest = request => (typeof request?.listId === 'string' ? { listId: request.listId, ranges: request.ranges } : {})
 // Withdrawing one of these stops the lookups that are running.
 const LOOKUP_CONSENTS = ['online-lookups', 'acoustid']
 const MIME = { '.html': 'text/html', '.webmanifest': 'application/manifest+json', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.woff2': 'font/woff2' };
@@ -189,6 +192,8 @@ let musicDatabase;
 let catalogDatabase, catalogBridge, catalogSync, library, lanCatalog
 const CATALOG_CHANGE_DELAY_MS = 200
 let catalogChangeTimer
+// The run that fills in missing information, and what was grouped by folder (tidy-up.js).
+let tidy, grouping, noteGrouping
 // features.sqlite holds what the analyser computed. It can be deleted: the library is then analysed again.
 let featureDatabase
 
@@ -288,13 +293,14 @@ app.whenReady().then(async () => {
     directory: profile.directory, safeStorage, fpcalc: resolveFpcalc(locations),
     client: ACOUSTID_APPLICATION_KEY || (app.isPackaged ? undefined : process.env.KEPT_ACOUSTID_CLIENT),
   })
+  const trackSuggestions = createTrackSuggestions({ store: catalogDatabase.store, enqueue: jobs => library.worker.enqueue(jobs), folders: () => profileMusicFolders(config), sound: sound.tools })
   catalogBridge = createCatalogBridge(catalogDatabase.service, {
     songs: catalogDatabase.store,
     tools: toolRunner,
     estimates: createEstimatedTraits({ features: featureDatabase.store, method }),
     soundSimilarity: createSoundSimilarity({ catalog: catalogDatabase.service, features: featureDatabase.store, method }),
     // What MusicBrainz and Tagsmith say about a track: kept answers at once, the rest fetched by background jobs that wait for playback.
-    suggestions: createTrackSuggestions({ store: catalogDatabase.store, enqueue: jobs => library.worker.enqueue(jobs), folders: () => profileMusicFolders(config), sound: sound.tools }).suggestions,
+    suggestions: trackSuggestions.suggestions,
   })
   lanCatalog = createLanCatalog({ bridge: catalogBridge, sharePassword: () => st?.sharePassword, shareAddresses })
   // A drive that is not connected keeps its albums, edits and playlists: its songs are left out until it is back.
@@ -331,7 +337,37 @@ app.whenReady().then(async () => {
     onProgress: status => sendToWindows('jobs:changed', status),
     onCatalogChange: broadcastRepairs,
     onSuggestionsChange: assetId => { if (!shuttingDown) sendToWindows('catalog:suggestions-changed', { assetId }) },
-    onError: error => console.error('Kept jobs:', error.message),
+    onError: (error, context) => {
+      console.error('Kept jobs:', error.message)
+      if (context?.job) tidy?.jobFailed(context.job.id)
+    },
+  })
+  tidy = createTidyUp({
+    store: catalogDatabase.store, service: catalogDatabase.service, library, suggestions: trackSuggestions, folders: () => profileMusicFolders(config),
+    onChange: () => sendTidy(), onCatalogChange: broadcastRepairs, onError: error => console.error('Kept tidy-up:', error.message),
+  })
+  // Songs without an album were grouped by their folder: said once, with what it did, until it is put away.
+  const groupingFile = path.join(profile.directory, 'folder-groups.json')
+  try { grouping = readJSON(groupingFile) } catch { /* not said yet */ }
+  noteGrouping = found => {
+    if (grouping?.batch) return
+    grouping = { ...found, open: true }
+    writeJSON(groupingFile, grouping)
+    sendTidy()
+  }
+  const tidyStatus = () => ({ ...tidy.status(), grouping: grouping?.open ? { songs: grouping.songs, albums: grouping.albums, batch: grouping.batch } : undefined })
+  const sendTidy = () => { if (!shuttingDown) sendToWindows('tidy:changed', tidyStatus()) }
+  const tidyRequests = {
+    status: () => tidy.status(),
+    start: request => tidy.start(tidyRequest(request)),
+    stop: () => tidy.stop(),
+    resume: () => tidy.resume(),
+    close: () => tidy.close(),
+    'close-grouping': () => { grouping = { ...grouping, open: false }; writeJSON(groupingFile, grouping) },
+  }
+  for (const [name, call] of Object.entries(tidyRequests)) ipcMain.handle(`tidy:${name}`, async (event, request) => {
+    trusted(event)
+    try { await call(request); return { value: tidyStatus() } } catch (error) { return { error: error.message } }
   })
   // The user can pause sound analysis; the choice lasts across launches. The queue is kept while paused.
   const analysisSettingsFile = path.join(profile.directory, 'analysis.json')
@@ -572,13 +608,16 @@ app.whenReady().then(async () => {
   // Songs without an album tag are put together by their folder before anything else looks at the albums.
   async function groupFolders(store) {
     const batch = `folders-${randomUUID()}`
-    let songs = 0, remaining = true
+    let songs = 0, albums = 0, remaining = true
     while (remaining) {
       const step = await store.groupByFolder({ batch, now: Date.now() })
       songs += step.songs
+      albums += step.albums
       remaining = step.remaining
     }
-    if (songs) for (const win of BrowserWindow.getAllWindows()) win.webContents.send('catalog:changed')
+    if (!songs) return
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send('catalog:changed')
+    noteGrouping?.({ songs, albums, batch })
   }
   // After every finished scan the identity spine learns the files Navidrome found.
   function startCatalog(root, folders) {
@@ -690,6 +729,7 @@ app.on('before-quit', event => {
   roots.stop()
   void (async () => {
     await stopServices();
+    await tidy?.dispose()
     await library?.stop().catch(error => console.error('Kept cleanup:', error))
     await featureDatabase?.close().catch(error => console.error('Kept cleanup:', error))
     await catalogDatabase?.close().catch(error => console.error('Kept cleanup:', error))

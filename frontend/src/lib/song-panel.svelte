@@ -6,7 +6,9 @@
   import { STATE_LABELS } from './song-columns';
   import type { SongEditorState } from './song-editor.svelte';
   import type { SongField as FieldName } from '../../../shared/song-rows';
-  import { editValue } from '../../../shared/song-rows.js';
+  import { compareField } from '../../../shared/field-comparison.js';
+  import { ask, tidy } from './tidy.svelte';
+  import { LOOKUP_FIELDS, editValue } from '../../../shared/song-rows.js';
 
   let { editor, saveCover, onclose }: { editor: SongEditorState; saveCover?: (bytes: Uint8Array) => Promise<string>; onclose: () => void } = $props();
   const COVER_SIZE = 600, MAX_TEXT = 1000;
@@ -16,10 +18,38 @@
   // The artist box opens once the user says the artist is somebody else.
   let ownArtist = $state(false);
   $effect(() => { void editor.selected; invalid = []; coverError = ''; ownArtist = false; });
+  // What the sources say about one song that is not shown: to use or to leave. Asked once the selection rests, since asking
+  // sets lookups going.
+  const OFFER_DELAY_MS = 400;
+  type Offer = { value: string; by: string };
+  let offers = $state.raw<{ title?: Offer; artist?: Offer }>({}), offersRun = 0;
+  const offered = $derived(many || !row?.available ? '' : row.assetId), names = $derived(`${row?.values.title}\n${row?.values.artist}`);
+  async function loadOffers(assetId: string) {
+    const run = ++offersRun, catalog = window.musicCatalog;
+    if (!catalog?.trackReview) return;
+    try {
+      const { fields } = await catalog.trackReview({ assetId });
+      if (run !== offersRun) return;
+      offers = Object.fromEntries(fields.filter(field => field.origin !== 'user').flatMap(field => {
+        const { suggested, options } = compareField(field.candidates, field.value);
+        return suggested === undefined ? [] : [[field.field, { value: suggested, by: options.find(option => option.value === suggested)?.sources.map(source => source.label).join(', ') ?? '' }]];
+      }));
+    } catch { /* nothing to offer */ }
+  }
+  $effect(() => {
+    const assetId = offered;
+    void names;
+    offersRun++; offers = {};
+    if (!assetId) return;
+    const timer = setTimeout(() => void loadOffers(assetId), OFFER_DELAY_MS);
+    const unwatch = window.musicCatalog?.onSuggestionsChange?.(changed => { if (changed === assetId) void loadOffers(assetId); });
+    return () => { clearTimeout(timer); unwatch?.(); };
+  });
   const compilation = $derived(editor.drafts.compilation ?? selection?.fields.compilation.value);
   const compilationState = $derived(editor.drafts.compilation === undefined ? selection?.fields.compilation.state ?? 'file' : 'file');
   const sameArtist = $derived(compilation !== true && !ownArtist && editor.drafts.artist === undefined && (editor.drafts.sameArtist === true || selection?.sameArtist === 'yes'));
   const cover = $derived(selection?.fields.cover);
+  const findable = $derived([...LOOKUP_FIELDS.song, ...LOOKUP_FIELDS.album].some(name => selection?.fields[name].missing));
 
   function commit() {
     const wrong = Object.entries(editor.drafts).filter(([name, value]) => name !== 'sameArtist' && value !== undefined && editValue(name as FieldName, value, MAX_TEXT) === undefined).map(([name]) => name as FieldName);
@@ -65,6 +95,10 @@
               <p><strong>Your music files are never modified.</strong><br />Changes are saved in the app only.</p>
               <Button variant="outline" disabled={!selection.confirmable} onclick={() => { close(); void editor.change({ action: 'confirm' }); }}>Confirm all</Button>
               <p class="help">{selection.confirmable ? 'Mark every field that has a value as confirmed. Kept will no longer change them.' : 'Nothing to confirm.'}</p>
+              {#if window.musicTidy}
+                <Button variant="outline" disabled={!findable || tidy.status.state === 'running'} onclick={() => { const { listId, selected } = editor; close(); void ask(bridge => bridge.start({ listId, ranges: selected.map(([from, to]) => [from, to] as [number, number]) })); }}>Look up missing information</Button>
+                <p class="help">{findable ? 'Fill empty fields where your files and the services you allow are sure. Fields with a value stay as they are.' : 'Nothing is missing that Kept could look up.'}</p>
+              {/if}
               <Button variant="outline" class="danger" disabled={!selection.edited} onclick={() => { close(); void editor.change({ action: 'revert' }); }}>Revert to file data</Button>
               <p class="help">{selection.edited ? 'Reset every field to the data in your original file. This also removes confirmed edits and suggestions.' : 'Already using file data.'}</p>
             </div>
@@ -95,14 +129,14 @@
           <p id="song-compilation-help">Album is a compilation of songs by various artists</p></div>
         </div>
         <SongField {editor} name="albumArtist" oncommit={commit} />
-        {#if !many}<SongField {editor} name="title" oncommit={commit} />{/if}
+        {#if !many}<SongField {editor} name="title" offer={offers.title} oncommit={commit} />{/if}
         <div class="artist">
           <div class="same">
             <input id="song-same-artist" type="checkbox" checked={sameArtist} indeterminate={selection.sameArtist === 'mixed' && editor.drafts.sameArtist === undefined && !ownArtist && compilation !== true} disabled={compilation === true} onchange={event => setSameArtist(event.currentTarget.checked)} />
             <label for="song-same-artist">Same as Album artist</label>
             <span class="tip" title="Turn this off for a song by somebody else, such as a guest. It is always off for a compilation." aria-hidden="true">i</span>
           </div>
-          <SongField {editor} name="artist" disabled={sameArtist} oncommit={commit} />
+          <SongField {editor} name="artist" disabled={sameArtist} offer={sameArtist ? undefined : offers.artist} oncommit={commit} />
         </div>
         <div class="line">
           {#if !many}<SongField {editor} name="track" invalid={invalid.includes('track')} oncommit={commit} />{/if}

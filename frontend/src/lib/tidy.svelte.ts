@@ -1,0 +1,65 @@
+// "Tidy up library": the run as the main process tells it, and which songs Manage library opens on. Shared, because the
+// run goes on while the user listens and browses.
+import type { SongCounts, SongQuery } from '../../../shared/song-rows'
+
+export type TidyState = 'idle' | 'running' | 'stopped' | 'finished' | 'failed'
+export type TidyStatus = {
+  state: TidyState; total: number; checked: number; edited: number; selection?: boolean; batch?: string
+  grouping?: { songs: number; albums: number; batch: string }
+}
+export type TidyBridge = {
+  status(): Promise<TidyStatus>
+  start(request?: { listId: string; ranges: [number, number][] }): Promise<TidyStatus>
+  stop(): Promise<TidyStatus>
+  resume(): Promise<TidyStatus>
+  close(): Promise<TidyStatus>
+  closeGrouping(): Promise<TidyStatus>
+  onChange(callback: (status: TidyStatus) => void): () => void
+}
+const IDLE: TidyStatus = { state: 'idle', total: 0, checked: 0, edited: 0 }
+const FAILED = 'That did not work. Try again.'
+const COUNTS_DELAY_MS = 1000
+
+export const tidy = $state<{ status: TidyStatus; counts?: SongCounts; error: string; query?: Partial<SongQuery> }>({ status: IDLE, error: '' })
+// Every answer carries the whole state, and a pushed change is newer than an answer that was on its way.
+let pushed = 0
+
+export async function ask(call: (bridge: TidyBridge) => Promise<TidyStatus>) {
+  const bridge = window.musicTidy
+  if (!bridge) return
+  const before = pushed
+  tidy.error = ''
+  try {
+    const status = await call(bridge)
+    if (pushed === before) tidy.status = status
+  } catch (reason) { tidy.error = reason instanceof Error && reason.message ? reason.message : FAILED }
+}
+
+// Follows the run. Returns how to stop following.
+export function watchTidy() {
+  const bridge = window.musicTidy, catalog = window.musicCatalog
+  if (!bridge) return () => {}
+  let timer: ReturnType<typeof setTimeout> | undefined, stopped = false
+  // What is still missing, while the card shows it.
+  const count = async () => {
+    timer = undefined
+    if (tidy.status.state === 'idle' || !catalog?.songCounts) return
+    try { const { counts } = await catalog.songCounts({ query: {} }); if (!stopped) tidy.counts = counts } catch { /* the last numbers stay */ }
+  }
+  const unwatch = bridge.onChange(status => {
+    const moved = status.state !== tidy.status.state
+    pushed++
+    tidy.status = status
+    if (moved) { clearTimeout(timer); void count() } else timer ??= setTimeout(() => void count(), COUNTS_DELAY_MS)
+  })
+  void ask(current => current.status()).then(count)
+  return () => { stopped = true; clearTimeout(timer); unwatch() }
+}
+export async function undoBatch(batch: string) {
+  const catalog = window.musicCatalog
+  if (!catalog) return
+  tidy.error = ''
+  try {
+    for (let before: number | undefined, remaining = true; remaining;) ({ before, remaining } = await catalog.undoSongEdit({ batch, before }))
+  } catch { tidy.error = 'Not everything could be undone.' }
+}

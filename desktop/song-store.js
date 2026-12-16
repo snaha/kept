@@ -5,7 +5,7 @@ import { isCatalogId } from '../shared/catalog-rules.js'
 import { isUploadedCover } from '../shared/covers.js'
 import { digest } from '../shared/reconstruct.js'
 import {
-  ALBUM_FIELD_NAMES, EDIT_FIELDS, EDIT_KINDS, FIELD_STATES, MISSING_FIELDS, SONG_FIELD_NAMES, SORT_COLUMNS,
+  ALBUM_FIELD_NAMES, EDIT_FIELDS, EDIT_KINDS, FIELD_STATES, LOOKUP_FIELDS, MISSING_FIELDS, SONG_FIELD_NAMES, SORT_COLUMNS,
   editMask, editValue, isSameArtist, missingMask, rowKeys, rowSearch, songRow, summarise,
 } from '../shared/song-rows.js'
 
@@ -15,7 +15,7 @@ import {
 // A query keeps the order it found, so a list scrolls by position and an edited song stays where it is until the query
 // runs again. The editor names songs by their positions in that list.
 
-export const SONG_METHODS = Object.freeze(['openSongs', 'songCounts', 'songWindow', 'songSelection', 'editSongs', 'continueSongEdit'])
+export const SONG_METHODS = Object.freeze(['openSongs', 'songCounts', 'songWindow', 'songSelection', 'editSongs', 'continueSongEdit', 'tidyTargets', 'songValues', 'fillSongs'])
 // Entry for the MIGRATIONS list of catalog-store.js.
 export const SONG_MIGRATION = `
   CREATE TABLE song_rows(asset_id TEXT PRIMARY KEY, album_id TEXT NOT NULL, available INTEGER NOT NULL, missing INTEGER NOT NULL, edits INTEGER NOT NULL,
@@ -31,6 +31,7 @@ const OPERATIONS_PER_SET = 250
 const CALL_BUDGET_MS = 80
 const MAX_EXISTING = 3
 const ACTIONS = ['edit', 'confirm', 'revert']
+export const TIDY_AUTHOR = Object.freeze({ kind: 'job', id: 'tidy-up' })
 const SCOPES = ['album', 'own', 'into', 'songs']
 // An album sorts its songs by number, and an artist their albums.
 const TIE_BREAKERS = { path: [], filename: ['path'], album: ['albumArtist', 'disc', 'track', 'path'], disc: ['albumArtist', 'album', 'track', 'path'] }
@@ -299,6 +300,47 @@ export class SongStore {
       }
     }
     return chunked(operations, OPERATIONS_PER_SET).map(part => ({ operations: () => part }))
+  }
+
+  // The songs with missing information, of a list or of the library: [{ assetId, albumId, asks, albumAsks }]. asks: its own
+  // title or artist is missing. albumAsks: something its album would tell.
+  tidyTargets({ listId, ranges } = {}) {
+    const asks = missingMask(LOOKUP_FIELDS.song), albumAsks = missingMask(LOOKUP_FIELDS.album), where = 'available=1 AND missing & ?'
+    const rows = listId === undefined ? this.store.all(`SELECT asset_id, album_id, missing FROM song_rows WHERE ${where} ORDER BY rowid`, asks | albumAsks)
+      : this.store.all(`SELECT asset_id, album_id, missing FROM song_rows WHERE ${where} AND asset_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`, asks | albumAsks, JSON.stringify(this.idsAt({ listId, ranges })))
+    return { songs: rows.map(row => ({ assetId: row.asset_id, albumId: row.album_id, asks: Boolean(row.missing & asks), albumAsks: Boolean(row.missing & albumAsks) })) }
+  }
+  // What some songs say, as one text each, to tell whether they changed.
+  songValues({ assetIds }) { return { values: this.rowsOf(assetIds).map(row => row && JSON.stringify(row.values)) } }
+
+  // Fills fields that are still empty with what the sources agree on: items [{ assetId, field, value, sourceIds }].
+  // The ledger refuses what the user confirmed or took back before.
+  fillSongs({ items, batch, now }) {
+    const valid = Array.isArray(items) && isCatalogId(batch) && isCount(now)
+      && items.every(item => isCatalogId(item?.assetId) && LOOKUP_FIELDS.song.includes(item.field) && typeof item.value === 'string' && Array.isArray(item.sourceIds))
+    if (!valid) throw invalid('songs to fill')
+    const { store } = this
+    const rows = new Map(this.rowsOf([...new Set(items.map(item => item.assetId))]).filter(Boolean).map(row => [row.assetId, row]))
+    let filled = 0
+    const commit = part => {
+      const evidence = [...new Set(part.flatMap(item => this.evidenceOf(item)))].map(sourceId => ({ supports: true, sourceId }))
+      const outcome = store.commitChangeSet({
+        id: `${batch}:${digest(part.map(item => [item.assetId, item.field, item.value]))}`, author: TIDY_AUTHOR, evidence, dependsOn: [], batch, baseVersion: store.version(), committedAt: now, summary: 'Filled in missing information',
+        operations: part.map(({ assetId, field, value }) => ({ kind: 'set-field', subject: subjectOf('asset', assetId), field, value: value.trim().slice(0, MAX_TAG_LENGTH) })),
+      })
+      if (outcome.status === 'applied') filled += part.length
+      return outcome.status === 'applied'
+    }
+    const open = items.filter(({ assetId, field, value }) => value.trim() && rows.get(assetId)?.missing.includes(field))
+    for (const part of chunked(open, OPERATIONS_PER_SET)) if (!commit(part) && part.length > 1) for (const item of part) commit([item])
+    return { filled, version: store.flush() }
+  }
+  // The registered sources behind a value. What Kept read off the file itself stands on the folder it is in.
+  evidenceOf({ assetId, sourceIds }) {
+    return sourceIds.flatMap(id => {
+      const sourceId = this.store.findSource(id) ? id : this.store.get("SELECT source_id FROM locations WHERE asset_id=? AND availability='available'", assetId)?.source_id
+      return sourceId === undefined ? [] : [sourceId]
+    })
   }
 
   continueSongEdit(request) {

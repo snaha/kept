@@ -19,6 +19,8 @@ export const NUMBER_RANGES = Object.freeze({ track: [1, 9999], disc: [1, 999], b
 export const MISSING_FIELDS = Object.freeze({
   cover: ['cover'], basic: ['album', 'albumArtist', 'title', 'artist', 'track', 'genre', 'year'], optional: ['disc', 'bpm', 'composer', 'comment'],
 })
+// What Kept can find out by itself: a song's own name, and what its album is.
+export const LOOKUP_FIELDS = Object.freeze({ song: ['title', 'artist'], album: ['album', 'albumArtist', 'track', 'year'] })
 const MISSING_ORDER = Object.values(MISSING_FIELDS).flat()
 export const EDIT_KINDS = Object.freeze(['suggested', 'confirmed', 'unedited'])
 export const FIELD_STATES = Object.freeze({ file: 'file', suggested: 'suggested', confirmed: 'confirmed' })

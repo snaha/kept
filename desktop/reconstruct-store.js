@@ -151,7 +151,7 @@ export class ReconstructStore {
   // result: what runLadder returned, plus version and albumIds of the cluster it read and the cache entries it fetched.
   storeReconstruction(request) {
     const { store } = this
-    const { albumId, result, now } = request ?? {}
+    const { albumId, result, now, batch } = request ?? {}
     if (typeof albumId !== 'string' || !result || typeof result !== 'object' || !isCount(now) || !isCount(result.version) || !Array.isArray(result.albumIds)) throw invalid('reconstruction')
     const body = () => {
       // The cluster was read at result.version. Anything of it that moved since makes every proposal stale.
@@ -170,7 +170,7 @@ export class ReconstructStore {
         if (waiting.length) { commits.push({ id, route: proposal.route, status: 'skipped', reason: 'dependency-not-applied', summary: proposal.summary }); continue }
         const outcome = store.commitChangeSet({
           id, author: { kind: 'job', id: `${AUTHOR_PREFIX}${albumId}`, route: `${ROUTE_PREFIX}${proposal.route}` }, operations: proposal.operations, evidence,
-          dependsOn: proposal.dependsOn.map(key => committed.get(key)), baseVersion, committedAt: now, summary: proposal.summary,
+          dependsOn: proposal.dependsOn.map(key => committed.get(key)), baseVersion, committedAt: now, summary: proposal.summary, ...batch === undefined ? {} : { batch },
         })
         if (outcome.status === 'rejected' && outcome.reason === 'stale') throw new Stale()
         if (outcome.status === 'applied') {

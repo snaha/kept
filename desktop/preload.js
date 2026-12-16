@@ -121,6 +121,26 @@ contextBridge.exposeInMainWorld('musicAssistant', {
   cancel: id => assistantCall('cancel', id),
 })
 
+// "Tidy up library", the run and what it found (desktop/tidy-up.js).
+const tidyCall = async (operation, request) => {
+  const reply = await ipcRenderer.invoke(`tidy:${operation}`, request)
+  if (reply.error) throw new Error(reply.error)
+  return reply.value
+}
+contextBridge.exposeInMainWorld('musicTidy', {
+  status: () => tidyCall('status'),
+  start: request => tidyCall('start', request),
+  stop: () => tidyCall('stop'),
+  resume: () => tidyCall('resume'),
+  close: () => tidyCall('close'),
+  closeGrouping: () => tidyCall('close-grouping'),
+  onChange: callback => {
+    const listener = (_event, status) => callback(status)
+    ipcRenderer.on('tidy:changed', listener)
+    return () => ipcRenderer.removeListener('tidy:changed', listener)
+  },
+})
+
 // Recognising songs by their sound. The AcoustID key is typed once into Settings and kept by the main process.
 const soundCall = async (operation, request) => {
   const reply = await ipcRenderer.invoke(`sound:${operation}`, request)

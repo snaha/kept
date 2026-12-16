@@ -13,6 +13,8 @@ interface Window {
   musicCatalog?: import('../../shared/catalog-bridge').CatalogBridge & { onChange: (callback: () => void) => () => void; onSuggestionsChange?: (callback: (assetId: string) => void) => () => void; saveCover?: (bytes: Uint8Array) => Promise<string> };
   // Background jobs (desktop/preload.js): playback reports go to the library worker, progress comes back.
   musicJobs?: import('./lib/jobs.svelte').JobsBridge;
+  // "Tidy up library" (desktop/preload.js).
+  musicTidy?: import('./lib/tidy.svelte').TidyBridge;
   // Recognising songs by their sound (desktop/preload.js). The key stays in the main process.
   musicSound?: {
     status(): Promise<{ available: boolean; hasKey: boolean; canStoreKey: boolean; storeKeyReason?: string }>;

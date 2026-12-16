@@ -41,21 +41,34 @@ export function createTrackSuggestions({ store, enqueue, folders = () => [], sou
   let lastIssued = 0
   // Strictly increasing, so two refreshes asked for in one millisecond still have an order.
   const issue = () => (lastIssued = Math.max(now(), lastIssued + 1))
+  const planOf = async ({ assetId, fields }) => {
+    const { entries, online, soundAllowed } = await store.suggestionCache({ assetId })
+    return planSuggestions({ entries, fields, now: now(), online, sound: soundAllowed && sound?.() !== undefined })
+  }
+  const ask = (assetId, { due, query }) => {
+    const roots = Object.fromEntries(folders().map(folder => [folderSourceId(folder), folder]))
+    const issued = issue()
+    return enqueue(due.map(sourceId => ({ class: SUGGEST_CLASS, subject: suggestionSubject(assetId, sourceId), priority: SUGGEST_PRIORITY, payload: { assetId, sourceId, query, issued, roots } })))
+  }
   return {
+    // The same hook for a reader that asks for nothing: what is kept.
+    async kept(request) { return { candidates: (await planOf(request)).served, refreshing: false } },
+    // Asks what is due and answers with the IDs of the jobs, to wait for.
+    async refresh({ assetId, fields }) {
+      const plan = await planOf({ assetId, fields })
+      return plan.due.length ? ask(assetId, plan) : []
+    },
     // The hook of createCatalogBridge: { candidates, refreshing }. Never waits for a service.
     async suggestions({ assetId, fields }) {
-      const { entries, online, soundAllowed } = await store.suggestionCache({ assetId })
-      const { served, due, query } = planSuggestions({ entries, fields, now: now(), online, sound: soundAllowed && sound?.() !== undefined })
+      const plan = await planOf({ assetId, fields })
       let refreshing = false
-      if (due.length) {
-        const roots = Object.fromEntries(folders().map(folder => [folderSourceId(folder), folder]))
-        const issued = issue()
+      if (plan.due.length) {
         try {
-          await enqueue(due.map(sourceId => ({ class: SUGGEST_CLASS, subject: suggestionSubject(assetId, sourceId), priority: SUGGEST_PRIORITY, payload: { assetId, sourceId, query, issued, roots } })))
+          await ask(assetId, plan)
           refreshing = true
         } catch { /* the kept answers are still shown */ }
       }
-      return { candidates: served, refreshing }
+      return { candidates: plan.served, refreshing }
     },
   }
 }

@@ -128,6 +128,11 @@
   }
 </script>
 
+{#snippet lookups()}
+  <LookupToggle value={consent.lookup} onchange={setLookupConsent} />
+  {#if consent.error}<p class="err" role="alert">{consent.error}</p>{/if}
+{/snippet}
+
 <dialog bind:this={dialog} class="settings-dialog" aria-labelledby="settings-title" onkeydown={(event) => {
   if (event.defaultPrevented) return;
   if (event.key === 'Tab') containFocus(event);
@@ -178,6 +183,7 @@
           <h2 id="library-title">Library</h2>
           <p class="help">See every song with its metadata, find what is missing, and correct one song or many at once. Your music files are never modified.</p>
           <Button onclick={() => onmanage?.()}>Manage library</Button>
+          {@render lookups()}
           <SoundSettings />
         </section>
       {:else if activeTab === 'analysis'}
@@ -207,8 +213,7 @@
               <p class="help">Albums follow your files, so they keep their tags when the music server renames them, and corrections can be undone. Turn off to browse the music server's own list. <span role="status">{catalogSource.enabled ? CATALOG_STATUS[catalogSource.fallback] : ''}</span></p>
             </div>
           {/if}
-          <LookupToggle value={consent.lookup} onchange={setLookupConsent} />
-          {#if consent.error}<p class="err" role="alert">{consent.error}</p>{/if}
+          {#if !tabs.some(tab => tab.id === 'library')}{@render lookups()}{/if}
           {#if assistantAvailable()}<AssistantSettings />{/if}
           <SpotifySettings />
           <div class="server">

@@ -5,7 +5,7 @@
   import { NUMBER_RANGES } from '../../../shared/song-rows.js';
 
   // One field of the panel. A song on its own is saved on leaving the field or with Enter, several only with Enter or Apply.
-  let { editor, name, disabled = false, hint = '', invalid = false, oncommit }: { editor: SongEditorState; name: SongField; disabled?: boolean; hint?: string; invalid?: boolean; oncommit: (field: SongField) => void } = $props();
+  let { editor, name, disabled = false, hint = '', offer, invalid = false, oncommit }: { editor: SongEditorState; name: SongField; disabled?: boolean; hint?: string; offer?: { value: string; by: string }; invalid?: boolean; oncommit: (field: SongField) => void } = $props();
   const id = $props.id();
   const summary = $derived(editor.selection?.fields[name]);
   const draft = $derived(editor.drafts[name]);
@@ -30,6 +30,7 @@
     {#if mixed && !disabled}<button class="empty" aria-label={`Clear ${FIELD_LABELS[name]} of all selected songs`} title="Clear for all" onclick={() => { editor.setDraft(name, ''); input?.focus({ preventScroll: true }); }}>×</button>{/if}
   </div>
   {#if invalid && range}<p id="{id}-hint" class="hint-line error" role="alert">Enter a number from {range[0]} to {range[1]}.</p>{:else if hint}<p id="{id}-hint" class="hint-line">{hint}</p>{/if}
+  {#if offer && draft === undefined}<p class="offer"><span title={offer.by}>Suggested: {offer.value}</span><button aria-label={`Use ${offer.value} as ${FIELD_LABELS[name]}`} onclick={() => { write(offer.value); oncommit(name); }}>Use</button></p>{/if}
 </div>
 
 <style>
@@ -45,5 +46,7 @@
   .invalid input { border-color: var(--song-danger); }
   .empty { position: absolute; inset: 0 0 0 auto; width: 30px; padding: 0; border: 0; background: none; color: var(--ui-text); font: 16px/1 var(--ui-font); cursor: pointer; }
   .hint-line { margin: 4px 0 0; color: var(--ui-text-muted); font-size: 13px; overflow-wrap: anywhere; } .hint-line.error { color: var(--song-danger); }
+  .offer { display: flex; align-items: baseline; gap: 8px; margin: 4px 0 0; color: var(--song-suggested); font-size: 13px; } .offer span { min-width: 0; overflow-wrap: anywhere; }
+  .offer button { flex-shrink: 0; padding: 2px 8px; border: 1px solid var(--song-line); border-radius: 6px; background: none; color: var(--ui-text); font: inherit; cursor: pointer; } .offer button:hover { background: #ffffff14; } .offer button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 </style>
