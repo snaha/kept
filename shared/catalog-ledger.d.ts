@@ -40,11 +40,14 @@ export type LedgerStore = {
   setSuppression(author: string, fingerprint: string, changeSetId: string): void
 }
 type Sync<T> = { [K in keyof T]: T[K] extends (request: infer R) => Promise<infer V> ? (request: R) => V : never }
-export type Ledger = Sync<Pick<CatalogService, 'commitChangeSet' | 'undoChangeSet' | 'undoField' | 'getChangeSet' | 'listChangeSets'>>
+export type Ledger = Sync<Pick<CatalogService, 'commitChangeSet' | 'undoChangeSet' | 'undoBatch' | 'undoField' | 'getChangeSet' | 'listChangeSets'>>
 
 export const DEFAULT_CHANGE_PAGE: number
 export const MAX_CHANGE_PAGE: number
 export const MAX_OPERATIONS: number
 export const MAX_SUMMARY_LENGTH: number
+export const BATCH_UNDO_SETS: number
+export const NUMBER_FIELDS: readonly ['disc', 'track']
+export function shownNumber(own: { value?: unknown } | undefined, corrected: number | undefined, scanned: number | undefined): number | undefined
 export function createLedger(store: LedgerStore): Ledger
 export function trackNumbering(assetIds: string[], changeSetsByKeys: LedgerStore['changeSetsByKeys']): Map<string, Pick<MemberPlace, 'disc' | 'track'>>

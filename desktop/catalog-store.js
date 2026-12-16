@@ -8,7 +8,7 @@ import {
   APPROVING_CLASSES, CONSENT_KEYS, TRAIT_FIELD_PREFIX, TRAIT_NAMES, USER_SOURCE, USER_SOURCE_ID, catalogError, isCatalogId,
   isTraitValue, propagateEvidenceClass, propagateLicence, sourceConsentState, traitOfField, validateSource,
 } from '../shared/catalog-rules.js'
-import { createLedger, trackNumbering } from '../shared/catalog-ledger.js'
+import { createLedger, shownNumber, trackNumbering } from '../shared/catalog-ledger.js'
 import {
   CATALOG_SORTS, MAX_REPORTED_DIFFERENCES, MAX_TAG_LENGTH, PROJECTION_FORMAT, albumDetail, albumSummary, ftsQuery, isNewReading, isScanTags, normalSearch, projectAlbum, searchRows,
   sortKey, tagObservations,
@@ -22,7 +22,7 @@ export const MAX_ALBUM_PAGE = 500
 export const CATALOG_METHODS = Object.freeze([
   'registerSource', 'listSources', 'ingestScan', 'linkProvider', 'resolveProviderId', 'recordObservation',
   'recordUserDecision', 'getAlbum', 'getAsset', 'listObservations', 'listAlbums', 'getConsent', 'setConsent',
-  'commitChangeSet', 'undoChangeSet', 'undoField', 'getChangeSet', 'listChangeSets',
+  'commitChangeSet', 'undoChangeSet', 'undoBatch', 'undoField', 'getChangeSet', 'listChangeSets',
   'listCatalogAlbums', 'getCatalogAlbum', 'searchCatalog', 'getPlaybackLinks', 'rebuildProjections', 'verifyProjections',
 ])
 // Not part of CatalogService: the scanner's memory of which file had which payload hash.
@@ -624,6 +624,7 @@ export class CatalogStore {
   // The ledger (shared/catalog-ledger.js) and the spine state it reads and writes.
   commitChangeSet(input) { return this.ledger.commitChangeSet(input) }
   undoChangeSet(request) { return this.ledger.undoChangeSet(request) }
+  undoBatch(request) { return this.ledger.undoBatch(request) }
   undoField(request) { return this.ledger.undoField(request) }
   getChangeSet(request) { return this.ledger.getChangeSet(request) }
   listChangeSets(request) { return this.ledger.listChangeSets(request) }
@@ -640,7 +641,8 @@ export class CatalogStore {
     const numbering = trackNumbering(rows.map(row => row.asset_id), keys => this.changeSetsByKeys(keys))
     return rows.map(row => {
       const corrected = numbering.get(row.asset_id)
-      return { assetId: row.asset_id, albumId, disc: corrected?.disc ?? fromSql(row.disc), track: corrected?.track ?? fromSql(row.track), path: row.path }
+      const number = field => shownNumber(this.override({ kind: 'asset', id: row.asset_id }, field), corrected?.[field], fromSql(row[field]))
+      return { assetId: row.asset_id, albumId, disc: number('disc'), track: number('track'), path: row.path }
     })
   }
   setMember(assetId, place, restoring) {
@@ -691,7 +693,7 @@ export class CatalogStore {
     }
   }
   findChangeSet(id) {
-    const row = this.get('SELECT seq, body FROM change_sets WHERE id=?', id)
+    const row = id === undefined ? undefined : this.get('SELECT seq, body FROM change_sets WHERE id=?', id)
     return row && recordOf(row)
   }
   insertChangeSet(record) {

@@ -137,6 +137,7 @@ function describeOperation(operation, nameOf) {
   if (kind === 'merge-albums') return { summary: `Merged ${operation.from.length + 1} albums into ${nameOf({ kind: 'album', id: operation.into })}` }
   if (kind === 'split-album') return { summary: `Split ${operation.assetIds.length === 1 ? 'a track' : `${operation.assetIds.length} tracks`} out of ${nameOf({ kind: 'album', id: operation.albumId })}` }
   if (kind === 'move-track') return { summary: `Moved a track to ${nameOf({ kind: 'album', id: operation.albumId })}` }
+  if (kind === 'revert-fields') return { summary: `Went back to the file’s details for ${nameOf(operation.subject)}` }
   return { summary: `Linked ${nameOf(operation.subject)} to the music server` }
 }
 
@@ -160,6 +161,7 @@ function compareOperation({ operation, before }, nameOf) {
     return { label: 'Tracks', before: albumName(operation.albumId), after: `${albumName(operation.albumId)} and a new album of ${count === 1 ? '1 track' : `${count} tracks`}` }
   }
   if (kind === 'move-track') return { label: 'Track', after: albumName(operation.albumId) }
+  if (kind === 'revert-fields') return { label: 'File details', after: operation.fields.join(', ') }
   return { label: 'Music server link', after: nameOf(operation.subject) }
 }
 

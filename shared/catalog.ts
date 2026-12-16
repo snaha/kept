@@ -189,9 +189,13 @@ export type ChangeOperation =
   // album locks its membership, and 'links' its provider links.
   | { kind: 'lock-field'; subject: EntityRef; field: string; locked: boolean }
   | { kind: 'merge-albums'; into: string; from: string[] }
-  | { kind: 'split-album'; albumId: string; assetIds: string[] } // the assets move to a new anchor
+  // The assets move to a new anchor, which starts with the given fields.
+  | { kind: 'split-album'; albumId: string; assetIds: string[]; fields?: Record<string, JsonValue> }
   | { kind: 'move-track'; assetId: string; albumId: string; disc?: number; track?: number }
   | { kind: 'relink-provider'; sourceId: string; linkKind: 'album' | 'track'; externalId: string; subject: EntityRef }
+  // The fields read as their sources say again: overrides and locks go, and a song's 'track' and 'disc' are the file's
+  // own. An automated value taken back this way is not applied by its route again.
+  | { kind: 'revert-fields'; subject: EntityRef; fields: string[] }
 export type ChangeOperationKind = ChangeOperation['kind']
 // Names a registered source or a stored observation. The service reads the evidence class
 // from it, so an author can never claim a class. Exactly one of the two IDs is given.
@@ -210,6 +214,8 @@ export type ChangeSetInput = {
   // still applied with nothing built on it. The value then joins that change set, which keeps
   // its ID and the value from before it. When it cannot, this one is committed on its own.
   amends?: string
+  // Change sets that are one edit to the user, such as one that is too large for a single set. undoBatch takes them all back.
+  batch?: string
 }
 // 'superseded': every effect was overwritten by later change sets. 'suppressed': an automated
 // change the user undid, which its route may not apply again.
@@ -255,6 +261,7 @@ export type UndoRequest = {
   author?: ChangeAuthor // the user when absent
   undoneAt: number
 }
+export type UndoBatchResult = { undone: number; skipped: number; remaining: boolean; before?: number; version: number }
 export type UndoResult =
   // changeSets: the one asked for, then every dependent undone with it.
   | { status: 'undone'; changeSets: ChangeSet[]; version: number }
@@ -326,6 +333,9 @@ export interface CatalogService {
   commitChangeSet(input: ChangeSetInput): Promise<CommitResult>
   undoChangeSet(request: UndoRequest): Promise<UndoResult>
   // Undoes the newest applied operation that wrote the field.
+  // Undoes the change sets of a batch, newest first, a few per call: call again while remaining is true. What was
+  // changed since, or is built on, is left alone and counted as skipped.
+  undoBatch(request: { batch: string; undoneAt: number; before?: number }): Promise<UndoBatchResult>
   undoField(request: { subject: EntityRef; field: string; cascade?: boolean; undoneAt: number }): Promise<UndoResult>
   getChangeSet(request: { id: string }): Promise<{ changeSet?: ChangeSet }>
   // Newest first.

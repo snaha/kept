@@ -6,7 +6,7 @@ import {
   APPROVING_CLASSES, CONSENT_KEYS, TRAIT_FIELD_PREFIX, TRAIT_NAMES, USER_SOURCE, USER_SOURCE_ID, catalogError, isCatalogId,
   isTraitValue, propagateEvidenceClass, propagateLicence, sourceConsentState, traitOfField, validateSource,
 } from './catalog-rules.js'
-import { createLedger, trackNumbering } from './catalog-ledger.js'
+import { createLedger, shownNumber, trackNumbering } from './catalog-ledger.js'
 import {
   CATALOG_SORTS, MAX_REPORTED_DIFFERENCES, MAX_TAG_LENGTH, albumDetail, albumSummary, compareAlbums, compareArtists, compareTracks, isNewReading, isScanTags, matchesTerms,
   normalSearch, projectAlbum, searchRows, tagObservations,
@@ -180,7 +180,8 @@ export function createFakeCatalogService() {
     const numbering = trackNumbering([...placements.keys()], recordsByKeys)
     const members = [...placements].map(([assetId, place]) => {
       const corrected = numbering.get(assetId)
-      return { assetId, ...place, disc: corrected?.disc ?? place.disc, track: corrected?.track ?? place.track }
+      const { fields } = describe({ kind: 'asset', id: assetId })
+      return { assetId, ...place, disc: shownNumber(fields.disc, corrected?.disc, place.disc), track: shownNumber(fields.track, corrected?.track, place.track) }
     })
     members.sort((a, b) => (a.disc ?? FIRST_DISC) - (b.disc ?? FIRST_DISC) || (a.track ?? Infinity) - (b.track ?? Infinity) || compareText(a.path, b.path))
     const states = new Set(members.map(member => availabilityOf(locationsOf(member.assetId))))
