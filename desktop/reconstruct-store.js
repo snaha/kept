@@ -62,6 +62,11 @@ export class ReconstructStore {
       subject.kind, subject.id, field, 'deterministic')?.id
   }
 
+  // Every title a source gave an album: a name Kept made from a folder is not among them.
+  observedTitles(albumId) {
+    return this.store.all("SELECT DISTINCT value FROM observations WHERE subject_kind='album' AND subject_id=? AND field='title'", albumId).map(row => text(JSON.parse(row.value))).filter(Boolean)
+  }
+
   // The seed album, and the albums that share its folders or are the other discs of its set.
   // A folder is a hint, not a boundary: the ladder decides what belongs together.
   reconstructionCluster(request) {
@@ -110,6 +115,7 @@ export class ReconstructStore {
           id, seq: store.get('SELECT seq FROM albums WHERE id=?', id).seq, title: text(fields.title), artist: text(fields.artist),
           year: Number.isSafeInteger(fields.year?.value) && fields.year.value > 0 ? fields.year.value : undefined,
           locks: store.all('SELECT field FROM field_locks WHERE subject_kind=? AND subject_id=? ORDER BY field', 'album', id).map(lock => lock.field),
+          ...fields.title?.changeSetId !== undefined && fields.title.evidenceClass === 'deterministic' ? { titleMade: true, observedTitles: this.observedTitles(id) } : {},
           userFields: Object.entries(fields).filter(([, field]) => field.evidenceClass === 'user').map(([name]) => name).sort(),
           links: store.albumLinks(id).map(link => ({ sourceId: link.sourceId, externalId: link.externalId })),
           evidence: { title: this.latestObservation(subject, 'title'), artist: this.latestObservation(subject, 'artist') },
@@ -151,15 +157,24 @@ export class ReconstructStore {
   // result: what runLadder returned, plus version and albumIds of the cluster it read and the cache entries it fetched.
   storeReconstruction(request) {
     const { store } = this
-    const { albumId, result, now, batch } = request ?? {}
-    if (typeof albumId !== 'string' || !result || typeof result !== 'object' || !isCount(now) || !isCount(result.version) || !Array.isArray(result.albumIds)) throw invalid('reconstruction')
+    const { albumId, result, now, batch, only } = request ?? {}
+    if (typeof albumId !== 'string' || !result || typeof result !== 'object' || !isCount(now) || !isCount(result.version) || !Array.isArray(result.albumIds) || (only !== undefined && !Array.isArray(only))) throw invalid('reconstruction')
+    // only: the albums that may change. What reaches any other is left out, and the album is looked at again later.
+    const reaches = operation => {
+      if (operation.kind === 'merge-albums') return [operation.into, ...operation.from]
+      const assets = operation.assetId ?? (operation.subject?.kind === 'asset' ? operation.subject.id : undefined)
+      return [operation.albumId ?? (operation.subject?.kind === 'album' ? operation.subject.id : undefined), assets === undefined ? undefined : store.memberOf(assets)?.albumId].filter(id => id !== undefined)
+    }
+    const allowed = proposal => only === undefined || proposal.operations.every(operation => reaches(operation).every(id => only.includes(id)))
     const body = () => {
       // The cluster was read at result.version. Anything of it that moved since makes every proposal stale.
-      for (const id of result.albumIds) if (store.subjectVersion({ kind: 'album', id }) > result.version) throw new Stale()
-      const observationIds = new Map((result.observations ?? []).map(observation => [observation.key, this.observe(observation, now)]))
+      const within = (result.changeSets ?? []).filter(allowed), narrowed = within.length < (result.changeSets ?? []).length
+      const cited = only === undefined ? undefined : new Set(within.flatMap(proposal => proposal.evidence.map(reference => reference.observation)))
+      if (only === undefined || only.length) for (const id of result.albumIds) if (store.subjectVersion({ kind: 'album', id }) > result.version) throw new Stale()
+      const observationIds = new Map((result.observations ?? []).filter(observation => !cited || cited.has(observation.key)).map(observation => [observation.key, this.observe(observation, now)]))
       const committed = new Map(), commits = []
       let baseVersion = store.version()
-      for (const proposal of result.changeSets ?? []) {
+      for (const proposal of within) {
         const evidence = proposal.evidence.map(reference => ({
           supports: true, sourceId: reference.sourceId, observationId: reference.observation === undefined ? reference.observationId : observationIds.get(reference.observation),
         }))
@@ -180,6 +195,17 @@ export class ReconstructStore {
         commits.push({ id, route: proposal.route, status: outcome.status, reason: outcome.reason, replayed: outcome.replayed, summary: proposal.summary, operations: proposal.operations.length })
       }
       const version = store.flush()
+      const keepAnswers = () => {
+        for (const entry of result.cache ?? []) {
+          store.run(`INSERT INTO provider_cache(source_id, key, scope, body, fetched_at) VALUES(?,?,?,?,?)
+            ON CONFLICT(source_id, key) DO UPDATE SET scope=excluded.scope, body=excluded.body, fetched_at=excluded.fetched_at`,
+          MUSICBRAINZ_SOURCE.id, entry.key, albumId, JSON.stringify({ value: entry.value }), now)
+        }
+      }
+      if (narrowed || only?.length === 0) {
+        keepAnswers()
+        return { status: 'stored', commits, version }
+      }
       if (result.reused) {
         store.run('UPDATE route_attempts SET catalog_version=?, updated_at=? WHERE album_id=?', version, now, albumId)
         return { status: 'stored', commits, version }
@@ -189,11 +215,7 @@ export class ReconstructStore {
           blocked=excluded.blocked, needs=excluded.needs, outcomes=excluded.outcomes, catalog_version=excluded.catalog_version, updated_at=excluded.updated_at`,
       albumId, result.inputHash, result.policy, result.status, Number(Boolean(result.online)), Number(Boolean(result.retry)), JSON.stringify(result.blockedBy ?? []),
       JSON.stringify(result.needs ?? []), JSON.stringify(result.outcomes ?? []), version, now)
-      for (const entry of result.cache ?? []) {
-        store.run(`INSERT INTO provider_cache(source_id, key, scope, body, fetched_at) VALUES(?,?,?,?,?)
-          ON CONFLICT(source_id, key) DO UPDATE SET scope=excluded.scope, body=excluded.body, fetched_at=excluded.fetched_at`,
-        MUSICBRAINZ_SOURCE.id, entry.key, albumId, JSON.stringify({ value: entry.value }), now)
-      }
+      keepAnswers()
       return { status: 'stored', commits, version }
     }
     try { return store.transaction(body) } catch (error) {

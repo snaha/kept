@@ -41,17 +41,24 @@ async function walk(directory, relative, visit, seen) {
 }
 
 // root: the directory Navidrome scans (ND_MUSICFOLDER). folders: the real music folders.
-export function createTrackPathResolver({ root, folders, combined = true }) {
+// isOnline: folder -> whether its drive answers. A folder whose drive does not is never looked into.
+export function createTrackPathResolver({ root, folders, combined = true, isOnline = () => true }) {
   const links = new Map(folders.map(folder => [musicFolderLinkName(folder), folder]))
-  let index, knownRoots
+  let index, indexed = '', knownRoots
   const rootsOf = () => (knownRoots ??= real(root).then(target => [root, target].filter(Boolean)))
 
   // Lazily indexes every file by its normalised path relative to a folder, and without the
   // folder name. A key with two files is ambiguous and never resolves.
-  const buildIndex = () => (index ??= readIndex())
-  const readIndex = async () => {
+  const buildIndex = async () => {
+    const online = []
+    for (const folder of folders) if (await isOnline(folder)) online.push(folder)
+    const key = online.join('\n')
+    if (!index || key !== indexed) { indexed = key; index = readIndex(online) }
+    return index
+  }
+  const readIndex = async online => {
     const index = new Map()
-    for (const folder of folders) {
+    for (const folder of online) {
       await walk(folder, '', (file, relative) => {
         for (const key of [toKey(relative), toKey(`${path.basename(folder)}/${relative}`)]) {
           const known = index.get(key)
@@ -69,13 +76,13 @@ export function createTrackPathResolver({ root, folders, combined = true }) {
       if (!isInside(base, reported)) continue
       const [first, ...rest] = path.relative(base, reported).split(path.sep)
       const folder = combined ? links.get(first) : folders[0]
-      if (!folder) continue
+      if (!folder || !(await isOnline(folder))) continue
       const file = path.join(folder, ...(combined ? rest : [first, ...rest]))
       if (await isFile(file)) return real(file)
     }
     // A direct path into a music folder (a single, uncombined root).
     const direct = folders.find(folder => isInside(folder, reported))
-    if (direct && await isFile(reported)) return real(reported)
+    if (direct && await isOnline(direct) && await isFile(reported)) return real(reported)
     return undefined
   }
 

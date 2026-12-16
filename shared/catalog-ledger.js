@@ -44,7 +44,14 @@ export function trackNumbering(assetIds, changeSetsByKeys) {
   if (!assets.size) return numbers
   for (const record of changeSetsByKeys(assetIds.map(id => keyOf('member', id)))) {
     for (const { operation, state } of record.operations) {
-      if (state !== 'applied' || operation.kind !== 'move-track' || !assets.has(operation.assetId)) continue
+      if (state !== 'applied') continue
+      if (operation.kind === 'revert-fields' && operation.subject.kind === 'asset' && assets.has(operation.subject.id)) {
+        // Reverted numbers are the file's again, whatever a later scan says they are.
+        const kept = { ...numbers.get(operation.subject.id) }
+        for (const field of operation.fields) delete kept[field]
+        numbers.set(operation.subject.id, kept)
+      }
+      if (operation.kind !== 'move-track' || !assets.has(operation.assetId)) continue
       const { assetId, disc, track } = operation
       const previous = numbers.get(assetId)
       numbers.set(assetId, { disc: disc ?? previous?.disc, track: track ?? previous?.track })
@@ -208,11 +215,19 @@ export function createLedger(store) {
   const overrideOf = (value, context) => ({
     value, evidenceClass: context.basis, sourceId: context.sourceId, licence: context.licence, observedAt: context.committedAt, changeSetId: context.id,
   })
-  // What a revert leaves in a field: nothing, so that the sources speak, or the file's number where a repair renumbered it.
-  const revertedField = (subject, field, context) => {
-    if (subject.kind !== 'asset' || !NUMBER_FIELDS.includes(field)) return undefined
-    const scanned = store.memberOf(subject.id)?.[field], corrected = trackNumbering([subject.id], keys => store.changeSetsByKeys(keys)).get(subject.id)?.[field]
-    return corrected === undefined || corrected === scanned ? undefined : overrideOf(scanned ?? '', context)
+  // The numbers among some fields that a repair gave a song. Its route may not give them again.
+  const repairedNumbers = (subject, fields) => {
+    if (subject.kind !== 'asset') return []
+    const records = store.changeSetsByKeys([keyOf('member', subject.id)]), corrected = trackNumbering([subject.id], () => records).get(subject.id)
+    const numbers = fields.filter(field => NUMBER_FIELDS.includes(field) && corrected?.[field] !== undefined)
+    for (const record of numbers.length ? records : []) {
+      const author = suppressionAuthor(record.author)
+      if (author === undefined) continue
+      for (const { operation } of record.operations) {
+        if (operation.kind === 'move-track' && operation.assetId === subject.id && numbers.some(field => operation[field] !== undefined)) store.setSuppression(author, fingerprint(operation), record.id)
+      }
+    }
+    return numbers
   }
   // The route that wrote a value the user reverts may not write it there again.
   const suppressValue = (subject, field) => {
@@ -244,14 +259,15 @@ export function createLedger(store) {
       if (operation.lock) writes.push(write('lock', [subject.kind, subject.id, operation.field], context.id))
       return { writes, reads, before }
     },
-    'revert-fields'(operation, context) {
+    'revert-fields'(operation) {
       const subject = store.requireSubject(operation.subject), writes = []
       for (const field of operation.fields) {
         suppressValue(subject, field)
-        const after = revertedField(subject, field, context)
-        if (after !== undefined || store.override(subject, field) !== undefined) writes.push(write('field', [subject.kind, subject.id, field], after))
+        if (store.override(subject, field) !== undefined) writes.push(write('field', [subject.kind, subject.id, field], undefined))
         if (store.lock(subject, field) !== undefined) writes.push(write('lock', [subject.kind, subject.id, field], undefined))
       }
+      // The membership stays as it is. Writing it is what ties this to the repairs before it (trackNumbering).
+      if (repairedNumbers(subject, operation.fields).length) writes.push(write('member', [subject.id], store.memberOf(subject.id)))
       return { writes, reads: subject.kind === 'album' ? [albumKey(subject.id)] : [] }
     },
     'lock-field'(operation, context) {
@@ -520,7 +536,8 @@ export function createLedger(store) {
     return applied.length && dependentsOf(session, record, applied).length ? applied.filter(index => held(index) && !dependentsOf(session, record, [index]).length) : applied.filter(held)
   }
   const undoBatch = request => {
-    const records = openSession().byKeys([batchKey(request.batch)]).filter(record => record.batch === request.batch && record.seq < (request.before ?? Infinity)).reverse()
+    // One more than is undone, to know whether any are left.
+    const records = store.latestChangeSets({ key: batchKey(request.batch), before: request.before, limit: BATCH_UNDO_SETS + 1 })
     let undone = 0, skipped = 0
     for (const { id } of records.slice(0, BATCH_UNDO_SETS)) {
       // Read again: undoing the one before changed what this one is held by.

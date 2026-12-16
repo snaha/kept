@@ -161,3 +161,22 @@ test('Escape closes a menu, then the selection, then the view, also after a filt
   await userEvent.keyboard('{Escape}')
   expect(onclose).toHaveBeenCalledOnce()
 })
+
+test('fields of the songs before are never applied to a selection that is still being read', async () => {
+  await open()
+  press(0); await heading('Editing 1 song')
+  const read = window.musicCatalog!.songSelection
+  let answer = () => {}
+  window.musicCatalog!.songSelection = async request => { await new Promise<void>(resolve => { answer = resolve }); return read(request) }
+  press(3, { shiftKey: true })
+  await vi.waitFor(() => expect(document.querySelector<HTMLElement>('.panel')!.inert).toBe(true))
+  const title = document.querySelector<HTMLInputElement>('.panel input[type=text], .panel input:not([type])')!
+  title.value = 'Wrong'
+  title.dispatchEvent(new Event('input', { bubbles: true }))
+  title.dispatchEvent(new FocusEvent('blur'))
+  title.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  expect(edits).toHaveLength(0)
+  answer()
+  await heading('Editing 4 songs')
+  expect(edits).toHaveLength(0)
+})

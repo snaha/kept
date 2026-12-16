@@ -6,6 +6,7 @@ import path from 'node:path'
 import { folderLabel, folderTitle } from '../shared/folder-albums.js'
 import { NAVIDROME_SOURCE } from './catalog-ingest.js'
 import { CatalogStore } from './catalog-store.js'
+import { MUSICBRAINZ_SOURCE_ID, runLadder } from '../shared/reconstruct.js'
 
 // Songs without an album tag become one album per folder, once, and the user's say over them lasts.
 
@@ -112,4 +113,23 @@ test('a folder shared with an album lends it no name, and a locked album keeps i
   store.commitChangeSet({ id: 'lock', author: { kind: 'user' }, operations: [{ kind: 'lock-field', subject: { kind: 'album', id: albumId }, field: 'tracks', locked: true }], committedAt: T2 })
   assert.equal(group().songs, 0)
   assert.deepEqual(shelf().map(([title, , tracks]) => [title, tracks]), [['(undefined)', ['d', 'c']], ['(Attic)', ['b']], ['Held Notes', ['a']]])
+})
+
+test('an album title made from a folder name is not sent anywhere, unless a tag or the user says it too', async t => {
+  const { store, scan, group } = open(t)
+  scan(['One', 'Two', 'Three'].map(name => song(`Trip with Ada/${name}.flac`, `Act ${name}`)))
+  group()
+  const [{ id }] = store.listCatalogAlbums({}).albums
+  const search = async embedded => {
+    const asked = []
+    const provider = { requests: () => 0, searchReleases: async ({ title }) => { asked.push(title); return [] }, searchRecordings: async () => [], release: async () => undefined }
+    const cluster = { ...store.reconstruct.reconstructionCluster({ albumId: id }), permissions: { [MUSICBRAINZ_SOURCE_ID]: { status: 'permitted' } } }
+    assert.equal(cluster.albums.find(album => album.id === id).title, 'Trip with Ada')
+    await runLadder(cluster, { provider, cachedProvider: provider, readEmbedded: async () => embedded })
+    return [...new Set(asked)]
+  }
+  assert.deepEqual(await search({}), [])
+  assert.deepEqual(await search({ album: 'Trip with Ada' }), ['Trip with Ada'])
+  store.commitChangeSet({ id: 'confirm', author: { kind: 'user' }, committedAt: T3, operations: [{ kind: 'set-field', subject: { kind: 'album', id }, field: 'title', value: 'Trip with Ada', lock: true }] })
+  assert.deepEqual(await search({}), ['Trip with Ada'])
 })

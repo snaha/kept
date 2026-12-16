@@ -139,3 +139,86 @@ test('confirming keeps what is shown and reverting goes back to the file', t => 
   edit(['1.flac', '2.flac'], { action: 'revert' })
   assert.deepEqual(rows().map(row => [row.values.album, row.values.title, row.values.genre, row.states]), [['Held Notes', 'Song 1', 'Pop', {}], ['Held Notes', 'Song 2', 'Pop', {}]])
 })
+
+const albumOf = (rows, name) => rows().find(row => row.filename === name).albumId
+const asRoute = { author: { kind: 'route', id: 'route:repair' }, evidence: [{ sourceId: FOLDER.id, supports: true }], dependsOn: [] }
+
+test('confirming some songs of an album asks before it confirms what the others share', t => {
+  const { scan, rows, edit, shown } = open(t)
+  const files = [song('A/1.flac', 'Held Notes', 1), song('A/2.flac', 'Held Notes', 2)]
+  scan(files)
+  const ask = edit(['1.flac'], { action: 'confirm' })
+  assert.deepEqual([ask.status, ask.kinds], ['choose', ['songs', 'album']])
+  assert.deepEqual(rows()[0].states, {})
+  edit(['1.flac'], { action: 'confirm', scope: { kind: 'songs' }, token: ask.token })
+  assert.deepEqual([rows()[0].states.title, rows()[0].states.album, rows()[1].states], ['confirmed', undefined, {}])
+  scan(files.map(file => ({ ...file, tags: { ...file.tags, album: 'Kept Notes' } })), T3)
+  assert.equal(shown('album')['2.flac'], 'Kept Notes')
+})
+
+test('songs the user gave their own album are not joined with the rest again, until that is undone', t => {
+  const { store, scan, rows, edit } = open(t)
+  scan([1, 2, 3].map(track => song(`A/${track}.flac`, 'Held Notes', track)))
+  const ask = edit(['1.flac'], { values: { compilation: true } })
+  const { batch } = edit(['1.flac'], { values: { compilation: true }, scope: { kind: 'own' }, token: ask.token })
+  const [own, rest] = ['1.flac', '2.flac'].map(name => albumOf(rows, name))
+  assert.notEqual(own, rest)
+  const join = id => store.commitChangeSet({ id, ...asRoute, baseVersion: store.version(), committedAt: T3, operations: [{ kind: 'merge-albums', into: rest, from: [own] }] })
+  assert.deepEqual([join('join:1').status, join('join:2').reason], ['rejected', 'locked'])
+  undo(store, batch)
+  assert.equal(new Set(rows().map(row => row.albumId)).size, 1)
+})
+
+test('a reverted track number is the one of the file, also after the next scan', t => {
+  const { store, scan, edit, shown, rows } = open(t)
+  const numbered = track => [{ ...song('A/1.flac', 'Held Notes', track), tags: song('A/1.flac', 'Held Notes', 1).tags }, song('A/2.flac', 'Held Notes', 2)]
+  scan(numbered(1))
+  const [{ assetId, albumId }] = rows()
+  const renumber = (id, committedAt) => store.commitChangeSet({ id, ...asRoute, baseVersion: store.version(), committedAt, operations: [{ kind: 'move-track', assetId, albumId, track: 9 }] })
+  assert.equal(renumber('repair:1', T1 + 1).status, 'applied')
+  assert.deepEqual([shown('track')['1.flac'], rows().find(row => row.assetId === assetId).states.track], [9, 'suggested'])
+  const ask = edit(['1.flac'], { action: 'revert' })
+  const { batch } = ask.status === 'choose' ? edit(['1.flac'], { action: 'revert', scope: { kind: 'songs' }, token: ask.token }) : ask
+  assert.equal(shown('track')['1.flac'], 1)
+  assert.equal(renumber('repair:2', T2 + 1).reason, 'suppressed')
+  scan(numbered(5), T3)
+  assert.deepEqual([shown('track')['1.flac'], rows().find(row => row.assetId === assetId).states.track], [5, undefined])
+  undo(store, batch)
+  assert.equal(shown('track')['1.flac'], 9)
+})
+
+test('a song shows the genre its album shows, and a disconnected song is left out of every edit', t => {
+  const { store, scan, edit, shown } = open(t)
+  const files = [song('A/1.flac', 'Held Notes', 1, { genre: 'Dub' }), song('A/2.flac', 'Held Notes', 2)]
+  scan(files)
+  edit(['1.flac'], { values: { genre: 'Pop' } })
+  assert.deepEqual(shown('genre'), { '1.flac': 'Pop', '2.flac': 'Pop' })
+
+  const idOf = file => store.get('SELECT asset_id AS id FROM locations WHERE path=?', file).id, away = idOf('A/2.flac')
+  store.run('UPDATE song_rows SET available=0, body=json_set(body, \'$.available\', json(\'false\')) WHERE asset_id=?', away)
+  const reachable = store.songs.reachable([{ kind: 'set-field', subject: { kind: 'asset', id: away } }, { kind: 'split-album', albumId: 'x', assetIds: [away, 'other'] }, { kind: 'set-field', subject: { kind: 'album', id: 'x' } }])
+  assert.deepEqual(reachable.map(operation => operation.assetIds ?? operation.subject.kind), [['other'], 'album'])
+  const fill = assetId => store.call('fillSongs', { items: [{ assetId, field: 'title', value: 'Kite', sourceIds: [FOLDER.id] }], batch: 'tidy:1', now: T3 }).filled
+  store.run('UPDATE song_rows SET body=json_set(body, \'$.missing\', json(\'["title"]\'))')
+  assert.deepEqual([fill(away), fill(idOf('A/1.flac'))], [0, 1])
+})
+
+test('what an album lacks is looked up for a selection only when the whole album is in it', t => {
+  const { store, scan, list } = open(t)
+  scan([song('A/1.flac', 'Held Notes', 1), song('A/2.flac', 'Held Notes', 2), song('B/1.flac', 'Reels', 1)])
+  const targets = ranges => store.call('tidyTargets', { listId: list().listId, ranges })
+  assert.deepEqual([targets([[0, 0]]).songs.length, targets([[0, 0]]).only], [0, []])
+  assert.deepEqual([targets([[0, 1]]).songs.length, targets([[0, 1]]).only.length], [2, 1])
+  assert.equal(store.call('tidyTargets', {}).only, undefined)
+})
+
+test('undoing a batch reads only the part it undoes', t => {
+  const { store, scan, rows } = open(t)
+  scan([song('A/1.flac', 'Held Notes', 1)])
+  const [{ assetId }] = rows(), SETS = 40
+  for (let at = 0; at < SETS; at++) store.commitChangeSet({ id: `set-${at}`, author: { kind: 'user' }, batch: 'long', committedAt: T2, operations: [{ kind: 'set-field', subject: { kind: 'asset', id: assetId }, field: `field${at}`, value: 'x' }] })
+  const sizes = [], latest = store.latestChangeSets.bind(store)
+  store.latestChangeSets = request => { const found = latest(request); sizes.push(found.length); return found }
+  undo(store, 'long')
+  assert.ok(Math.max(...sizes) < SETS / 2 && store.get("SELECT count(*) AS left FROM change_sets WHERE state='applied'").left === 0)
+})

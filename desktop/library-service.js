@@ -15,14 +15,14 @@ const PLAYBACK_KINDS = ['state', 'track-start', 'stall']
 // idleMs: how long a worker process with nothing to do is kept (library-process.js).
 export function createLibraryService({
   store, fork, onProgress, onError, onCatalogChange, onSuggestionsChange, appVersion, sound, now = Date.now,
-  policy = new ResourcePolicy({ now }), classes = createLibraryJobClasses({ onCatalogChange, onSuggestionsChange, appVersion, sound }), analysis, idleMs,
+  policy = new ResourcePolicy({ now }), claims = new Map(), classes = createLibraryJobClasses({ onCatalogChange, onSuggestionsChange, appVersion, sound, claims }), analysis, idleMs,
 }) {
   const worker = new LibraryWorker({ store, classes: analysis ? [...classes, analysis.jobClass] : classes, policy, now, onProgress, onError, executorFor: name => new ProcessExecutor({ fork, name, idleMs }) })
   let analysisPaused = false, restarting
   let decision = ''
   const key = snapshot => `${snapshot.mode}:${snapshot.dutyCycle}:${snapshot.concurrency}`
   return {
-    worker, policy, hashJobs: createHashJobs(worker), reconstruct: createReconstructJobs({ worker, store }),
+    worker, policy, hashJobs: createHashJobs(worker), reconstruct: createReconstructJobs({ worker, store, claims }),
     // The track review's suggestions: running jobs are dropped when the user withdraws online lookups.
     suggest: { interrupt: () => worker.interruptClass(SUGGEST_CLASS) },
     start: () => worker.start(),

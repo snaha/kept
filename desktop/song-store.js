@@ -1,7 +1,7 @@
 import { MAX_TAG_LENGTH, searchTerms, sortKey } from '../shared/catalog-projection.js'
 import { NAVIDROME_SOURCE_ID } from '../shared/catalog-bridge.js'
 import { NUMBER_FIELDS } from '../shared/catalog-ledger.js'
-import { isCatalogId } from '../shared/catalog-rules.js'
+import { MEMBERSHIP_LOCK_FIELD, isCatalogId } from '../shared/catalog-rules.js'
 import { isUploadedCover } from '../shared/covers.js'
 import { digest } from '../shared/reconstruct.js'
 import {
@@ -205,13 +205,16 @@ export class SongStore {
     if (choice && (scope === undefined || token !== seen)) {
       return { status: 'choose', token: seen, songs: songs.length, albums: summarise(songs, sizes).albums.slice(0, MAX_EXISTING), albumCount: albums.size, albumSongs: [...sizes.values()].reduce((sum, size) => sum + size, 0), ...choice }
     }
-    const plan = action === 'edit' ? this.planEdit({ wanted, sameArtist, scope, albums, partial, songs, now }) : action === 'confirm' ? this.planConfirm(albums) : this.planRevert(albums, partial, scope)
+    const plan = action === 'edit' ? this.planEdit({ wanted, sameArtist, scope, albums, partial, songs, now }) : action === 'confirm' ? this.planConfirm(albums, partial, scope) : this.planRevert(albums, partial, scope)
     const job = { batch, now, steps: plan, parts: 0, total: plan.length, songs: songs.length, albums: albums.size, changed: 0 }
     this.running.set(batch, job)
     return this.advance(job)
   }
   choiceFor({ action, wanted, albums, partial, songs }) {
-    if (action === 'confirm') return undefined
+    if (action === 'confirm') {
+      const open = partial.filter(([, [song]]) => ALBUM_FIELD_NAMES.some(name => song.values[name] !== undefined && song.states[name] !== FIELD_STATES.confirmed))
+      return open.length ? { kinds: ['songs', 'album'], existing: [] } : undefined
+    }
     if (action === 'revert') {
       const touched = partial.filter(([, [song]]) => ALBUM_FIELD_NAMES.some(name => song.states[name]))
       return touched.length ? { kinds: ['songs', 'album'], existing: [] } : undefined
@@ -252,7 +255,9 @@ export class SongStore {
         const moved = rest.filter(([id]) => !merged.includes(id)).flatMap(([, chosen]) => chosen)
         for (const part of chunked(moved, OPERATIONS_PER_SET)) steps.push({ operations: () => part.map(song => ({ kind: 'move-track', assetId: song.assetId, albumId: state.target })) })
         const entries = scope.kind === 'into' ? albumValues.filter(([name]) => name !== 'album' && name !== 'albumArtist') : albumValues
-        steps.push({ operations: () => setAlbum(state.target, entries) })
+        // The songs the user took apart stay apart: the repairs may not join them with the rest again.
+        const parted = () => (split === undefined ? [] : [{ kind: 'lock-field', subject: subjectOf('album', state.target), field: MEMBERSHIP_LOCK_FIELD, locked: true }])
+        steps.push({ operations: () => [...parted(), ...setAlbum(state.target, entries)] })
       }
       if (named) gather([...albums], scope.albumId)
       else for (const entry of albums) gather([entry])
@@ -260,7 +265,7 @@ export class SongStore {
 
     // The artist follows the album artist where they were the same.
     const { albumArtist } = wanted, carries = albumArtist && wanted.artist === undefined
-    const reached = carries && whole ? this.rowsOf(store.all('SELECT asset_id AS id FROM song_rows WHERE album_id IN (SELECT value FROM json_each(?)) ORDER BY album_id', JSON.stringify([...albums.keys()])).map(row => row.id)) : songs
+    const reached = carries && whole ? this.rowsOf(store.all('SELECT asset_id AS id FROM song_rows WHERE album_id IN (SELECT value FROM json_each(?)) ORDER BY album_id', JSON.stringify([...albums.keys()])).map(row => row.id)).filter(song => song?.available) : songs
     const follows = new Map(carries ? reached.filter(isSameArtist).map(song => [song.assetId, albumArtist]) : [])
     if (sameArtist) for (const song of songs) { const artist = albumArtist ?? song.values.albumArtist; if (artist) follows.set(song.assetId, artist) }
     const ordered = [...songs].sort((a, b) => (a.albumId < b.albumId ? -1 : a.albumId > b.albumId ? 1 : 0))
@@ -271,7 +276,7 @@ export class SongStore {
     return steps
   }
   // Keeps what is shown: the value is stored as the user's, with its lock.
-  planConfirm(albums) {
+  planConfirm(albums, partial, scope) {
     const operations = []
     for (const [albumId, songs] of albums) {
       const confirm = (kind, id, song, names) => {
@@ -282,7 +287,7 @@ export class SongStore {
           operations.push(name === 'cover' && !isUploadedCover(value) ? { kind: 'lock-field', subject, field, locked: true } : { kind: 'set-field', subject, field, value, lock: true })
         }
       }
-      confirm('album', albumId, songs[0], ALBUM_FIELD_NAMES)
+      if (scope?.kind === 'album' || !partial.some(([id]) => id === albumId)) confirm('album', albumId, songs[0], ALBUM_FIELD_NAMES)
       for (const song of songs) confirm('asset', song.assetId, song, SONG_FIELD_NAMES)
     }
     return chunked(operations, OPERATIONS_PER_SET).map(part => ({ operations: () => part }))
@@ -303,12 +308,19 @@ export class SongStore {
   }
 
   // The songs with missing information, of a list or of the library: [{ assetId, albumId, asks, albumAsks }]. asks: its own
-  // title or artist is missing. albumAsks: something its album would tell.
+  // title or artist is missing. albumAsks: something its album would tell. Of a list, only albums that are in it with all
+  // their songs are asked about: what is found for an album changes all of it. only: those albums.
   tidyTargets({ listId, ranges } = {}) {
     const asks = missingMask(LOOKUP_FIELDS.song), albumAsks = missingMask(LOOKUP_FIELDS.album), where = 'available=1 AND missing & ?'
-    const rows = listId === undefined ? this.store.all(`SELECT asset_id, album_id, missing FROM song_rows WHERE ${where} ORDER BY rowid`, asks | albumAsks)
-      : this.store.all(`SELECT asset_id, album_id, missing FROM song_rows WHERE ${where} AND asset_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`, asks | albumAsks, JSON.stringify(this.idsAt({ listId, ranges })))
-    return { songs: rows.map(row => ({ assetId: row.asset_id, albumId: row.album_id, asks: Boolean(row.missing & asks), albumAsks: Boolean(row.missing & albumAsks) })) }
+    const shaped = (rows, only) => ({
+      songs: rows.map(row => ({ assetId: row.asset_id, albumId: row.album_id, asks: Boolean(row.missing & asks), albumAsks: Boolean(row.missing & albumAsks) && (!only || only.includes(row.album_id)) })).filter(song => song.asks || song.albumAsks),
+      only,
+    })
+    if (listId === undefined) return shaped(this.store.all(`SELECT asset_id, album_id, missing FROM song_rows WHERE ${where} ORDER BY rowid`, asks | albumAsks))
+    const { songs, sizes } = this.chosen({ listId, ranges }), held = new Map()
+    for (const song of songs) held.set(song.albumId, (held.get(song.albumId) ?? 0) + 1)
+    const rows = this.store.all(`SELECT asset_id, album_id, missing FROM song_rows WHERE ${where} AND asset_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`, asks | albumAsks, JSON.stringify(songs.map(song => song.assetId)))
+    return shaped(rows, [...held].filter(([id, count]) => count === sizes.get(id)).map(([id]) => id))
   }
   // What some songs say, as one text each, to tell whether they changed.
   songValues({ assetIds }) { return { values: this.rowsOf(assetIds).map(row => row && JSON.stringify(row.values)) } }
@@ -331,7 +343,7 @@ export class SongStore {
       if (outcome.status === 'applied') filled += part.length
       return outcome.status === 'applied'
     }
-    const open = items.filter(({ assetId, field, value }) => value.trim() && rows.get(assetId)?.missing.includes(field))
+    const open = items.filter(({ assetId, field, value }) => value.trim() && rows.get(assetId)?.available && rows.get(assetId).missing.includes(field))
     for (const part of chunked(open, OPERATIONS_PER_SET)) if (!commit(part) && part.length > 1) for (const item of part) commit([item])
     return { filled, version: store.flush() }
   }
@@ -348,6 +360,17 @@ export class SongStore {
     if (!job) throw new Error('songs-edit-unknown')
     return this.advance(job)
   }
+  // The operations without the songs whose drive was taken out since they were planned.
+  reachable(operations) {
+    const assetsOf = operation => operation.assetIds ?? [operation.assetId ?? (operation.subject?.kind === 'asset' ? operation.subject.id : undefined)].filter(id => id !== undefined)
+    const away = new Set(this.store.all('SELECT asset_id AS id FROM song_rows WHERE available=0 AND asset_id IN (SELECT value FROM json_each(?))', JSON.stringify(operations.flatMap(assetsOf))).map(row => row.id))
+    if (!away.size) return operations
+    return operations.flatMap(operation => {
+      if (!operation.assetIds) return assetsOf(operation).some(id => away.has(id)) ? [] : [operation]
+      const assetIds = operation.assetIds.filter(id => !away.has(id))
+      return assetIds.length ? [{ ...operation, assetIds }] : []
+    })
+  }
   // Commits steps for as long as one call may take. What is committed stays when a later step fails, and is undone with
   // the batch.
   advance(job) {
@@ -355,17 +378,17 @@ export class SongStore {
     try {
       do {
         const step = job.steps.shift()
-        const operations = step?.operations() ?? []
-        if (!operations.length) continue
         const outcome = this.store.transaction(() => {
+          const operations = this.reachable(step?.operations() ?? [])
+          if (!operations.length) return undefined
+          job.changed += operations.length
           const committed = this.store.commitChangeSet({
             id: `${job.batch}:${job.parts++}`, author: { kind: 'user' }, operations, batch: job.batch, committedAt: job.now, summary: job.songs === 1 ? undefined : `Edited ${job.songs} songs`,
           })
           if (committed.status === 'applied') step.after?.(committed.changeSet)
           return committed
         })
-        if (outcome.status !== 'applied') throw new Error(`songs-edit-${outcome.reason}`)
-        job.changed += operations.length
+        if (outcome && outcome.status !== 'applied') throw new Error(`songs-edit-${outcome.reason}`)
       } while (job.steps.length && performance.now() < deadline)
     } catch (error) {
       this.running.delete(job.batch)

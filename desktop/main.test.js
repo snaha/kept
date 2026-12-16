@@ -286,8 +286,14 @@ test('music folders are added and removed while the app keeps running', async ()
     assert.equal((await state.invoke('change-folder', 'remove', drive)).error, undefined)
     assert.deepEqual((await state.invoke('status')).value.musicFolders, [music, unplugged])
     assert.deepEqual(await linked(), [drive, music, unplugged].sort())
+    // Another folder that changes meanwhile does not cut the stream either.
+    const second = path.join(base, 'Second')
+    await mkdir(second)
+    state.chosen = second
+    assert.equal((await state.invoke('change-folder', 'add')).error, undefined)
+    assert.deepEqual(await linked(), [drive, music, second, unplugged].sort())
     play('other')
-    for (const end = Date.now() + LINK_DEADLINE_MS; (await readdir(env.ND_MUSICFOLDER)).length > 2;) {
+    for (const end = Date.now() + LINK_DEADLINE_MS; (await readdir(env.ND_MUSICFOLDER)).length > 3;) {
       assert.ok(Date.now() < end, 'the link was never removed')
       await new Promise(setImmediate)
     }

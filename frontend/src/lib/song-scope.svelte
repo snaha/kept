@@ -15,6 +15,7 @@
   const only = $derived(choice?.albumCount === 1 ? choice.albums[0] : undefined);
   const question = $derived.by(() => {
     if (!choice) return '';
+    if (choice.change.action === 'confirm') return `The album’s title, artist and cover are shared, and ${these} ${choice.songs === 1 ? 'is' : 'are'} only a part of it.`;
     if (choice.change.action === 'revert') return `Some of what you are reverting belongs to the whole album, and ${these} ${choice.songs === 1 ? 'is' : 'are'} only a part of it.`;
     if (only) return `${these.charAt(0).toUpperCase()}${these.slice(1)} ${choice.songs === 1 ? 'is' : 'are'} part of ${only.title ? `“${only.title}”` : 'an album'}, which has ${songs(only.total)}. What should change?`;
     return `${these.charAt(0).toUpperCase()}${these.slice(1)} are in ${choice.albumCount.toLocaleString()} albums, which have ${songs(choice.albumSongs)} together. What should change?`;
@@ -27,7 +28,7 @@
   {#if choice}
     <!-- The focus starts on the question: no answer is chosen in advance. -->
     <!-- svelte-ignore a11y_autofocus -->
-    <h2 id="scope-title" tabindex="-1" autofocus>{choice.change.action === 'revert' ? 'Revert the album too?' : 'Change the album'}</h2>
+    <h2 id="scope-title" tabindex="-1" autofocus>{choice.change.action === 'revert' ? 'Revert the album too?' : choice.change.action === 'confirm' ? 'Confirm the album too?' : 'Change the album'}</h2>
     <p>{question}</p>
     <div class="options">
       {#each choice.existing as album (album.albumId)}
@@ -36,8 +37,8 @@
       {#if choice.kinds.includes('own')}
         <button onclick={() => answer({ kind: 'own' })}><strong>{isNaming && !only ? `Make one album, “${named}”` : choice.songs === 1 ? 'Give this song its own album' : `Give these ${choice.songs.toLocaleString()} songs their own album`}</strong><span>The other songs stay as they are.</span></button>
       {/if}
-      {#if choice.kinds.includes('songs')}<button onclick={() => answer({ kind: 'songs' })}><strong>Only {these}</strong><span>The album keeps its title, artist and cover.</span></button>{/if}
-      <button onclick={() => answer({ kind: 'album' })}><strong>{only || choice.change.action === 'revert' ? 'Change the whole album' : `Change all ${choice.albumCount.toLocaleString()} albums`}</strong><span>{choice.albumCount === 1 ? `All ${songs(choice.albumSongs)} of it.` : `All ${songs(choice.albumSongs)} in them${isNaming ? ', as separate albums with one title' : ''}.`}</span></button>
+      {#if choice.kinds.includes('songs')}<button onclick={() => answer({ kind: 'songs' })}><strong>Only {these}</strong><span>{choice.change.action === 'confirm' ? 'What belongs to the album stays unconfirmed.' : 'The album keeps its title, artist and cover.'}</span></button>{/if}
+      <button onclick={() => answer({ kind: 'album' })}><strong>{choice.change.action === 'confirm' ? 'Confirm the album as well' : only || choice.change.action === 'revert' ? 'Change the whole album' : `Change all ${choice.albumCount.toLocaleString()} albums`}</strong><span>{choice.albumCount === 1 ? `All ${songs(choice.albumSongs)} of it.` : `All ${songs(choice.albumSongs)} in them${isNaming ? ', as separate albums with one title' : ''}.`}</span></button>
     </div>
     <div class="actions"><Button variant="outline" onclick={cancel}>Cancel</Button></div>
   {:else if open}

@@ -41,7 +41,7 @@ function setup(t, files, answers = {}) {
       return {}
     },
   }
-  const library = { worker, reconstruct: { enqueue: async (albumIds, { batch }) => { repaired.push({ albumIds, batch }); return [] } } }
+  const library = { worker, reconstruct: { claim: async (albumIds, { batch, only }) => { repaired.push({ albumIds, batch, only }); return { ids: [], release: () => {} } } } }
   const suggestions = createTrackSuggestions({ store, enqueue: worker.enqueue })
   const seen = [], errors = []
   tidy = createTidyUp({ store, service: store, library, suggestions, onError: error => errors.push(error.message), onChange: status => seen.push(status) })
@@ -126,4 +126,26 @@ test('an album that lacks something is repaired in the same batch, after its son
   await library.tidy.start()
   const { batch } = await library.until('finished')
   assert.deepEqual([library.repaired.length, library.repaired[0].batch, library.asked], [1, batch, []])
+})
+
+test('sources that name different things leave the choice to the user', async t => {
+  const library = setup(t, [song('a', 'One', unnamed)], { a: [...says('Harbour Lights', 'The Band', 0.92), { field: 'title', value: 'Salt and Iron', confidence: SURE }] })
+  await library.tidy.start()
+  await library.until('finished')
+  assert.deepEqual(library.named('a'), ['Track 1', 'The Band'])
+})
+
+test('a run that was stopped before it knew its songs stays stopped when another one starts', async t => {
+  const library = setup(t, [song('a', 'One', unnamed), song('b', 'Two', unnamed)], { a: says('Harbour Lights', 'The Band'), b: says('Salt and Iron', 'The Band') })
+  const { listId } = library.raw.songs.openSongs({ query: {} }), targets = library.store.tidyTargets
+  const at = library.raw.songs.songWindow({ listId, offset: 0, limit: 2 }).rows.findIndex(row => row.assetId === library.idOf('a'))
+  let answer
+  library.store.tidyTargets = async request => { library.store.tidyTargets = targets; await new Promise(resolve => { answer = resolve }); return targets(request) }
+  const first = library.tidy.start()
+  library.tidy.stop()
+  await library.tidy.start({ listId, ranges: [[at, at]] })
+  answer()
+  await first
+  const status = await library.until('finished')
+  assert.deepEqual([status.total, status.checked, library.named('a')[0], library.named('b')], [1, 1, 'Harbour Lights', NOTHING])
 })

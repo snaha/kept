@@ -72,6 +72,11 @@ in the ledger.
   later and its answer is kept for the next run. Several in a row stop the run with what it has.
 - A run is one batch, with one Undo. Stop keeps what was filled in and Resume goes on from there. A run does not survive a
   restart; starting again uses the answers already kept.
+- For chosen songs, an album is only looked up when all its songs are chosen, since what is found changes all of it. No
+  other album is touched.
+- Where the sources name different things, nothing is filled in. Stop also drops repairs that are still running.
+- An album title Kept made from a folder name is not sent to a service unless a tag or the user says it too, or the
+  folder is named "Artist - Album" after the album's artist.
 - The card also says once that songs without an album were grouped by folder, with Review and Undo.
 - A value that is likely but not sure enough to fill in is offered under the field of a single song, with "Use".
 

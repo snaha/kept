@@ -28,6 +28,8 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
   let listId = $state(''), total = $state(0), matching = $state(0), counts = $state.raw<SongCounts>()
   let pages = $state.raw(new Map<number, SongRow[]>()), selected = $state.raw<SongRanges>([]), current = $state(0)
   let selection = $state.raw<SongSelection>(), drafts = $state.raw<Drafts>({}), choice = $state.raw<PendingChoice>(), notice = $state.raw<Notice>()
+  // What the panel shows belongs to other songs than those selected, until the new selection is read.
+  let stale = $state(false)
   let busy = $state(''), loading = $state(true), error = $state(''), waiting = $state.raw<() => void>()
   let anchor = 0, listRun = 0, selectionRun = 0, disposed = false, refreshTimer: ReturnType<typeof setTimeout> | undefined
   let work: Promise<unknown> = Promise.resolve()
@@ -44,6 +46,7 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
       if (disposed || run !== listRun) return
       listId = list.listId; total = list.total; matching = list.total; counts = list.counts
       selected = list.ranges
+      stale = true
       anchor = current = list.ranges[0]?.[0] ?? 0
       pages = new Map()
       loadingPages.clear()
@@ -84,11 +87,15 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
 
   async function loadSelection() {
     const run = ++selectionRun
-    if (!selected.length) { selection = undefined; return }
+    if (!selected.length) { selection = undefined; stale = false; return }
     try {
       const found = await bridge.songSelection({ listId, ranges: selected })
-      if (!disposed && run === selectionRun) selection = found
-    } catch (reason) { if (!disposed && run === selectionRun) fail(reason) }
+      if (!disposed && run === selectionRun) { selection = found; stale = false }
+    } catch (reason) {
+      if (disposed || run !== selectionRun) return
+      if (stale) selection = undefined
+      fail(reason)
+    }
   }
   // The songs on screen, the panel and the numbers as they are now. The list itself stays.
   async function refresh() {
@@ -118,6 +125,7 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
   function pick(next: SongRanges, position: number, keepAnchor = false) {
     unlessDirty(() => {
       selected = next
+      stale = true
       current = position
       if (!keepAnchor) anchor = position
       void loadSelection()
@@ -125,7 +133,9 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
   }
 
   // Applies one change to some songs, step by step, and offers one Undo for all of it.
-  function change(request: Change, target: SongChoice = { listId, ranges: selected }) {
+  function change(request: Change, chosen?: SongChoice) {
+    if (!chosen && stale) return Promise.resolve()
+    const target = chosen ?? { listId, ranges: selected }
     const step = work.then(async () => {
       if (disposed || !target.ranges.length) return
       const batch = `edit:${randomId()}`
@@ -173,7 +183,7 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
   return {
     get query() { return query }, get listId() { return listId }, get total() { return total }, get matching() { return matching }, get counts() { return counts }, get loading() { return loading }, get error() { return error },
     get selected() { return selected }, get selectedCount() { return rangesSize(selected) }, get current() { return current }, get selection() { return selection },
-    get drafts() { return drafts }, get dirty() { return isDirty() }, get choice() { return choice }, get notice() { return notice }, get busy() { return busy }, get leaving() { return waiting !== undefined },
+    get drafts() { return drafts }, get dirty() { return isDirty() }, get choice() { return choice }, get notice() { return notice }, get busy() { return busy }, get stale() { return stale }, get leaving() { return waiting !== undefined },
     open, loadRows, rowAt, refresh, change, undo, setQuery,
     isSelected: (position: number) => hasPosition(selected, position),
     select: (position: number) => pick([[position, position]], position),
@@ -194,7 +204,7 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
     },
     // Shows the draft as done at once. What the catalog made of it follows with the refresh.
     applyDrafts() {
-      if (!isDirty()) return Promise.resolve()
+      if (!isDirty() || stale) return Promise.resolve()
       const { sameArtist, ...values } = drafts
       if (selection) {
         const fields = { ...selection.fields }

@@ -88,3 +88,14 @@ test('records made before the flag hold only a song ID and resolve through the A
   assert.deepEqual([result.file, result.by, calls], [a, RESOLVED_BY.reported, ['song-1']])
   assert.equal((await resolver.resolveId('gone', getSong)).by, RESOLVED_BY.unresolved)
 })
+
+test('a folder whose drive does not answer is not looked into, and is found again once it does', async (t) => {
+  const { root, folders, music, archive, a, b } = fixture(t)
+  let online = [music]
+  const resolver = createTrackPathResolver({ root, folders, isOnline: folder => online.includes(folder) })
+  const reported = path.join(root, linkName(root, archive), path.relative(archive, b))
+  assert.equal((await resolver.resolve({ id: 'b', path: reported })).file, undefined)
+  assert.equal((await resolver.resolve({ id: 'a', path: path.relative(music, a) })).file, a)
+  online = [music, archive]
+  assert.equal((await resolver.resolve({ id: 'b', path: path.relative(archive, b) })).file, b)
+})

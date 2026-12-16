@@ -621,7 +621,7 @@ app.whenReady().then(async () => {
   }
   // After every finished scan the identity spine learns the files Navidrome found.
   function startCatalog(root, folders) {
-    const resolver = createTrackPathResolver({ root, folders })
+    const resolver = createTrackPathResolver({ root, folders, isOnline: folder => roots.isConnected(folder) })
     catalogSync = startCatalogSync({
       connection: { base: local, username: st.username, password: st.password }, catalog: catalogDatabase.store, folders,
       resolveFile: async song => (await resolver.resolve(song)).file, isOnline: folder => roots.isConnected(folder),
@@ -638,19 +638,21 @@ app.whenReady().then(async () => {
   }
   handleDesktop('start', (_event, options) => start(options));
   // The music server reads a folder of links, so a folder comes and goes without a restart. The link of a folder that is
-  // being played from stays until the song changes: cutting it would break the stream when the user seeks.
-  let playingSong, heldFolder
+  // being played from stays until the song changes, also when other folders change meanwhile: cutting it would break the stream when the user seeks.
+  let playingSong, heldFolders = []
   const inFolder = async (songId, folder) => {
     if (songId === undefined) return false
     const { sourceIds } = await catalogDatabase.store.songSources({ sourceId: NAVIDROME_SOURCE_ID, externalId: songId })
     return sourceIds.includes(folderSourceId(folder))
   }
   async function applyFolders(removed) {
-    heldFolder = removed !== undefined && await inFolder(playingSong, removed) ? removed : undefined
+    const left = new Set([...heldFolders, removed].filter(folder => folder !== undefined)), held = []
+    for (const folder of left) if (await inFolder(playingSong, folder)) held.push(folder)
+    heldFolders = held
     if (phase !== 'ready') return void await start()
     const folders = profileMusicFolders(config)
     await followFolders()
-    const root = prepareMusicRoot(profile.directory, heldFolder === undefined ? folders : [...folders, heldFolder])
+    const root = prepareMusicRoot(profile.directory, [...new Set([...folders, ...heldFolders])])
     await catalogSync?.stop()
     startCatalog(root, folders)
     catalogSync.rescan()
@@ -659,7 +661,7 @@ app.whenReady().then(async () => {
     try { trusted(event) } catch { return }
     if (report?.kind !== 'track' || report.songId === playingSong) return
     playingSong = typeof report.songId === 'string' ? report.songId : undefined
-    if (heldFolder !== undefined) void changeFolders(() => applyFolders(heldFolder)).catch(error => console.error('Kept folders:', error.message))
+    if (heldFolders.length) void changeFolders(() => applyFolders()).catch(error => console.error('Kept folders:', error.message))
   })
   // One change at a time: the next one starts from the folders the last one left.
   let folderChange = Promise.resolve()

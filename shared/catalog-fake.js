@@ -453,6 +453,7 @@ export function createFakeCatalogService() {
     },
     updateChangeSet: record => put(changeSets, record.id, plain(record)),
     changeSetsByKeys: keys => plain(recordsByKeys(keys)),
+    latestChangeSets: ({ key: wanted, before = Infinity, limit }) => plain(recordsByKeys([wanted]).filter(record => record.seq < before).sort((a, b) => b.seq - a.seq).slice(0, limit)),
     changeSetPage({ offset, limit }) {
       const records = [...changeSets.values()].sort((a, b) => b.seq - a.seq)
       return { records: plain(records.slice(offset, offset + limit)), total: records.length }

@@ -69,8 +69,9 @@ export function songRow(song, album) {
       const repaired = own?.changeSetId === undefined && song.number[name] !== song.scanned[name]
       put(name, song.number[name], repaired && !locked ? FIELD_STATES.suggested : stateOf(own, locked))
     } else if ((name === 'genre' || name === 'year') && own?.changeSetId === undefined && !filled(own?.value)) {
-      // A song that says nothing takes what its album says: an edit, or what most of its songs' tags agree on.
-      put(name, album.fields[name]?.value, stateOf(album.fields[name], locked || album.locks.has(name)))
+      // A song that says nothing takes what its album says by an edit or its tags, as the album shows it now. Where the
+      // tags say nothing, a value given to one song is not the others'.
+      put(name, filled(album.fields[name]?.value) ? projected[name] : undefined, stateOf(album.fields[name], locked || album.locks.has(name)))
     } else put(name, own?.value, stateOf(own, locked))
   }
   const filename = baseOf(song.path), folder = [song.source, dirOf(song.path)].filter(Boolean).join('/')

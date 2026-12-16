@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { createCatalogBridge } from '../shared/catalog-bridge.js'
+import { sortKey } from '../shared/catalog-projection.js'
 import { compareField } from '../shared/field-comparison.js'
 
 // "Tidy up library": goes through the songs with missing information, asks every source the user allows, and fills
@@ -70,7 +71,9 @@ export function createTidyUp({ store, service, library, suggestions, folders = (
       for (const row of (await bridge.trackReview({ assetId })).fields) {
         if (row.origin === 'user') continue
         const { suggested, confident, options } = compareField(row.candidates, row.value)
-        if (confident) items.push({ assetId, field: row.field, value: suggested, sourceIds: options.find(option => option.value === suggested).sources.map(source => source.id) })
+        // Where the sources name different things, the user decides: the answers are offered in the editor.
+        const names = new Set(options.filter(option => !option.current && option.witnesses > 0).map(option => sortKey(option.value)))
+        if (confident && names.size === 1) items.push({ assetId, field: row.field, value: suggested, sourceIds: options.find(option => option.value === suggested).sources.map(source => source.id) })
       }
     }
     if (items.length && !signal.aborted) await store.fillSongs({ items, batch: current.batch, now: now() })
@@ -83,20 +86,38 @@ export function createTidyUp({ store, service, library, suggestions, folders = (
     const asking = songs.filter(song => song.asks)
     if (asking.length) await fillSongs(current, asking)
     // The songs first: what they are called is how an album is found.
-    if (!signal.aborted && songs.some(song => song.albumAsks)) await finished(current, await library.reconstruct.enqueue([albumId], { folders: folders(), batch: current.batch }))
+    if (!signal.aborted && songs.some(song => song.albumAsks)) {
+      const repair = await library.reconstruct.claim([albumId], { folders: folders(), batch: current.batch, only: current.only, signal })
+      try { await finished(current, repair.ids) } finally { repair.release() }
+    }
     const after = await store.songValues({ assetIds: ids })
     const changed = ids.filter((_, at) => before.values[at] !== after.values[at]).length
     if (changed) onCatalogChange?.()
+    if (run !== current) return
+    // What was already being written when the run was stopped counts too: Undo takes it back.
+    if (changed) update({ edited: status.edited + changed })
     if (signal.aborted) return
     current.left.delete(albumId)
-    update({ checked: status.checked + songs.length, edited: status.edited + changed })
+    update({ checked: status.checked + songs.length })
   }
 
+  // The songs to go through, once per run.
+  async function list(current) {
+    const { songs, only } = await store.tidyTargets(current.request)
+    const left = new Map()
+    for (const song of songs) {
+      if (!left.has(song.albumId)) left.set(song.albumId, { albumId: song.albumId, songs: [] })
+      left.get(song.albumId).songs.push(song)
+    }
+    Object.assign(current, { left, only })
+    if (run === current) update({ total: songs.length })
+  }
   async function work(current) {
     const { signal } = current.controller
-    const queue = [...current.left.values()]
-    let at = 0
     try {
+      if (!current.left) await (current.listed = list(current))
+      const queue = [...current.left.values()]
+      let at = 0
       await Promise.all(Array.from({ length: Math.min(ALBUMS_AT_ONCE, queue.length) }, async () => {
         while (at < queue.length && !signal.aborted) await album(current, queue[at++])
       }))
@@ -115,28 +136,13 @@ export function createTidyUp({ store, service, library, suggestions, folders = (
     // request: { listId, ranges } for the songs chosen in the editor, or nothing for the whole library.
     async start(request = {}) {
       if (status.state === 'running') return status
-      status = { ...TIDY_IDLE, state: 'running', selection: request.listId !== undefined }
+      const current = { request, batch: `tidy:${randomUUID()}` }
+      status = { ...TIDY_IDLE, state: 'running', selection: request.listId !== undefined, batch: current.batch }
+      begin(current)
       send()
-      try {
-        const { songs } = await store.tidyTargets(request)
-        const left = new Map()
-        for (const song of songs) {
-          if (!left.has(song.albumId)) left.set(song.albumId, { albumId: song.albumId, songs: [] })
-          left.get(song.albumId).songs.push(song)
-        }
-        const batch = `tidy:${randomUUID()}`
-        // Stopped while the songs were being listed.
-        const stopped = status.state !== 'running'
-        status = { ...status, total: songs.length, batch }
-        const current = { batch, left }
-        if (stopped) { run = current; send(); return status }
-        begin(current)
-        send()
-        return status
-      } catch (error) {
-        update({ state: 'failed' })
-        throw error
-      }
+      // A list that can not be read is the caller's to hear of too.
+      await current.listed
+      return status
     },
     // What was filled so far stays. What is being asked is dropped.
     stop() {

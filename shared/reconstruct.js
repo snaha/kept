@@ -475,12 +475,25 @@ async function byIdentifier(state, route, provider) {
   return { status: 'succeeded', detail: `release ${release.id}` }
 }
 
+// Whether an album's title may leave the computer. A name Kept made from a folder can be anything the user calls their
+// folders, so it stays here, unless a file's tag or a source says the same or the folder is named 'Artist - Album'.
+function mayAskFor(state, target) {
+  const plain = title => norm(discOfTitle(title)?.title ?? title), name = plain(target.title), albums = [...state.albums.values()]
+  if (!albums.some(item => item.titleMade && known(item.title) && plain(item.title) === name)) return true
+  return albums.some(item => item.observedTitles?.some(title => known(title) && plain(title) === name))
+    || state.tracks.some(track => known(track.embedded.album) && plain(track.embedded.album) === name)
+    || target.own.every(track => {
+      const match = FOLDER_ALBUM.exec(track.folder.replace(/_/g, ' '))
+      return match && plain(match[2]) === name && known(target.artist) && sameArtist(match[1], target.artist)
+    })
+}
+
 // Stage 5, and the search half of stage 3: a structured search, then the tracklists compared.
 async function bySearch(state, route, provider) {
   const target = targetOf(state, false)
   const ids = []
   const add = found => { for (const id of found) if (!ids.includes(id)) ids.push(id) }
-  if (known(target.title)) {
+  if (known(target.title) && mayAskFor(state, target)) {
     const title = discOfTitle(target.title)?.title ?? target.title
     add(await provider.searchReleases({ title, artist: known(target.artist) && !isVarious(target.artist) ? target.artist : undefined }))
   }

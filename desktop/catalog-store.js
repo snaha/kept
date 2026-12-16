@@ -731,6 +731,10 @@ export class CatalogStore {
     return this.all(`SELECT seq, body FROM change_sets WHERE seq IN (SELECT seq FROM change_keys WHERE key IN (SELECT value FROM json_each(?))) ORDER BY seq`, JSON.stringify(keys))
       .map(recordOf)
   }
+  // The newest change sets with a key, below a sequence number.
+  latestChangeSets({ key, before = Number.MAX_SAFE_INTEGER, limit }) {
+    return this.all('SELECT s.seq, s.body FROM change_keys k JOIN change_sets s ON s.seq=k.seq WHERE k.key=? AND k.seq<? ORDER BY k.seq DESC LIMIT ?', key, before, limit).map(recordOf)
+  }
   changeSetPage({ offset, limit }) {
     const { total } = this.get('SELECT count(*) AS total FROM change_sets')
     return { records: this.all('SELECT seq, body FROM change_sets ORDER BY seq DESC LIMIT ? OFFSET ?', limit, offset).map(recordOf), total }

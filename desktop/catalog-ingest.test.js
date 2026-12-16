@@ -456,3 +456,14 @@ test('the sync waits for the scan, ingests once per finished scan and stops clea
   assert.deepEqual([results[0].assets, results[0].albums, results[0].hashed], [3, 2, 3])
   assert.deepEqual(Object.keys((await bridge.albums()).albums).sort(), ['blue', 'red'])
 })
+
+test('a drive that hangs ends the scan with an error, and never holds up a stop', { timeout: 5000 }, async () => {
+  const answer = async () => ({}), never = () => new Promise(() => {}), HANG_MS = 20
+  const catalog = { listSources: async () => ({ sources: [] }), registerSource: answer, fileHashes: async () => ({ entries: [] }), ingestScan: async () => { throw new Error('nothing may be written') } }
+  const scan = options => ingestLibrary({ catalog, folders: [os.tmpdir()], songs: [{ id: 's1', albumId: 'a1', path: 'x' }], resolveFile: never, hashFile: never, isOnline: async () => true, ...options })
+  await assert.rejects(scan({ answerMs: HANG_MS }), /does not answer/)
+  const controller = new AbortController()
+  const stopped = assert.rejects(scan({ signal: controller.signal }), /aborted/)
+  setTimeout(() => controller.abort(), 1)
+  await stopped
+})

@@ -49,7 +49,11 @@
   const compilationState = $derived(editor.drafts.compilation === undefined ? selection?.fields.compilation.state ?? 'file' : 'file');
   const sameArtist = $derived(compilation !== true && !ownArtist && editor.drafts.artist === undefined && (editor.drafts.sameArtist === true || selection?.sameArtist === 'yes'));
   const cover = $derived(selection?.fields.cover);
-  const findable = $derived([...LOOKUP_FIELDS.song, ...LOOKUP_FIELDS.album].some(name => selection?.fields[name].missing));
+  // What is found for an album changes all of it, so it is only looked up for whole albums.
+  const isMissing = (names: readonly FieldName[]) => names.some(name => selection?.fields[name].missing);
+  const wholeAlbum = $derived(selection?.albums.some(album => album.selected === album.total) ?? false);
+  const findable = $derived(isMissing(LOOKUP_FIELDS.song) || (wholeAlbum && isMissing(LOOKUP_FIELDS.album)));
+  const needsAlbum = $derived(!findable && isMissing(LOOKUP_FIELDS.album));
 
   function commit() {
     const wrong = Object.entries(editor.drafts).filter(([name, value]) => name !== 'sameArtist' && value !== undefined && editValue(name as FieldName, value, MAX_TEXT) === undefined).map(([name]) => name as FieldName);
@@ -81,7 +85,7 @@
   const shownCover = $derived(String(editor.drafts.cover ?? cover?.value ?? ''));
 </script>
 
-<aside class="panel" aria-label="Edit metadata">
+<aside class="panel" aria-label="Edit metadata" inert={editor.stale}>
   {#if !selection}
     <div class="empty"><p>{editor.selectedCount ? '' : 'Select songs to edit metadata'}</p></div>
   {:else}
@@ -97,7 +101,7 @@
               <p class="help">{selection.confirmable ? 'Mark every field that has a value as confirmed. Kept will no longer change them.' : 'Nothing to confirm.'}</p>
               {#if window.musicTidy}
                 <Button variant="outline" disabled={!findable || tidy.status.state === 'running'} onclick={() => { const { listId, selected } = editor; close(); void ask(bridge => bridge.start({ listId, ranges: selected.map(([from, to]) => [from, to] as [number, number]) })); }}>Look up missing information</Button>
-                <p class="help">{findable ? 'Fill empty fields where your files and the services you allow are sure. Fields with a value stay as they are.' : 'Nothing is missing that Kept could look up.'}</p>
+                <p class="help">{findable ? 'Fill empty fields where your files and the services you allow are sure. Fields with a value stay as they are.' : needsAlbum ? 'Album, track and year are looked up for whole albums. Select all songs of the album.' : 'Nothing is missing that Kept could look up.'}</p>
               {/if}
               <Button variant="outline" class="danger" disabled={!selection.edited} onclick={() => { close(); void editor.change({ action: 'revert' }); }}>Revert to file data</Button>
               <p class="help">{selection.edited ? 'Reset every field to the data in your original file. This also removes confirmed edits and suggestions.' : 'Already using file data.'}</p>

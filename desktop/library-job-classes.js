@@ -6,7 +6,7 @@
 import { RECONSTRUCT_CLASS, commitReconstruction, prepareReconstruction } from './reconstruct-jobs.js'
 import { SUGGEST_CLASS, commitSuggestion, prepareSuggestion } from './track-suggestions.js'
 
-export const createLibraryJobClasses = ({ onCatalogChange, onSuggestionsChange, appVersion, sound } = {}) => [
+export const createLibraryJobClasses = ({ onCatalogChange, onSuggestionsChange, appVersion, sound, claims } = {}) => [
   {
     name: 'hash', process: 'library', module: new URL('./jobs/hash-job.js', import.meta.url).href, maxAttempts: 3,
     // A replaced file has no result. Cache only the metadata of the version the worker read.
@@ -23,7 +23,7 @@ export const createLibraryJobClasses = ({ onCatalogChange, onSuggestionsChange, 
     name: RECONSTRUCT_CLASS, process: 'reconstruct', module: new URL('./jobs/reconstruct-job.js', import.meta.url).href, maxAttempts: 4,
     prepare: (job, store) => prepareReconstruction(job, store, appVersion, sound),
     async commit(job, result, store) {
-      const stored = await commitReconstruction(job, result, store)
+      const stored = await commitReconstruction(job, result, store, Date.now, claims)
       if (stored.commits.some(commit => commit.status === 'applied' && !commit.replayed)) onCatalogChange?.()
       return stored
     },
