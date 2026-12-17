@@ -196,3 +196,19 @@ test('old playback during startup does not count toward a takeover after settlin
   expect(observer.lost).not.toHaveBeenCalled()
   expect(observer.progress).toHaveBeenCalledOnce()
 })
+
+test.each([false, true])('competing playback can change tracks while confirming a takeover after failed pause %s', async rejectPause => {
+  const { adapter, playback, observer } = setup(rejectPause)
+  const state = { deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: 1, duration: TRACK_DURATION }
+  playback.mockResolvedValueOnce(state)
+    .mockResolvedValueOnce({ ...state, trackId: 'other' })
+    .mockResolvedValueOnce({ ...state, trackId: 'another' })
+  await adapter.start(track)
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  if (rejectPause) await expect(adapter.pause()).rejects.toThrow()
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  expect(observer.lost).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  expect(observer.lost).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('playing something else'))
+  expect(observer.ended).not.toHaveBeenCalled()
+})

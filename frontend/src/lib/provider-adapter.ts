@@ -50,7 +50,7 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
   let settlingUntil = 0
   let awaitingPosition = false
   let inconclusive = false
-  let competingTrack: string | undefined
+  let competing = false
   let confirmed = false
   const record = (event: PlaybackEvent) => trace?.(event, owner)
   let timer: unknown
@@ -59,7 +59,8 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
 
   function stopPolling() {
     owner++
-    competingTrack = undefined
+    competing = false
+    inconclusive = false
     reconciling = false
     clearTimer(timer)
     timer = undefined
@@ -71,7 +72,6 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
     confirmed = false
     settlingUntil = 0
     awaitingPosition = false
-    inconclusive = false
     record('stopped')
   }
 
@@ -87,7 +87,6 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
     last = { progress, playing, at }
     settlingUntil = at + SETTLE_MS
     awaitingPosition = checkPosition
-    inconclusive = false
     if (playing) schedule(owner)
   }
   const idOf = (track: Track) => {
@@ -139,15 +138,15 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
       schedule(mine)
       return
     }
-    // Old snapshots can arrive even after the first correct poll. Only a repeated
-    // playing item on this device is evidence that another track took over.
-    const other = state?.playing && state.deviceId === expected.deviceId && !matches ? state.trackId : undefined
-    const takeover = !!other && competingTrack === other
-    competingTrack = other
-    // Allow one ambiguous observation, including a stopped device retaining a
-    // paused item. Bound recovery even if the device alternates between replies.
-    const ambiguous = !state || (!matches && state.deviceId === expected.deviceId && !takeover)
-    if (ambiguous && !atEnd && !reconciling && !inconclusive) {
+    // Require two observations of other playback on this device, even after a
+    // failed pause. The listener may skip between the two observations.
+    const other = !!state?.playing && state.deviceId === expected.deviceId && !matches
+    const takeover = other && competing
+    competing = other
+    // Give an ambiguous reply one recheck. Failed pauses still reconcile a
+    // missing or stopped device immediately, without inferring an ending.
+    const ambiguous = !state || (!matches && state.deviceId === expected.deviceId)
+    if (ambiguous && !atEnd && (!reconciling || other) && !inconclusive) {
       inconclusive = true
       record(other ? 'stale' : 'missing')
       schedule(mine)
