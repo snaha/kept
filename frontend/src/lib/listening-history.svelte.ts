@@ -31,7 +31,10 @@ function storedTrack(track: Track): Track {
 export function historyTrack(track: Track): Track {
   if (track.source !== 'local') return track;
   // A track of the library's catalog was stored with the cover ID the music server knows; its other IDs are not the server's.
-  const id = track.coverId || ((track.catalogRef?.kind ?? 'navidrome') === 'navidrome' ? track.albumId?.replace(/^local:album:/, '') || track.rawId : undefined);
+  // An album without a cover ID should keep its sleeve on replay, even if the server
+  // would return its stock placeholder when asked for artwork by album ID.
+  const standalone = !track.albumId && (track.catalogRef?.kind ?? 'navidrome') === 'navidrome'
+  const id = track.coverId || (standalone ? track.rawId : undefined)
   const available = track.catalogRef?.kind === 'asset' ? resolveTrackPlayback(track) !== undefined : track.available
   return { ...track, available, cover: id ? coverUrl(id, 512) : track.cover }
 }

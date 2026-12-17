@@ -3,7 +3,7 @@ import type { AlbumID3, Child, Playlist, SubsonicAPI } from 'subsonic-api';
 import { coverUrl, ok } from './api.svelte';
 import { localId, type Collection, type Track } from './music';
 export const album = (a: AlbumID3): Collection => ({ id: localId('album', a.id), rawId: a.id, source: 'local', cover: coverUrl(a.coverArt), title: a.name, sub: a.artist ?? '', kind: 'album', count: a.songCount ?? 1, available: true, addedAt: a.created ? new Date(a.created).toISOString() : undefined, favorite: !!a.starred, year: a.year, genres: a.genre ? [a.genre] : [] });
-export const playlist = (p: Playlist): Collection => ({ id: localId('playlist', p.id), rawId: p.id, source: 'local', cover: coverUrl(p.coverArt ?? `pl-${p.id}`), title: p.name, sub: 'playlist', kind: 'playlist', count: p.songCount ?? 1, available: true });
+export const playlist = (p: Playlist): Collection => ({ id: localId('playlist', p.id), rawId: p.id, source: 'local', cover: coverUrl(p.coverArt), title: p.name, sub: 'playlist', kind: 'playlist', count: p.songCount ?? 1, available: true });
 export const localTrack = (s: Child): Track => ({ id: localId('track', s.id), rawId: s.id, source: 'local', title: s.title, artist: s.artist, album: s.album, albumId: s.albumId ? localId('album', s.albumId) : undefined, coverId: s.coverArt, cover: coverUrl(s.coverArt, 512), duration: s.duration, track: s.track, disc: s.discNumber, available: true });
 // Provider boundary: callers consume domain collections/tracks, not Subsonic responses.
 export const localCatalog = {

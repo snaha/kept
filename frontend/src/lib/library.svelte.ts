@@ -9,6 +9,19 @@ import { browseItems, wallAtRest, type BrowseItem } from './browse-source';
 import { albumPages, artistAlbumsOf, catalogAwaited, catalogReady, catalogSource, chooseCatalog, fallBackToServer, resetCatalogChoice, trackPagesOf } from './catalog-source.svelte';
 
 export type Tile = Collection;
+type AlbumIdentity = Pick<Tile, 'id' | 'title'>
+
+function indexAlbums(items: Tile[]) {
+  const identities = new Map<string, AlbumIdentity>()
+  for (const item of items) {
+    if (item.kind !== 'album') continue
+    const identity = { id: item.id, title: item.title }
+    identities.set(item.id, identity)
+    for (const alias of item.aliases ?? []) identities.set(alias, identity)
+  }
+  return identities
+}
+
 export const MODES = ['albums', 'playlists'] as const;
 export type Mode = (typeof MODES)[number];
 class LibraryState {
@@ -21,20 +34,25 @@ class LibraryState {
   source = $state<Source | 'all'>('all')
   scan = $state({ scanning: false, count: 0, checked: false, error: '', pending: false, startError: '' });
   details = $state.raw<Tile | undefined>(undefined)
-  // Alias ID -> the ID of the tile that answers to it (see Collection.aliases).
-  aliases = $state.raw<ReadonlyMap<string, string>>(new Map())
+  // Keep album identity while browsing playlists, whose tracks use server IDs.
+  albumIdentities = $state.raw<ReadonlyMap<string, AlbumIdentity>>(new Map())
 }
 export const library = new LibraryState();
 let localTiles: Tile[] = [], req = 0, artistRequest = 0, pickRequest = 0, listing = true;
 let viewAccount: typeof session.api
+// Provider snapshots can refresh or disappear independently of the local library mode.
+let providerAlbums = $state.raw(indexAlbums([]))
+export const albumIdentity = (id: string) => library.albumIdentities.get(id) ?? providerAlbums.get(id)
+
 /** The tile a collection ID names here: itself, or the catalog album the music server knows by that ID. */
-export const tileIdOf = (id: string | undefined) => (id === undefined ? undefined : library.aliases.get(id) ?? id);
+export const tileIdOf = (id: string | undefined) => (id === undefined ? undefined : albumIdentity(id)?.id ?? id);
 
 let mounted: Tile[] = []
 export const mountedCollections = () => mounted
 
 export function mountCollections(items: Tile[]) {
   mounted = items
+  providerAlbums = indexAlbums(items)
   const selected = library.details
   if (selected && selected.source !== 'local') library.details = items.find(tile => tile.id === selected.id)
   if (listing) publish(true)
@@ -44,7 +62,7 @@ export function mountCollections(items: Tile[]) {
 function publish(preserve: boolean) {
   const kind = library.mode === 'albums' ? 'album' : 'playlist'
   const next = [...localTiles, ...mounted.filter(tile => tile.kind === kind)]
-  library.aliases = new Map(next.flatMap(tile => (tile.aliases ?? []).map(alias => [alias, tile.id] as const)));
+  if (kind === 'album') library.albumIdentities = indexAlbums(localTiles)
   if (preserve) {
     const map = new Map(next.map((t) => [t.id, t]));
     const old = new Set(library.tiles.map((t) => t.id));
@@ -67,7 +85,10 @@ export async function setMode(mode: Mode, refresh = false) {
   const sameAccount = api === viewAccount
   const fresh = !refresh || !sameAccount
   const keepTiles = listing && mode === library.mode && sameAccount
-  if (!sameAccount) resetCatalogChoice()
+  if (!sameAccount) {
+    library.albumIdentities = new Map()
+    resetCatalogChoice()
+  }
   viewAccount = api
   library.artistLoading = false;
   library.mode = mode; library.loading = true; library.error = ''; listing = true;

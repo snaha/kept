@@ -1,25 +1,36 @@
 // A small, cached artwork sample. Playback never waits for color extraction.
 export const fallbackPalette = '--play-surface:#20232a;--play-bar:#15171c;--play-text:#f5f5f7;--play-muted:#c3c5cd;--play-accent:#d7deef;--play-line:#ffffff24;';
-const cache = new Map<string, Promise<string>>();
+const cache = new Map<string, { result: Promise<string>, sample: { hue?: number } }>()
+export const cachedHue = (src: string) => cache.get(src)?.sample.hue
 export async function artworkHue(src: string): Promise<number | undefined> {
   try {
     const image = new Image(); image.crossOrigin = 'anonymous'; image.src = src;
-    await image.decode();
+    await image.decode()
+    return imageHue(image)
+  } catch { return }
+}
+
+export function imageHue(image: HTMLImageElement): number | undefined {
+  try {
     const canvas = document.createElement('canvas'); canvas.width = canvas.height = 12;
     const context = canvas.getContext('2d', { willReadFrequently: true }); if (!context) return;
     context.drawImage(image, 0, 0, 12, 12);
     const pixels = context.getImageData(0, 0, 12, 12).data;
-    let x = 0, y = 0, weight = 0;
-    for (let i = 0; i < pixels.length; i += 4) {
-      if (pixels[i + 3] < 128) continue;
-      const [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]].map(c => c / 255);
-      const max = Math.max(r, g, b), min = Math.min(r, g, b), delta = max - min;
-      if (delta < .08 || max < .1) continue;
-      const hue = (max === r ? ((g - b) / delta + 6) % 6 : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4) * Math.PI / 3;
-      x += Math.cos(hue) * delta; y += Math.sin(hue) * delta; weight += delta;
-    }
-    return weight ? (Math.atan2(y, x) * 180 / Math.PI + 360) % 360 : 360;
-  } catch { return; }
+    return hueFromPixels(pixels)
+  } catch { return }
+}
+
+function hueFromPixels(pixels: Uint8ClampedArray) {
+  let x = 0, y = 0, weight = 0
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3] < 128) continue
+    const [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]].map(c => c / 255)
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), delta = max - min
+    if (delta < .08 || max < .1) continue
+    const hue = (max === r ? ((g - b) / delta + 6) % 6 : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4) * Math.PI / 3
+    x += Math.cos(hue) * delta; y += Math.sin(hue) * delta; weight += delta
+  }
+  return weight ? (Math.atan2(y, x) * 180 / Math.PI + 360) % 360 : 360
 }
 const mix = (color: number[], target: number, amount: number) => color.map(channel => Math.round(channel * (1 - amount) + target * amount));
 const rgb = (color: number[]) => `rgb(${color.join(' ')})`;
@@ -50,7 +61,8 @@ export function paletteFromPixels(pixels: Uint8ClampedArray): string {
 }
 export function artworkPalette(src: string): Promise<string> {
   if (!src) return Promise.resolve(fallbackPalette);
-  const existing = cache.get(src); if (existing) return existing;
+  const existing = cache.get(src); if (existing) return existing.result
+  const sample: { hue?: number } = {}
   const result = (async () => {
     try {
       const image = new Image(); image.crossOrigin = 'anonymous'; image.src = src;
@@ -59,9 +71,12 @@ export function artworkPalette(src: string): Promise<string> {
       const context = canvas.getContext('2d', { willReadFrequently: true });
       if (!context) return fallbackPalette;
       context.drawImage(image, 0, 0, 24, 24);
-      return paletteFromPixels(context.getImageData(0, 0, 24, 24).data);
+      const pixels = context.getImageData(0, 0, 24, 24).data
+      sample.hue = hueFromPixels(pixels)
+      return paletteFromPixels(pixels)
     } catch { return fallbackPalette; }
   })();
   if (cache.size >= 48) cache.delete(cache.keys().next().value!);
-  cache.set(src, result); return result;
+  cache.set(src, { result, sample })
+  return result
 }
