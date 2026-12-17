@@ -21,14 +21,14 @@ class LibraryState {
   source = $state<Source | 'all'>('all')
   scan = $state({ scanning: false, count: 0, checked: false, error: '', pending: false, startError: '' });
   details = $state.raw<Tile | undefined>(undefined)
-  // Alias ID -> the ID of the tile that answers to it (see Collection.aliases).
-  aliases = $state.raw<ReadonlyMap<string, string>>(new Map())
+  // Keep album identity while browsing playlists, whose tracks use server IDs.
+  albumIdentities = $state.raw<ReadonlyMap<string, Pick<Tile, 'id' | 'title'>>>(new Map())
 }
 export const library = new LibraryState();
 let localTiles: Tile[] = [], req = 0, artistRequest = 0, pickRequest = 0, listing = true;
 let viewAccount: typeof session.api
 /** The tile a collection ID names here: itself, or the catalog album the music server knows by that ID. */
-export const tileIdOf = (id: string | undefined) => (id === undefined ? undefined : library.aliases.get(id) ?? id);
+export const tileIdOf = (id: string | undefined) => (id === undefined ? undefined : library.albumIdentities.get(id)?.id ?? id);
 
 let mounted: Tile[] = []
 export const mountedCollections = () => mounted
@@ -44,7 +44,15 @@ export function mountCollections(items: Tile[]) {
 function publish(preserve: boolean) {
   const kind = library.mode === 'albums' ? 'album' : 'playlist'
   const next = [...localTiles, ...mounted.filter(tile => tile.kind === kind)]
-  library.aliases = new Map(next.flatMap(tile => (tile.aliases ?? []).map(alias => [alias, tile.id] as const)));
+  if (kind === 'album') {
+    const identities = new Map<string, Pick<Tile, 'id' | 'title'>>()
+    for (const tile of next) {
+      const identity = { id: tile.id, title: tile.title }
+      identities.set(tile.id, identity)
+      for (const alias of tile.aliases ?? []) identities.set(alias, identity)
+    }
+    library.albumIdentities = identities
+  }
   if (preserve) {
     const map = new Map(next.map((t) => [t.id, t]));
     const old = new Set(library.tiles.map((t) => t.id));
@@ -67,7 +75,10 @@ export async function setMode(mode: Mode, refresh = false) {
   const sameAccount = api === viewAccount
   const fresh = !refresh || !sameAccount
   const keepTiles = listing && mode === library.mode && sameAccount
-  if (!sameAccount) resetCatalogChoice()
+  if (!sameAccount) {
+    library.albumIdentities = new Map()
+    resetCatalogChoice()
+  }
   viewAccount = api
   library.artistLoading = false;
   library.mode = mode; library.loading = true; library.error = ''; listing = true;

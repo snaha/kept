@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { generatedCover, trackSleeve } from './sleeves.svelte'
   import { control } from './control-client.svelte'
   import { keyboardScope } from './keyboard';
   import { onMount, tick, untrack, type Snippet } from 'svelte';
@@ -153,12 +154,13 @@
         {/if}
         {#each recent as entry (entry.id)}
           {@const song = historyTrack(entry.context.queue[entry.index])}
+          {@const sleeve = trackSleeve(song)}
           {@const origin = song.playbackOrigin || entry.context.origin}
           <!-- In Control mode the computer resolves catalog tracks itself, whatever the phone could reach. -->
           {@const playable = song.available || (control.active && song.catalogRef?.kind === 'asset')}
           <div class="song">
             <button class="select-song recent-song" onclick={() => replayHistory(entry)} disabled={!playable} aria-label="Play {song.title} from {origin?.title || song.album || 'your queue'}">
-              {#if song.cover}<img class="history-cover" src={song.cover} alt="" loading="lazy" />{:else}<span class="history-cover placeholder" aria-hidden="true"></span>{/if}
+              {#if sleeve}<img class="history-cover" alt="" decoding="async" {@attach generatedCover(sleeve.id, sleeve.title, 'tile', song.cover)} />{:else if song.cover}<img class="history-cover" src={song.cover} alt="" loading="lazy" />{:else}<span class="history-cover placeholder" aria-hidden="true"></span>{/if}
               <span class="t">{song.title}<small>{song.artist}</small><small>{origin ? `${origin.kind === 'playlist' ? 'Playlist' : origin.kind === 'album' ? 'Album' : 'Artist'} · ${origin.title}` : song.album || 'Queue'} · {song.source}{playable ? '' : ' · unavailable'}</small></span>
               <time datetime={new Date(entry.playedAt).toISOString()}>{playedAt(entry.playedAt)}</time>
             </button>
@@ -177,7 +179,7 @@
           <button class="select-song" onclick={() => listen(i)} disabled={!song.available} aria-label="{i === player.index && (player.playing || player.pending) ? 'Pause' : 'Play'} {song.title}" aria-current={i === player.index ? 'true' : undefined}>
             <span class="thumb">
               {#key song.cover}
-                <QueueCover cover={song.cover} label={song.album || song.title} position={i + 1} current={i === player.index} />
+                <QueueCover sleeve={trackSleeve(song)} cover={song.cover} label={song.album || song.title} position={i + 1} current={i === player.index} />
               {/key}
               {#if i === player.index && player.pending}
                 <span class="pending" aria-label="Connecting playback"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7" stroke-dasharray="24 20" /></svg></span>

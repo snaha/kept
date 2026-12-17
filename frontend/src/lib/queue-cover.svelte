@@ -1,5 +1,7 @@
 <script lang="ts">
-  let { cover, label, position, current }: {
+  import { generatedCover } from './sleeves.svelte'
+  let { sleeve, cover, label, position, current }: {
+    sleeve?: { id: string, title: string }
     cover?: string
     label: string
     position: number
@@ -8,9 +10,11 @@
   let failed = $state(false)
 </script>
 
-{#if cover && !failed}
+{#if cover && !sleeve && !failed}
   <img class:detail-cover={current} src={cover} loading="lazy" alt=""
     onerror={event => { if (event.currentTarget.isConnected) failed = true }} />
+{:else if sleeve}
+  <img class:detail-cover={current} alt="" decoding="async" {@attach generatedCover(sleeve.id, sleeve.title, 'tile', cover)} />
 {:else}
   <span class="empty-art" class:detail-cover={current} role="img" aria-label="Artwork unavailable for {label}">{position}</span>
 {/if}

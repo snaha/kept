@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { generatedCover, trackSleeve } from './sleeves.svelte'
+  import { hasRemix } from './sleeve-preferences.svelte'
   import Icon from './ui/icon.svelte';
   import Slider from './ui/slider.svelte';
   import { tick } from 'svelte';
@@ -172,8 +174,11 @@
       <button class="bar-toggle" onclick={showAlbum} aria-label={barLabel} title={player.song ? barLabel : undefined}
         aria-disabled={!playingAlbum} tabindex={playingAlbum ? 0 : -1} aria-expanded={showingCollection} aria-controls="album-view"></button>
       {#if player.song}
+        {@const sleeve = trackSleeve(player.song)}
         <span class="left">
-          {#if thumbnail}<img src={thumbnail} alt="" onerror={coverFailed} />
+          {#if sleeve && (!playingCover || hasRemix(sleeve.id))}
+            <img alt="" decoding="async" {@attach generatedCover(sleeve.id, sleeve.title, 'bar', playingCover)} />
+          {:else if thumbnail}<img src={thumbnail} alt="" onerror={coverFailed} />
           {:else}<span class="cover-fallback" aria-hidden="true"></span>{/if}
           <span class="meta">
             <b>{player.song.title}</b>

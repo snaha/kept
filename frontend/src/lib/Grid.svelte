@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { generatedCover, noteCoverScroll } from './sleeves.svelte'
+  import { hasRemix } from './sleeve-preferences.svelte'
   import { wideQueue } from './queue-layout'
   import { keyboardScope } from './keyboard';
   import { onDestroy, onMount, untrack, tick } from 'svelte';
@@ -531,7 +533,9 @@
   }
   onDestroy(() => { clearTimeout(leaveTimer); clearTimeout(scrollRevealTimer); });
   function onscroll(e: Event) {
+    if (disposed) return
     const next = (e.currentTarget as HTMLElement).scrollTop;
+    noteCoverScroll(next - scrollTop, rowStep)
     if (next < scrollTop && next <= 4) revealAtTop();
     scrollTop = next;
   }
@@ -626,19 +630,23 @@
 {/snippet}
 
 {#snippet collectionCard(t: Tile, index = -1)}
+      {@const cover = t.kind !== 'artist' && hasRemix(t.id) ? '' : t.cover}
       {@const playback = collectionPlayback(t)}
-      <div class="tile-wrap" class:playlist={t.kind === 'playlist'} class:coverless={!t.cover} class:discovered={t.id === discoveryId} class:current={playback.current} class:listening={playback.listening}>
-        <button class="tile" title="{t.title} — {t.sub}" class:glossy-sleeve={gloss && !!t.cover && !extended} class:active={playback.listening} data-collection-id={t.id} onclick={() => { cancelReveal(); library.details = t; player.queueOpen = false; player.view = ''; }} aria-label="Open {t.title} — {t.sub}" aria-current={playback.current ? 'true' : undefined}>
+      <div class="tile-wrap" class:playlist={t.kind === 'playlist'} class:coverless={!cover && t.kind === 'artist'} class:discovered={t.id === discoveryId} class:current={playback.current} class:listening={playback.listening}>
+        <button class="tile" title="{t.title} — {t.sub}" class:glossy-sleeve={gloss && !!cover && !extended} class:active={playback.listening} data-collection-id={t.id} onclick={() => { cancelReveal(); library.details = t; player.queueOpen = false; player.view = ''; }} aria-label="Open {t.title} — {t.sub}" aria-current={playback.current ? 'true' : undefined}>
           {#if extended}
-            <span class="result-art" class:glossy-sleeve={gloss && !!t.cover}>
-              {#if t.cover}<img src={t.cover} alt="" draggable="false" loading="lazy" />{/if}
+            <span class="result-art" class:glossy-sleeve={gloss && !!cover}>
+              {#if cover}<img src={cover} alt="" draggable="false" loading="lazy" />
+              {:else if t.kind !== 'artist'}<img alt="" draggable="false" decoding="async" {@attach generatedCover(t.id, t.title, 'tile', t.cover)} />{/if}
             </span>
             {@render caption(t)}
-          {:else if t.cover && (warmed.has(t.cover) || near(index))}
-            {#key t.cover}
-              <img src={t.cover} alt="" draggable="false" onload={() => warmed.add(t.cover)}
+          {:else if cover && (warmed.has(cover) || near(index))}
+            {#key cover}
+              <img src={cover} alt="" draggable="false" onload={() => warmed.add(cover)}
                 onerror={event => event.currentTarget.setAttribute('hidden', '')} />
             {/key}
+          {:else if !cover && t.kind !== 'artist'}
+            <img alt="" draggable="false" decoding="async" {@attach generatedCover(t.id, t.title, 'tile', t.cover)} />
           {/if}
         </button>
         <div class="tile-play"><CollectionPlayback collection={t} compact ononly={() => onpick(t)} onplay={() => { if (!t.available) library.details = t; else pick(t); }} /></div>

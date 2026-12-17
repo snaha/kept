@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, cleanup } from 'vitest-browser-svelte';
 import { createRawSnippet, tick } from 'svelte';
 import type { SubsonicAPI } from 'subsonic-api';
+import { nextSleeve, sleeveChoice } from './sleeve-choice'
+import { disposeSleeves } from './sleeves.svelte'
+import { coverEditions, printChoice, selectEdition, syncChoices, canSaveCover } from './sleeve-preferences.svelte'
+import { historyTrack } from './listening-history.svelte'
 import { session } from './api.svelte';
 import { library, addCollection, grid, gridFor, playDisplayed, pick, setMode, watchScan, requestScan } from './library.svelte';
 import { catalogSearch, startCatalogSearch, moreCatalogSearch, disposeCatalogSearch, captureCatalogSearch, restoreCatalogSearch } from './catalog-search.svelte';
@@ -400,6 +404,254 @@ describe('component integration and occurrence identity', () => {
     play([{ ...track, cover: '/replacement-queue-cover.png' }]); await tick();
     expect(document.querySelector('.now-playing img.detail-cover')?.getAttribute('src')).toBe('/replacement-queue-cover.png');
   });
+  it('keeps old five-style choices and cycles through all six sleeves', () => {
+    const id = 'local:album:album-2'
+    expect(sleeveChoice(id, '').style).toBe('silk')
+    expect(sleeveChoice(id, '2:prism')).toEqual({ version: 2, style: 'silk' })
+    let saved = '7'
+    const cycle = ['press', 'jazz', 'exposure', 'silk', 'landscape', 'orbit', 'press']
+    for (const style of cycle) {
+      expect(sleeveChoice(id, saved).style).toBe(style)
+      saved = nextSleeve(id, saved)
+    }
+  })
+
+  it('shares generated album art, saves regeneration and keeps the playing occurrence', async () => {
+    const alias = 'local:album:server-alias'
+    const previous = library.albumIdentities
+    library.albumIdentities = new Map([[alias, tile]])
+    const song = historyTrack({ ...track, album: tile.title, albumId: alias })
+    play([song])
+    const occurrence = player.song?.queueEntryId
+    const options = createRawSnippet(() => ({ render: () => '<span></span>' }))
+    render(Queue, { onclose: () => {}, options })
+    render(CollectionDetails, { tile, onclose: () => {} })
+    const image = document.querySelector<HTMLImageElement>('.generated img')!
+    const current = document.querySelector<HTMLImageElement>('.now-playing img.detail-cover')!
+    const change = document.querySelector<HTMLButtonElement>('.regenerate')!
+    await vi.waitFor(() => expect(image.naturalWidth).toBeGreaterThan(0))
+    const first = image.src
+    await vi.waitFor(() => expect(current.naturalWidth).toBeGreaterThan(0))
+    const small = current.src
+    expect(image.naturalWidth).toBe(current.naturalWidth * 2)
+    change.click()
+    await tick()
+    change.click()
+    await vi.waitFor(() => expect(image.src).not.toBe(first))
+    await vi.waitFor(() => expect(current.src).not.toBe(small))
+    await image.decode()
+    expect(player.song?.queueEntryId).toBe(occurrence)
+    const chosen = image.src
+    const bytes = await (await fetch(chosen)).arrayBuffer()
+    const account = session.username
+    const key = 'music.sleeve.v1:' + JSON.stringify([session.base, account, tile.id])
+    expect(localStorage.getItem(key)).toMatch(/^2:[a-z]+$/)
+    session.username = crypto.randomUUID()
+    await vi.waitFor(() => expect(image.src).toBe(first))
+    session.username = account
+    await vi.waitFor(() => expect(image.src).toBe(chosen))
+    cleanup()
+    disposeSleeves()
+    render(CollectionDetails, { tile, onclose: () => {} })
+    const restored = document.querySelector<HTMLImageElement>('.generated img')!
+    await vi.waitFor(() => expect(restored.naturalWidth).toBeGreaterThan(0))
+    expect(restored.src).not.toBe(chosen)
+    const restoredBytes = await (await fetch(restored.src)).arrayBuffer()
+    expect(new Uint8Array(restoredBytes)).toEqual(new Uint8Array(bytes))
+    localStorage.removeItem(key)
+    library.albumIdentities = previous
+  })
+
+  it('drops a stale print when the worker fails and retries the next generation', async () => {
+    render(CollectionDetails, { tile, onclose: () => {} })
+    const image = document.querySelector<HTMLImageElement>('.generated img')!
+    const change = document.querySelector<HTMLButtonElement>('.regenerate')!
+    const label = image.alt
+    await vi.waitFor(() => expect(image.naturalWidth).toBeGreaterThan(0))
+    const first = image.src
+    vi.spyOn(Worker.prototype, 'postMessage').mockImplementationOnce(() => { throw new Error('Unavailable') })
+    change.click()
+    await vi.waitFor(() => expect(image.alt).toBe(tile.title))
+    expect(image.hasAttribute('src')).toBe(false)
+    change.click()
+    await vi.waitFor(() => expect(image.naturalWidth).toBeGreaterThan(0))
+    expect(image.src).not.toBe(first)
+    expect(image.alt).toBe(label)
+    localStorage.removeItem('music.sleeve.v1:' + JSON.stringify([session.base, session.username, tile.id]))
+  })
+
+  it('regenerates a coverless playlist using its own title', async () => {
+    const playlist: Collection = { ...tile, id: 'local:playlist:a', kind: 'playlist', title: 'Evening set' }
+    render(CollectionDetails, { tile: playlist, onclose: () => {} })
+    const image = document.querySelector<HTMLImageElement>('.generated img')!
+    await vi.waitFor(() => expect(image.naturalWidth).toBeGreaterThan(0))
+    expect(image.alt).toContain(playlist.title)
+    const original = image.src
+    document.querySelector<HTMLButtonElement>('[aria-label="Regenerate playlist cover"]')!.click()
+    await vi.waitFor(() => expect(image.src).not.toBe(original))
+    localStorage.removeItem('music.sleeve.v1:' + JSON.stringify([session.base, session.username, playlist.id]))
+  })
+
+  it('leaves a real cover alone and cancels an unmounted sleeve', async () => {
+    render(CollectionDetails, { tile, onclose: () => {} })
+    const stale = document.querySelector<HTMLImageElement>('.generated img')!
+    cleanup()
+    render(CollectionDetails, { tile: { ...tile, cover: '/cover.png' }, onclose: () => {} })
+    await new Promise(requestAnimationFrame)
+    expect(stale.hasAttribute('src')).toBe(false)
+    expect(document.querySelector('.regenerate')).toBeNull()
+  })
+
+  it('restores real artwork when a remix fails to render', async () => {
+    const album = { ...tile, cover: document.createElement('canvas').toDataURL() }
+    try {
+      render(CollectionDetails, { tile: album, onclose: () => {} })
+      vi.spyOn(Worker.prototype, 'postMessage').mockImplementationOnce(() => { throw new Error('Unavailable') })
+      document.querySelector<HTMLButtonElement>('.remix')!.click()
+      await vi.waitFor(() => expect(document.querySelector<HTMLImageElement>('.generated img')?.src).toBe(album.cover))
+    } finally {
+      localStorage.removeItem('music.remixes.v1:' + JSON.stringify([session.base, session.username]))
+      disposeSleeves()
+    }
+  })
+
+  it('retains other tabs’ remixes and only tints editions created after sampling', () => {
+    const key = 'music.remixes.v1:' + JSON.stringify([session.base, session.username])
+    const other = 'local:album:other'
+    try {
+      coverEditions(tile.id)
+      localStorage.setItem(key, JSON.stringify({ [other]: { latest: 1, current: 1 } }))
+      selectEdition(tile.id, 'new')
+      selectEdition(tile.id, 'new', 120)
+      expect(coverEditions(other)?.current).toBe(1)
+      expect(printChoice(tile.id, coverEditions(tile.id))).toMatchObject({ hue: 120 })
+      selectEdition(tile.id, 1)
+      expect(printChoice(tile.id, coverEditions(tile.id))).toMatchObject({ hue: undefined })
+      const saved = JSON.parse(localStorage.getItem(key)!)
+      expect(saved[other].current).toBe(1)
+      saved[other].current = 0
+      localStorage.setItem(key, JSON.stringify(saved))
+      syncChoices(new StorageEvent('storage', { key }))
+      expect(coverEditions(other)?.current).toBe(0)
+    } finally {
+      localStorage.removeItem(key)
+      disposeSleeves()
+    }
+  })
+
+  it('keeps unsaved editions when storage recovers on the next remix', () => {
+    const key = 'music.remixes.v1:' + JSON.stringify([session.base, session.username])
+    try {
+      selectEdition(tile.id, 'new')
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('Full') })
+      selectEdition(tile.id, 'new')
+      selectEdition(tile.id, 'new')
+      expect(JSON.parse(localStorage.getItem(key)!)[tile.id].latest).toBe(3)
+    } finally {
+      localStorage.removeItem(key)
+      disposeSleeves()
+    }
+  })
+
+  it('does not save a Spotify remix before the account resolves', () => {
+    const previous = spotify.account
+    const id = 'spotify:playlist:unresolved'
+    try {
+      spotify.account = ''
+      expect(canSaveCover(id)).toBe(false)
+      selectEdition(id, 'new')
+      expect(coverEditions(id)).toBeUndefined()
+    } finally {
+      spotify.account = previous
+    }
+  })
+
+  it('remixes a local cover with its hue and recalls every edition after reload', async () => {
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = '#f00'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    const album = { ...tile, cover: canvas.toDataURL() }
+    const key = 'music.remixes.v1:' + JSON.stringify([session.base, session.username])
+    const detail = () => document.querySelector<HTMLImageElement>('.album-art img.detail-cover, .generated img')!
+    const click = async (selector: string) => {
+      document.querySelector<HTMLButtonElement>(selector)!.click()
+      await tick()
+    }
+    try {
+      render(Grid, { tiles: [album], onpick: pick, hidden: false })
+      render(CollectionDetails, { tile: album, onclose: () => {} })
+      await detail().decode()
+      await click('.remix')
+      expect(coverEditions(album.id)?.hue).toBe(0)
+      await vi.waitFor(() => expect(detail().naturalWidth).toBeGreaterThan(0))
+      const first = detail().src
+      await vi.waitFor(() => expect(document.querySelector<HTMLImageElement>('.tile img')?.src).toMatch(/^blob:/))
+      await click('.remix')
+      await vi.waitFor(() => expect(detail().src).not.toBe(first))
+      await click('[aria-label="Previous cover"]')
+      expect(detail().src).toBe(first)
+      await click('[aria-label="Original cover"]')
+      expect(detail().src).toBe(album.cover)
+      expect(document.querySelector<HTMLImageElement>('.tile img')?.src).toBe(album.cover)
+      cleanup()
+      disposeSleeves()
+      render(CollectionDetails, { tile: album, onclose: () => {} })
+      expect(detail().src).toBe(album.cover)
+      await click('[aria-label="Next cover"]')
+      await vi.waitFor(() => expect(detail().naturalWidth).toBeGreaterThan(0))
+      expect(coverEditions(album.id)).toEqual({ current: 1, latest: 2, hue: 0 })
+      const before = await (await fetch(detail().src)).blob()
+      cleanup()
+      disposeSleeves()
+      render(CollectionDetails, { tile: album, onclose: () => {} })
+      await vi.waitFor(() => expect(detail().naturalWidth).toBeGreaterThan(0))
+      const after = await (await fetch(detail().src)).blob()
+      expect(new Uint8Array(await after.arrayBuffer())).toEqual(new Uint8Array(await before.arrayBuffer()))
+      await click('.remix')
+      const pending = detail()
+      await click('[aria-label="Original cover"]')
+      await new Promise(requestAnimationFrame)
+      expect(pending.hasAttribute('src')).toBe(false)
+      expect(detail().src).toBe(album.cover)
+    } finally {
+      localStorage.removeItem(key)
+    }
+  })
+
+  it('keeps a Spotify playlist remix private to its account and restores track artwork', async () => {
+    const playlist: Collection = { ...tile, id: 'spotify:playlist:test', source: 'spotify', kind: 'playlist', cover: '/fixture.png' }
+    const previous = spotify.account
+    const account = crypto.randomUUID()
+    spotify.account = account
+    spotify.connected = true
+    vi.stubGlobal('musicSpotify', { library: async () => ({ tracks: [] }) })
+    try {
+      const song = { ...track, source: 'spotify' as const, playbackOrigin: playlist, cover: document.createElement('canvas').toDataURL() }
+      player.queue = [song]
+      player.index = 0
+      render(Bar, { hidden: false })
+      render(CollectionDetails, { tile: playlist, onclose: () => {} })
+      const bar = () => document.querySelector<HTMLImageElement>('.bar .left img')?.getAttribute('src')
+      document.querySelector<HTMLButtonElement>('.remix')!.click()
+      await vi.waitFor(() => expect(bar()).toMatch(/^blob:/))
+      const chosen = bar()
+      spotify.account = crypto.randomUUID()
+      await tick()
+      expect(bar()).toBe(song.cover)
+      spotify.account = account
+      await tick()
+      expect(bar()).toBe(chosen)
+      document.querySelector<HTMLButtonElement>('[aria-label="Original cover"]')!.click()
+      await tick()
+      expect(bar()).toBe(song.cover)
+    } finally {
+      spotify.connected = false
+      spotify.account = previous
+      localStorage.removeItem('music.remixes.v1:' + JSON.stringify(['spotify', account]))
+    }
+  })
+
   it('replaces failed album artwork with an accessible placeholder', async () => {
     render(CollectionDetails, { tile: { ...tile, cover: '/invalid-album-cover.png' }, onclose: () => {} }); await tick();
     const image = document.querySelector<HTMLImageElement>('.album-view img.detail-cover')!;
@@ -1256,6 +1508,41 @@ it('cancels the scrub preview when the queue occurrence changes', async () => {
   expect(slider.getAttribute('aria-valuenow')).toBe('0')
   slider.dispatchEvent(new PointerEvent('pointerup', pointer))
   expect(player.time).toBe(0)
+})
+
+it('scopes a generated Spotify playlist sleeve to the connected account and shares it with unillustrated tracks', async () => {
+  const playlist: Collection = {
+    ...tile, id: 'spotify:playlist:liked', rawId: 'liked', source: 'spotify', kind: 'playlist', title: 'Liked Songs',
+  }
+  const account = crypto.randomUUID()
+  const previous = spotify.account
+  spotify.connected = true
+  spotify.account = account
+  vi.stubGlobal('musicSpotify', { library: async () => ({ tracks: [] }) })
+  try {
+    player.queue = [{ ...track, source: 'spotify', playbackOrigin: playlist }]
+    player.index = 0
+    render(Bar, { hidden: false })
+    render(CollectionDetails, { tile: playlist, onclose: () => {} })
+    const bar = document.querySelector<HTMLImageElement>('.bar .left img')!
+    const detail = document.querySelector<HTMLImageElement>('.generated img')!
+    await vi.waitFor(() => expect(detail.naturalWidth).toBeGreaterThan(0))
+    await vi.waitFor(() => expect(bar.naturalWidth).toBeGreaterThan(0))
+    const initial = bar.src
+    const original = detail.src
+    document.querySelector<HTMLButtonElement>('.regenerate')!.click()
+    await vi.waitFor(() => expect(bar.src).not.toBe(initial))
+    await vi.waitFor(() => expect(detail.src).not.toBe(original))
+    const chosen = detail.src
+    spotify.account = crypto.randomUUID()
+    await vi.waitFor(() => expect(detail.src).toBe(original))
+    spotify.account = account
+    await vi.waitFor(() => expect(detail.src).toBe(chosen))
+  } finally {
+    spotify.connected = false
+    spotify.account = previous
+    localStorage.removeItem('music.sleeve.v1:' + JSON.stringify(['spotify', account, playlist.id]))
+  }
 })
 
 it('upgrades only matching playlist art and shows the playing album in the mini player', async () => {

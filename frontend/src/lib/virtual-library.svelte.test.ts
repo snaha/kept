@@ -10,6 +10,8 @@ import { catalogSource, primePlayback, setCatalogEnabled } from './catalog-sourc
 import { collectionPlayback, disposePlayback, enqueue, play, player, next, prev, setOrder, replayHistory } from './player.svelte'
 import { watchQueueMetadata } from './queue-metadata.svelte'
 import Queue from './Queue.svelte'
+import { trackSleeve } from './sleeves.svelte'
+import { selectEdition } from './sleeve-preferences.svelte'
 import { listeningHistory } from './listening-history.svelte'
 import { playbackResolver, resolveTrackPlayback } from './playback-ref'
 import { albumPlays, catalog, metadata, saveMetadata, syncDecisions, loadCatalog } from './discovery.svelte'
@@ -320,6 +322,21 @@ describe('browse, search and details on the same anchor', () => {
     expect(collectionPlayback(tile).current).toBe(true)
     // pick listed the album once more; starting the track asked nothing further.
     expect(album.mock.calls.length).toBe(asked + 1)
+  })
+
+  it('keeps a remixed catalog sleeve when the playlist uses the server album name and ID', async () => {
+    install()
+    jobs(0)
+    await setMode('albums')
+    const album = tileOf('Record')
+    selectEdition(album.id, 'new')
+    await setMode('playlists')
+    const [song] = await songsOf(tileOf('Mix'))
+    const illustrated = { ...song, cover: '/server-art.png' }
+    expect(trackSleeve(illustrated)).toEqual({ id: album.id, title: album.title })
+    session.api = api()
+    await setMode('playlists')
+    expect(trackSleeve(illustrated)).toBeUndefined()
   })
 
   it('answers to the server ID of an album: playing from a playlist lights the catalog tile, and its plays count', async () => {

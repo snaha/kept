@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { generatedCover, noteCoverScroll } from './sleeves.svelte'
+  import { hasRemix } from './sleeve-preferences.svelte'
   import { onDestroy, onMount, tick, untrack } from 'svelte'
   import type { Collection } from './music'
   import CollectionPlayback from './CollectionPlayback.svelte'
@@ -67,6 +69,7 @@
     cancelAnimationFrame(frame)
     frame = requestAnimationFrame(() => {
       if (disposed || !scroller) return
+      noteCoverScroll(scroller.scrollLeft - position * step, step)
       position = scroller.scrollLeft / step
       const current = tiles[Math.max(0, Math.min(tiles.length - 1, Math.round(position)))]
       if (current) {
@@ -141,7 +144,9 @@
           tabindex={itemIndex === index ? 0 : -1} aria-current={itemIndex === index ? 'true' : undefined}
           aria-label="{itemIndex === index ? 'Open' : 'Select'} {tile.title} — {tile.sub}"
           onclick={() => itemIndex === index ? onopen(tile) : void select(itemIndex)}>
-          {#if tile.cover}<img src={artwork(tile, itemIndex === index)} alt="" draggable="false" />{:else}<span>{tile.title}<small>{tile.sub}</small></span>{/if}
+          {#if tile.cover && !hasRemix(tile.id)}<img src={artwork(tile, itemIndex === index)} alt="" draggable="false" />
+          {:else if tile.kind !== 'artist'}<img alt="" decoding="async" draggable="false" {@attach generatedCover(tile.id, tile.title, 'tile', tile.cover)} />
+          {:else}<span>{tile.title}<small>{tile.sub}</small></span>{/if}
         </button>
       {/each}
     </div>

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { generatedCover } from './sleeves.svelte'
+  import { coverEditions, regenerateCover, selectEdition, canSaveCover } from './sleeve-preferences.svelte'
   import { onMount, tick, untrack } from 'svelte';
   import { fly } from 'svelte/transition';
   import { prefersReducedMotion } from 'svelte/motion';
@@ -7,8 +9,8 @@
   import { session } from './api.svelte';
   import { library, trackPages, pick, addCollection, grid, type Tile } from './library.svelte';
   import { collectionTrackIsCurrent, play, player, toggle, enqueue, setOrder } from './player.svelte';
-  import { artworkPalette, fallbackPalette } from './artwork-palette';
-  import { metadata, saveMetadata } from './discovery.svelte';
+  import { artworkPalette, fallbackPalette, imageHue, cachedHue } from './artwork-palette';
+  import { catalog, coverRevision, metadata, saveMetadata } from './discovery.svelte';
   import CollectionPlayback from './CollectionPlayback.svelte';
   import AlbumTraits from './AlbumTraits.svelte';
   import AlbumReview from './album-review.svelte';
@@ -39,7 +41,7 @@
   let loadedId = '';
   let tracks = $state.raw<Track[]>([]), loading = $state(true), error = $state(''), query = $state(''), actions = $state(false), preferences = $state(untrack(() => startTagging)), reviewing = $state(false), palette = $state(fallbackPalette);
   const coverUrl = $derived.by(() => {
-    if (tile.source === 'local' || !playlist) return tile.cover
+    if (tile.source === 'local' || !playlist || !tile.cover) return tile.cover
     const rendition = tracks.find(track => track.cover && track.coverVariants?.includes(tile.cover))
     if (rendition) return rendition.cover
 
@@ -54,6 +56,19 @@
       ? first.cover : tile.cover
   })
   let coverImage = $derived({ url: coverUrl, failed: false })
+  let original = $state<HTMLImageElement>()
+  const editions = $derived(coverEditions(tile.id))
+  const current = $derived(editions?.current ?? 0)
+  const latest = $derived(editions?.latest ?? 0)
+  function remix() {
+    let hue: number | undefined
+    if (editions?.hue === undefined && tile.source === 'local' && tile.cover) {
+      const cached = catalog.colors[tile.id]
+      hue = cached?.colorRevision === coverRevision(tile) ? cached.hue : cachedHue(tile.cover)
+      if (hue === undefined && original?.naturalWidth && original.getAttribute('src') === tile.cover) hue = imageHue(original)
+    }
+    selectEdition(tile.id, 'new', hue)
+  }
   const shown = $derived(tracks.map((track, index) => ({ track, index })).filter(({ track }) => `${track.title} ${track.artist ?? ''}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())));
   const totalSeconds = $derived(tracks.reduce((sum, track) => sum + (track.duration ?? 0), 0));
   const genreYear = $derived([...info.genres, ...(info.year ? [String(info.year)] : [])].join(' • '));
@@ -154,13 +169,36 @@
   {/snippet}
   {#snippet artwork()}
     <div class="art-stack" class:editing={preferences || reviewing || !!reviewedAsset}>
-      {#if coverImage.url && !coverImage.failed}
-        <img class="detail-cover" class:provider-cover={tile.source !== 'local'} src={coverImage.url} alt="{tile.title} cover" onerror={event => {
-          if (!artworkActive) return;
+      {#if tile.kind !== 'artist' && (current || !coverUrl)}
+        <div class="generated detail-cover">
+          <img alt="Generated cover for {tile.title}" decoding="async" {@attach generatedCover(tile.id, tile.title, 'player', tile.cover)} />
+        </div>
+      {:else if coverImage.url && !coverImage.failed}
+        <img bind:this={original} class="detail-cover" class:provider-cover={tile.source !== 'local'} src={coverImage.url} alt="{tile.title} cover" onerror={event => {
+          if (!artworkActive) return
           if (event.currentTarget.getAttribute('src') !== coverImage.url) return
           coverImage = coverImage.url !== tile.cover ? { url: tile.cover, failed: false } : { ...coverImage, failed: true }
         }} />
       {:else}<div class="no-art detail-cover" role="img" aria-label="Artwork unavailable for {tile.title}">{tile.title}</div>{/if}
+      {#if tile.kind !== 'artist' && canSaveCover(tile.id)}
+        <div class="editions" role="group" aria-label="Cover editions">
+          {#if coverUrl || latest}
+            {#if latest}
+              <button aria-label="Original cover" aria-pressed={current === 0} onclick={() => selectEdition(tile.id, 0)}>
+                {#if tile.cover && !coverImage.failed}<img src={tile.cover} alt="" />{/if}Original
+              </button>
+              <button class="step" aria-label="Previous cover" disabled={!current} onclick={() => selectEdition(tile.id, current - 1)}><Icon name="back" size={16} /></button>
+              <span aria-live="polite">{current ? `№ ${current}` : '—'}</span>
+              <button class="step next" aria-label="Next cover" disabled={current === latest} onclick={() => selectEdition(tile.id, current + 1)}><Icon name="back" size={16} /></button>
+            {/if}
+            <button class="remix" title="Create a new cover in Kept" onclick={remix}><Icon name="shuffle" size={16} />Remix{latest ? '' : ' cover'}</button>
+          {:else}
+            <button class="regenerate" aria-label={playlist ? 'Regenerate playlist cover' : 'Regenerate album cover'} title="Regenerate cover" onclick={() => regenerateCover(tile.id)}>
+              <Icon name="reset" size={18} />Regenerate cover
+            </button>
+          {/if}
+        </div>
+      {/if}
       {#if preferences}
         <div class="tag-panel" bind:this={tagPanel}>
           <AlbumTraits {tile} />
@@ -262,8 +300,25 @@
   .notice { overflow-wrap: anywhere; color: var(--play-muted); margin: 16px 0 0; line-height: 1.6; }
   .art-stack { width: 100%; margin: auto 0; display: flex; flex-direction: column; align-items: center; gap: 16px; min-width: 0; }
   .detail-cover { display: block; width: min(100%, calc(100dvh - var(--botbar, 60px) - 64px)); aspect-ratio: 1; object-fit: contain; border-radius: 2px; }
+  .generated { position: relative; background: var(--cover-blank); }
+  .generated img { display: block; width: 100%; height: 100%; border-radius: inherit; }
   @media (min-width: 701px) {
-    .detail-cover.provider-cover { width: auto; max-width: min(100%, calc(100dvh - var(--botbar, 60px) - 64px)); }
+    .art-stack:not(.editing):has(.editions) .detail-cover { width: min(100%, calc(100dvh - var(--botbar, 60px) - 124px)); }
+    .provider-cover { object-fit: scale-down; }
+  }
+  .editing .editions { display: none; }
+  .editions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px; font-size: 13px; }
+  .editions button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 12px; border: 0; border-radius: 24px; background: var(--play-line); color: inherit; font: inherit; cursor: pointer; }
+  .editions img { width: 24px; height: 24px; object-fit: cover; border-radius: 3px; }
+  .editions .step { width: 44px; padding: 0; background: transparent; }
+  .next { transform: rotate(180deg); }
+  .editions span { min-width: 4em; text-align: center; font-variant-numeric: tabular-nums; }
+  .editions button:disabled { opacity: .35; cursor: default; }
+  .editions button:hover:not(:disabled), .editions button[aria-pressed=true] { box-shadow: inset 0 0 0 1px currentColor; }
+  .editions .remix, .editions .regenerate { color: var(--play-surface); background: var(--play-text); font-weight: 600; }
+  @media (max-width: 380px) {
+    .editions img { display: none; }
+    .editions button { padding: 0 8px; }
   }
   .editing.art-stack { margin: 0; }
   .editing .detail-cover { width: min(128px, 18dvh); height: auto; }
@@ -288,7 +343,8 @@
     .track-search { height: 44px; }
     .track-add { width: 44px; height: 44px; }
     .editing .detail-cover { width: 64px; }
-    .detail-cover { width: 96px; height: 96px; }
+    .art-stack:not(.editing) { padding-top: 32px; }
+    .detail-cover { width: clamp(112px, 20dvh, 176px); }
     .track-row { padding: 8px 4px; }
   }
 </style>
