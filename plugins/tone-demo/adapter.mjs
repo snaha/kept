@@ -10,7 +10,7 @@ const songs = FREQUENCIES.map(hz => ({ id: String(hz), title: `${hz} Hz`, album:
 
 // No account, network or audio files. FFplay generates and plays a low-volume tone.
 /** @type {import('../library-plugin.js').CreateAdapter} */
-export function createAdapter({ signal }) {
+export function createAdapter({ signal }, launch = spawn) {
   let connected = false
   /** @type {import('node:child_process').ChildProcess | undefined} */
   let child
@@ -34,7 +34,7 @@ export function createAdapter({ signal }) {
   async function resume() {
     if (!song || child || !connected || position >= DURATION) return
     signal.throwIfAborted()
-    const processHandle = spawn(process.env.KEPT_FFPLAY || 'ffplay', [
+    const processHandle = launch(process.env.KEPT_FFPLAY || 'ffplay', [
       '-nodisp', '-autoexit', '-loglevel', 'error', '-f', 'lavfi', '-i',
       `sine=frequency=${song.id}:duration=${DURATION - position},volume=0.1`,
     ], { stdio: 'ignore' })
@@ -50,6 +50,7 @@ export function createAdapter({ signal }) {
   }
 
   return {
+    capabilities: { albums: true, playlists: true, seek: true },
     status,
     connect() {
       connected = true

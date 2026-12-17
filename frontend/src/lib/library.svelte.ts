@@ -1,7 +1,7 @@
 import type { ScanStatus } from 'subsonic-api';
 import { ok, session } from './api.svelte';
 import { setOrder, continueQueue, appendToSession, enqueue, play, player, beginCollectionOperation, queueSession, remote, type Grid } from './player.svelte';
-import { type Collection, type Track } from './music';
+import { type Collection, type Source, type Track } from './music';
 import { localCatalog } from './local-catalog';
 export { album, playlist, localTrack } from './local-catalog';
 import { providerFor } from './providers.svelte'
@@ -18,7 +18,7 @@ class LibraryState {
   loading = $state(false);
   artistLoading = $state(false);
   error = $state('');
-  source = $state<'all' | 'local'>('all');
+  source = $state<Source | 'all'>('all')
   scan = $state({ scanning: false, count: 0, checked: false, error: '', pending: false, startError: '' });
   details = $state.raw<Tile | undefined>(undefined)
   // Alias ID -> the ID of the tile that answers to it (see Collection.aliases).

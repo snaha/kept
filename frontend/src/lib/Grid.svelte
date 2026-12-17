@@ -80,7 +80,6 @@
   $effect(() => {
     writePreference('grid.cols', String(cols)); writePreference('grid.gap', String(gap));
     writePreference('covers.only', coversOnly ? '1' : '0'); writePreference('motion', motion ? '1' : '0');
-    writePreference('library.source', library.source);
   });
   let query = $state('');
   let searchInput: HTMLInputElement
@@ -155,25 +154,31 @@
   const DEFAULT_SORT = 'artist';
   let sort = $state(DEFAULT_SORT), sortDirection = $state(1), sortRevision = $state(0), randomSeed = $state(Math.random());
   let showFilter = $state('all');
-  const playlistSources = $derived(providers.filter(provider => provider.state.connected))
-  let playlistFilter = $state('')
-  const selectedProvider = $derived(library.mode === 'playlists' ? playlistSources.find(provider => provider.source === playlistFilter) : undefined)
-  const browseSource = $derived(selectedProvider?.source ?? library.source)
-  let collectionMode = $derived<string>(selectedProvider ? `playlists/${selectedProvider.source}` : library.mode)
-  const collectionOptions = $derived([
+  let collectionMode = $derived<string>(library.mode)
+  const collectionOptions = [
     { value: 'albums', label: 'Albums' },
     { value: 'playlists', label: 'Playlists' },
-    ...playlistSources.map(provider => ({ value: `playlists/${provider.source}`, label: `${provider.state.info.name} playlists` })),
-  ])
-  $effect(() => {
-    if (playlistFilter && !playlistSources.some(provider => provider.source === playlistFilter)) playlistFilter = ''
-  })
+  ]
   function chooseCollection() {
-    const choice = collectionMode
-    playlistFilter = choice.split('/')[1] ?? ''
     showFilter = 'all'
-    changeMode(choice === 'albums' ? 'albums' : 'playlists')
+    changeMode(collectionMode === 'albums' ? 'albums' : 'playlists')
   }
+  const sourceOptions = $derived([
+    { value: 'all', label: 'All sources', disabled: false },
+    { value: 'local', label: 'Kept', disabled: false },
+    ...providers.filter(({ state }) => state.available || state.connected).map(({ source, state }) => {
+      const reason = !state.connected ? 'Not connected' : state.info[library.mode] === false ? `No ${library.mode}` : ''
+      return { value: source, label: reason ? `${state.info.name} · ${reason}` : state.info.name, disabled: !!reason }
+    }),
+  ])
+  const selectedSource = $derived(sourceOptions.find(item => item.value === library.source && !item.disabled))
+  const searchLabel = $derived(library.source === 'all' || !selectedSource ? 'Search all music' : `Search ${selectedSource.label}`)
+  $effect(() => {
+    if (selectedSource) return
+    // A disconnected source cannot keep the remaining library hidden.
+    library.source = 'all'
+    artistFilter = ''
+  })
   let colorOrder = $state.raw<Record<string, number>>({});
   $effect(() => { const tiles = sourceTiles; if (sort === 'color') untrack(() => warmColors(tiles)); });
   function applySort() { colorOrder = Object.fromEntries(sourceTiles.map(tile => [tile.id, catalog.colors[tile.id]?.hue ?? 361])); sortRevision++; filterChanged(); }
@@ -200,7 +205,7 @@
   $effect(() => { const mode = library.mode; untrack(() => { artistFilter = ''; if (mode === 'playlists' && sort === 'recent') sort = 'library'; }); });
   const modeLabels: Record<Mode, string> = { albums: 'Albums', playlists: 'Playlists' };
   const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
-  const sourceTiles = $derived(tiles.filter((t) => browseSource === 'all' || t.source === browseSource));
+  const sourceTiles = $derived(tiles.filter((t) => library.source === 'all' || t.source === library.source));
   let tagId = $state('')
   let tagChoice = $state('')
   function tagAlbum() {
@@ -229,11 +234,11 @@
   const colorsReady = $derived(sourceTiles.filter(tile => tile.cover && catalog.colors[tile.id]?.colorReady && catalog.colors[tile.id]?.colorRevision === coverRevision(tile)).length);
   const artists = $derived([...new Set(sourceTiles.filter((t) => t.kind === 'album').map((t) => t.sub).filter(Boolean))].sort(collator.compare));
   const view = createBrowseView(() => ({
-    tiles, source: browseSource, query, artist: artistFilter, show: showFilter, favoritesOnly, coversOnly,
+    tiles, source: library.source, query, artist: artistFilter, show: showFilter, favoritesOnly, coversOnly,
     sort, direction: sortDirection, randomSeed, colorOrder, digActive: digActive(),
     metadata, score: digScore, tagged: tile => hasTraitReadings(tile.id),
     plays: albumPlays,
-    key: JSON.stringify([library.mode, browseSource, query, artistFilter, sort, sortDirection, sortRevision,
+    key: JSON.stringify([library.mode, library.source, query, artistFilter, sort, sortDirection, sortRevision,
       randomSeed, showFilter, favoritesOnly, coversOnly, dig.moodOn, dig.mood, dig.energy, dig.familiarity, dig.acoustic, dig.vocal]),
   }));
   const shown = $derived(view.collections);
@@ -243,8 +248,12 @@
   onMount(followJobs);
   function filterChanged() { cancelReveal(); previousBrowse = undefined; revealMessage = ''; scrollTop = 0; library.details = undefined; player.view = ''; scroller?.scrollTo({ top: 0 }); }
   function changeMode(mode: Mode) { artistFilter = ''; favoritesOnly = false; filterChanged(); void setMode(mode); }
-  function changeSource() { artistFilter = ''; filterChanged(); }
-  function resetFilters() { playlistFilter = ''; extended = false; query = ''; artistFilter = ''; library.source = 'all'; sort = DEFAULT_SORT; sortDirection = 1; showFilter = 'all'; favoritesOnly = false; coversOnly = false; resetDig(); filterChanged(); }
+  function changeSource() {
+    if (!artists.includes(artistFilter)) artistFilter = ''
+    if (showFilter.startsWith('genre:') && !genres.includes(showFilter.slice('genre:'.length))) showFilter = 'all'
+    filterChanged()
+  }
+  function resetFilters() { extended = false; query = ''; artistFilter = ''; library.source = 'all'; sort = DEFAULT_SORT; sortDirection = 1; showFilter = 'all'; favoritesOnly = false; coversOnly = false; resetDig(); filterChanged(); }
 
   let viewportWidth = $state(innerWidth), viewportHeight = $state(innerHeight), scrollTop = $state(0)
   // Search changes the scrollbar gutters without resizing the outer box.
@@ -516,7 +525,7 @@
   <div class="bar-content">
     <div class="compact-bar">
       {#if !extended}<button class="dig-trigger" disabled={searching} title={searching ? 'Clear search to use Dig' : undefined} aria-label="Dig into your music" aria-expanded={dig.open} aria-controls="dig-controls" class:selected={dig.open || digActive()} onclick={() => { dig.open = !dig.open; toolbar.mode = 'library'; toolbar.selecting = false; }}><Icon name="dig" /><span>Dig{digActive() ? ` · ${shown.length}` : ''}</span></button>{/if}
-      <label class="browse-search"><Icon name="search" /><input type="search" aria-label="Search library" placeholder={extended ? 'Search all music' : library.mode === 'albums' ? 'Filter albums' : 'Filter playlists'} maxlength="500" bind:this={searchInput} value={query} oninput={event => updateQuery(event.currentTarget.value)} onkeydown={searchKeys} aria-keyshortcuts="/ Control+k Meta+k" autocomplete="off" spellcheck="false" /></label>
+      <label class="browse-search"><Icon name="search" /><input type="search" aria-label="Search library" placeholder={extended ? searchLabel : library.mode === 'albums' ? 'Filter albums' : 'Filter playlists'} maxlength="500" bind:this={searchInput} value={query} oninput={event => updateQuery(event.currentTarget.value)} onkeydown={searchKeys} aria-keyshortcuts="/ Control+k Meta+k" autocomplete="off" spellcheck="false" /></label>
       <div class="library-controls" role="group" aria-label="Library filters and sorting">
       {#if extended}
         <div class="collection-filter"><LibrarySelect {covered} label="Search result type" bind:value={searchKind} onchange={() => scroller?.scrollTo({ top: 0 })} options={[{ value: 'all', label: 'All results' }, { value: 'song', label: 'Songs' }, { value: 'album', label: 'Albums' }, { value: 'artist', label: 'Artists' }, { value: 'playlist', label: 'Playlists' }]} /></div>
@@ -532,7 +541,7 @@
       {:else}
       {#if browseLayout === 'grid'}<label class="inline-size"><Icon name="display" /><Slider type="single" min={1} max={10} step={1} value={11 - cols} onValueChange={resizeGrid} aria-label="Grid size" /></label>{/if}
       <div class="bar-modes" class:expanded={toolbar.selecting}>
-        <button class="icon-button" aria-label="Choose toolbar mode" aria-expanded={toolbar.selecting} aria-controls="toolbar-mode-options" title="Display options" onclick={() => (toolbar.selecting = !toolbar.selecting)}><Icon name="filter" /></button>
+        <button class="icon-button" aria-label="Choose toolbar mode" aria-expanded={toolbar.selecting} aria-controls="toolbar-mode-options" class:source-active={library.source !== 'all'} title={library.source === 'all' ? 'Display options' : `Source · ${selectedSource?.label}`} onclick={() => (toolbar.selecting = !toolbar.selecting)}><Icon name="filter" /></button>
         <div class="mode-options" id="toolbar-mode-options" use:keyboardScope={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeModes(); } }} inert={!toolbar.selecting}>
           {#each [['library', 'Library'], ['filters', 'Filters'], ['layout', 'Layout'], ['look', 'Background'], ['theme', 'Theme']] as [mode, label] (mode)}
             <button aria-label={label === 'Filters' ? 'Library filters' : label} aria-pressed={toolbar.mode === mode} onclick={() => showMode(mode as BarMode)}>{label}</button>
@@ -548,7 +557,7 @@
       <div class="matches">
         <strong>{shown.length} {library.mode === 'albums' ? (shown.length === 1 ? 'album' : 'albums') : (shown.length === 1 ? 'playlist' : 'playlists')} matching</strong>
         <span role="status">{otherMatches ? `Also ${otherMatches}` : catalogSearch.loading || catalogSearch.providerLoading ? 'Searching…' : ''}</span>
-        <button onclick={extendSearch} aria-label="Search all music" aria-keyshortcuts="Enter">Search all music <kbd aria-hidden="true">↵</kbd></button>
+        <button onclick={extendSearch} aria-label={searchLabel} aria-keyshortcuts="Enter">{searchLabel} <kbd aria-hidden="true">↵</kbd></button>
       </div>
     {/if}
     {#if dig.open && !searching}<DigPanel matches={shown.length} total={sourceTiles.length} {tagged} {estimated} onrandom={discover}>
@@ -561,6 +570,12 @@
       <div class="secondary-controls"><button class="icon-button" aria-label="Back to library" onclick={() => { toolbar.mode = 'library'; toolbar.selecting = false; }}><Icon name="back" /></button>
       {#if filtersOpen}
         <div class="filter-tray">
+          {#if sourceOptions.length > 2}
+            <div class="source-filter">
+              <span>Source</span>
+              <LibrarySelect {covered} label="Source" bind:value={library.source} onchange={changeSource} options={sourceOptions} />
+            </div>
+          {/if}
           {#if !extended && library.mode === 'albums'}<LibrarySelect {covered} label="Filter by artist" bind:value={artistFilter} onchange={filterChanged} options={[{ value: '', label: 'All artists' }, ...artists.map(name => ({ value: name, label: name }))]} />{/if}
           <Button variant="ghost" size="sm" onclick={resetFilters}><Icon name="reset" /> Reset filters</Button>
           <span class="library-count">{`${shown.length} of ${sourceTiles.length} ${library.mode}`}</span>
@@ -661,7 +676,10 @@
 
 {#if !searching && !shown.length && !library.loading && !library.artistLoading}
   <div class="empty-library" class:dig-empty={dig.open} style:--filter-height="{filterHeight}px" inert={covered}>
-    {#if library.mode === 'playlists'}
+    {#if library.source !== 'all' && !sourceTiles.length}
+      <p>No {library.mode} from {selectedSource?.label} in this view.</p>
+      <button onclick={resetFilters}>Reset filters</button>
+    {:else if library.mode === 'playlists'}
       {#if library.error}
         <h2>Couldn’t load playlists</h2>
         <button onclick={() => void setMode('playlists', true)}>Retry</button>
@@ -779,6 +797,9 @@
   .expanded .mode-options { opacity: 1; visibility: visible; pointer-events: auto; }
   .mode-options button { min-height: 40px; padding: 8px 12px; text-align: left; } .mode-options button[aria-pressed=true] { background: var(--ui-muted); }
   .secondary-controls { display: flex; gap: 12px; align-items: center; padding: 8px 14px; border-top: 1px solid var(--ui-border); }
+  .source-filter { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--ui-text-muted); }
+  .source-active { position: relative; }
+  .source-active::after { content: ''; position: absolute; right: 3px; top: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--ui-accent); }
   .filter-tray, .controls { display: flex; align-items: center; gap: 16px; flex: 1; min-width: 0; flex-wrap: wrap; }
   .library-count { margin-left: auto; color: var(--ui-text-muted); } .slider-control { display: flex; align-items: center; gap: 12px; min-width: 240px; }
   .slider-control :global([data-slot=slider]) { flex: 1; } output { font-variant-numeric: tabular-nums; min-width: 3ch; }
@@ -868,6 +889,7 @@
     .collection-filter { flex: .9; }
     .sort-filter { flex: 1.1; }
     .compact-bar :global(.library-select-field input) { padding-inline: 6px 0; }
+    .source-filter { width: 100%; }
     .secondary-controls { align-items: flex-start; } .filter-tray, .controls { gap: 10px; } .filter-tray :global(.library-select-field) { flex: 1; min-width: 150px; width: auto; } .slider-control { min-width: 0; width: 100%; } .library-count { margin: 0; }
     .mode-options { right: -40px; } .color-status { font-size: 11px; flex-wrap: wrap; justify-content: flex-start; }
     .tile-info { font-size: 11px; }

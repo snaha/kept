@@ -1,0 +1,7 @@
+{
+  "name": "kept-development",
+  "private": true,
+  "scripts": {
+    "validate-plugin": "node --experimental-strip-types plugins/validate.mjs"
+  }
+}

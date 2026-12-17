@@ -38,3 +38,6 @@ desktop/tagsmith-read.js
 # Local agent checkouts and personal settings. Shared skills and settings in .claude/ stay committable.
 .claude/worktrees/
 .claude/settings.local.json
+
+# Root plugin validation scripts
+/node_modules/

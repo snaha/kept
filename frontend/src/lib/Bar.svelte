@@ -3,15 +3,21 @@
   import Slider from './ui/slider.svelte';
   import { tick } from 'svelte';
   import { session } from './api.svelte';
-  import { jumpRandom, next, prev, player, seek, setOrder, setVolume, toggle, type Order } from './player.svelte';
+  import { canSeek, jumpRandom, next, prev, player, seek, setOrder, setVolume, toggle, type Order } from './player.svelte';
   import { canDiscoverMusic, playDisplayed, grid, library, tileIdOf } from './library.svelte';
   import Queue from './Queue.svelte';
   import { artworkPalette, fallbackPalette } from './artwork-palette';
   let palette = $state(fallbackPalette);
-  let failedCover = $state('');
-  const playingCover = $derived(player.song?.cover ?? '');
+
+  const playingCover = $derived(player.song?.cover || player.song?.playbackOrigin?.cover || player.song?.albumInfo?.cover || '')
+  let thumbnail = $derived(playingCover)
+  function coverFailed(event: Event & { currentTarget: Element }) {
+    if (event.currentTarget.getAttribute('src') !== thumbnail) return
+    const fallback = player.song?.playbackOrigin?.cover
+    thumbnail = thumbnail === playingCover && fallback !== thumbnail ? fallback || '' : ''
+  }
   $effect(() => {
-    const cover = playingCover;
+    const cover = player.song?.source === 'local' ? playingCover : ''
     let active = true;
     if (!cover) palette = fallbackPalette;
     artworkPalette(cover).then(value => { if (active) palette = value; });
@@ -99,7 +105,11 @@
   let rememberedLocal = 100;
   function mute() { if (volume > 0) { rememberedLocal = volume; setVolume(0); } else setVolume(rememberedLocal); }
   let scrub = $state<{ pointer: number; entry: string | undefined; fraction: number }>()
-  const displayedTime = $derived(scrub ? scrub.fraction * player.duration : player.time)
+  const seekable = $derived(canSeek())
+  $effect(() => {
+    if (scrub && (!seekable || scrub.entry !== player.song?.queueEntryId)) scrub = undefined
+  })
+  const displayedTime = $derived(scrub && scrub.entry === player.song?.queueEntryId ? scrub.fraction * player.duration : player.time)
   function fractionAt(event: PointerEvent & { currentTarget: HTMLElement }) {
     const bounds = event.currentTarget.getBoundingClientRect()
     return Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width))
@@ -152,7 +162,7 @@
         aria-disabled={!playingAlbum} tabindex={playingAlbum ? 0 : -1} aria-expanded={showingCollection} aria-controls="album-view"></button>
       {#if player.song}
         <span class="left">
-          {#if playingCover && playingCover !== failedCover}<img src={playingCover} alt="" onerror={() => (failedCover = playingCover)} />
+          {#if thumbnail}<img src={thumbnail} alt="" onerror={coverFailed} />
           {:else}<span class="cover-fallback" aria-hidden="true"></span>{/if}
           <span class="meta"><b>{player.song.title}</b> <span>{player.song.artist}{#if player.song.album}{' · '}{player.song.album}{/if}</span></span>
         </span>
@@ -177,21 +187,22 @@
         {#if player.queueOpen}<Icon name="close" />{:else}<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>{/if}
       </button>
       {#if player.song}
-      <div class="progress" role="slider" tabindex="0" aria-label="Seek" aria-valuemin={0} aria-valuemax={player.duration || 0} aria-valuenow={Math.min(displayedTime, player.duration || 0)} aria-valuetext={`${fmt(displayedTime)} of ${fmt(player.duration)}`}
+      <div class="progress" role="slider" aria-disabled={!seekable} tabindex={seekable ? 0 : -1} aria-label="Seek" aria-valuemin={0} aria-valuemax={player.duration || 0} aria-valuenow={Math.min(displayedTime, player.duration || 0)} aria-valuetext={`${fmt(displayedTime)} of ${fmt(player.duration)}`}
         onpointerdown={event => {
-          if (!event.isPrimary || event.button !== 0 || !player.duration) return
+          if (!event.isPrimary || event.button !== 0 || !seekable) return
           event.currentTarget.setPointerCapture(event.pointerId)
           scrub = { pointer: event.pointerId, entry: player.song?.queueEntryId, fraction: fractionAt(event) }
         }}
         onpointermove={event => { if (scrub?.pointer === event.pointerId) scrub.fraction = fractionAt(event) }}
-        onlostpointercapture={() => { scrub = undefined }}
+        onpointercancel={event => { if (scrub?.pointer === event.pointerId) scrub = undefined }}
+        onlostpointercapture={event => { if (scrub?.pointer === event.pointerId) scrub = undefined }}
         onpointerup={event => {
           if (scrub?.pointer !== event.pointerId) return
           const entry = scrub.entry
           scrub = undefined
           if (entry === player.song?.queueEntryId) void seek(fractionAt(event))
         }}
-        onkeydown={(e) => { if (!player.duration || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); e.stopPropagation(); seek(e.key === 'Home' ? 0 : e.key === 'End' ? 1 : (player.time + (e.key === 'ArrowLeft' ? -10 : 10)) / player.duration); }}>
+        onkeydown={(e) => { if (!seekable || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); e.stopPropagation(); seek(e.key === 'Home' ? 0 : e.key === 'End' ? 1 : (player.time + (e.key === 'ArrowLeft' ? -10 : 10)) / player.duration); }}>
         <span class="seek-times"><span>{fmt(displayedTime)}</span><span>−{fmt(Math.max(0, player.duration - displayedTime))}</span></span>
         <i style:width="{player.duration ? (displayedTime / player.duration) * 100 : 0}%"></i>
       </div>
@@ -241,6 +252,7 @@
   .volume button { display: grid; place-items: center; width: 36px; height: 40px; padding: 0; flex-shrink: 0; }
   .volume :global([data-slot=slider]) { flex: 1; width: auto; min-width: 0; } .volume :global([data-slot=slider-track]) { background: #555; height: 3px; } .volume :global([data-slot=slider-range]) { background: #eee; } .volume :global([data-slot=slider-thumb]) { background: #eee; border-color: #eee; width: 9px; height: 9px; }
   .bar .key { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; margin-right: -8px; flex-shrink: 0; } .bar .key svg { width: 20px; height: 20px; }
+  .progress[aria-disabled="true"] { cursor: default; opacity: .6; }
   .progress { touch-action: none; user-select: none; --h: 2px; position: absolute; left: 0; right: 0; top: -9px; height: 18px; cursor: pointer; z-index: 1; }
   .progress::before { content: ''; position: absolute; left: 0; right: 0; top: 9px; height: var(--h); background: #ffffff24; } .progress i { position: absolute; left: 0; top: 9px; height: var(--h); background: #bcbcbc; }
   .progress:hover, .progress:focus-visible { --h: 5px; } .progress:hover i, .progress:focus-visible i { background: #fff; }

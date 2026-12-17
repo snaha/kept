@@ -144,3 +144,10 @@ test('Spotify songs render in their own section, labelled, with play and queue a
   expect(section.querySelector(`[aria-label="Add ${FIRST.title} to queue"]`)).not.toBeNull()
   expect(document.querySelector('header p')?.textContent).toContain('Your music and Spotify')
 })
+
+test('switching to Kept cancels a pending provider search', async () => {
+  startCatalogSearch('moon', 'all')
+  startCatalogSearch('moon', 'local')
+  await settle()
+  expect(search).not.toHaveBeenCalled()
+})

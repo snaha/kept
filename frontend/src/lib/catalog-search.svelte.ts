@@ -79,6 +79,7 @@ class ProviderSearch {
     if (!api || !words.length || !state.info.search || !state.connected || state.signingOut ||
       (source === 'spotify' && query.length > SPOTIFY_SEARCH_MAX_QUERY)) return this.stop()
     const key = JSON.stringify([state.account, query])
+    if (!includes(source) && this.loading) return this.stop()
     if (key === this.key && !retry) return
     if (!includes(source) || navigator.onLine === false) {
       if (key !== this.key) this.stop()

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Combobox } from 'bits-ui';
   let { value = $bindable(''), options, label, covered = false, onchange, portalTarget }: {
-    covered?: boolean; value?: string; options: { value: string; label: string }[]; label: string; onchange?: () => void; portalTarget?: Element;
+    covered?: boolean; value?: string; options: { value: string; label: string; disabled?: boolean }[]; label: string; onchange?: () => void; portalTarget?: Element;
   } = $props();
   let field = $state<HTMLDivElement>()
   let open = $state(false), query = $state('');
@@ -37,7 +37,7 @@
     <Combobox.Content customAnchor={field} class="library-select-menu" sideOffset={6} align="start">
       <Combobox.Viewport>
         {#each matches.slice(0, limit) as item (item.value)}
-          <Combobox.Item value={item.value} label={item.label} class="library-select-item"><span>{item.label}</span><span aria-hidden="true">{selected === item.value ? '✓' : ''}</span></Combobox.Item>
+          <Combobox.Item disabled={item.disabled} value={item.value} label={item.label} class="library-select-item"><span>{item.label}</span><span aria-hidden="true">{selected === item.value ? '✓' : ''}</span></Combobox.Item>
         {/each}
         {#if !matches.length}<p class="library-select-note">No matches</p>{/if}
         {#if matches.length > limit}<button class="library-select-more" onpointerdown={(event) => event.preventDefault()} onclick={() => (limit += PAGE_SIZE)}>Show more · {matches.length - limit} remaining</button>{/if}

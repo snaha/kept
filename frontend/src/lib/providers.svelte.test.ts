@@ -74,3 +74,19 @@ test('equal IDs stay independent in search, playback handoff and disconnect', as
     vi.unstubAllGlobals()
   }
 })
+
+test('the opt-in trace is bounded, omits metadata and clears when disabled', () => {
+  const provider = providerFor('plugin:first')!
+  const limit = 50
+  provider.trace('play', 1)
+  expect(provider.state.timeline).toEqual([])
+  provider.setTracing(true)
+  try {
+    for (let generation = 0; generation <= limit; generation++) provider.trace('confirmed', generation)
+    expect(provider.state.timeline).toHaveLength(limit)
+    expect(provider.state.timeline[0]).toMatch(/^\d+ ms · 1 · confirmed$/)
+  } finally {
+    provider.setTracing(false)
+  }
+  expect(provider.state.timeline).toEqual([])
+})

@@ -47,7 +47,7 @@
       {/if}
     </SettingRow>
     {#if session.connected}
-      <SettingRow label="{name} library" state={session.collectionCount === 1 ? '1 collection' : `${session.collectionCount} collections`} help="Albums and playlists appear in your library until you sign out.">
+      <SettingRow label="{name} library" state={session.collectionCount === 1 ? '1 collection' : `${session.collectionCount} collections`} help="Collections appear in your library until you sign out.">
         {#snippet control()}
           <Button variant="outline" size="sm" disabled={session.refreshing || session.signingOut} onclick={refresh}>{session.refreshing ? 'Refreshing…' : 'Refresh library'}</Button>
         {/snippet}
@@ -66,6 +66,12 @@
           {#if session.devicesError}<p class="setting-error" role="alert">{session.devicesError}</p>{/if}
         </SettingRow>
       {/if}
+      <details class="setting">
+        <summary>Playback diagnostics</summary>
+        <label><input type="checkbox" checked={session.tracing} onchange={event => provider.setTracing(event.currentTarget.checked)} /> Record recent playback events</label>
+        <p class="setting-help">Only timing, command numbers and playback events are kept in memory. Turn off to clear.</p>
+        {#if session.tracing}<pre>{session.timeline.join('\n')}</pre>{/if}
+      </details>
       {#if session.info.search}
         <div class="setting">
           <form class="search" onsubmit={event => { event.preventDefault(); if (query.trim()) void search(query) }}>
@@ -87,6 +93,7 @@
 {/if}
 
 <style>
+  pre { max-height: 12rem; overflow: auto; font-size: 12px; }
   .device { width: 220px; }
   .search { display: flex; align-items: center; gap: 8px; }
   .results { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow: auto; }

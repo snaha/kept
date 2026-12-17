@@ -30,8 +30,7 @@
     tagPanel.scrollIntoView({ block: 'nearest' })
   })
   const info = $derived(metadata(tile));
-  const coverUrl = $derived(tile.cover);
-  let coverImage = $derived({ url: coverUrl, failed: false });
+
   let artworkActive = false;
   onMount(() => { artworkActive = true; return () => { artworkActive = false; }; });
   const requestKey = $derived(`${tile.id}:${tile.available}:${tile.indexing}:${tile.count}:${tile.incomplete}:${library.revision}`);
@@ -39,6 +38,22 @@
   let trackSearch = $state<HTMLInputElement>()
   let loadedId = '';
   let tracks = $state.raw<Track[]>([]), loading = $state(true), error = $state(''), query = $state(''), actions = $state(false), preferences = $state(untrack(() => startTagging)), reviewing = $state(false), palette = $state(fallbackPalette);
+  const coverUrl = $derived.by(() => {
+    if (tile.source === 'local' || !playlist) return tile.cover
+    const rendition = tracks.find(track => track.cover && track.coverVariants?.includes(tile.cover))
+    if (rendition) return rendition.cover
+
+    // An album saved as a playlist can have a separate low-resolution release image.
+    // Wait for all pages so the first album of a mix never takes over its artwork.
+    const first = tracks[0]
+    if (loading || error || !first?.album || !first.cover || tracks.length !== tile.count) return tile.cover
+    const title = tile.title.trim().toLowerCase()
+    const album = first.album.trim().toLowerCase()
+    const namedForAlbum = title === album || [' – ', ' — ', ' - '].some(separator => title.endsWith(separator + album))
+    return namedForAlbum && tracks.every(track => track.album === first.album && track.cover === first.cover)
+      ? first.cover : tile.cover
+  })
+  let coverImage = $derived({ url: coverUrl, failed: false })
   const shown = $derived(tracks.map((track, index) => ({ track, index })).filter(({ track }) => `${track.title} ${track.artist ?? ''}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())));
   const totalSeconds = $derived(tracks.reduce((sum, track) => sum + (track.duration ?? 0), 0));
   const genreYear = $derived([...info.genres, ...(info.year ? [String(info.year)] : [])].join(' • '));
@@ -140,9 +155,10 @@
   {#snippet artwork()}
     <div class="art-stack" class:editing={preferences || reviewing || !!reviewedAsset}>
       {#if coverImage.url && !coverImage.failed}
-        <img class="detail-cover" src={coverImage.url} alt="{tile.title} cover" onerror={event => {
+        <img class="detail-cover" class:provider-cover={tile.source !== 'local'} src={coverImage.url} alt="{tile.title} cover" onerror={event => {
           if (!artworkActive) return;
-          if (event.currentTarget.getAttribute('src') === coverImage.url) coverImage = { ...coverImage, failed: true };
+          if (event.currentTarget.getAttribute('src') !== coverImage.url) return
+          coverImage = coverImage.url !== tile.cover ? { url: tile.cover, failed: false } : { ...coverImage, failed: true }
         }} />
       {:else}<div class="no-art detail-cover" role="img" aria-label="Artwork unavailable for {tile.title}">{tile.title}</div>{/if}
       {#if preferences}
@@ -246,6 +262,9 @@
   .notice { overflow-wrap: anywhere; color: var(--play-muted); margin: 16px 0 0; line-height: 1.6; }
   .art-stack { width: 100%; margin: auto 0; display: flex; flex-direction: column; align-items: center; gap: 16px; min-width: 0; }
   .detail-cover { display: block; width: min(100%, calc(100dvh - var(--botbar, 60px) - 64px)); aspect-ratio: 1; object-fit: contain; border-radius: 2px; }
+  @media (min-width: 701px) {
+    .detail-cover.provider-cover { width: auto; max-width: min(100%, calc(100dvh - var(--botbar, 60px) - 64px)); }
+  }
   .editing.art-stack { margin: 0; }
   .editing .detail-cover { width: min(128px, 18dvh); height: auto; }
   .editing .no-art { display: none; }

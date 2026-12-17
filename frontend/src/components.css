@@ -47,6 +47,7 @@ input[type=search]::-webkit-search-cancel-button {
 .library-select-field button { display: grid; place-items: center; align-self: stretch; flex: 0 0 28px; padding: 0; border: 0; background: transparent; color: var(--ui-text); cursor: pointer; }
 .library-select-menu { z-index: 100; box-sizing: border-box; width: max(152px, var(--bits-combobox-anchor-width)); max-width: calc(100vw - 24px); overflow-wrap: anywhere; max-height: min(360px, var(--bits-combobox-content-available-height)); overflow-y: auto; background: var(--ui-surface); color: var(--ui-text); border: 1px solid var(--ui-border); border-radius: var(--ui-radius); padding: 5px; box-shadow: var(--menu-shadow); font: 14px/1.4 var(--ui-font); }
 .library-select-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 10px; border-radius: 5px; cursor: pointer; }
+.library-select-item[data-disabled] { opacity: .55; cursor: default; }
 .library-select-item[data-highlighted] { background: var(--ui-muted); outline: none; }
 .library-select-item[data-selected] { color: var(--ui-accent); }
 .library-select-note, .library-select-more { padding: 10px; color: #aaa; font: inherit; }

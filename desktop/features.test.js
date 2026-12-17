@@ -86,3 +86,116 @@ test('two plugins own separate IDs and shutdown even when a sibling fails initia
     await dispose()
   }
 })
+
+test('capabilities restrict dispatch and multi-device playback needs an identity', async () => {
+  const command = () => 'device'
+  const service = {
+    capabilities: { seek: false, albums: false, reportsEnd: true },
+    devices: () => [], selectDevice() {}, status: () => ({ connected: true }),
+    connect() {}, disconnect() {}, command, library() { throw new Error('must not dispatch') },
+    playback: () => ({ trackId: 'same', progress: 1, duration: 1, playing: false, ended: true }),
+  }
+  const host = startAdapter('sample', async () => ({
+    manifest: { apiVersion: 1, id: 'sample', name: 'Sample' }, createAdapter: () => service,
+  }), {})
+  try {
+    const plugin = await host.ready
+    const { operations } = host
+    const { info } = await operations.status(plugin)
+    assert.equal(info.playlists, true)
+    assert.equal(info.albums, false)
+    assert.equal(info.seek, false)
+    await assert.rejects(operations.command(plugin, { action: 'seek', value: 1 }), /cannot seek/)
+    await assert.rejects(operations.library(plugin, { kind: 'album', offset: 0 }), /Unsupported/)
+    assert.equal(await operations.playback(plugin), undefined)
+    const snapshot = plugin.playback()
+    plugin.playback = () => ({ ...snapshot, deviceId: 'device' })
+    assert.equal((await operations.playback(plugin)).ended, true)
+  } finally {
+    await host.dispose()
+  }
+})
+
+test('disposal while initialization is pending cannot publish a ready or failed plugin', async () => {
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  let disposals = 0
+  const load = async () => ({
+    manifest: { apiVersion: 1, id: 'pending', name: 'Pending' },
+    createAdapter: () => ({
+      async init() {
+        started.resolve()
+        await release.promise
+      },
+      connect() {}, disconnect() {}, status() {}, library() {}, command() {}, playback() {},
+      dispose() { disposals++ },
+    }),
+  })
+  const host = startAdapter('pending', load, {})
+  await started.promise
+  await host.dispose()
+  release.resolve()
+  await assert.rejects(host.ready, { name: 'AbortError' })
+  assert.equal(load.started, undefined)
+  assert.equal(load.failed, undefined)
+  assert.equal(disposals, 1)
+})
+
+test('plugin track artwork crosses the bridge only as HTTPS URLs', async () => {
+  const cover = 'https://example.invalid/large'
+  const thumb = 'https://example.invalid/small'
+  const song = { id: 'song', title: 'Synthetic', albumId: 'record', track: 2, disc: 1, duration: 1, cover, coverVariants: [thumb, 'file:///private'] }
+  const host = startAdapter('sample', async () => ({
+    manifest: { apiVersion: 1, id: 'sample', name: 'Sample' },
+    createAdapter: () => ({
+      status() {}, connect() {}, disconnect() {}, command() {}, playback() {},
+      library: ({ kind }) => kind === 'albums'
+        ? { collections: [{ id: 'record', title: 'Record', genres: [' Genre ', 'Genre', ''], favorite: true }] }
+        : { tracks: [song, { ...song, track: -1, cover: 'file:///private' }] },
+    }),
+  }), {})
+  try {
+    const { tracks } = await host.operations.library(await host.ready, { kind: 'playlist', id: 'list', offset: 0 })
+    assert.equal(tracks[0].cover, cover)
+    assert.deepEqual(tracks[0].coverVariants, [thumb])
+    assert.equal(tracks[1].cover, undefined)
+    assert.equal(tracks[0].albumId, 'record')
+    assert.equal(tracks[0].track, 2)
+    assert.equal(tracks[0].disc, 1)
+    assert.equal(tracks[1].track, undefined)
+    const { collections } = await host.operations.library(await host.ready, { kind: 'albums', offset: 0 })
+    assert.deepEqual(collections[0].genres, ['Genre'])
+    assert.equal(collections[0].favorite, true)
+  } finally {
+    await host.dispose()
+  }
+})
+
+test('plugin cache policy and conditional library responses cross the bridge explicitly', async () => {
+  const start = cache => startAdapter('sample', async () => ({
+    manifest: { apiVersion: 1, id: 'sample', name: 'Sample' },
+    createAdapter: () => ({
+      capabilities: { cache },
+      status: () => ({ connected: true }), connect() {}, disconnect() {}, command() {}, playback() {},
+      library: ({ validator }) => validator ? { unchanged: true }
+        : { validator: 'token', collections: [{ id: 'list', revision: 'v1', title: 'List' }] },
+    }),
+  }), {})
+  const invalid = start({ collectionsMs: -1 })
+  await assert.rejects(invalid.ready, /Invalid cache policy/)
+  await invalid.dispose()
+  const policy = { collectionsMs: 'persistent', tracksMs: 0 }
+  const host = start(policy)
+  try {
+    const service = await host.ready
+    assert.deepEqual((await host.operations.status(service)).info.cache, policy)
+    const request = { kind: 'playlists', offset: 0 }
+    const page = await host.operations.library(service, request)
+    assert.equal(page.collections[0].revision, 'v1')
+    assert.equal(page.validator, 'token')
+    assert.deepEqual(await host.operations.library(service, { ...request, validator: page.validator }), { unchanged: true })
+    await assert.rejects(host.operations.library({ library: () => ({ unchanged: true }) }, request), /validator/)
+  } finally {
+    await host.dispose()
+  }
+})

@@ -15,29 +15,33 @@ export type Context = {
   }
 }
 export type Collection = {
-  id: string; title: string; sub?: string; count?: number; available?: boolean
-  year?: number; addedAt?: string; cover?: string
+  revision?: string; id: string; title: string; sub?: string; count?: number; available?: boolean
+  year?: number; addedAt?: string; cover?: string; genres?: string[]; favorite?: boolean
 }
-export type Song = { id: string; title: string; artist?: string; album?: string; duration: number }
+export type Song = { cover?: string; coverVariants?: string[]; id: string; title: string; artist?: string; album?: string; albumId?: string; track?: number; disc?: number; duration: number }
 export type PageRequest =
-  | { kind: 'albums' | 'playlists'; offset: number }
+  | { kind: 'albums' | 'playlists'; offset: number; validator?: string }
   | { kind: 'album' | 'playlist'; id: string; offset: number }
-export type Page = { next?: number } & ({ collections: Collection[] } | { tracks: Song[] })
-export type Playback = { trackId: string; playing: boolean; progress: number; duration: number; deviceId?: string }
+export type Page = { next?: number } & ({ collections: Collection[]; validator?: string } | { unchanged: true } | { tracks: Song[] })
+export type Retention = number | 'persistent'
+export type CachePolicy = { collectionsMs?: Retention; tracksMs?: Retention; syncIntervalMs?: number; maxSyncPages?: number }
+export type Capabilities = { cache?: CachePolicy; albums?: boolean; playlists?: boolean; seek?: boolean; reportsEnd?: boolean }
+export type Playback = { ended?: boolean; trackId: string; playing: boolean; progress: number; duration: number; deviceId?: string }
 export type Command = ['play', string] | ['pause' | 'resume'] | ['seek', number]
 export type LibraryPlugin = {
+  capabilities?: Capabilities
   init?(): Result<void>
   status(): Result<Status>
   connect(): Result<Status>
   disconnect(): Result<Status>
   library(request: PageRequest): Result<Page>
   command(...args: Command): Result<string | void>
-  playback(): Result<Playback | { retryAfterMs: number } | undefined>
   search?(query: string): Result<Song[]>
   open?(ref: { kind: 'album' | 'playlist' | 'track'; id: string }): Result<void>
   dispose?(): Result<void>
 } & ({
+  playback(): Result<(Playback & { deviceId: string }) | { retryAfterMs: number } | undefined>
   devices(): Result<{ id: string; name: string; type?: string }[]>
   selectDevice(id: string): Result<Status>
-} | { devices?: never; selectDevice?: never })
+} | { playback(): Result<Playback | { retryAfterMs: number } | undefined>; devices?: never; selectDevice?: never })
 export type CreateAdapter = (context: Context) => LibraryPlugin

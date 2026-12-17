@@ -14,6 +14,25 @@ Use **View code** to inspect the exact commit. Choose **Install** and confirm on
 - **Remove** deletes the module and installation records. Sign out in **Online** first to clear credentials. Sign out alone to hide the collection while keeping the plugin available.
 - For a local installation, review its repository and choose **Link**. Kept only links verified, byte-identical modules.
 
+## Shared library and caching
+
+Albums and playlists from connected plugins appear alongside Kept collections. **Library filters → Source** lists Kept and each loaded plugin. Supply collection genres, release year, favorite state and added date when available. For playlist songs, include the raw album ID, disc and track numbers when known. Kept namespaces IDs by provider.
+
+Return a stable unique account ID in connected status. Use an empty ID for anonymous sessions. The library cache is opt-in. Omit a limit or use zero to disable that kind of cache. Only choose `'persistent'` when the provider permits indefinite retention. Finite limits are maximum ages in milliseconds. Kept never downloads audio or artwork into this cache. It stores display metadata including artwork URLs.
+
+```js
+const HALF_HOUR = 1_800_000
+const HOUR = 3_600_000
+const capabilities = {
+  cache: { collectionsMs: 'persistent', tracksMs: HOUR, syncIntervalMs: HALF_HOUR, maxSyncPages: 2 },
+}
+```
+
+- Kept restores the last successful listing for the same profile, plugin and account. It checks for changes on startup, manual refresh and optionally at the configured interval (minimum one minute while visible and online). Sign-out and removal clear the cache. Expired entries are ignored and pruned on startup and periodically.
+- A collection page can return an opaque `validator`. On the next request for that kind and offset, Kept supplies it to the plugin. Return `{ unchanged: true }` only if the entire page including pagination is still valid. Otherwise return the complete replacement page. A failed sync retains the previous complete listing.
+- Supply a collection `revision` that changes on track edits, including reorders. Completed versioned lists persist within the policy limits, up to 40 lists and 5,000 tracks per provider. Unversioned lists get a single in-memory slot until refresh or ten minutes, whichever comes first, subject to the provider limit.
+- `maxSyncPages` opts into refreshing previously opened lists whose revisions changed. Kept fetches at most that many track pages per sync (hard cap ten). Larger lists reload on demand. Omit it to invalidate changed lists without fetching tracks. A partial list never enters the cache.
+
 ## Publish a plugin
 
 Copy the two files in [tone-demo](tone-demo/) as a starting point. Put both files at the root of your repository’s default branch. Use a self-contained `adapter.mjs` as described below and a `kept-plugin.json` matching the module’s exported manifest. Each file must fit within 1 MiB.
@@ -59,7 +78,7 @@ Copy [Tone demo](tone-demo/adapter.mjs) and implement the [typed contract](libra
 
 - Use optional asynchronous `init()` for local setup. `status()`, `connect()` and `disconnect()` return a status. Call `context.onChange(status)` for changes outside those calls, including a revoked grant. Keep startup and module evaluation lightweight. Never perform synchronous network or long CPU work in the main process.
 - Keep secrets out of the renderer, error messages, logs and Git. Create `context.directory` as needed, encrypt tokens with `context.safeStorage` and refuse insecure storage. Open only validated authorization URLs. Limit network access to connected accounts. Disconnect must invalidate pending requests, clear grants and release playback resources.
-- `library({ kind, offset })` returns `{ collections }` for `albums` and `playlists`. For `album` and `playlist` the request also contains the provider's original `id`. Return `{ tracks }` in occurrence order, including repeats. Start at offset zero. Supply a strictly increasing integer `next` only when more pages exist. Use stable nonempty IDs and titles. Supply HTTPS covers only when permitted. Kept namespaces IDs and keeps provider content out of audio analysis.
+- `library({ kind, offset })` returns `{ collections }` for `albums` and `playlists`. For `album` and `playlist` the request also contains the provider's original `id`. Return `{ tracks }` in occurrence order, including repeats. Start at offset zero. Supply a strictly increasing integer `next` only when more pages exist. Use stable nonempty IDs and titles. Supply HTTPS covers only when permitted. For each song, put the largest available album image in `cover` and optional smaller versions of the same artwork in `coverVariants`. Kept can then match a playlist thumbnail to a larger rendition. Kept namespaces IDs and keeps provider content out of audio analysis.
 - `command('play', trackId)`, `command('pause')`, `command('resume')` and `command('seek', seconds)` control playback. Resolve after the action takes effect. Keep pause under one second. A provider with device selection implements both `devices()` and `selectDevice(id)`, reports a selected device in status and returns the actual device ID from Play. Single-output plugins can omit these and return nothing from Play.
 - `playback()` reports the current track ID, state, elapsed time and duration in seconds. Kept polls during playback, normally once per second. Return `undefined` when playback ends or `{ retryAfterMs }` when rate limited. Disable autonomous next-track playback where possible. Kept advances the queue.
 - Optional `search(query)` returns matching tracks. Optional `open({kind, id})` opens a provider page for the collection. Kept shows the matching controls only when implemented.
@@ -74,3 +93,24 @@ pnpm --dir frontend exec tsc --ignoreConfig --allowJs --checkJs --noEmit --targe
 ```
 
 Use a temporary profile with two plugins. Verify equal raw IDs remain separate, repeated playlist entries retain their positions, play hands off without overlap, and sign-out during a delayed refresh hides only that provider. Check restart, failure, seek and cleanup. Use synthetic data for shared tests. Run `pnpm --dir desktop validate` for changes to Kept itself. Real provider access, licensing and device behavior need separate verification.
+
+### Declare capabilities
+
+Set the optional service property `capabilities` on the object returned by `createAdapter`. API v1 defaults to `{ albums: true, playlists: true, seek: true, reportsEnd: false }`. Set unsupported features to false. At least one collection type is required. The host discovers device selection, search and external links from the implemented methods.
+
+Single-output services may omit device identity. Services with device selection must return the actual device ID on Play and in every playback snapshot. Always return seconds, including after a seek. For explicit completion, declare `reportsEnd: true` and return the current track with `playing: false, ended: true` until the host observes it. Otherwise Kept estimates completion using elapsed time and terminal state. A missing observation mid-song gets a bounded recheck. A successful command may take several polls to appear. Keep observations free of side effects and verify the device and track again before stopping playback on disposal.
+
+In Settings → Online, expand Playback diagnostics to record the last 50 events locally. Turn recording off to clear them. Kept records relative times, generation numbers and event names only.
+
+### Run the offline kit
+
+From the Kept repository root with Node 22.13+ and pnpm, run the reference plugin or pass your own checkout.
+
+```sh
+pnpm validate-plugin
+pnpm validate-plugin ../my-library
+```
+
+Only run trusted code. The kit executes the module and test fixture as your user. The temporary profile and fake storage do not sandbox code or disable network access.
+
+Keep a [validation.mjs](tone-demo/validation.mjs) beside your module. Export a synchronous `createFixture(context, module)` that calls `module.createAdapter` with fake network, authorization or audio dependencies. The fixture starts signed out and must never use real credentials or devices. Supply at least one nonempty collection of each enabled kind and a first song longer than two seconds. Make simulated device state immediate for the command checks. The kit loads the published bytes through Kept’s loader, checks both manifests, walks pages, plays, pauses, seeks when supported, resumes, disconnects and disposes. Shared host tests separately simulate delayed and missing replies with a fake clock. The fixture stays in the contributor repository and is never installed by Settings.

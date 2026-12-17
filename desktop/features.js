@@ -41,9 +41,16 @@ function required(value) {
   if (!text(value).trim()) throw new Error('Missing plugin item ID or title')
   return value
 }
+const secureCover = url => typeof url === 'string' && /^https:\/\//.test(url)
 function track(row) {
   return {
     id: required(row.id), title: required(row.title), artist: text(row.artist), album: text(row.album),
+    ...(secureCover(row.cover) ? { cover: row.cover,
+      coverVariants: Array.isArray(row.coverVariants) ? row.coverVariants.filter(secureCover) : [],
+    } : {}),
+    ...(text(row.albumId).trim() ? { albumId: row.albumId } : {}),
+    ...(Number.isSafeInteger(row.track) && row.track > 0 ? { track: row.track } : {}),
+    ...(Number.isSafeInteger(row.disc) && row.disc > 0 ? { disc: row.disc } : {}),
     duration: Number.isFinite(row.duration) && row.duration >= 0 ? row.duration : 0,
   }
 }
@@ -51,12 +58,28 @@ function track(row) {
 function collection(source, kind, row) {
   const rawId = required(source === 'spotify' ? row.rawId : row.id)
   return {
+    ...(text(row.revision) ? { revision: row.revision } : {}),
     source, kind, rawId, id: `${source}:${kind}:${rawId}`, title: required(row.title),
-    sub: text(row.sub), cover: /^https:\/\//.test(text(row.cover)) ? row.cover : '',
+    sub: text(row.sub), cover: secureCover(row.cover) ? row.cover : '',
     count: Number.isSafeInteger(row.count) && row.count >= 0 ? row.count : 0,
     available: row.available !== false, addedAt: text(row.addedAt) || undefined,
+    genres: Array.isArray(row.genres) ? [...new Set(row.genres.map(value => text(value).trim()).filter(Boolean))] : undefined,
+    favorite: row.favorite === true,
     year: Number.isInteger(row.year) ? row.year : undefined,
   }
+}
+
+function cachePolicy(policy) {
+  if (policy === undefined) return
+  if (!policy || typeof policy !== 'object' || Array.isArray(policy)) throw new Error('Invalid cache policy')
+  const result = {}
+  for (const key of ['collectionsMs', 'tracksMs', 'syncIntervalMs', 'maxSyncPages']) {
+    const value = policy[key]
+    if (value === undefined) continue
+    if (((key === 'tracksMs' || key === 'collectionsMs') && value === 'persistent') || (Number.isSafeInteger(value) && value >= 0)) result[key] = value
+    else throw new Error('Invalid cache policy ' + key)
+  }
+  return result
 }
 
 // Each service owns its initialization, subscription and teardown. A broken plugin
@@ -82,11 +105,22 @@ export function startAdapter(id, load, context) {
     })
     instance = provider
     if (!legacy && (!REQUIRED.every(method => typeof provider[method] === 'function') || !!provider.devices !== !!provider.selectDevice)) throw new Error('Incomplete library plugin')
+    const capabilities = { albums: true, playlists: true, seek: true, reportsEnd: false }
+    for (const key of Object.keys(capabilities)) {
+      const value = provider.capabilities?.[key]
+      if (value === undefined) continue
+      if (typeof value !== 'boolean') throw new Error('Invalid plugin capability ' + key)
+      capabilities[key] = value
+    }
+    if (!capabilities.albums && !capabilities.playlists) throw new Error('Plugin needs albums or playlists')
+    const cache = cachePolicy(provider.capabilities?.cache)
     info = {
+      ...capabilities, ...(cache ? { cache } : {}),
       name: legacy ? 'Spotify' : manifest.name,
       devices: !!provider.devices && !!provider.selectDevice, search: !!provider.search, open: !!provider.open,
     }
     await provider.init?.()
+    abort.signal.throwIfAborted()
     load.started = true
     return provider
   })
@@ -103,6 +137,7 @@ export function startAdapter(id, load, context) {
     library: async (provider, request) => {
       const { kind, offset } = request
       if (!['albums', 'playlists', 'album', 'playlist'].includes(kind) || !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid library request')
+      if (!info[kind.endsWith('s') ? kind : kind + 's']) throw new Error('Unsupported collection type')
       let page
       try {
         page = await provider.library(request)
@@ -114,12 +149,17 @@ export function startAdapter(id, load, context) {
       const next = page.next
       if (next !== undefined && (!Number.isSafeInteger(next) || next <= offset)) throw new Error('Invalid next library offset')
       if (kind === 'albums' || kind === 'playlists') {
-        return { next, collections: page.collections.map(row => collection(source, kind.slice(0, -1), row)) }
+        if (page.unchanged === true) {
+          if (!text(request.validator)) throw new Error('Missing library validator')
+          return { unchanged: true }
+        }
+        return { next, ...(text(page.validator) ? { validator: page.validator } : {}), collections: page.collections.map(row => collection(source, kind.slice(0, -1), row)) }
       }
       return { next, tracks: page.tracks.map(track) }
     },
     command: async (provider, { action, value }) => {
       if (!['play', 'pause', 'resume', 'seek'].includes(action)) throw new Error('Invalid playback action')
+      if (action === 'seek' && !info.seek) throw new Error('This plugin cannot seek')
       if (action === 'play') required(value)
       if (action === 'seek' && (!Number.isFinite(value) || value < 0)) throw new Error('Invalid seek time')
       const device = await provider.command(action, value)
@@ -129,9 +169,13 @@ export function startAdapter(id, load, context) {
       const state = await provider.playback()
       if (!state) return undefined
       if (Number.isFinite(state.retryAfterMs)) return { retryAfterMs: state.retryAfterMs }
+      if (info.devices && !text(state.deviceId).trim()) return undefined
+      if (!text(state.trackId).trim() || typeof state.playing !== 'boolean' ||
+          !Number.isFinite(state.progress) || state.progress < 0 || !Number.isFinite(state.duration) || state.duration < 0) return undefined
       return {
-        deviceId: info.devices ? text(state.deviceId) : source, playing: state.playing === true,
-        progress: Number(state.progress) || 0, duration: Number(state.duration) || 0, trackId: text(state.trackId),
+        ended: info.reportsEnd && state.ended === true && !state.playing,
+        deviceId: info.devices ? state.deviceId : source, playing: state.playing === true,
+        progress: state.progress, duration: state.duration, trackId: state.trackId,
       }
     },
   }
@@ -141,6 +185,7 @@ export function startAdapter(id, load, context) {
     await instance?.dispose?.()
   }
   void ready.catch(error => {
+    if (abort.signal.aborted) return
     load.failed = true
     console.error(`Kept: ${id} initialization failed`, error.message)
     void dispose().catch(() => {})

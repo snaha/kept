@@ -97,8 +97,8 @@ test('a skip while spotify is starting supersedes it and stops it before the nex
 test('the adapter reports progress, detects the end of the track and stops watching', async () => {
   const { controller, remote, tick } = setup()
   await controller.play(spotify())
-  remote.state = { deviceId: 'd', playing: true, progress: 5, trackId: SPOTIFY_ID, duration: DURATION }
-  await tick(); assert.deepEqual(remote.progress, [5])
+  remote.state = { deviceId: 'd', playing: true, progress: 4, trackId: SPOTIFY_ID, duration: DURATION }
+  await tick(); assert.deepEqual(remote.progress, [4])
   remote.state = { deviceId: 'd', playing: true, progress: DURATION - 1, trackId: SPOTIFY_ID, duration: DURATION }
   await tick(); assert.deepEqual(remote.ended, [])
   remote.state = { deviceId: 'd', playing: false, progress: 0, trackId: SPOTIFY_ID, duration: DURATION }
@@ -120,7 +120,7 @@ test('another track playing on the device is reported as lost, not as a finished
 test('a pause or resume made on the device reaches the player, mid-track', async () => {
   const { controller, remote, tick } = setup()
   await controller.play(spotify())
-  remote.state = { deviceId: 'd', playing: true, progress: 5, trackId: SPOTIFY_ID, duration: DURATION }
+  remote.state = { deviceId: 'd', playing: true, progress: 4, trackId: SPOTIFY_ID, duration: DURATION }
   await tick()
   remote.state = { deviceId: 'd', playing: false, progress: 6, trackId: SPOTIFY_ID, duration: DURATION }
   await tick(); await tick()
@@ -133,11 +133,11 @@ test('a pause or resume made on the device reaches the player, mid-track', async
 test('the same track handed to another device is reported as lost', async () => {
   const { controller, remote, tick } = setup({ deviceId: 'mine' })
   await controller.play(spotify())
-  remote.state = { deviceId: 'mine', playing: true, progress: 5, trackId: SPOTIFY_ID, duration: DURATION }
+  remote.state = { deviceId: 'mine', playing: true, progress: 4, trackId: SPOTIFY_ID, duration: DURATION }
   await tick(); assert.equal(remote.lost.length, 0)
   remote.state = { deviceId: 'phone', playing: true, progress: 6, trackId: SPOTIFY_ID, duration: DURATION }
   await tick()
-  assert.equal(remote.lost.length, 1); assert.deepEqual(remote.progress, [5])
+  assert.equal(remote.lost.length, 1); assert.deepEqual(remote.progress, [4])
 })
 
 test('history and queue contracts accept mixed local and spotify occurrences', () => {

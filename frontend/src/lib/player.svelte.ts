@@ -7,7 +7,7 @@ import { PlaybackController, type PlaybackAdapter } from './playback-controller'
 import { moveTo, shuffle } from './shuffle';
 import { resolveTrackPlayback, type PlaybackRef } from './playback-ref';
 import { createProviderAdapter } from './provider-adapter';
-import { providers, type Provider } from './providers.svelte'
+import { providerFor, providers, type Provider } from './providers.svelte'
 import type { Track, Collection } from './music';
 import { watchPlaybackActivity } from './playback-activity';
 import { recordHistory, saveHistory, historyTrack, prepareBrowserHistoryPlayback, type ListeningContext, type HistoryEntry } from './listening-history.svelte';
@@ -149,6 +149,7 @@ function playbackFor(provider: Provider) {
     playing(value)
   }
   const adapter = createProviderAdapter({
+    trace: provider.trace,
     name: () => state.info.name,
     commands: {
       command: (action, value) => bridge().command(action, value),
@@ -546,7 +547,7 @@ export function prev() {
   if (remote.send) return remote.send({ type: 'command', name: 'prev' });
   player.requestRevision++; cancelPlayOperations(); player.loadingCollectionId = '';
   cancelRandomLookup();
-  if (player.time > 3) return seek(0);
+  if (player.time > 3 && canSeek()) return seek(0)
   if (player.order === 'shuffle') { if (cursor > 0 && !blocked(player.queue[perm[cursor - 1]])) void start(perm[--cursor]); }
   else if (player.index > 0) void start(player.index - 1);
 }
@@ -572,9 +573,12 @@ export async function toggle() {
   catch (error) { if (mine === intent) fail(error); }
 }
 export function cancelCollectionLoading() { if (remote.send) return remote.send({ type: 'command', name: 'cancel' }); player.requestRevision++; cancelPlayOperations(); player.loadingCollectionId = ''; }
+export function canSeek() {
+  return !!player.song && !!player.duration && !player.pending && providerFor(player.song.source)?.state.info.seek !== false
+}
 export async function seek(fraction: number) {
   if (remote.send) return remote.send({ type: 'command', name: 'seek', value: fraction, entryId: player.song?.queueEntryId ?? '' })
-  if (!player.duration || player.pending || !Number.isFinite(fraction)) return;
+  if (!canSeek() || !Number.isFinite(fraction)) return
   const seconds = Math.max(0, Math.min(1, fraction)) * player.duration;
   player.time = seconds;
   const mine = ++intent;
