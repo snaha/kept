@@ -52,7 +52,8 @@ test('load the distribution and exercise a synthetic account through the desktop
     const service = await host.ready
     const api = host.operations
     assert.equal((await api.status(service)).connected, false)
-    const { connected, info, settings } = await api.connect(service)
+    const { connected, info, settings, error } = await api.connect(service)
+    assert.equal(error, '', error)
     assert.equal(connected, true)
     for (const { key, value } of settings) {
       for (const next of [!value, value]) {

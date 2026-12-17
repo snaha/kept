@@ -260,3 +260,33 @@ test('cached listings retain visibility flags and ignore validators from before 
     await forgetCollections(source)
   }
 })
+
+test('new visibility keys retire stale validators without clearing the last successful view', async () => {
+  const account = 'visibility-change'
+  const status = { info: { ...info, playlists: false }, connected: true, account, deviceId: '', deviceName: '', clientId: '', error: '' }
+  let change!: (next: SpotifyStatus) => void
+  const page = vi.fn(async () => ({ collections: [album], validator: 'previous' }))
+  vi.stubGlobal('musicSpotify', {
+    status: async () => status, library: page,
+    onChange: (listener: typeof change) => { change = listener; return () => {} },
+  })
+  const dispose = initSpotify(mountCollections)
+  try {
+    await vi.waitFor(() => expect(spotify.collectionCount).toBe(1))
+    page.mockClear()
+    page.mockRejectedValueOnce(new Error('offline'))
+    change({ ...status, settings: [{ type: 'toggle', key: 'hide', label: 'Hide restricted', value: true }] })
+    await vi.waitFor(() => expect(spotify.libraryError).toBe('offline'))
+    expect(library.tiles).toEqual([album])
+    page.mockResolvedValueOnce({ collections: [{ ...album, hiddenBy: 'hide' }], validator: 'current' })
+    await refreshSpotifyLibrary()
+    expect(page).toHaveBeenLastCalledWith({ kind: 'albums', offset: 0 })
+    expect(library.tiles).toEqual([])
+    const saved = await providerCache('spotify', account, info.cache, ['hide']).restore()
+    expect(saved?.['albums/0'].validator).toBe('current')
+  } finally {
+    dispose()
+    await forgetCollections('spotify')
+    vi.unstubAllGlobals()
+  }
+})

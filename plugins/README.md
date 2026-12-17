@@ -91,7 +91,7 @@ settings: [{
 
 Implement `setSetting(key, value)` to validate the key and boolean, persist the choice in the plugin directory, then return the updated status. Reject failed writes and keep the previous value. Use `onChange` for changes made outside the switch. The offline kit flips each switch and restores it using the fixture.
 
-Kept accepts up to 24 switches with unique lowercase kebab-case keys (48 characters), plain text labels (100 characters) and optional help (400 characters). Keep keys stable. Never put credentials in settings.
+Kept accepts up to 24 switches with unique lowercase kebab-case keys (48 characters), plain text labels (100 characters) and optional help (400 characters). Keep keys stable. Changes to the set of keys trigger a fresh listing request. Invalid declarations disable the plugin’s switches and show an error while preserving sign-out. Never put credentials in settings.
 
 For visibility filters, attach `hiddenBy: 'hide-restricted'` to matching collections and return all rows regardless of the current value. Kept applies each switch to that plugin’s listing, including cached pages, without reloading or editing the playback queue. Missing or disabled switches leave rows visible. On older hosts you can filter before returning pages, keeping pagination offsets relative to the original provider response.
 

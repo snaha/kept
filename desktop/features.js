@@ -4,7 +4,8 @@ import path from 'node:path'
 
 const ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const MAX_ID_LENGTH = 48
-export const validAdapterId = id => typeof id === 'string' && ID.test(id) && id.length <= MAX_ID_LENGTH && id !== 'local'
+const validKey = key => typeof key === 'string' && key.length <= MAX_ID_LENGTH && ID.test(key)
+export const validAdapterId = id => validKey(id) && id !== 'local'
 const REQUIRED = ['status', 'connect', 'disconnect', 'library', 'command', 'playback']
 
 // Trusted ESM extensions run in the main process. Import exactly the bytes verified here.
@@ -58,7 +59,7 @@ function track(row) {
 function collection(source, kind, row) {
   const rawId = required(source === 'spotify' ? row.rawId : row.id)
   return {
-    ...(text(row.hiddenBy) ? { hiddenBy: row.hiddenBy } : {}),
+    ...(validKey(row.hiddenBy) ? { hiddenBy: row.hiddenBy } : {}),
     ...(text(row.revision) ? { revision: row.revision } : {}),
     source, kind, rawId, id: `${source}:${kind}:${rawId}`, title: required(row.title),
     sub: text(row.sub), cover: secureCover(row.cover) ? row.cover : '',
@@ -83,7 +84,7 @@ function settingsOf(provider, settings) {
     const key = text(row?.key)
     const label = text(row?.label).trim()
     const help = text(row?.help).trim()
-    if (!ID.test(key) || key.length > MAX_ID_LENGTH || keys.has(key) || row.type !== 'toggle' ||
+    if (!validKey(key) || keys.has(key) || row.type !== 'toggle' ||
         typeof row.value !== 'boolean' || !label || label.length > MAX_LABEL || help.length > MAX_HELP) {
       throw new Error('Invalid plugin setting')
     }
@@ -113,11 +114,20 @@ export function startAdapter(id, load, context) {
   const abort = new AbortController()
   let instance
   let info
-  const status = value => ({
-    settings: settingsOf(instance, value.settings),
-    connected: value.connected === true, account: text(value.account), error: text(value.error),
-    clientId: text(value.clientId), deviceId: text(value.deviceId), deviceName: text(value.deviceName), info,
-  })
+  function status(value) {
+    // Optional controls must never prevent a session change reaching Kept.
+    let settings = []
+    let error = text(value.error)
+    try {
+      settings = settingsOf(instance, value.settings)
+    } catch {
+      error ||= 'Invalid plugin settings. Update the plugin to restore its controls.'
+    }
+    return {
+      settings, connected: value.connected === true, account: text(value.account), error,
+      clientId: text(value.clientId), deviceId: text(value.deviceId), deviceName: text(value.deviceName), info,
+    }
+  }
   const ready = Promise.resolve().then(load).then(async ({ manifest, createAdapter }) => {
     abort.signal.throwIfAborted()
     if (manifest?.apiVersion !== 1 || manifest.id !== id || !text(manifest.name).trim()) {

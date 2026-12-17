@@ -310,6 +310,8 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     const policyChanged = status.info && (JSON.stringify(state.info.cache) !== JSON.stringify(status.info.cache) ||
       state.info.albums !== status.info.albums || state.info.playlists !== status.info.playlists)
     const settings = status.settings ?? []
+    const keys = settings.map(item => item.key)
+    const keysChanged = keys.length !== state.settings.length || state.settings.some(item => !keys.includes(item.key))
     const settingsChanged = JSON.stringify(state.settings) !== JSON.stringify(settings)
     state.settings = settings
     if (status.info) state.info = status.info
@@ -320,20 +322,24 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     state.deviceId = status.deviceId
     state.deviceName = status.deviceName
     state.error = status.error
-    if (!status.connected || accountChanged || policyChanged) {
+    const reset = !status.connected || accountChanged || policyChanged
+    if (reset) {
       setTracing(false)
       clearLibrary()
-      if (status.connected) {
-        if (!removed && status.account && state.info.cache) cache = providerCache(source, status.account, { ...state.info.cache }, settings.map(item => item.key))
-        else void forgetCollections(source)
-        void refresh(true)
-      }
       deviceSearch++
       state.findingDevices = false
       state.devicesError = ''
       state.devices = []
       state.results = []
     } else if (settingsChanged) publishVisible()
+    if (status.connected && (reset || keysChanged)) {
+      // A new setting can change the meaning of every cached page. Keep the
+      // current view during revalidation, but never reuse its old validators.
+      listing = {}
+      if (!removed && status.account && state.info.cache) cache = providerCache(source, status.account, { ...state.info.cache }, keys)
+      else void forgetCollections(source)
+      void refresh(reset)
+    }
   }
   const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
   const failure = (error: unknown) => { state.error = errorMessage(error) }

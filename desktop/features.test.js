@@ -237,7 +237,12 @@ test('settings are scoped to declared toggles and collection visibility survives
     const page = await api.library(plugin, { kind: 'albums', offset: 0 })
     assert.equal(page.collections[0].hiddenBy, 'hide')
     settings.push(toggle)
-    await assert.rejects(api.status(plugin), /Invalid plugin setting/)
+    const invalid = await api.status(plugin)
+    assert.match(invalid.error, /Invalid plugin setting/)
+    assert.deepEqual(invalid.settings, [])
+    await assert.rejects(change('hide', true), /Unknown/)
+    service.disconnect = () => ({ connected: false, settings })
+    assert.equal((await api.disconnect(plugin)).connected, false)
   } finally {
     await host.dispose()
   }
