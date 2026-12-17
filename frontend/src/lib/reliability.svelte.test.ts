@@ -630,21 +630,31 @@ describe('component integration and occurrence identity', () => {
       const song = { ...track, source: 'spotify' as const, playbackOrigin: playlist, cover: document.createElement('canvas').toDataURL() }
       player.queue = [song]
       player.index = 0
+      render(Grid, { tiles: [playlist], onpick: pick, hidden: false })
+      const card = () => document.querySelector<HTMLImageElement>('.playlist .tile img')!
+      const original = card()
       render(Bar, { hidden: false })
       render(CollectionDetails, { tile: playlist, onclose: () => {} })
       const bar = () => document.querySelector<HTMLImageElement>('.bar .left img')?.getAttribute('src')
       document.querySelector<HTMLButtonElement>('.remix')!.click()
       await vi.waitFor(() => expect(bar()).toMatch(/^blob:/))
       const chosen = bar()
+      await vi.waitFor(() => expect(card().getAttribute('src')).toBe(chosen))
+      original.dispatchEvent(new Event('load'))
+      original.dispatchEvent(new Event('error'))
+      expect(card().checkVisibility()).toBe(true)
+      expect(card().getAttribute('src')).toBe(chosen)
       spotify.account = crypto.randomUUID()
       await tick()
       expect(bar()).toBe(song.cover)
+      expect(card().getAttribute('src')).toBe(playlist.cover)
       spotify.account = account
       await tick()
       expect(bar()).toBe(chosen)
       document.querySelector<HTMLButtonElement>('[aria-label="Original cover"]')!.click()
       await tick()
       expect(bar()).toBe(song.cover)
+      expect(card().getAttribute('src')).toBe(playlist.cover)
     } finally {
       spotify.connected = false
       spotify.account = previous

@@ -307,6 +307,12 @@
   // clearing src drops the reference, Chromium still finishes the request
   const warmed = new SvelteSet<string>(), loading = new Map<string, HTMLImageElement>();
   let queue: { i: number; u: string }[] = [], workers = 0, disposed = false;
+  // A remix or a refresh can replace the keyed image before load arrives.
+  function rememberCover(image: Element) {
+    if (!image.isConnected || disposed) return
+    const src = image.getAttribute('src')
+    if (src) warmed.add(src)
+  }
   const preload = (u: string) => new Promise<void>((r) => { const i = new Image(); loading.set(u, i); i.onload = i.onerror = () => { loading.delete(u); r(); }; i.src = u; });
   // the scroll position is read when each cover is picked, so the queue follows the user.
   // ponytail: a scan of the queue per pick; sort it by distance once per list if a 10k library makes this show
@@ -642,7 +648,7 @@
             {@render caption(t)}
           {:else if cover && (warmed.has(cover) || near(index))}
             {#key cover}
-              <img src={cover} alt="" draggable="false" onload={() => warmed.add(cover)}
+              <img src={cover} alt="" draggable="false" onload={event => rememberCover(event.currentTarget)}
                 onerror={event => event.currentTarget.setAttribute('hidden', '')} />
             {/key}
           {:else if !cover && t.kind !== 'artist'}
