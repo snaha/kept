@@ -640,6 +640,30 @@ describe('review regressions', () => {
       library.error = ''
     }
   })
+  it('keeps a playlist identifiable when its artwork fails and retries a replacement URL', async () => {
+    localStorage.setItem('grid.details', '0')
+    library.mode = 'playlists'
+    const playlist: Collection = { ...tile, kind: 'playlist', id: 'local:playlist:a', cover: '/missing-art.png' }
+    try {
+      const view = render(Grid, { tiles: [playlist], onpick: () => {}, hidden: false })
+      const caption = document.querySelector<HTMLElement>('.tile-info')!
+      const failed = document.querySelector<HTMLImageElement>('.tile img')!
+      failed.dispatchEvent(new Event('error'))
+      await vi.waitFor(() => {
+        expect(failed.checkVisibility()).toBe(false)
+        expect(getComputedStyle(caption).opacity).toBe('1')
+      })
+      const cover = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
+      await view.rerender({ tiles: [{ ...playlist, cover }] })
+      const replacement = document.querySelector<HTMLImageElement>('.tile img')!
+      await replacement.decode()
+      failed.dispatchEvent(new Event('error'))
+      expect(replacement.checkVisibility()).toBe(true)
+    } finally {
+      library.mode = 'albums'
+      localStorage.removeItem('grid.details')
+    }
+  })
   it.each([
     ['album', '0'], ['album', '1'], ['playlist', '0'], ['playlist', '1'],
   ] as const)('keeps the same horizontal and vertical gap for %s with caption preference %s', async (kind, preference) => {
@@ -660,6 +684,8 @@ describe('review regressions', () => {
       const title = caption.querySelector<HTMLElement>('.tile-title')!
       expect(title.firstChild?.textContent).toBe(tiles[0].title)
       expect(title.querySelector('small')?.textContent).toBe(tile.sub)
+      expect(title.clientWidth).toBeGreaterThan(0)
+      expect(caption.getBoundingClientRect().width).toBeLessThanOrEqual(first.width)
       expect(title.scrollWidth).toBeGreaterThan(title.clientWidth)
       expect(getComputedStyle(title).textOverflow).toBe('ellipsis')
       const labelled = preference === '1'

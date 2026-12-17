@@ -613,7 +613,12 @@
               {#if t.cover}<img src={t.cover} alt="" draggable="false" loading="lazy" />{/if}
             </span>
             {@render caption(t)}
-          {:else if t.cover && (warmed.has(t.cover) || near(index))}<img src={t.cover} alt="" draggable="false" onload={() => warmed.add(t.cover)} />{/if}
+          {:else if t.cover && (warmed.has(t.cover) || near(index))}
+            {#key t.cover}
+              <img src={t.cover} alt="" draggable="false" onload={() => warmed.add(t.cover)}
+                onerror={event => event.currentTarget.setAttribute('hidden', '')} />
+            {/key}
+          {/if}
         </button>
         <div class="tile-play"><CollectionPlayback collection={t} compact ononly={() => onpick(t)} onplay={() => { if (!t.available) library.details = t; else pick(t); }} /></div>
         {#if !extended}{@render caption(t)}{/if}
@@ -818,8 +823,8 @@
 
   }
   .tile { all: unset; display: block; cursor: pointer; position: relative; width: 100%; height: 100%; overflow: hidden; background: #191919; border-radius: 2px; box-shadow: 0 3px 6px #0004; }
-  .coverless .tile, .coverless .result-art { background: var(--cover-blank); }
-  .tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .coverless .tile, .coverless .result-art, .tile:has(> :global(img[hidden])) { background: var(--cover-blank); }
+  .tile img:not([hidden]) { display: block; width: 100%; height: 100%; object-fit: cover; }
   .tile:focus-visible { outline: 2px solid white; outline-offset: 3px; }
   .tile-play { position: absolute; z-index: 3; top: 8px; right: 8px; opacity: 0; pointer-events: none; }
   @container (max-width: 150px) {
@@ -827,7 +832,7 @@
   }
   .tile-wrap:hover .tile-play, .tile-wrap:focus-within .tile-play, .tile-wrap.current .tile-play { opacity: 1; pointer-events: auto; }
   .tile-info { position: absolute; z-index: 2; bottom: 0; left: 0; right: 0; min-height: 50%; box-sizing: border-box; padding: 30px 8px 8px; display: flex; align-items: flex-end; gap: 8px; background: linear-gradient(transparent, #000000b3); color: #fafafa; pointer-events: none; opacity: 0; transition: opacity 120ms ease-out; font: 14px/1.43 var(--ui-font); }
-  .tile-wrap:hover .tile-info, .tile-wrap:focus-within .tile-info, .discovered .tile-info, .coverless .tile-info { opacity: 1; }
+  .tile-wrap:hover .tile-info, .tile-wrap:focus-within .tile-info, .discovered .tile-info, .coverless .tile-info, .tile:has(> :global(img[hidden])) ~ .tile-info { opacity: 1; }
   .tile-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; } .tile-title small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: inherit; font-weight: 400; }
   .discovered { outline: 2px solid var(--ui-text); outline-offset: 3px; }
   .no-filter-results { display: grid; justify-items: center; gap: 8px; margin: 24px auto; font: 14px/1.5 var(--ui-font); color: var(--ui-text); }
