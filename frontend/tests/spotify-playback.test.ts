@@ -114,7 +114,11 @@ test('another track playing on the device is reported as lost, not as a finished
   assert.equal(remote.lost.length, 0)
   const afterStartup = 5
   await tick(afterStartup)
-  assert.equal(remote.lost.length, 1); assert.deepEqual(remote.ended, [])
+  assert.deepEqual(remote.lost, [], 'the settling reply cannot confirm a takeover')
+  await tick()
+  assert.equal(remote.lost.length, 1)
+  assert.match(remote.lost[0], /playing something else/)
+  assert.deepEqual(remote.ended, [])
 })
 
 test('a pause or resume made on the device reaches the player, mid-track', async () => {
