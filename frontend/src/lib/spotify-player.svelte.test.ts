@@ -236,3 +236,20 @@ test('a Pause superseding a local handoff still addresses the outgoing device', 
   expect(command.mock.calls.map(([action]) => action)).toEqual(['play', 'pause', 'pause'])
   expect(player.playing).toBe(false)
 })
+
+test('a delayed startup snapshot and a stop at full duration advance to the next queue entry once', async () => {
+  vi.useFakeTimers()
+  const state = { deviceId: spotify.deviceId, trackId: REMOTE.rawId, playing: true, progress: DURATION - 1, duration: DURATION }
+  const playback = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce(state)
+    .mockResolvedValue({ ...state, progress: DURATION, playing: false })
+  vi.stubGlobal('musicSpotify', { command, playback })
+  const localPlay = vi.spyOn(TestAudio.prototype, 'play')
+  play([REMOTE, LOCAL])
+  await vi.waitFor(() => expect(player.playing).toBe(true))
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  expect(player.error).toBe('')
+  expect(player.song?.id).toBe(REMOTE.id)
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * 2)
+  expect(player.song?.id).toBe(LOCAL.id)
+  expect(localPlay).toHaveBeenCalledOnce()
+})

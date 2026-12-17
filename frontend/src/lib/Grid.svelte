@@ -155,7 +155,25 @@
   const DEFAULT_SORT = 'artist';
   let sort = $state(DEFAULT_SORT), sortDirection = $state(1), sortRevision = $state(0), randomSeed = $state(Math.random());
   let showFilter = $state('all');
-  let collectionMode = $derived<string>(library.mode);
+  const playlistSources = $derived(providers.filter(provider => provider.state.connected))
+  let playlistFilter = $state('')
+  const selectedProvider = $derived(library.mode === 'playlists' ? playlistSources.find(provider => provider.source === playlistFilter) : undefined)
+  const browseSource = $derived(selectedProvider?.source ?? library.source)
+  let collectionMode = $derived<string>(selectedProvider ? `playlists/${selectedProvider.source}` : library.mode)
+  const collectionOptions = $derived([
+    { value: 'albums', label: 'Albums' },
+    { value: 'playlists', label: 'Playlists' },
+    ...playlistSources.map(provider => ({ value: `playlists/${provider.source}`, label: `${provider.state.info.name} playlists` })),
+  ])
+  $effect(() => {
+    if (playlistFilter && !playlistSources.some(provider => provider.source === playlistFilter)) playlistFilter = ''
+  })
+  function chooseCollection() {
+    const choice = collectionMode
+    playlistFilter = choice.split('/')[1] ?? ''
+    showFilter = 'all'
+    changeMode(choice === 'albums' ? 'albums' : 'playlists')
+  }
   let colorOrder = $state.raw<Record<string, number>>({});
   $effect(() => { const tiles = sourceTiles; if (sort === 'color') untrack(() => warmColors(tiles)); });
   function applySort() { colorOrder = Object.fromEntries(sourceTiles.map(tile => [tile.id, catalog.colors[tile.id]?.hue ?? 361])); sortRevision++; filterChanged(); }
@@ -182,7 +200,7 @@
   $effect(() => { const mode = library.mode; untrack(() => { artistFilter = ''; if (mode === 'playlists' && sort === 'recent') sort = 'library'; }); });
   const modeLabels: Record<Mode, string> = { albums: 'Albums', playlists: 'Playlists' };
   const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
-  const sourceTiles = $derived(tiles.filter((t) => library.source === 'all' || t.source === library.source));
+  const sourceTiles = $derived(tiles.filter((t) => browseSource === 'all' || t.source === browseSource));
   let tagId = $state('')
   let tagChoice = $state('')
   function tagAlbum() {
@@ -211,11 +229,11 @@
   const colorsReady = $derived(sourceTiles.filter(tile => tile.cover && catalog.colors[tile.id]?.colorReady && catalog.colors[tile.id]?.colorRevision === coverRevision(tile)).length);
   const artists = $derived([...new Set(sourceTiles.filter((t) => t.kind === 'album').map((t) => t.sub).filter(Boolean))].sort(collator.compare));
   const view = createBrowseView(() => ({
-    tiles, source: library.source, query, artist: artistFilter, show: showFilter, favoritesOnly, coversOnly,
+    tiles, source: browseSource, query, artist: artistFilter, show: showFilter, favoritesOnly, coversOnly,
     sort, direction: sortDirection, randomSeed, colorOrder, digActive: digActive(),
     metadata, score: digScore, tagged: tile => hasTraitReadings(tile.id),
     plays: albumPlays,
-    key: JSON.stringify([library.mode, library.source, query, artistFilter, sort, sortDirection, sortRevision,
+    key: JSON.stringify([library.mode, browseSource, query, artistFilter, sort, sortDirection, sortRevision,
       randomSeed, showFilter, favoritesOnly, coversOnly, dig.moodOn, dig.mood, dig.energy, dig.familiarity, dig.acoustic, dig.vocal]),
   }));
   const shown = $derived(view.collections);
@@ -226,7 +244,7 @@
   function filterChanged() { cancelReveal(); previousBrowse = undefined; revealMessage = ''; scrollTop = 0; library.details = undefined; player.view = ''; scroller?.scrollTo({ top: 0 }); }
   function changeMode(mode: Mode) { artistFilter = ''; favoritesOnly = false; filterChanged(); void setMode(mode); }
   function changeSource() { artistFilter = ''; filterChanged(); }
-  function resetFilters() { extended = false; query = ''; artistFilter = ''; library.source = 'all'; sort = DEFAULT_SORT; sortDirection = 1; showFilter = 'all'; favoritesOnly = false; coversOnly = false; resetDig(); filterChanged(); }
+  function resetFilters() { playlistFilter = ''; extended = false; query = ''; artistFilter = ''; library.source = 'all'; sort = DEFAULT_SORT; sortDirection = 1; showFilter = 'all'; favoritesOnly = false; coversOnly = false; resetDig(); filterChanged(); }
 
   let viewportWidth = $state(innerWidth), viewportHeight = $state(innerHeight), scrollTop = $state(0)
   // Search changes the scrollbar gutters without resizing the outer box.
@@ -504,7 +522,7 @@
         <div class="collection-filter"><LibrarySelect {covered} label="Search result type" bind:value={searchKind} onchange={() => scroller?.scrollTo({ top: 0 })} options={[{ value: 'all', label: 'All results' }, { value: 'song', label: 'Songs' }, { value: 'album', label: 'Albums' }, { value: 'artist', label: 'Artists' }, { value: 'playlist', label: 'Playlists' }]} /></div>
       {:else}
       <div class="show-filter"><LibrarySelect {covered} label="Show music" bind:value={showFilter} onchange={filterChanged} options={[{ value: 'all', label: 'All music' }, { value: 'favorites', label: 'Favorites' }, { value: 'mood', label: 'Tagged for Dig' }, ...genres.map(genre => ({ value: `genre:${genre}`, label: genre }))]} /></div>
-      <div class="collection-filter"><LibrarySelect {covered} label="Collection type" bind:value={collectionMode} onchange={() => { showFilter = 'all'; changeMode(collectionMode as Mode); }} options={[{ value: 'albums', label: 'Albums' }, { value: 'playlists', label: 'Playlists' }]} /></div>
+      <div class="collection-filter"><LibrarySelect {covered} label="Collection type" bind:value={collectionMode} onchange={chooseCollection} options={collectionOptions} /></div>
       <div class="sort-filter"><LibrarySelect {covered} label="Sort library" bind:value={sort} onchange={sortChanged} options={[{ value: 'title', label: library.mode === 'playlists' ? 'Playlist title' : 'Album title' }, { value: 'artist', label: 'Artist name' }, { value: 'year', label: 'Release year' }, { value: 'plays', label: 'Number of plays' }, { value: 'color', label: 'Cover color' }, { value: 'random', label: 'Random order' }, { value: 'recent', label: 'Recently added' }, { value: 'library', label: 'Library order' }]} /></div>
       <button class="sort-direction icon-button" aria-label="Reverse sort order" aria-pressed={sortDirection === -1} disabled={sort === 'random'} title="Reverse sort order" onclick={() => { sortDirection *= -1; applySort(); }}><Icon name="sort" /></button>
       {/if}

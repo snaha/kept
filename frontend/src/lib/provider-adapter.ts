@@ -34,6 +34,8 @@ export type ProviderAdapterOptions = {
 
 const PAUSE_TIMEOUT_MS = 1000
 export const PROVIDER_POLL_MS = 1000
+const SETTLE_MS = 4500
+const POSITION_TOLERANCE_SECONDS = 3
 const END_WINDOW_SECONDS = 2
 const END_JITTER_SECONDS = 0.5
 const MS_PER_SECOND = 1000
@@ -43,12 +45,28 @@ const MAX_TIMER_MS = 2_147_483_647
 export function createProviderAdapter({ name, commands, observer, ready, connected = ready, resolve, pollMs = PROVIDER_POLL_MS, setTimer = (run, ms) => setTimeout(run, ms), clearTimer = handle => clearTimeout(handle as ReturnType<typeof setTimeout>), clock = Date.now }: ProviderAdapterOptions): PlaybackAdapter & { stop(): void } {
   let owner = 0
   let reconciling = false
+  let settlingUntil = 0
+  let seeking = false
   let timer: unknown
   let current: { trackId: string; duration: number; deviceId: string } | undefined
   let last: { progress: number; playing: boolean; at: number } | undefined
 
   const stopPolling = () => { owner++; reconciling = false; clearTimer(timer); timer = undefined; last = undefined }
-  const stop = () => { stopPolling(); current = undefined }
+  const stop = () => {
+    stopPolling()
+    current = undefined
+    settlingUntil = 0
+    seeking = false
+  }
+
+  function follow(progress: number, playing: boolean, checkPosition: boolean) {
+    stopPolling()
+    const at = clock()
+    last = { progress, playing, at }
+    settlingUntil = at + SETTLE_MS
+    seeking = checkPosition
+    if (playing) schedule(owner)
+  }
   const idOf = (track: Track) => {
     const ref = resolve(track)
     return ref?.kind === 'spotify-track' || ref?.kind === 'plugin-track' ? ref.trackId : undefined
@@ -78,13 +96,25 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
       schedule(mine, state.retryAfterMs)
       return
     }
+    // Command acknowledgement can precede the remote player's first matching snapshot.
+    const elapsed = last?.playing ? (clock() - last.at) / MS_PER_SECOND : 0
+    const position = (last?.progress ?? 0) + elapsed
+    const atEnd = !reconciling && last?.playing && expected.duration > 0 && position >= expected.duration - END_JITTER_SECONDS
+    if (!reconciling && clock() < settlingUntil && !atEnd &&
+        (!state?.playing || state.deviceId !== expected.deviceId || state.trackId !== expected.trackId ||
+          (seeking && Math.abs(state.progress - position) > POSITION_TOLERANCE_SECONDS))) {
+      schedule(mine)
+      return
+    }
+    settlingUntil = 0
+    seeking = false
     if (state && state.deviceId !== expected.deviceId) {
       stop()
       observer.lost(`${name()} moved to another device. Press play to take it back.`)
       return
     }
     if (!state || state.trackId !== expected.trackId) {
-      const finished = !reconciling && last?.playing && last.progress + (clock() - last.at) / MS_PER_SECOND >= expected.duration - END_JITTER_SECONDS && expected.duration > 0
+      const finished = atEnd
       if (finished && state?.playing) {
         // The provider autoplayed on the same device. Keep control so the queue can pause it.
         stopPolling()
@@ -96,12 +126,15 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
       }
       return
     }
+    if (state.duration > 0) expected.duration = state.duration
     const recovering = reconciling
     reconciling = false
     if (state.playing) {
       if (recovering || (last && !last.playing)) observer.resumed(state.trackId)
       observer.progress(state.trackId, state.progress, state.duration || expected.duration)
-    } else if (!recovering && last?.playing && expected.duration > 0 && last.progress >= expected.duration - END_WINDOW_SECONDS && state.progress < END_JITTER_SECONDS) {
+    } else if (!recovering && last?.playing && expected.duration > 0 &&
+      (state.progress >= expected.duration - END_JITTER_SECONDS ||
+        (state.progress < END_JITTER_SECONDS && position >= expected.duration - END_WINDOW_SECONDS))) {
       stop(); observer.ended(expected.trackId, false); return
     } else if (last?.playing) observer.paused(state.trackId)
     last = { progress: state.progress, playing: state.playing, at: clock() }
@@ -121,10 +154,8 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
       stop()
       const deviceId = await commands.command('play', trackId)
       if (!deviceId) throw new Error(`${name()} did not confirm a playback device.`)
-      const mine = ++owner
       current = { trackId, duration: track.duration ?? 0, deviceId }
-      last = { progress: 0, playing: true, at: clock() }
-      schedule(mine)
+      follow(0, true, false)
     },
     async pause() {
       const previous = last
@@ -139,6 +170,7 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
             deadline = setTimeout(() => reject(new Error(`${name()} did not confirm the pause.`)), PAUSE_TIMEOUT_MS)
           }),
         ])
+        if (mine === owner && previous) last = { ...previous, playing: false }
       } catch (error) {
         if (mine === owner && current && connected()) {
           last = previous
@@ -151,14 +183,21 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
     async resume() {
       if (!current) return
       await commands.command('resume')
-      if (current) {
-        const progress = last?.progress ?? 0
-        stopPolling()
-        last = { progress, playing: true, at: clock() }
-        schedule(owner)
+      if (current) follow(last?.progress ?? 0, true, true)
+    },
+    async seek(seconds) {
+      if (!current) return
+      const previous = last
+      stopPolling()
+      const mine = owner
+      try {
+        await commands.command('seek', seconds)
+        if (mine === owner) follow(seconds, previous?.playing ?? false, true)
+      } catch (error) {
+        if (mine === owner && previous) follow(previous.progress, previous.playing, false)
+        throw error
       }
     },
-    async seek(seconds) { if (current) await commands.command('seek', seconds) },
     stop,
   }
 }

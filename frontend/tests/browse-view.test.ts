@@ -15,3 +15,17 @@ test('covers-only hides albums without cover art and is off by default', () => {
   assert.deepEqual(selectBrowseCollections(input(false)).map(t => t.id), ['bare', 'covered', 'mix']);
   assert.deepEqual(selectBrowseCollections(input(true)).map(t => t.id), ['covered', 'mix']);
 });
+
+test('a Spotify playlist view includes Liked Songs and filters out local and other provider playlists', () => {
+  const view = input(true)
+  view.source = 'spotify'
+  view.tiles = [
+    tile('mix', 'playlist', ''),
+    { ...tile('other', 'playlist', ''), source: 'plugin:demo' },
+    { ...tile('liked', 'playlist', ''), source: 'spotify', title: 'Liked Songs' },
+    { ...tile('list', 'playlist', ''), source: 'spotify', title: 'Test list' },
+  ]
+  assert.deepEqual(selectBrowseCollections(view).map(item => item.id), ['liked', 'list'])
+  view.query = 'liked'
+  assert.deepEqual(selectBrowseCollections(view).map(item => item.id), ['liked'])
+})

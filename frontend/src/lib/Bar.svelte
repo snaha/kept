@@ -98,6 +98,12 @@
   const volumeSupported = true;
   let rememberedLocal = 100;
   function mute() { if (volume > 0) { rememberedLocal = volume; setVolume(0); } else setVolume(rememberedLocal); }
+  let scrub = $state<{ pointer: number; entry: string | undefined; fraction: number }>()
+  const displayedTime = $derived(scrub ? scrub.fraction * player.duration : player.time)
+  function fractionAt(event: PointerEvent & { currentTarget: HTMLElement }) {
+    const bounds = event.currentTarget.getBoundingClientRect()
+    return Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width))
+  }
 </script>
 
 <svelte:window {onclick} onresize={() => { if (menu) void tick().then(positionMenu); }} />
@@ -171,11 +177,23 @@
         {#if player.queueOpen}<Icon name="close" />{:else}<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>{/if}
       </button>
       {#if player.song}
-      <div class="progress" role="slider" tabindex="0" aria-label="Seek" aria-valuemin={0} aria-valuemax={player.duration || 0} aria-valuenow={Math.min(player.time, player.duration || 0)} aria-valuetext={`${fmt(player.time)} of ${fmt(player.duration)}`}
-        onclick={(e) => { const bounds = e.currentTarget.getBoundingClientRect(); seek((e.clientX - bounds.left) / bounds.width); }}
+      <div class="progress" role="slider" tabindex="0" aria-label="Seek" aria-valuemin={0} aria-valuemax={player.duration || 0} aria-valuenow={Math.min(displayedTime, player.duration || 0)} aria-valuetext={`${fmt(displayedTime)} of ${fmt(player.duration)}`}
+        onpointerdown={event => {
+          if (!event.isPrimary || event.button !== 0 || !player.duration) return
+          event.currentTarget.setPointerCapture(event.pointerId)
+          scrub = { pointer: event.pointerId, entry: player.song?.queueEntryId, fraction: fractionAt(event) }
+        }}
+        onpointermove={event => { if (scrub?.pointer === event.pointerId) scrub.fraction = fractionAt(event) }}
+        onlostpointercapture={() => { scrub = undefined }}
+        onpointerup={event => {
+          if (scrub?.pointer !== event.pointerId) return
+          const entry = scrub.entry
+          scrub = undefined
+          if (entry === player.song?.queueEntryId) void seek(fractionAt(event))
+        }}
         onkeydown={(e) => { if (!player.duration || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); e.stopPropagation(); seek(e.key === 'Home' ? 0 : e.key === 'End' ? 1 : (player.time + (e.key === 'ArrowLeft' ? -10 : 10)) / player.duration); }}>
-        <span class="seek-times"><span>{fmt(player.time)}</span><span>−{fmt(Math.max(0, player.duration - player.time))}</span></span>
-        <i style:width="{player.duration ? (player.time / player.duration) * 100 : 0}%"></i>
+        <span class="seek-times"><span>{fmt(displayedTime)}</span><span>−{fmt(Math.max(0, player.duration - displayedTime))}</span></span>
+        <i style:width="{player.duration ? (displayedTime / player.duration) * 100 : 0}%"></i>
       </div>
       {/if}
     </div>
@@ -223,7 +241,7 @@
   .volume button { display: grid; place-items: center; width: 36px; height: 40px; padding: 0; flex-shrink: 0; }
   .volume :global([data-slot=slider]) { flex: 1; width: auto; min-width: 0; } .volume :global([data-slot=slider-track]) { background: #555; height: 3px; } .volume :global([data-slot=slider-range]) { background: #eee; } .volume :global([data-slot=slider-thumb]) { background: #eee; border-color: #eee; width: 9px; height: 9px; }
   .bar .key { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; margin-right: -8px; flex-shrink: 0; } .bar .key svg { width: 20px; height: 20px; }
-  .progress { --h: 2px; position: absolute; left: 0; right: 0; top: -9px; height: 18px; cursor: pointer; z-index: 1; }
+  .progress { touch-action: none; user-select: none; --h: 2px; position: absolute; left: 0; right: 0; top: -9px; height: 18px; cursor: pointer; z-index: 1; }
   .progress::before { content: ''; position: absolute; left: 0; right: 0; top: 9px; height: var(--h); background: #ffffff24; } .progress i { position: absolute; left: 0; top: 9px; height: var(--h); background: #bcbcbc; }
   .progress:hover, .progress:focus-visible { --h: 5px; } .progress:hover i, .progress:focus-visible i { background: #fff; }
   .seek-times { display: flex; justify-content: space-between; position: absolute; left: 16px; right: 16px; bottom: 14px; font-size: 11px; opacity: 0; pointer-events: none; font-variant-numeric: tabular-nums; } .seek-times span { background: #141414; padding: 2px 5px; border-radius: 2px; } .progress:hover .seek-times, .progress:focus-visible .seek-times { opacity: 1; }

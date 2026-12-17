@@ -111,6 +111,9 @@ test('another track playing on the device is reported as lost, not as a finished
   await controller.play(spotify())
   remote.state = { deviceId: 'd', playing: true, progress: 3, trackId: 'someoneelse', duration: DURATION }
   await tick()
+  assert.equal(remote.lost.length, 0)
+  const afterStartup = 5
+  await tick(afterStartup)
   assert.equal(remote.lost.length, 1); assert.deepEqual(remote.ended, [])
 })
 

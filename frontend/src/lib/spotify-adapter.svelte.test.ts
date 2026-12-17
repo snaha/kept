@@ -104,3 +104,38 @@ test('explicit resume clears pause recovery before the next genuine track ending
   expect(observer.ended).toHaveBeenCalledWith(TRACK_ID, false)
   expect(observer.lost).not.toHaveBeenCalled()
 })
+
+test('start tolerates an empty, previous and paused snapshot before Spotify catches up', async () => {
+  const { adapter, playback, observer } = setup()
+  const state = { deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: 2, duration: TRACK_DURATION }
+  playback.mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce({ ...state, trackId: 'previous' })
+    .mockResolvedValueOnce({ ...state, playing: false })
+    .mockResolvedValue(state)
+  await adapter.start(track)
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * 4)
+  expect(observer.lost).not.toHaveBeenCalled()
+  expect(observer.paused).not.toHaveBeenCalled()
+  expect(observer.progress).toHaveBeenCalledWith(TRACK_ID, 2, TRACK_DURATION)
+})
+
+test('seek drops old polls and keeps the paused position through resume and a terminal stop', async () => {
+  const { adapter, playback, observer } = setup()
+  const state = { deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: TRACK_PROGRESS, duration: TRACK_DURATION }
+  let finish!: (value: ProviderPlayback) => void
+  playback.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    .mockResolvedValueOnce(state)
+    .mockResolvedValueOnce({ ...state, progress: TRACK_DURATION - 1 })
+    .mockResolvedValue({ ...state, playing: false, progress: TRACK_DURATION })
+  await adapter.start(track)
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  await adapter.pause()
+  await adapter.seek(TRACK_DURATION - 2)
+  await adapter.resume()
+  finish(undefined)
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  expect(observer.progress).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * 2)
+  expect(observer.ended).toHaveBeenCalledExactlyOnceWith(TRACK_ID, false)
+  expect(observer.lost).not.toHaveBeenCalled()
+})
