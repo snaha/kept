@@ -110,8 +110,10 @@ test('restores only connected account collections, replaces equal counts and pur
     })
     dispose = initSpotify(mountCollections)
     await vi.waitFor(() => expect(library.tiles).toEqual([album]))
+    library.details = library.tiles[0]
     release()
     await vi.waitFor(() => expect(library.tiles[0]?.title).toBe('Updated'))
+    expect(library.details?.title).toBe('Updated')
     change({ ...status, connected: false, account: '' })
     page.mockRejectedValueOnce(new Error('offline'))
     change(status)

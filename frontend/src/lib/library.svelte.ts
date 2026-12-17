@@ -36,7 +36,7 @@ export const mountedCollections = () => mounted
 export function mountCollections(items: Tile[]) {
   mounted = items
   const selected = library.details
-  if (selected && selected.source !== 'local' && !items.some(tile => tile.id === selected.id)) library.details = undefined
+  if (selected && selected.source !== 'local') library.details = items.find(tile => tile.id === selected.id)
   if (listing) publish(true)
   library.revision++
 }
