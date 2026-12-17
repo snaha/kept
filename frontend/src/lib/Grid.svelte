@@ -47,9 +47,8 @@
   }
   let cols = $state(savedNumber('grid.cols', 6, 1, 10));
   const CAPTION_HEIGHT = 50
-  let details = $state(readPreference('grid.details', readPreference('grid.cols') ? '0' : '1') === '1')
-  const captions = $derived(details && library.mode === 'albums')
-  $effect(() => { writePreference('grid.details', details ? '1' : '0') })
+  let captions = $state(readPreference('grid.details', readPreference('grid.cols') ? '0' : '1') === '1')
+  $effect(() => { writePreference('grid.details', captions ? '1' : '0') })
   let advancedLayout = $state(false);
   let gloss = $state(readPreference('grid.gloss') === '1')
   $effect(() => { writePreference('grid.gloss', gloss ? '1' : '0') })
@@ -584,7 +583,7 @@
         <div class="controls">
           <div class="group" aria-label="Library view"><button aria-pressed={browseLayout === 'grid'} onclick={() => void changeLayout('grid')}>Grid</button><button aria-pressed={browseLayout === 'flow'} onclick={() => void changeLayout('flow')}>Cover Flow</button></div>
           {#if browseLayout === 'grid'}
-          <Button variant="outline" size="sm" aria-pressed={details} onclick={() => (details = !details)}>Album details</Button>
+          <Button variant="outline" size="sm" aria-pressed={captions} onclick={() => (captions = !captions)}>{library.mode === 'albums' ? 'Album details' : 'Playlist details'}</Button>
           {#if advancedLayout}<label class="slider-control"><span>Columns</span><Slider type="single" min={1} max={10} step={1} value={cols} onValueChange={value => (cols = value)} aria-label="Album columns" /><output>{cols}</output></label><label class="slider-control"><span>Gap</span><Slider type="single" min={0} max={160} step={1} value={gap} onValueChange={value => (gap = value)} aria-label="Album spacing" /><output>{gap}</output></label>
           {:else}<label class="slider-control"><span>Grid size</span><Slider type="single" min={1} max={10} step={1} value={11 - cols} onValueChange={resizeGrid} aria-label="Advanced grid size" /><output>{effectiveCols} across</output></label>{/if}
           <Button variant="outline" size="sm" aria-pressed={advancedLayout} onclick={() => (advancedLayout = !advancedLayout)}>{advancedLayout ? 'Simple' : 'Advanced'}</Button>
@@ -601,23 +600,23 @@
   </div>
 </div>
 
+{#snippet caption(t: Tile)}
+  <span class="tile-info"><span class="tile-title">{t.title}<small>{t.sub}{t.source === 'local' ? '' : ` · ${providerName(t.source)}`}</small></span></span>
+{/snippet}
+
 {#snippet collectionCard(t: Tile, index = -1)}
       {@const playback = collectionPlayback(t)}
       <div class="tile-wrap" class:playlist={t.kind === 'playlist'} class:coverless={!t.cover} class:discovered={t.id === discoveryId} class:current={playback.current} class:listening={playback.listening}>
-        <button class="tile" title="{t.title} — {t.sub}" class:glossy-sleeve={gloss && !!t.cover && (!extended || t.kind === 'playlist')} class:active={playback.listening} data-collection-id={t.id} onclick={() => { cancelReveal(); library.details = t; player.queueOpen = false; player.view = ''; }} aria-label="Open {t.title} — {t.sub}" aria-current={playback.current ? 'true' : undefined}>
-          {#if extended && t.kind !== 'playlist'}
+        <button class="tile" title="{t.title} — {t.sub}" class:glossy-sleeve={gloss && !!t.cover && !extended} class:active={playback.listening} data-collection-id={t.id} onclick={() => { cancelReveal(); library.details = t; player.queueOpen = false; player.view = ''; }} aria-label="Open {t.title} — {t.sub}" aria-current={playback.current ? 'true' : undefined}>
+          {#if extended}
             <span class="result-art" class:glossy-sleeve={gloss && !!t.cover}>
               {#if t.cover}<img src={t.cover} alt="" draggable="false" loading="lazy" />{/if}
             </span>
-            <span class="tile-info"><span class="tile-title">{t.title}<small>{t.sub}{t.source === 'local' ? '' : ` · ${providerName(t.source)}`}</small></span></span>
+            {@render caption(t)}
           {:else if t.cover && (warmed.has(t.cover) || near(index))}<img src={t.cover} alt="" draggable="false" onload={() => warmed.add(t.cover)} />{/if}
         </button>
         <div class="tile-play"><CollectionPlayback collection={t} compact ononly={() => onpick(t)} onplay={() => { if (!t.available) library.details = t; else pick(t); }} /></div>
-        {#if t.kind === 'playlist'}
-          <span class="playlist-title" aria-hidden="true">{t.title}{t.source === 'local' ? '' : ` · ${providerName(t.source)}`}</span>
-        {:else if !extended}
-          <div class="tile-info"><span class="tile-title">{t.title}<small>{t.sub}{t.source === 'local' ? '' : ` · ${providerName(t.source)}`}</small></span></div>
-        {/if}
+        {#if !extended}{@render caption(t)}{/if}
       </div>
 {/snippet}
 
@@ -820,20 +819,10 @@
   }
   .tile { all: unset; display: block; cursor: pointer; position: relative; width: 100%; height: 100%; overflow: hidden; background: #191919; border-radius: 2px; box-shadow: 0 3px 6px #0004; }
   .coverless .tile, .coverless .result-art { background: var(--cover-blank); }
-  .playlist .tile { background: repeating-linear-gradient(45deg, #303570 0 2px, #525caa 2px 4px); }
-  .playlist-title {
-    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-    box-sizing: border-box; width: max-content; max-width: 88%; padding: 8px 12px;
-    background: #b6c8ff; color: #141733; pointer-events: none;
-    text-align: center; font: 600 clamp(12px, 8cqw, 18px)/1.25 var(--ui-font);
-    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
-    overflow: hidden; overflow-wrap: anywhere;
-  }
   .tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .tile:focus-visible { outline: 2px solid white; outline-offset: 3px; }
   .tile-play { position: absolute; z-index: 3; top: 8px; right: 8px; opacity: 0; pointer-events: none; }
   @container (max-width: 150px) {
-    .playlist-title { top: 65%; }
     .tile-play { top: 4px; right: 4px; }
   }
   .tile-wrap:hover .tile-play, .tile-wrap:focus-within .tile-play, .tile-wrap.current .tile-play { opacity: 1; pointer-events: auto; }
@@ -900,15 +889,15 @@
     .extended .compact-bar :global(.library-select-field button) { flex-basis: 40px; }
   }
   /* Search captions sit below the sleeve. The wall retains its full-bleed artwork. */
-  .extended .tile-wrap:not(.playlist) { aspect-ratio: auto; align-self: start; }
-  .extended .tile-wrap:not(.playlist) .tile { height: auto; background: transparent; box-shadow: none; }
+  .extended .tile-wrap { aspect-ratio: auto; align-self: start; }
+  .extended .tile-wrap .tile { height: auto; background: transparent; box-shadow: none; }
   .result-art { position: relative; display: block; aspect-ratio: 1; background: #191919; overflow: hidden; border-radius: 2px; }
   .result-art img { position: absolute; inset: 0; }
   .extended .tile-info { position: static; opacity: 1; padding: 8px 0 2px; min-height: 0; background: none; font-size: 13px; }
   .extended .tile-title small { color: var(--ui-text-muted); font-size: 12px; }
-  .extended .tile-wrap:not(.playlist)::after { bottom: auto; aspect-ratio: 1; }
+  .extended .tile-wrap::after { bottom: auto; aspect-ratio: 1; }
   @media (hover: none) {
-    .grid .tile-wrap:not(.playlist) .tile-info { opacity: 1; min-height: 0; padding: 20px 6px 6px; background: linear-gradient(transparent, #000e); }
+    .grid .tile-wrap .tile-info { opacity: 1; min-height: 0; padding: 20px 6px 6px; background: linear-gradient(transparent, #000e); }
     @container (max-width: 115px) { .grid .tile-title small { display: none; } }
   }
   @media (hover: none) { .tile-play { opacity: 1; pointer-events: auto; } }
