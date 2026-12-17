@@ -75,8 +75,23 @@ Fresh creates a new named folder, never clears an existing profile.
 
 ## Share a preview with GitHub Actions
 
-Open **Actions → desktop → Run workflow**, choose a branch, `preview`, and `mac`, `linux` or `both`, and enable **Publish a preview download page**.
-The workflow publishes a prerelease named `preview-<commit>-<run>` containing normal and portable packages, instructions and SHA-256 checksums. It does not replace the stable Latest release. Build-only runs retain Actions artifacts. Same-repository pull requests get a comment linking the run's Actions artifacts after checks and both platform builds pass; they are not published as releases. Fork PRs run without signing secrets and produce explicitly unnotarized Mac previews.
+### Request a temporary PR build
+
+Every opened, reopened or updated PR runs validation. New commits cancel superseded runs. Add one label to request packages for the current revision after validation passes.
+
+| Label | Downloads |
+| --- | --- |
+| `build:mac` | Apple Silicon |
+| `build:linux` | Linux x64 and ARM64 |
+| `build:all` | All three |
+
+The label is a one-time request. Remove and reapply it to request another build. A new request replaces an in-progress run for the same PR. Labels left on the PR do not package subsequent commits. Check the commit shown in the download comment before installing. PR artifacts need a GitHub login and expire after seven days. Forks use the Actions run directly and have no signing secrets.
+
+### Share a permanent link
+
+Open **Actions → desktop → Run workflow**. Choose the branch, leave the channel on `preview`, and select `mac` (default), `linux` or `both`. Enable **Publish a preview download page** to share the build publicly. Leave it off for Actions artifacts only.
+
+Share **[Kept Preview](https://github.com/snaha/kept/releases/tag/preview)**. The first publication creates this directory. Each newer published run replaces its download table with just the selected platforms. Share the versioned `preview-<commit>-<run>` link instead to pin a specific build. Both pages are public prereleases. Stable Latest stays separate. Use the app links in the table, since the directory tag itself stays at its initial commit.
 
 PR downloads use the existing **Kept Preview** app identity and profile controls. Use Fresh or separate portable folders to keep experiments independent; normal Kept data remains separate. Packaging resolves the app bundle from build metadata, so it does not depend on a hard-coded `Kept.app` name.
 

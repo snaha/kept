@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { appendFile, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path'
+import { PAGE_TAG, previewPage, shouldUpdatePage } from './preview-page.mjs'
 import { macDownloadNotice } from './mac-distribution.mjs'
 
 const release = path.resolve(process.env.MUSIC_RELEASE_DIR || 'release');
@@ -10,10 +11,7 @@ const commit = process.env.GITHUB_SHA;
 const tag = preview ? `preview-${commit.slice(0, 7)}-${process.env.GITHUB_RUN_NUMBER}` : process.env.GITHUB_REF_NAME;
 const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
 if (!preview && tag !== `v${pkg.version}`) throw new Error('Release tag must match the desktop package version')
-const highlights = await readFile(new URL(`../../docs/releases/${pkg.version}.md`, import.meta.url), 'utf8').catch(error => {
-  if (preview && error.code === 'ENOENT') return ''
-  throw error
-})
+const highlights = preview ? '' : await readFile(new URL(`../../docs/releases/${pkg.version}.md`, import.meta.url), 'utf8')
 const assets = (await readdir(release)).filter(file => /\.(zip|dmg|AppImage|deb|tar\.gz|md)$/.test(file)).sort();
 if (!assets.some(file => /\.(zip|AppImage)$/.test(file))) throw new Error('No desktop download was produced.');
 // Normalize spaces before hashing: GitHub changes them to dots when uploading,
@@ -49,9 +47,15 @@ Profiles and personal credentials are not included in these downloads.
 const notesFile = path.join(path.dirname(release), 'release-notes.md');
 await writeFile(notesFile, notes);
 const gh = args => execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-let existing;
-try { existing = JSON.parse(gh(['release', 'view', tag, '--json', 'url,assets'])); }
-catch (error) { if (!String(error.stderr).includes('release not found')) throw error; }
+function findRelease(name) {
+  try {
+    return JSON.parse(gh(['release', 'view', name, '--json', 'url,assets,body,isDraft,isPrerelease']))
+  } catch (error) {
+    if (!String(error.stderr).includes('release not found')) throw error
+    return undefined
+  }
+}
+const existing = findRelease(tag)
 let url;
 if (existing) {
   // A rerun resumes a partially uploaded release without replacing existing assets.
@@ -69,3 +73,27 @@ if (existing) {
 }
 console.log(url);
 if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `## Download\n\n[${preview ? 'Kept Preview' : 'Kept'}](${url})\n`);
+
+if (preview) {
+  const run = process.env.GITHUB_RUN_NUMBER
+  const current = findRelease(PAGE_TAG)
+  if (shouldUpdatePage(current, run)) {
+    const published = findRelease(tag)
+    if (!published || !assets.every(name => published.assets.some(asset => asset.name === name && asset.state === 'uploaded'))) {
+      throw new Error('Preview upload incomplete. Keeping the previous download page.')
+    }
+    const page = previewPage(published, {
+      run, commit,
+      mac: process.env.MUSIC_MAC_INCLUDED === 'true',
+      linux: process.env.MUSIC_LINUX_INCLUDED === 'true',
+      notarized: process.env.MUSIC_NOTARIZED === 'true',
+    })
+    const pageFile = path.join(path.dirname(release), 'preview-page.md')
+    await writeFile(pageFile, page)
+    const command = current ? ['edit', PAGE_TAG] : ['create', PAGE_TAG, '--target', commit]
+    gh(['release', ...command, '--prerelease', '--latest=false', '--title', 'Kept Preview', '--notes-file', pageFile])
+    const pageUrl = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/tag/${PAGE_TAG}`
+    console.log(pageUrl)
+    if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `[Share Kept Preview](${pageUrl})\n`)
+  }
+}
