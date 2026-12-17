@@ -139,3 +139,46 @@ test('seek drops old polls and keeps the paused position through resume and a te
   expect(observer.ended).toHaveBeenCalledExactlyOnceWith(TRACK_ID, false)
   expect(observer.lost).not.toHaveBeenCalled()
 })
+
+test('an accepted start without a playable item is not an external takeover', async () => {
+  const { adapter, playback, observer } = setup()
+  playback.mockResolvedValue(undefined)
+  await adapter.start(track)
+  const startupPolls = 8
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * startupPolls)
+  expect(observer.lost).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('could not start'))
+  expect(observer.ended).not.toHaveBeenCalled()
+})
+
+test('a paused previous item is not evidence of competing playback', async () => {
+  const { adapter, playback, observer } = setup()
+  playback.mockResolvedValue({ deviceId: 'test-device', playing: false, trackId: 'previous', progress: TRACK_PROGRESS, duration: TRACK_DURATION })
+  await adapter.start(track)
+  const startupPolls = 8
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * startupPolls)
+  expect(observer.lost).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('could not start'))
+})
+
+test('a transient mismatch after confirmation recovers, a sustained takeover releases playback', async () => {
+  const { adapter, playback, observer } = setup()
+  const state = { deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: 1, duration: TRACK_DURATION }
+  const other = { ...state, trackId: 'other' }
+  playback.mockResolvedValueOnce(state).mockResolvedValueOnce(other).mockResolvedValueOnce(state).mockResolvedValue(other)
+  await adapter.start(track)
+  const recoveryPolls = 3
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * recoveryPolls)
+  expect(observer.lost).not.toHaveBeenCalled()
+  expect(observer.progress).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * 2)
+  expect(observer.lost).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('playing something else'))
+})
+
+test('a device that stops reporting a confirmed track is distinct from a failed start', async () => {
+  const { adapter, playback, observer } = setup()
+  playback.mockResolvedValueOnce({ deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: 1, duration: TRACK_DURATION })
+    .mockResolvedValue(undefined)
+  await adapter.start(track)
+  const lostAfter = 3
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * lostAfter)
+  expect(observer.lost).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('stopped reporting'))
+})

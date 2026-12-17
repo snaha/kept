@@ -230,3 +230,18 @@ test('track-only retention survives a cold listing and removes absent and supers
     await forgetCollections(source)
   }
 })
+
+test('playlist artwork survives restart but a shorter artwork policy evicts legacy listings', async () => {
+  const source = 'plugin:art-test'
+  const cover = 'https://example.invalid/playlist'
+  const tile: Collection = { ...album, source, kind: 'playlist', cover }
+  const listing = { playlists: { collections: [tile] } }
+  const open = (collectionsMs: number) => providerCache(source, 'first', { collectionsMs })
+  try {
+    await open(interval).commit(listing, new Map())
+    expect((await open(interval).restore())?.playlists.collections[0].cover).toBe(cover)
+    expect(await open(interval / 2).restore()).toBeUndefined()
+  } finally {
+    await forgetCollections(source)
+  }
+})

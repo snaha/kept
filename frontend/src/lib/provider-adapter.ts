@@ -49,7 +49,9 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
   let reconciling = false
   let settlingUntil = 0
   let awaitingPosition = false
-  let missing = false
+  let inconclusive = false
+  let competingTrack: string | undefined
+  let confirmed = false
   const record = (event: PlaybackEvent) => trace?.(event, owner)
   let timer: unknown
   let current: { trackId: string; duration: number; deviceId: string } | undefined
@@ -57,6 +59,7 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
 
   function stopPolling() {
     owner++
+    competingTrack = undefined
     reconciling = false
     clearTimer(timer)
     timer = undefined
@@ -65,9 +68,10 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
   const stop = () => {
     stopPolling()
     current = undefined
+    confirmed = false
     settlingUntil = 0
     awaitingPosition = false
-    missing = false
+    inconclusive = false
     record('stopped')
   }
 
@@ -83,7 +87,7 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
     last = { progress, playing, at }
     settlingUntil = at + SETTLE_MS
     awaitingPosition = checkPosition
-    missing = false
+    inconclusive = false
     if (playing) schedule(owner)
   }
   const idOf = (track: Track) => {
@@ -130,19 +134,26 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
     const settling = !reconciling && clock() < settlingUntil
     const plausibleEnd = atEnd && (!matches || terminal)
     const stalePosition = awaitingPosition && state && Math.abs(state.progress - position) > POSITION_TOLERANCE_SECONDS
+    // Old snapshots can arrive even after the first correct poll. Only a repeated
+    // playing item on this device is evidence that another track took over.
+    const other = state?.playing && state.deviceId === expected.deviceId && !matches ? state.trackId : undefined
+    const takeover = !!other && competingTrack === other
+    competingTrack = other
     if (settling && !plausibleEnd && (!matches || !state?.playing || stalePosition)) {
       record('stale')
       schedule(mine)
       return
     }
-    // An empty observation is weaker evidence than an explicit device transfer.
-    if (!state && !atEnd && !reconciling && !missing) {
-      missing = true
-      record('missing')
+    // Allow one ambiguous observation, including a stopped device retaining a
+    // paused item. Bound recovery even if the device alternates between replies.
+    const ambiguous = !state || (!matches && state.deviceId === expected.deviceId && !takeover)
+    if (ambiguous && !atEnd && !reconciling && !inconclusive) {
+      inconclusive = true
+      record(other ? 'stale' : 'missing')
       schedule(mine)
       return
     }
-    missing = false
+    inconclusive = false
     settlingUntil = 0
     awaitingPosition = false
     if (state && state.deviceId !== expected.deviceId) {
@@ -153,15 +164,18 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
     }
     if (!state || state.trackId !== expected.trackId) {
       const finished = atEnd
-      record(finished ? 'ended' : 'transfer')
+      record(finished ? 'ended' : takeover ? 'transfer' : 'missing')
       if (finished && state?.playing) {
         // The provider autoplayed on the same device. Keep control so the queue can pause it.
         stopPolling()
         observer.ended(expected.trackId, true)
       } else {
+        const started = confirmed
         stop()
         if (finished) observer.ended(expected.trackId, false)
-        else observer.lost(`${name()} is playing something else. Press play to take it back.`)
+        else if (takeover) observer.lost(`${name()} is playing something else. Press play to take it back.`)
+        else if (started) observer.lost(`${name()} stopped reporting this track. Check the device or press play to retry.`)
+        else observer.lost(`${name()} could not start this track. Try another track or check the playback device.`)
       }
       return
     }
@@ -169,6 +183,7 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
     const recovering = reconciling
     reconciling = false
     if (state.playing) {
+      confirmed = true
       record('confirmed')
       if (recovering || (last && !last.playing)) observer.resumed(state.trackId)
       observer.progress(state.trackId, state.progress, state.duration || expected.duration)
