@@ -159,6 +159,51 @@ describe('catalog generations and asynchronous intent', () => {
     expect(player.blockedIndex).toBe(-1)
   })
 
+  it.each(['album', 'playlist'] as const)('cycles sort order and plays the shuffled %s wall from the clicked card', async kind => {
+    const TOTAL = 8
+    library.mode = kind === 'album' ? 'albums' : 'playlists'
+    const tiles = Array.from({ length: TOTAL }, (_, index) => ({
+      ...tile, kind, id: `local:${kind}:${index}`, rawId: String(index), title: `Item ${index}`, count: 1,
+    }))
+    session.api = api({
+      getAlbum: async ({ id }: { id: string }) => ok({ album: { song: [child(id)] } }),
+      getPlaylist: async ({ id }: { id: string }) => ok({ playlist: { entry: [child(id)] } }),
+    })
+    const wall = render(Grid, { tiles, onpick: pick, hidden: false })
+    await tick()
+    const field = document.querySelector<HTMLInputElement>('[aria-label="Sort library"]')!
+    const button = document.querySelector<HTMLButtonElement>('.sort-direction')!
+    const ids = () => grid().collections?.map(item => item.id) ?? []
+    const ascending = tiles.map(item => item.id)
+    expect(ids()).toEqual(ascending)
+    button.click()
+    await tick()
+    expect(ids()).toEqual([...ascending].reverse())
+    vi.spyOn(Math, 'random').mockReturnValueOnce(0)
+    button.click()
+    await tick()
+    expect(field.value).toBe('Random order')
+    const shuffled = ids()
+    await wall.rerender({ tiles: [...tiles].reverse() })
+    await tick()
+    expect(ids()).toEqual(shuffled)
+    expect(shuffled).not.toEqual(ascending)
+    expect(shuffled).not.toEqual([...ascending].reverse())
+    expect([...shuffled].sort()).toEqual(ascending)
+    const card = document.querySelectorAll<HTMLElement>('.tile-wrap')[1]
+    expect(card.querySelector('.tile')?.getAttribute('data-collection-id')).toBe(shuffled[1])
+    card.querySelector<HTMLButtonElement>('.collection-play')!.click()
+    const expected = [...shuffled.slice(1), shuffled[0]]
+    const queued = () => player.queue.map(song => song.playbackOrigin?.id)
+    await vi.waitFor(() => expect(queued()).toEqual(expected))
+    expect(ids()).toEqual(shuffled)
+    button.click()
+    await tick()
+    expect(field.value).toBe('Artist name')
+    expect(ids()).toEqual(ascending)
+    expect(queued()).toEqual(expected)
+  })
+
   it('queues every displayed album before advancing, starting in the middle and wrapping once', async () => {
     const ALBUMS = 30
     const TRACKS = 10
