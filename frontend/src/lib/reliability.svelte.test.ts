@@ -4,6 +4,7 @@ import { createRawSnippet, tick } from 'svelte';
 import type { SubsonicAPI } from 'subsonic-api';
 import { nextSleeve, sleeveChoice } from './sleeve-choice'
 import { disposeSleeves } from './sleeves.svelte'
+import QueueCover from './queue-cover.svelte'
 import { coverEditions, printChoice, regenerateCover, selectEdition, syncChoices, canSaveCover } from './sleeve-preferences.svelte'
 import { historyTrack } from './listening-history.svelte'
 import { session } from './api.svelte';
@@ -490,6 +491,54 @@ describe('component integration and occurrence identity', () => {
     document.querySelector<HTMLButtonElement>('[aria-label="Regenerate playlist cover"]')!.click()
     await vi.waitFor(() => expect(image.src).not.toBe(original))
     localStorage.removeItem('music.sleeve.v1:' + JSON.stringify([session.base, session.username, playlist.id]))
+  })
+
+  it('keeps the previous queue print visible as playback advances', async () => {
+    const sleeve = { id: tile.id, title: tile.title }
+    const view = render(QueueCover, { sleeve, position: 1, current: true, label: tile.title })
+    const image = document.querySelector<HTMLImageElement>('img.detail-cover')!
+    await vi.waitFor(() => expect(image.naturalWidth).toBeGreaterThan(0))
+    const src = image.src
+    await view.rerender({ current: false })
+    expect(image.src).toBe(src)
+    expect(image.naturalWidth).toBeGreaterThan(0)
+  })
+
+  it('resumes visible tiles after a worker failure without scrolling', async () => {
+    const tiles = [tile, { ...tile, id: 'local:album:other', title: 'Second print' }]
+    const jobs = vi.spyOn(Worker.prototype, 'postMessage').mockImplementationOnce(() => { throw new Error('Unavailable') })
+    render(Grid, { tiles, onpick: pick, hidden: false })
+    await vi.waitFor(() => expect(jobs).toHaveBeenCalledTimes(1))
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+    const titles = () => Array.from(document.querySelectorAll<HTMLImageElement>('.tile img'), image => image.alt)
+    expect(titles()).toEqual(tiles.map(item => item.title))
+    render(CollectionDetails, { tile, onclose: () => {} })
+    await vi.waitFor(() => {
+      const images = document.querySelectorAll<HTMLImageElement>('.tile img')
+      expect(images).toHaveLength(tiles.length)
+      for (const image of images) expect(image.naturalWidth).toBeGreaterThan(0)
+      expect(titles()).toEqual(['', ''])
+    })
+  })
+
+  it('retains original covers and numbered queue placeholders without worker canvas', async () => {
+    vi.stubGlobal('OffscreenCanvas', undefined)
+    const album = { ...tile, cover: document.createElement('canvas').toDataURL() }
+    selectEdition(album.id, 'new')
+    try {
+      render(CollectionDetails, { tile: album, onclose: () => {} })
+      render(Grid, { tiles: [album], onpick: pick, hidden: false })
+      const options = createRawSnippet(() => ({ render: () => '<span></span>' }))
+      play([{ ...track, albumId: 'local:album:other', cover: '' }])
+      render(Queue, { onclose: () => {}, options })
+      await tick()
+      expect(document.querySelector('.tile img')?.getAttribute('src')).toBe(album.cover)
+      expect(document.querySelector('.editions')).toBeNull()
+      expect(document.querySelector('.now-playing .empty-art')?.textContent).toBe('1')
+    } finally {
+      localStorage.removeItem('music.remixes.v1:' + JSON.stringify([session.base, session.username]))
+    }
   })
 
   it('keeps a visible print through a refresh of the same library card', async () => {

@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { generatedCover } from './sleeves.svelte'
-  import { hasRemix } from './sleeve-preferences.svelte'
+  import { canGenerate, hasRemix, generatedCover } from './sleeves.svelte'
   import { addCollection, pick } from './library.svelte'
   import { similar } from './similar-albums.svelte'
   import Icon from './ui/icon.svelte'
@@ -16,7 +15,7 @@
     <ul>
       {#each similar.albums as album (album.id)}
         <li>
-          {#if album.cover && !hasRemix(album.id)}<img src={album.cover} alt="" loading="lazy" />{:else}<img class="no-cover" alt="" decoding="async" {@attach generatedCover(album.id, album.title, 'tile', album.cover)} />{/if}
+          {#if album.cover && !hasRemix(album.id)}<img src={album.cover} alt="" loading="lazy" />{:else if canGenerate()}<img class="no-cover" alt="" decoding="async" {@attach generatedCover(album.id, album.title, 'tile', album.cover)} />{:else}<span class="no-cover" aria-hidden="true"></span>{/if}
           <span class="names"><span class="name">{album.title}</span><span class="artist">{album.sub}</span></span>
           <button aria-label="Play {album.title}" title="Play" disabled={!album.available} onclick={() => { void pick(album) }}><Icon name="play" size={16} /></button>
           <button aria-label="Add {album.title} to queue" title="Add to queue" disabled={!album.available} onclick={() => { void addCollection(album) }}><Icon name="plus" size={16} /></button>

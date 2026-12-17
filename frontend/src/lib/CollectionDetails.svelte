@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { generatedCover } from './sleeves.svelte'
+  import { canGenerate, generatedCover } from './sleeves.svelte'
   import { coverEditions, regenerateCover, selectEdition, canSaveCover } from './sleeve-preferences.svelte'
   import { onMount, tick, untrack } from 'svelte';
   import { fly } from 'svelte/transition';
@@ -169,7 +169,7 @@
   {/snippet}
   {#snippet artwork()}
     <div class="art-stack" class:editing={preferences || reviewing || !!reviewedAsset}>
-      {#if tile.kind !== 'artist' && (current || !coverUrl)}
+      {#if tile.kind !== 'artist' && canGenerate() && (current || !coverUrl)}
         <div class="generated detail-cover">
           <img alt="Generated cover for {tile.title}" decoding="async" {@attach generatedCover(tile.id, tile.title, 'player', coverImage.url, tile.cover)} />
         </div>
@@ -180,7 +180,7 @@
           coverImage = coverImage.url !== tile.cover ? { url: tile.cover, failed: false } : { ...coverImage, failed: true }
         }} />
       {:else}<div class="no-art detail-cover" role="img" aria-label="Artwork unavailable for {tile.title}">{tile.title}</div>{/if}
-      {#if tile.kind !== 'artist' && canSaveCover(tile.id)}
+      {#if tile.kind !== 'artist' && canGenerate() && canSaveCover(tile.id)}
         <div class="editions" role="group" aria-label="Cover editions">
           {#if coverUrl || latest}
             {#if latest}
@@ -304,7 +304,10 @@
   .generated img { display: block; width: 100%; height: 100%; border-radius: inherit; }
   @media (min-width: 701px) {
     .art-stack:not(.editing):has(.editions) .detail-cover { width: min(100%, calc(100dvh - var(--botbar, 60px) - 124px)); }
-    .provider-cover { object-fit: scale-down; }
+    .art-stack:not(.editing) .detail-cover.provider-cover {
+      width: auto;
+      max-width: min(100%, calc(100dvh - var(--botbar, 60px) - 124px));
+    }
   }
   .editing .editions { display: none; }
   .editions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px; font-size: 13px; }

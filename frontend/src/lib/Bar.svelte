@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { generatedCover, trackSleeve } from './sleeves.svelte'
-  import { hasRemix } from './sleeve-preferences.svelte'
+  import { hasRemix, generatedCover, trackSleeve } from './sleeves.svelte'
   import Icon from './ui/icon.svelte';
   import Slider from './ui/slider.svelte';
   import { tick } from 'svelte';

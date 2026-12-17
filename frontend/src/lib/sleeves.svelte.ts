@@ -1,11 +1,11 @@
 import type { Track } from './music'
 import { albumIdentity } from './library.svelte'
 import type { SleeveStyle } from './sleeve-choice'
-import { coverEditions, disposeChoices, hasRemix, printChoice } from './sleeve-preferences.svelte'
+import { coverEditions, disposeChoices, printChoice } from './sleeve-preferences.svelte'
 import SleeveWorker from './sleeve-worker?worker'
 
 export type Sleeve = { id: string, title: string, version: number, style: SleeveStyle, large: boolean, hue?: number }
-type Job = { sleeve: Sleeve, viewers: Set<HTMLImageElement>, priority: boolean }
+type Job = { sleeve: Sleeve, viewers: Set<HTMLImageElement>, priority: boolean, retried?: boolean }
 type Cached = { url: string, viewers: Set<HTMLImageElement> }
 const SCROLL_SETTLE_MS = 90
 const FAST_SCROLL_FRACTION = 0.12
@@ -28,9 +28,18 @@ let active: string | undefined
 let timer: ReturnType<typeof setTimeout> | undefined
 let frame: number | undefined
 
+export function canGenerate() {
+  return typeof Worker === 'function' && typeof OffscreenCanvas === 'function'
+}
+
+export function hasRemix(albumId: string) {
+  return canGenerate() && !!coverEditions(albumId)?.current
+}
+
 // Some plugin tracks have no album reference. In that case the collection
 // that supplied the track owns its generated artwork, including Liked Songs.
 export function trackSleeve(track: Track) {
+  if (!canGenerate()) return
   const origin = track.playbackOrigin ?? track.albumInfo
   if (origin && origin.kind !== 'artist' && hasRemix(origin.id)) return { id: origin.id, title: origin.title }
   if (track.albumId && (!track.cover || hasRemix(track.albumId))) {
@@ -92,13 +101,15 @@ function start() {
     schedule()
     return
   }
-  active = key
   clearTimeout(timer)
-  // A blocked worker script must not cause a restart for every visible tile.
-  if (!job.priority && performance.now() < retryAt) {
-    finish()
+  // Leave visible jobs queued during backoff. A priority request can
+  // start immediately and wake the remaining tiles on success.
+  const delay = retryAt - performance.now()
+  if (!job.priority && delay > 0) {
+    timer = setTimeout(schedule, delay)
     return
   }
+  active = key
   try {
     worker ??= new SleeveWorker()
     worker.onmessage = (event: MessageEvent<Blob | undefined>) => finish(event.data)
@@ -120,14 +131,24 @@ function finish(blob?: Blob) {
     const url = URL.createObjectURL(blob)
     const cache = job.sleeve.large ? largeCovers : thumbnails
     cache.set(active, { url, viewers: job.viewers })
-    for (const image of job.viewers) image.src = url
+    for (const image of job.viewers) {
+      image.alt = originals.get(image)?.originalAlt ?? ''
+      image.src = url
+    }
     trimCache(cache)
   } else if (!blob) {
     if (performance.now() >= retryAt) retryAt = performance.now() + IDLE_MS
     // A second edition may be replacing a decoded first edition in-place.
     // A failed request must never present the old print as the new selection.
-    if (job) for (const image of job.viewers) {
-      showFallback(image, job.sleeve.title)
+    if (job) for (const image of job.viewers) showFallback(image, job.sleeve.title)
+    // A blocked worker affects the whole visible queue. Keep the original
+    // image or title on screen while the queued jobs wait for recovery.
+    for (const waiting of pending.values()) {
+      for (const image of waiting.viewers) showFallback(image, waiting.sleeve.title)
+    }
+    if (job && !job.priority && !job.retried) {
+      job.retried = true
+      pending.set(active, job)
     }
     stop()
   }
@@ -150,7 +171,7 @@ function trimCache(cache: Map<string, Cached>) {
 
 function request(image: HTMLImageElement, sleeve: Sleeve, priority: boolean, fallback: string, thumbnail: string) {
   const originalAlt = image.alt
-  originals.set(image, { fallback, thumbnail })
+  originals.set(image, { fallback, thumbnail, originalAlt })
   const failed = () => showFallback(image, sleeve.title, true)
   image.addEventListener('error', failed)
   const key = JSON.stringify(sleeve)
@@ -166,6 +187,7 @@ function request(image: HTMLImageElement, sleeve: Sleeve, priority: boolean, fal
     job.viewers.add(image)
     pending.set(key, job)
     job.priority ||= priority
+    if (performance.now() < retryAt) showFallback(image, sleeve.title)
     schedule()
   }
   return () => {
@@ -175,8 +197,9 @@ function request(image: HTMLImageElement, sleeve: Sleeve, priority: boolean, fal
     const job = pending.get(key)
     job?.viewers.delete(image)
     if (!job?.viewers.size) pending.delete(key)
-    if (!pending.size && frame !== undefined) {
-      cancelAnimationFrame(frame)
+    if (!pending.size && !active) {
+      clearTimeout(timer)
+      if (frame !== undefined) cancelAnimationFrame(frame)
       frame = undefined
       retireWhenIdle()
     }
@@ -185,10 +208,12 @@ function request(image: HTMLImageElement, sleeve: Sleeve, priority: boolean, fal
   }
 }
 
-const originals = new WeakMap<HTMLImageElement, { fallback: string, thumbnail: string }>()
+const originals = new WeakMap<HTMLImageElement, { fallback: string, thumbnail: string, originalAlt: string }>()
 function showFallback(image: HTMLImageElement, title: string, decodeFailed = false) {
   const sources = originals.get(image)
-  const failed = decodeFailed ? image.getAttribute('src') : undefined
+  const current = image.getAttribute('src')
+  if (!decodeFailed && current && (current === sources?.fallback || current === sources?.thumbnail)) return
+  const failed = decodeFailed ? current : undefined
   if (sources?.fallback && failed !== sources.fallback && failed !== sources.thumbnail) {
     image.src = sources.fallback
   } else if (sources?.thumbnail && failed !== sources.thumbnail) {
@@ -214,7 +239,8 @@ export function generatedCover(albumId: string, title: string, surface: 'tile' |
     // Playlist tracks can use the music server's alias for a desktop album.
     const alias = $derived(albumIdentity(albumId))
     const id = $derived(alias?.id ?? albumId)
-    const retained = !priority && visibleTiles.get(image) === albumId
+    const retained = visibleTiles.get(image) === albumId
+    if (priority) visibleTiles.set(image, albumId)
     if (!retained) image.removeAttribute('src')
     let visible = $state(priority || retained)
     const edition = $derived(visible ? coverEditions(id) : undefined)

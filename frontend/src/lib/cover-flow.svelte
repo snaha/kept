@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { generatedCover, noteCoverScroll } from './sleeves.svelte'
-  import { hasRemix } from './sleeve-preferences.svelte'
+  import { canGenerate, hasRemix, generatedCover, noteCoverScroll } from './sleeves.svelte'
   import { onDestroy, onMount, tick, untrack } from 'svelte'
   import type { Collection } from './music'
   import CollectionPlayback from './CollectionPlayback.svelte'
@@ -145,7 +144,7 @@
           aria-label="{itemIndex === index ? 'Open' : 'Select'} {tile.title} — {tile.sub}"
           onclick={() => itemIndex === index ? onopen(tile) : void select(itemIndex)}>
           {#if tile.cover && !hasRemix(tile.id)}<img src={artwork(tile, itemIndex === index)} alt="" draggable="false" />
-          {:else if tile.kind !== 'artist'}<img alt="" decoding="async" draggable="false" {@attach generatedCover(tile.id, tile.title, 'tile', tile.cover)} />
+          {:else if tile.kind !== 'artist' && canGenerate()}<img alt="" decoding="async" draggable="false" {@attach generatedCover(tile.id, tile.title, 'tile', tile.cover)} />
           {:else}<span>{tile.title}<small>{tile.sub}</small></span>{/if}
         </button>
       {/each}

@@ -67,10 +67,6 @@ export function coverEditions(albumId: string) {
   return index.get(id)
 }
 
-export function hasRemix(albumId: string) {
-  return !!coverEditions(albumId)?.current
-}
-
 export function selectEdition(albumId: string, selection: number | 'new', hue?: number) {
   const id = tileIdOf(albumId) ?? albumId
   const account = owner(id)

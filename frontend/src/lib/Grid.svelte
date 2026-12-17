@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { generatedCover, noteCoverScroll } from './sleeves.svelte'
-  import { hasRemix } from './sleeve-preferences.svelte'
+  import { canGenerate, hasRemix, generatedCover, noteCoverScroll } from './sleeves.svelte'
   import { wideQueue } from './queue-layout'
   import { keyboardScope } from './keyboard';
   import { onDestroy, onMount, untrack, tick } from 'svelte';
@@ -637,13 +636,14 @@
 
 {#snippet collectionCard(t: Tile, index = -1)}
       {@const cover = t.kind !== 'artist' && hasRemix(t.id) ? '' : t.cover}
+      {@const generate = !cover && t.kind !== 'artist' && canGenerate()}
       {@const playback = collectionPlayback(t)}
-      <div class="tile-wrap" class:playlist={t.kind === 'playlist'} class:coverless={!cover && t.kind === 'artist'} class:discovered={t.id === discoveryId} class:current={playback.current} class:listening={playback.listening}>
+      <div class="tile-wrap" class:playlist={t.kind === 'playlist'} class:coverless={!cover && !generate} class:discovered={t.id === discoveryId} class:current={playback.current} class:listening={playback.listening}>
         <button class="tile" title="{t.title} — {t.sub}" class:glossy-sleeve={gloss && !!cover && !extended} class:active={playback.listening} data-collection-id={t.id} onclick={() => { cancelReveal(); library.details = t; player.queueOpen = false; player.view = ''; }} aria-label="Open {t.title} — {t.sub}" aria-current={playback.current ? 'true' : undefined}>
           {#if extended}
             <span class="result-art" class:glossy-sleeve={gloss && !!cover}>
               {#if cover}<img src={cover} alt="" draggable="false" loading="lazy" />
-              {:else if t.kind !== 'artist'}<img alt="" draggable="false" decoding="async" {@attach generatedCover(t.id, t.title, 'tile', t.cover)} />{/if}
+              {:else if generate}<img alt="" draggable="false" decoding="async" {@attach generatedCover(t.id, t.title, 'tile', t.cover)} />{/if}
             </span>
             {@render caption(t)}
           {:else if cover && (warmed.has(cover) || near(index))}
@@ -651,7 +651,7 @@
               <img src={cover} alt="" draggable="false" onload={event => rememberCover(event.currentTarget)}
                 onerror={event => event.currentTarget.setAttribute('hidden', '')} />
             {/key}
-          {:else if !cover && t.kind !== 'artist'}
+          {:else if generate}
             <img alt="" draggable="false" decoding="async" {@attach generatedCover(t.id, t.title, 'tile', t.cover)} />
           {/if}
         </button>
