@@ -293,9 +293,11 @@ try {
     run('click', '[role="option"]');
     run('wait', '.tile[aria-label^="Open Quiet evenings"]');
     assert(`document.querySelector('[aria-label="Collection type"]').value==='Playlists' && document.querySelector('.bar .meta').innerText===${playingBeforeViews}`, 'Switching to playlists must preserve playback');
-    assert(`document.querySelector('.playlist-title')?.innerText.includes('Quiet evenings')`, 'Playlists must show their name without hover')
-    assert(`['.playlist-title','.playlist .collection-play','.playlist .only'].every(selector => document.querySelector(selector).getBoundingClientRect().top >= document.querySelector('.browse').clientHeight)`, 'The toolbar must clear playlist titles and both playback actions')
-    assert(`document.querySelector('.playlist .only').getBoundingClientRect().bottom <= document.querySelector('.playlist-title').getBoundingClientRect().top`, 'Play only must clear the title')
+    run('focus', '.playlist .tile')
+    run('wait', '--fn', `getComputedStyle(document.querySelector('.playlist .tile-info')).opacity === '1'`)
+    assert(`document.querySelector('.playlist .tile-title').innerText.includes('Quiet evenings')`, 'Playlist names must use the album caption on focus')
+    assert(`['.playlist .tile-title','.playlist .collection-play','.playlist .only'].every(selector => document.querySelector(selector).getBoundingClientRect().top >= document.querySelector('.browse').clientHeight)`, 'The toolbar must clear playlist titles and both playback actions')
+    assert(`document.querySelector('.playlist .only').getBoundingClientRect().bottom <= document.querySelector('.playlist .tile-title').getBoundingClientRect().top`, 'Play only must clear the title')
     capture(size, 'playlists');
     run('fill', '[aria-label="Collection type"]', 'Albums');
     run('wait', '--fn', 'document.querySelectorAll("[role=option]").length === 1');

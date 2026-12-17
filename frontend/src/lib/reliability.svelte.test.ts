@@ -685,23 +685,63 @@ describe('review regressions', () => {
       library.error = ''
     }
   })
-  it.each(['0', '1'])('keeps the same horizontal and vertical gap with caption preference %s', async preference => {
+  it('keeps a playlist identifiable when its artwork fails and retries a replacement URL', async () => {
+    localStorage.setItem('grid.details', '0')
+    library.mode = 'playlists'
+    const playlist: Collection = { ...tile, kind: 'playlist', id: 'local:playlist:a', cover: '/missing-art.png' }
+    try {
+      const view = render(Grid, { tiles: [playlist], onpick: () => {}, hidden: false })
+      const caption = document.querySelector<HTMLElement>('.tile-info')!
+      const failed = document.querySelector<HTMLImageElement>('.tile img')!
+      failed.dispatchEvent(new Event('error'))
+      await vi.waitFor(() => {
+        expect(failed.checkVisibility()).toBe(false)
+        expect(getComputedStyle(caption).opacity).toBe('1')
+      })
+      const cover = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
+      await view.rerender({ tiles: [{ ...playlist, cover }] })
+      const replacement = document.querySelector<HTMLImageElement>('.tile img')!
+      await replacement.decode()
+      failed.dispatchEvent(new Event('error'))
+      expect(replacement.checkVisibility()).toBe(true)
+    } finally {
+      library.mode = 'albums'
+      localStorage.removeItem('grid.details')
+    }
+  })
+  it.each([
+    ['album', '0'], ['album', '1'], ['playlist', '0'], ['playlist', '1'],
+  ] as const)('keeps the same horizontal and vertical gap for %s with caption preference %s', async (kind, preference) => {
     localStorage.setItem('grid.details', preference)
-    const tiles = ['a', 'b', 'c'].map(rawId => ({ ...tile, rawId, id: `local:album:${rawId}` }))
-    render(Grid, { tiles, onpick: () => {}, hidden: false })
-    await tick()
-    const wall = document.querySelector<HTMLElement>('.grid')!
-    wall.style.setProperty('--cols', '2')
-    wall.style.width = '390px'
-    wall.style.minHeight = '844px'
-    const [first, second, third] = Array.from(wall.querySelectorAll('.tile-wrap'), card => card.getBoundingClientRect())
-    const caption = wall.querySelector<HTMLElement>('.tile-info')!
-    const labelled = preference === '1'
-    expect(wall.classList.contains('captions')).toBe(labelled)
-    if (labelled) expect(caption.getBoundingClientRect().top).toBeCloseTo(first.bottom)
-    const bottom = labelled ? caption.getBoundingClientRect().bottom : first.bottom
-    expect(Math.abs((third.top - bottom) - (second.left - first.right))).toBeLessThan(1)
-    localStorage.removeItem('grid.details')
+    library.mode = kind === 'album' ? 'albums' : 'playlists'
+    const tiles = ['a', 'b', 'c'].map(rawId => ({
+      ...tile, kind, rawId, id: `local:${kind}:${rawId}`, title: 'A deliberately long collection title that exceeds the cover width',
+    }))
+    try {
+      render(Grid, { tiles, onpick: () => {}, hidden: false })
+      await tick()
+      const wall = document.querySelector<HTMLElement>('.grid')!
+      wall.style.setProperty('--cols', '2')
+      wall.style.width = '390px'
+      wall.style.minHeight = '844px'
+      const [first, second, third] = Array.from(wall.querySelectorAll('.tile-wrap'), card => card.getBoundingClientRect())
+      const caption = wall.querySelector<HTMLElement>('.tile-info')!
+      const title = caption.querySelector<HTMLElement>('.tile-title')!
+      expect(title.firstChild?.textContent).toBe(tiles[0].title)
+      expect(title.querySelector('small')?.textContent).toBe(tile.sub)
+      expect(title.clientWidth).toBeGreaterThan(0)
+      expect(caption.getBoundingClientRect().width).toBeLessThanOrEqual(first.width)
+      expect(title.scrollWidth).toBeGreaterThan(title.clientWidth)
+      expect(getComputedStyle(title).textOverflow).toBe('ellipsis')
+      const labelled = preference === '1'
+      expect(wall.classList.contains('captions')).toBe(labelled)
+      if (labelled) expect(caption.getBoundingClientRect().top).toBeCloseTo(first.bottom)
+      const bottom = labelled ? caption.getBoundingClientRect().bottom : first.bottom
+      expect(Math.abs((third.top - bottom) - (second.left - first.right))).toBeLessThan(1)
+    } finally {
+      library.mode = 'albums'
+      localStorage.removeItem('grid.details')
+    }
   })
   it('mounts a bounded window of a large library and warms covers through one deduplicated pool', async () => {
     class TestImage extends EventTarget {

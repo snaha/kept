@@ -230,3 +230,63 @@ test('track-only retention survives a cold listing and removes absent and supers
     await forgetCollections(source)
   }
 })
+
+test('playlist artwork survives restart but a shorter artwork policy evicts legacy listings', async () => {
+  const source = 'plugin:art-test'
+  const cover = 'https://example.invalid/playlist'
+  const tile: Collection = { ...album, source, kind: 'playlist', cover }
+  const listing = { playlists: { collections: [tile] } }
+  const open = (collectionsMs: number) => providerCache(source, 'first', { collectionsMs })
+  try {
+    await open(interval).commit(listing, new Map())
+    expect((await open(interval).restore())?.playlists.collections[0].cover).toBe(cover)
+    expect(await open(interval / 2).restore()).toBeUndefined()
+  } finally {
+    await forgetCollections(source)
+  }
+})
+
+test('cached listings retain visibility flags and ignore validators from before the plugin supplied them', async () => {
+  const source = 'plugin:visibility'
+  const tile: Collection = { ...album, source }
+  const cache = providerCache(source, 'owner', info.cache, ['hide'])
+  try {
+    await providerCache(source, 'owner', info.cache).commit({ albums: { collections: [tile], validator: 'old' } }, new Map())
+    expect(await cache.restore()).toBeUndefined()
+    const pages = { albums: { collections: [{ ...tile, hiddenBy: 'hide' }], validator: 'new' } }
+    await cache.commit(pages, new Map())
+    expect(await providerCache(source, 'owner', info.cache, ['hide']).restore()).toEqual(pages)
+  } finally {
+    await forgetCollections(source)
+  }
+})
+
+test('new visibility keys retire stale validators without clearing the last successful view', async () => {
+  const account = 'visibility-change'
+  const status = { info: { ...info, playlists: false }, connected: true, account, deviceId: '', deviceName: '', clientId: '', error: '' }
+  let change!: (next: SpotifyStatus) => void
+  const page = vi.fn(async () => ({ collections: [album], validator: 'previous' }))
+  vi.stubGlobal('musicSpotify', {
+    status: async () => status, library: page,
+    onChange: (listener: typeof change) => { change = listener; return () => {} },
+  })
+  const dispose = initSpotify(mountCollections)
+  try {
+    await vi.waitFor(() => expect(spotify.collectionCount).toBe(1))
+    page.mockClear()
+    page.mockRejectedValueOnce(new Error('offline'))
+    change({ ...status, settings: [{ type: 'toggle', key: 'hide', label: 'Hide restricted', value: true }] })
+    await vi.waitFor(() => expect(spotify.libraryError).toBe('offline'))
+    expect(library.tiles).toEqual([album])
+    page.mockResolvedValueOnce({ collections: [{ ...album, hiddenBy: 'hide' }], validator: 'current' })
+    await refreshSpotifyLibrary()
+    expect(page).toHaveBeenLastCalledWith({ kind: 'albums', offset: 0 })
+    expect(library.tiles).toEqual([])
+    const saved = await providerCache('spotify', account, info.cache, ['hide']).restore()
+    expect(saved?.['albums/0'].validator).toBe('current')
+  } finally {
+    dispose()
+    await forgetCollections('spotify')
+    vi.unstubAllGlobals()
+  }
+})

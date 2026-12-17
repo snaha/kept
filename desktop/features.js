@@ -4,7 +4,8 @@ import path from 'node:path'
 
 const ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const MAX_ID_LENGTH = 48
-export const validAdapterId = id => typeof id === 'string' && ID.test(id) && id.length <= MAX_ID_LENGTH && id !== 'local'
+const validKey = key => typeof key === 'string' && key.length <= MAX_ID_LENGTH && ID.test(key)
+export const validAdapterId = id => validKey(id) && id !== 'local'
 const REQUIRED = ['status', 'connect', 'disconnect', 'library', 'command', 'playback']
 
 // Trusted ESM extensions run in the main process. Import exactly the bytes verified here.
@@ -58,6 +59,7 @@ function track(row) {
 function collection(source, kind, row) {
   const rawId = required(source === 'spotify' ? row.rawId : row.id)
   return {
+    ...(validKey(row.hiddenBy) ? { hiddenBy: row.hiddenBy } : {}),
     ...(text(row.revision) ? { revision: row.revision } : {}),
     source, kind, rawId, id: `${source}:${kind}:${rawId}`, title: required(row.title),
     sub: text(row.sub), cover: secureCover(row.cover) ? row.cover : '',
@@ -67,6 +69,28 @@ function collection(source, kind, row) {
     favorite: row.favorite === true,
     year: Number.isInteger(row.year) ? row.year : undefined,
   }
+}
+
+const MAX_SETTINGS = 24
+const MAX_LABEL = 100
+const MAX_HELP = 400
+function settingsOf(provider, settings) {
+  if (settings === undefined) return []
+  if (!Array.isArray(settings) || settings.length > MAX_SETTINGS || (settings.length && typeof provider.setSetting !== 'function')) {
+    throw new Error('Invalid plugin settings')
+  }
+  const keys = new Set()
+  return settings.map(row => {
+    const key = text(row?.key)
+    const label = text(row?.label).trim()
+    const help = text(row?.help).trim()
+    if (!validKey(key) || keys.has(key) || row.type !== 'toggle' ||
+        typeof row.value !== 'boolean' || !label || label.length > MAX_LABEL || help.length > MAX_HELP) {
+      throw new Error('Invalid plugin setting')
+    }
+    keys.add(key)
+    return { type: 'toggle', key, label, help, value: row.value }
+  })
 }
 
 function cachePolicy(policy) {
@@ -90,17 +114,27 @@ export function startAdapter(id, load, context) {
   const abort = new AbortController()
   let instance
   let info
-  const status = value => ({
-    connected: value.connected === true, account: text(value.account), error: text(value.error),
-    clientId: text(value.clientId), deviceId: text(value.deviceId), deviceName: text(value.deviceName), info,
-  })
+  function status(value) {
+    // Optional controls must never prevent a session change reaching Kept.
+    let settings = []
+    let error = text(value.error)
+    try {
+      settings = settingsOf(instance, value.settings)
+    } catch {
+      error ||= 'Invalid plugin settings. Update the plugin to restore its controls.'
+    }
+    return {
+      settings, connected: value.connected === true, account: text(value.account), error,
+      clientId: text(value.clientId), deviceId: text(value.deviceId), deviceName: text(value.deviceName), info,
+    }
+  }
   const ready = Promise.resolve().then(load).then(async ({ manifest, createAdapter }) => {
     abort.signal.throwIfAborted()
     if (manifest?.apiVersion !== 1 || manifest.id !== id || !text(manifest.name).trim()) {
       throw new Error('Invalid library plugin manifest or unsupported API version')
     }
     const provider = createAdapter({
-      ...context, signal: abort.signal,
+      ...context, supportsSettings: true, signal: abort.signal,
       onChange: value => { if (!abort.signal.aborted && info) context.onChange(status(value)) },
     })
     instance = provider
@@ -131,6 +165,11 @@ export function startAdapter(id, load, context) {
     devices: async provider => (await provider.devices()).map(device => ({
       id: required(device.id), name: required(device.name), type: text(device.type),
     })),
+    'set-setting': async (provider, { key, value }) => {
+      const { settings } = status(await provider.status())
+      if (typeof value !== 'boolean' || !settings.some(setting => setting.key === key)) throw new Error('Unknown plugin setting or invalid value')
+      return status(await provider.setSetting(key, value))
+    },
     'select-device': async (provider, device) => status(await provider.selectDevice(device)),
     search: async (provider, query) => (await provider.search(query)).map(track),
     open: async (provider, ref) => { await provider.open(ref) },
