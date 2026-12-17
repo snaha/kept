@@ -1,9 +1,9 @@
 import { forgetCollections, providerCache, purgeExpired, type Listing } from './provider-cache'
-import type { Capabilities, Song } from '../../../plugins/library-plugin'
+import type { Capabilities, PluginSetting, Song } from '../../../plugins/library-plugin'
 import type { Collection, ProviderSource, Source, Track } from './music'
 import type { PlaybackEvent, ProviderCommands } from './provider-adapter'
 
-export type ProviderStatus = { info?: ProviderInfo; connected: boolean; account: string; clientId: string; deviceId: string; deviceName: string; error: string }
+export type ProviderStatus = { settings?: PluginSetting[]; info?: ProviderInfo; connected: boolean; account: string; clientId: string; deviceId: string; deviceName: string; error: string }
 export type ProviderDevice = { id: string; name: string; type: string }
 export type ProviderBridge = ProviderCommands & {
   open?(request: { kind: string; id: string }): Promise<void>
@@ -12,6 +12,7 @@ export type ProviderBridge = ProviderCommands & {
   connect(clientId: string): Promise<ProviderStatus>
   disconnect(): Promise<ProviderStatus>
   devices(): Promise<ProviderDevice[]>
+  setSetting?(key: string, value: boolean): Promise<ProviderStatus>
   selectDevice(id: string): Promise<ProviderStatus>
   search(query: string): Promise<Song[]>
   onChange(callback: (status: ProviderStatus) => void): () => void
@@ -45,6 +46,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     info: { name, devices: source === 'spotify', search: true, open: source === 'spotify' } as ProviderInfo,
     available: false, connected: false, account: '', clientId: '', deviceId: '', deviceName: '', error: '',
     tracing: false, timeline: [] as string[],
+    settings: [] as PluginSetting[],
     refreshing: false, collectionCount: 0, libraryError: '', devicesError: '',
     devices: [] as ProviderDevice[], results: [] as Track[], busy: false, connecting: false, signingOut: false, findingDevices: false,
   })
@@ -139,10 +141,22 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     state.refreshing = false
   }
 
+  // Keep the complete snapshot so visibility changes work offline and never
+  // invalidate a queue, a conditional page, or another provider's tiles.
+  let presented: Collection[] = []
+  function publishVisible(items = presented) {
+    presented = items
+    const enabled = new Set(state.settings.filter(item => item.value).map(item => item.key))
+    const visible = items.filter(tile => !tile.hiddenBy || !enabled.has(tile.hiddenBy))
+    state.collectionCount = visible.length
+    publish?.(visible)
+  }
+
   function clearLibrary() {
     stopReads()
     revision++
     listing = {}
+    presented = []
     index.clear()
     cache = undefined
     state.collectionCount = 0
@@ -169,8 +183,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
           for (const page of Object.values(saved)) {
             for (const tile of page.collections) if (state.info[tile.kind === 'album' ? 'albums' : 'playlists'] !== false) index.set(tile.id, tile)
           }
-          state.collectionCount = index.size
-          if (index.size) publish?.([...index.values()])
+          if (index.size) publishVisible([...index.values()])
         }
       }
       let changed = false
@@ -197,10 +210,9 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
               changed = true
             }
           }
-          if (!state.collectionCount && items.size) {
+          if (!presented.length && items.size) {
             publishedSize = items.size
-            state.collectionCount = items.size
-            publish?.([...items.values()])
+            publishVisible([...items.values()])
           }
           if (result.next === undefined) break
           offset = result.next
@@ -210,10 +222,9 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
       listing = incoming
       const committed = cache?.commit(incoming, items)
       const ids = [...items.keys()]
-      if (publishedSize !== items.size && (changed || state.collectionCount !== items.size ||
-          [...index.keys()].some((id, position) => id !== ids[position]))) publish?.([...items.values()])
+      if (publishedSize !== items.size && (changed || presented.length !== items.size ||
+          [...index.keys()].some((id, position) => id !== ids[position]))) publishVisible([...items.values()])
       index = items
-      state.collectionCount = items.size
       const budget = Math.min(MAX_SYNC_PAGES, state.info.cache?.maxSyncPages ?? 0)
       if (budget && state.info.cache?.tracksMs && committed) {
         const changedLists = await bounded(committed)
@@ -298,6 +309,9 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     if (!disposing && (!status.connected || !status.account || (state.connected && state.account !== status.account))) forgetCollections(source)
     const policyChanged = status.info && (JSON.stringify(state.info.cache) !== JSON.stringify(status.info.cache) ||
       state.info.albums !== status.info.albums || state.info.playlists !== status.info.playlists)
+    const settings = status.settings ?? []
+    const settingsChanged = JSON.stringify(state.settings) !== JSON.stringify(settings)
+    state.settings = settings
     if (status.info) state.info = status.info
     const accountChanged = status.account !== state.account || status.connected !== state.connected
     state.connected = status.connected
@@ -310,7 +324,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
       setTracing(false)
       clearLibrary()
       if (status.connected) {
-        if (!removed && status.account && state.info.cache) cache = providerCache(source, status.account, { ...state.info.cache })
+        if (!removed && status.account && state.info.cache) cache = providerCache(source, status.account, { ...state.info.cache }, settings.map(item => item.key))
         else void forgetCollections(source)
         void refresh(true)
       }
@@ -319,7 +333,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
       state.devicesError = ''
       state.devices = []
       state.results = []
-    }
+    } else if (settingsChanged) publishVisible()
   }
   const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
   const failure = (error: unknown) => { state.error = errorMessage(error) }
@@ -404,6 +418,15 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
       if (mine === deviceSearch) state.findingDevices = false
     }
   }
+  const setSetting = (key: string, value: boolean) => {
+    const mine = accountGeneration
+    return run(async bridge => {
+      if (!bridge.setSetting) throw new Error('Update Kept to change plugin settings.')
+      return bridge.setSetting(key, value)
+    }, status => {
+      if (mine === accountGeneration) apply(status)
+    })
+  }
   const select = (id: string) => run(bridge => bridge.selectDevice(id), apply)
   const search = (query: string) => {
     const mine = accountGeneration
@@ -412,7 +435,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     })
   }
 
-  return { source, state, get removed() { return removed }, removePlugin, trace, setTracing, bridge: bridgeFor, ready, toTrack, init, pages, refresh: () => refresh(), connect, disconnect, cancel, findDevices, select, search, onSignOut }
+  return { source, state, get removed() { return removed }, removePlugin, trace, setTracing, bridge: bridgeFor, ready, toTrack, init, pages, refresh: () => refresh(), connect, disconnect, cancel, findDevices, select, setSetting, search, onSignOut }
 }
 
 export type Provider = ReturnType<typeof createProvider>

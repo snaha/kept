@@ -1,8 +1,10 @@
 // Public contract for a bundled, single-file ESM library plugin.
 export type Manifest = { apiVersion: 1; id: string; name: string }
 type Result<T> = T | Promise<T>
-export type Status = { connected: boolean; account?: string; error?: string; deviceId?: string; deviceName?: string }
+export type PluginSetting = { type: 'toggle'; key: string; label: string; help?: string; value: boolean }
+export type Status = { settings?: PluginSetting[]; connected: boolean; account?: string; error?: string; deviceId?: string; deviceName?: string }
 export type Context = {
+  supportsSettings?: boolean
   directory: string
   signal: AbortSignal
   onChange(status: Status): void
@@ -15,7 +17,7 @@ export type Context = {
   }
 }
 export type Collection = {
-  revision?: string; id: string; title: string; sub?: string; count?: number; available?: boolean
+  hiddenBy?: string; revision?: string; id: string; title: string; sub?: string; count?: number; available?: boolean
   year?: number; addedAt?: string; cover?: string; genres?: string[]; favorite?: boolean
 }
 export type Song = { cover?: string; coverVariants?: string[]; id: string; title: string; artist?: string; album?: string; albumId?: string; track?: number; disc?: number; duration: number }
@@ -32,6 +34,7 @@ export type LibraryPlugin = {
   capabilities?: Capabilities
   init?(): Result<void>
   status(): Result<Status>
+  setSetting?(key: string, value: boolean): Result<Status>
   connect(): Result<Status>
   disconnect(): Result<Status>
   library(request: PageRequest): Result<Page>

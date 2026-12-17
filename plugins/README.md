@@ -75,6 +75,26 @@ Set the optional service property `capabilities` on the object returned by `crea
 
 Single-output services may omit device identity. Services with device selection must return the actual device ID on Play and in every playback snapshot. Always return seconds, including after a seek. For explicit completion, declare `reportsEnd: true` and return the current track with `playing: false, ended: true` until the host observes it. Otherwise Kept estimates completion using elapsed time and terminal state. A missing observation mid-song gets a bounded recheck. A successful command may take several polls to appear. Keep observations free of side effects and verify the device and track again before stopping playback on disposal.
 
+### Add a setting
+
+When `context.supportsSettings` is true, Kept can render native switches in the plugin’s Online settings. Include the full list in every status response and change event. For example, a plugin can return this field alongside `connected` and `account`.
+
+```js
+settings: [{
+  type: 'toggle',
+  key: 'hide-restricted',
+  label: 'Hide unavailable albums',
+  help: 'Keep albums with at least one playable track.',
+  value: preferences.hideRestricted !== false,
+}]
+```
+
+Implement `setSetting(key, value)` to validate the key and boolean, persist the choice in the plugin directory, then return the updated status. Reject failed writes and keep the previous value. Use `onChange` for changes made outside the switch. The offline kit flips each switch and restores it using the fixture.
+
+Kept accepts up to 24 switches with unique lowercase kebab-case keys (48 characters), plain text labels (100 characters) and optional help (400 characters). Keep keys stable. Never put credentials in settings.
+
+For visibility filters, attach `hiddenBy: 'hide-restricted'` to matching collections and return all rows regardless of the current value. Kept applies each switch to that plugin’s listing, including cached pages, without reloading or editing the playback queue. Missing or disabled switches leave rows visible. On older hosts you can filter before returning pages, keeping pagination offsets relative to the original provider response.
+
 ## Shared library and caching
 
 Albums and playlists from connected plugins appear alongside Kept collections. **Filters → Source** lists Kept and each loaded plugin. Supply collection genres, release year, favorite state and added date when available. For playlist songs, include the raw album ID, disc and track numbers when known. Kept namespaces IDs by provider.

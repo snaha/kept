@@ -165,6 +165,7 @@ function providerBridge(channel) {
     connect: clientId => call('connect', clientId),
     disconnect: () => call('disconnect'),
     devices: () => call('devices'),
+    setSetting: (key, value) => call('set-setting', { key, value }),
     selectDevice: id => call('select-device', id),
     open: ref => call('open', ref),
     library: page => call('library', page),

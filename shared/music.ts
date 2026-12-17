@@ -14,6 +14,7 @@ export type Track = {
   available: boolean;
 };
 export type Collection = {
+  hiddenBy?: string
   revision?: string
   id: string; rawId: string; source: Source; kind: 'album' | 'artist' | 'playlist';
   title: string; sub: string; cover: string; count: number;

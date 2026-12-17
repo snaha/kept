@@ -46,6 +46,10 @@
         </div>
       {/if}
     </SettingRow>
+    {#each session.settings as setting (setting.key)}
+      <SettingRow label={setting.label} help={setting.help} checked={setting.value} disabled={session.busy}
+        onchange={checked => provider.setSetting(setting.key, checked)} />
+    {/each}
     {#if session.connected}
       <SettingRow label="{name} library" state={session.collectionCount === 1 ? '1 collection' : `${session.collectionCount} collections`} help="Collections appear in your library until you sign out.">
         {#snippet control()}

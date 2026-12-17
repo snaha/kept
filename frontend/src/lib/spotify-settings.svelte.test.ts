@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { render, cleanup } from 'vitest-browser-svelte'
 import { tick } from 'svelte'
 import SpotifySettings from './provider-settings.svelte'
-import { disconnectSpotify, refreshSpotifyDevices, spotify, type SpotifyBridge, type SpotifyDevice, type SpotifyStatus } from './spotify.svelte'
+import { library, mountCollections } from './library.svelte'
+import { initSpotify, disconnectSpotify, refreshSpotifyDevices, spotify, type SpotifyBridge, type SpotifyDevice, type SpotifyStatus } from './spotify.svelte'
 
 const KEPT_CLIENT_ID = 'b'.repeat(32)
 const OWN_CLIENT_ID = 'c'.repeat(32)
@@ -146,4 +147,37 @@ test('a library refresh failure shows the provider error and keeps retry availab
   await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBe('Incomplete library page'))
   expect(button('Refresh library').disabled).toBe(false)
   expect(spotify.connected).toBe(true)
+})
+
+test('a plugin toggle restores hidden albums without a request and retains its value on write failure', async () => {
+  const setting = { type: 'toggle' as const, key: 'hide', label: 'Hide restricted', value: true }
+  const status = {
+    ...SIGNED_OUT, connected: true, account: 'fixture', settings: [setting],
+    info: { name: 'Spotify', devices: false, search: false, open: false, playlists: false },
+  }
+  const album = { source: 'spotify', kind: 'album', id: 'spotify:album:a', rawId: 'a', title: 'Fixture', available: true, count: 1, cover: '', sub: '' }
+  const page = vi.fn(async () => ({ collections: [album, { ...album, id: 'spotify:album:b', rawId: 'b', hiddenBy: 'hide' }] }))
+  const setSetting = vi.fn(async (key: string, value: boolean) => ({ ...status, settings: [{ ...setting, key, value }] }))
+  vi.stubGlobal('musicSpotify', { status: async () => status, onChange: () => () => {}, library: page, setSetting })
+  const dispose = initSpotify(mountCollections)
+  try {
+    render(SpotifySettings)
+    await vi.waitFor(() => expect(library.tiles).toEqual([album]))
+    const toggle = document.querySelector<HTMLInputElement>('input[role="switch"]')!
+    expect(toggle.checked).toBe(true)
+    toggle.click()
+    await vi.waitFor(() => expect(library.tiles).toHaveLength(2))
+    expect(setSetting).toHaveBeenCalledWith('hide', false)
+    expect(toggle.checked).toBe(false)
+    setSetting.mockRejectedValueOnce(new Error('Write failed'))
+    toggle.click()
+    await vi.waitFor(() => expect(spotify.error).toBe('Write failed'))
+    expect(toggle.checked).toBe(false)
+    expect(spotify.collectionCount).toBe(2)
+    toggle.click()
+    await vi.waitFor(() => expect(library.tiles).toEqual([album]))
+    expect(page).toHaveBeenCalledTimes(1)
+  } finally {
+    dispose()
+  }
 })

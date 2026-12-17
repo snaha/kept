@@ -206,3 +206,39 @@ test('the Spotify compatibility path also requires the plugin contract', async (
   await assert.rejects(startAdapter('spotify', async () => ({ createAdapter }), {}).ready, /manifest/)
   await assert.rejects(startAdapter('spotify', async () => ({ manifest, createAdapter }), {}).ready, /Incomplete/)
 })
+
+test('settings are scoped to declared toggles and collection visibility survives IPC', async () => {
+  const toggle = { type: 'toggle', key: 'hide', label: 'Hide restricted', value: true }
+  const settings = [toggle]
+  const service = {
+    status: () => ({ connected: true, settings }),
+    setSetting(key, value) {
+      assert.equal(key, toggle.key)
+      toggle.value = value
+      return this.status()
+    },
+    library: () => ({ collections: [{ id: 'a', title: 'A', hiddenBy: toggle.key }] }),
+    connect() {}, disconnect() {}, command() {}, playback() {},
+  }
+  const host = startAdapter('sample', async () => ({
+    manifest: { apiVersion: 1, id: 'sample', name: 'Sample' },
+    createAdapter(context) {
+      assert.equal(context.supportsSettings, true)
+      return service
+    },
+  }), {})
+  try {
+    const plugin = await host.ready
+    const api = host.operations
+    const change = (key, value) => api['set-setting'](plugin, { key, value })
+    await assert.rejects(change('other', true), /Unknown/)
+    await assert.rejects(change('hide', 'false'), /invalid/)
+    assert.equal((await change('hide', false)).settings[0].value, false)
+    const page = await api.library(plugin, { kind: 'albums', offset: 0 })
+    assert.equal(page.collections[0].hiddenBy, 'hide')
+    settings.push(toggle)
+    await assert.rejects(api.status(plugin), /Invalid plugin setting/)
+  } finally {
+    await host.dispose()
+  }
+})

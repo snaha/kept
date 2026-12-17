@@ -3,7 +3,7 @@ import type { Collection, ProviderSource } from './music'
 
 export type ListingPage = { collections: Collection[]; next?: number; validator?: string }
 export type Listing = Record<string, ListingPage>
-type Payload = { pages: Listing } | { songs: Song[]; revision?: string }
+type Payload = { pages: Listing; visibility?: string } | { songs: Song[]; revision?: string }
 type RecentKey = [source: string, saved: number, account: string, expires: number, count: number, version: string]
 type Entry = Payload & { source: ProviderSource; account: string; saved: number; expires: number }
 const STORE = 'metadata'
@@ -80,7 +80,8 @@ export function purgeExpired() {
   })
 }
 
-export function providerCache(source: ProviderSource, account: string, policy: CachePolicy) {
+export function providerCache(source: ProviderSource, account: string, policy: CachePolicy, settingKeys: string[] = []) {
+  const visibility = settingKeys.length ? JSON.stringify([...settingKeys].sort()) : undefined
   const readable = (entry: Entry, limit?: Retention) => entry.account === account && !!account &&
     Date.now() < Math.min(entry.expires, deadline(entry.saved, limit))
 
@@ -110,7 +111,7 @@ export function providerCache(source: ProviderSource, account: string, policy: C
       const snapshot = store.get([source, ''])
       snapshot.onsuccess = () => {
         const entry: Entry | undefined = snapshot.result
-        if (entry && 'pages' in entry && readable(entry, policy.collectionsMs) &&
+        if (entry && 'pages' in entry && entry.visibility === visibility && readable(entry, policy.collectionsMs) &&
             entry.expires <= deadline(entry.saved, policy.collectionsMs)) pages = entry.pages
       }
       return () => pages
@@ -138,7 +139,7 @@ export function providerCache(source: ProviderSource, account: string, policy: C
         }
         cursor.continue()
       }
-      if (policy.collectionsMs) write(store, '', { pages }, policy.collectionsMs)
+      if (policy.collectionsMs) write(store, '', { pages, visibility }, policy.collectionsMs)
       return () => changed
     })
   }

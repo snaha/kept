@@ -245,3 +245,18 @@ test('playlist artwork survives restart but a shorter artwork policy evicts lega
     await forgetCollections(source)
   }
 })
+
+test('cached listings retain visibility flags and ignore validators from before the plugin supplied them', async () => {
+  const source = 'plugin:visibility'
+  const tile: Collection = { ...album, source }
+  const cache = providerCache(source, 'owner', info.cache, ['hide'])
+  try {
+    await providerCache(source, 'owner', info.cache).commit({ albums: { collections: [tile], validator: 'old' } }, new Map())
+    expect(await cache.restore()).toBeUndefined()
+    const pages = { albums: { collections: [{ ...tile, hiddenBy: 'hide' }], validator: 'new' } }
+    await cache.commit(pages, new Map())
+    expect(await providerCache(source, 'owner', info.cache, ['hide']).restore()).toEqual(pages)
+  } finally {
+    await forgetCollections(source)
+  }
+})
