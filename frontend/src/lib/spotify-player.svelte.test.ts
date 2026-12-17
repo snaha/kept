@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { cleanup, render } from 'vitest-browser-svelte'
+import { tick } from 'svelte'
+import Bar from './Bar.svelte'
 import type { SubsonicAPI } from 'subsonic-api'
 import { session } from './api.svelte'
 import { disposeHistory } from './listening-history.svelte'
 import type { Track } from './music'
-import { disposePlayback, pause, play, player, seek } from './player.svelte'
+import { disposePlayback, pause, play, player, seek, toggle } from './player.svelte'
 import { PROVIDER_POLL_MS } from './provider-adapter'
 import { disconnectSpotify, spotify, type SpotifyBridge, type SpotifyStatus } from './spotify.svelte'
 import { spotifyTrack } from './spotify-track'
@@ -55,6 +58,7 @@ beforeEach(() => {
   vi.stubGlobal('musicSpotify', { command, disconnect: async () => SIGNED_OUT })
 })
 afterEach(() => {
+  cleanup()
   disposePlayback()
   disposeHistory()
   vi.useRealTimers()
@@ -277,4 +281,72 @@ test('a second seek cannot supersede pause while the first seek is outstanding',
   expect(command.mock.calls.map(([action]) => action)).toEqual(['play', 'seek', 'pause'])
   expect(player.playing).toBe(false)
   expect(player.pending).toBe(false)
+})
+
+test('automatic advance and pause show progress on the button without flashing a notice', async () => {
+  vi.useFakeTimers()
+  const state = { deviceId: spotify.deviceId, trackId: REMOTE.rawId, playing: true, progress: PROGRESS, duration: DURATION }
+  const successor = spotifyTrack({ id: 'keptSpotifyTestTrack02', title: 'Second', artist: '', album: '', duration: DURATION })
+  const playback = vi.fn().mockResolvedValueOnce(state)
+    .mockResolvedValueOnce({ ...state, progress: DURATION, playing: false })
+    .mockResolvedValue({ ...state, trackId: successor.rawId })
+  vi.stubGlobal('musicSpotify', { ...window.musicSpotify, command, playback })
+  play([REMOTE, successor])
+  await vi.waitFor(() => expect(player.playing).toBe(true))
+  render(Bar, { hidden: false })
+  const button = () => document.querySelector('.ctl button.primary')
+  const status = () => ({
+    notice: document.querySelector('.playback-status')?.textContent,
+    busy: button()?.getAttribute('aria-busy'),
+  })
+  const startReply = deferred<string>()
+  command.mockImplementationOnce(() => startReply.promise)
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * 2)
+  const starting = status()
+  const immediate = document.querySelector('.playback-wait')?.textContent
+  const ANNOUNCE_DELAY_MS = 1500
+  await vi.advanceTimersByTimeAsync(ANNOUNCE_DELAY_MS)
+  const delayed = document.querySelector('.playback-wait')?.textContent
+  startReply.resolve(spotify.deviceId)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(player.song?.id).toBe(successor.id)
+  expect(immediate).toBe('')
+  expect(delayed).toContain('Waiting for playback')
+  expect(document.querySelector('.playback-wait')?.textContent).toBe('')
+  expect(starting).toEqual({ notice: undefined, busy: 'true' })
+  expect(status()).toEqual({ notice: undefined, busy: 'false' })
+  const pauseReply = deferred<undefined>()
+  command.mockImplementationOnce(() => pauseReply.promise)
+  const pausing = pause()
+  await tick()
+  const stopping = status()
+  pauseReply.resolve(undefined)
+  await pausing
+  await tick()
+  expect(stopping).toEqual({ notice: undefined, busy: 'true' })
+  expect(button()?.getAttribute('aria-label')).toBe('Play')
+  expect(document.querySelector('.playback-status')).toBeFalsy()
+})
+
+test('a rejected resume immediately replaces progress with an actionable playback error', async () => {
+  play([REMOTE])
+  await vi.waitFor(() => expect(player.playing).toBe(true))
+  await pause()
+  render(Bar, { hidden: false })
+  const reply = deferred<undefined>()
+  command.mockImplementationOnce(() => reply.promise)
+  const resuming = toggle()
+  await tick()
+  const busy = document.querySelector('.ctl button.primary')?.getAttribute('aria-busy')
+  const notice = document.querySelector('.playback-status')?.textContent
+  reply.reject(new Error('Device unavailable'))
+  await resuming
+  await tick()
+  expect(busy).toBe('true')
+  expect(notice).toBeUndefined()
+  expect(document.querySelector('.playback-status[role="alert"]')?.textContent).toContain('Device unavailable')
+  expect(document.querySelector('.ctl button.primary')?.getAttribute('aria-busy')).toBe('false')
+  document.querySelector<HTMLButtonElement>('[aria-label="Dismiss playback message"]')!.click()
+  await tick()
+  expect(document.querySelector('.playback-status')).toBeFalsy()
 })

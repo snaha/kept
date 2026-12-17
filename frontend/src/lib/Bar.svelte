@@ -8,6 +8,14 @@
   import Queue from './Queue.svelte';
   import { artworkPalette, fallbackPalette } from './artwork-palette';
   let palette = $state(fallbackPalette);
+  const ANNOUNCE_DELAY_MS = 1500
+  let announceWait = $state(false)
+  $effect(() => {
+    announceWait = false
+    if (!player.pending || player.error) return
+    const timer = setTimeout(() => { announceWait = true }, ANNOUNCE_DELAY_MS)
+    return () => clearTimeout(timer)
+  })
 
   const playingCover = $derived(player.song?.cover || player.song?.playbackOrigin?.cover || player.song?.albumInfo?.cover || '')
   let thumbnail = $derived(playingCover)
@@ -151,10 +159,13 @@
       {/each}
     </span>
   </div>
-  {#if player.error || player.pending || player.requesting || player.randomRequesting}
-    <div class="playback-status" role="status">{player.error || (player.requesting || player.randomRequesting ? 'Loading tracks…' : 'Connecting playback…')}
-      {#if player.error}<button onclick={() => { player.viewFrom = 'right'; player.view = 'settings'; }}>Settings</button><button onclick={() => (player.error = '')} aria-label="Dismiss playback message">×</button>{/if}
+  {#if player.error}
+    <div class="playback-status" role="alert">{player.error}
+      <button onclick={() => { player.viewFrom = 'right'; player.view = 'settings'; }}>Settings</button>
+      <button onclick={() => (player.error = '')} aria-label="Dismiss playback message">×</button>
     </div>
+  {:else if player.requesting || player.randomRequesting}
+    <div class="playback-status" role="status">Loading tracks…</div>
   {/if}
   <div class="bar library-bar" class:discover class:hidden={hidden && discover && !canDiscover && !player.queueOpen && !player.view && !menu && !player.pending && !player.error} class:lit={player.queueOpen || !!player.view || menu || !!library.details} bind:clientHeight={barHeight} role="group" aria-label="Playback bar">
     <div class="bar-content">
@@ -164,7 +175,10 @@
         <span class="left">
           {#if thumbnail}<img src={thumbnail} alt="" onerror={coverFailed} />
           {:else}<span class="cover-fallback" aria-hidden="true"></span>{/if}
-          <span class="meta"><b>{player.song.title}</b> <span>{player.song.artist}{#if player.song.album}{' · '}{player.song.album}{/if}</span></span>
+          <span class="meta">
+            <b>{player.song.title}</b>
+            <span><span class="playback-wait" role="status">{announceWait ? 'Waiting for playback…' : ''}</span>{#if !announceWait}{player.song.artist}{#if player.song.album}{' · '}{player.song.album}{/if}{/if}</span>
+          </span>
         </span>
       {:else}
         <span class="left"></span>
@@ -172,7 +186,7 @@
       <span class="ctl">
         <span class="btns">
           <button onclick={prev} disabled={!player.song} aria-label="Previous track" aria-keyshortcuts="ArrowLeft"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M5 5h2v14H5zM19 5v14L8 12z" /></svg></button>
-          <button class="primary" onclick={playOrDiscover} disabled={discover && !canDiscover}
+          <button class="primary" aria-busy={player.pending} onclick={playOrDiscover} disabled={discover && !canDiscover}
             aria-label={discover ? 'Play current view' : player.playing || player.pending ? 'Pause' : 'Play'}><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">{#if player.pending}<circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="24 20" />{:else if player.playing}<path d="M7 5h4v14H7zM14 5h4v14h-4z" />{:else}<path d="m8 4 13 8-13 8z" />{/if}</svg>
             {#if discover}<span class="dig-caption">Play current view</span>{/if}
           </button>
@@ -241,9 +255,11 @@
   .bar .btns button { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; }
 
   .bar .btns .primary { width: 36px; height: 36px; border-radius: 10px; color: #111; background: var(--ui-accent); }
+  @keyframes playback-pending { to { rotate: 1turn; } }
   .bar .btns .primary:hover:enabled { background: white; }
   .bar .btns .primary:focus-visible { outline-offset: 2px; }
   @media (prefers-reduced-motion: no-preference) {
+    .primary[aria-busy="true"] svg { animation: playback-pending 1s linear infinite; }
     .bar button { transition: background-color 120ms ease-out; }
     .btns svg { transition: transform 140ms var(--ui-ease); }
     .btns button:active:enabled svg { transform: scale(.86); }

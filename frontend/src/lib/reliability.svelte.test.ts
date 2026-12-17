@@ -264,10 +264,19 @@ describe('catalog generations and asynchronous intent', () => {
     response.resolve(ok({ album: { song: [child()] } })); await add;
     expect(player.queue.map(t => t.rawId)).toEqual(['replacement']); expect(player.requesting).toBe(false);
   });
-  it('canceling one operation cannot clear another operation status', () => {
-    const a = beginCollectionOperation('add', 'a'), b = beginCollectionOperation('add', 'b');
-    a.finish(); expect(player.requesting).toBe(true); b.finish(); expect(player.requesting).toBe(false);
-  });
+  it('shows track loading until the last outstanding collection operation finishes', async () => {
+    render(Bar, { hidden: false })
+    const a = beginCollectionOperation('add', 'a')
+    const b = beginCollectionOperation('add', 'b')
+    a.finish()
+    await tick()
+    expect(player.requesting).toBe(true)
+    expect(document.querySelector('.playback-status')?.textContent).toContain('Loading tracks')
+    b.finish()
+    await tick()
+    expect(player.requesting).toBe(false)
+    expect(document.querySelector('.playback-status')).toBeFalsy()
+  })
   it('publishes a revision after a successful refresh even when the collection count stays constant', async () => {
     const before = library.revision; await setMode('albums', true); expect(library.revision).toBeGreaterThan(before);
   });
