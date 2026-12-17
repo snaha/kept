@@ -32,7 +32,7 @@ import { createAssistant } from './assistant.js'
 import { createAssistantService } from './assistant-service.js'
 import { createAssistantSettings } from './assistant-settings.js'
 import { installedAdapters, startAdapter } from './features.js'
-import { pluginManager } from './plugin-manager.js'
+import { pluginManager, providerDirectory } from './plugin-manager.js'
 import { featureArgument } from './feature-argument.js'
 import { SPOTIFY_CONSENT, SPOTIFY_SOURCE } from '../shared/spotify-source.js'
 import { CatalogDatabase } from './catalog-database.js'
@@ -439,7 +439,7 @@ app.whenReady().then(async () => {
   for (const [id, load] of adapters) {
     const channel = id === 'spotify' ? id : `provider-${id}`
     const provider = startAdapter(id, load, {
-      directory: id === 'spotify' ? path.join(profile.directory, id) : path.join(profile.directory, 'provider-data', id),
+      directory: providerDirectory(profile.directory, id),
       safeStorage,
       openExternal: url => shell.openExternal(url),
       onChange: status => sendToWindows(`${channel}:changed`, status),
@@ -504,6 +504,14 @@ app.whenReady().then(async () => {
   });
   const managePlugin = pluginManager(profile.directory, adapters)
   handleDesktop('plugin', (event, action, value) => managePlugin(action, value, async review => {
+    if (review.mode === 'Reuse') {
+      const result = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+        type: 'warning', message: `Reuse saved data for “${review.id}”?`,
+        detail: `${review.repo} will inherit this plugin ID’s saved credentials, preferences and library references. Only continue if you recognize the repository as the original provider.`,
+        buttons: ['Cancel', 'Reuse saved data'], defaultId: 0, cancelId: 0,
+      })
+      return result.response === 1
+    }
     const removing = review.mode === 'Remove'
     const result = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
       type: 'warning', message: `${review.mode} ${review.name}?`,

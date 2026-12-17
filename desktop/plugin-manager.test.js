@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -209,4 +209,34 @@ test('consecutive untried updates keep the same trusted recovery revision', asyn
   const result = await manage('restore', id, approve)
   assert.equal(result.plugins[0].enabled, false)
   assert.equal(await readFile(file('adapter.mjs'), 'utf8'), workingCode)
+})
+
+test('reinstalling a removed running module still requires a restart', async t => {
+  const { apply, launch } = await fixture(t)
+  await apply()
+  const manage = launch()
+  assert.equal((await manage('remove', id, cancel)).restart, false)
+  assert.equal((await manage('remove', id, approve)).restart, true)
+  const review = await manage('review', repo)
+  assert.equal((await manage('apply', review.token, approve)).restart, true)
+  assert.equal((await launch()('list')).restart, false)
+})
+
+test('a new repository cannot silently inherit a removed plugin’s saved data', async t => {
+  const { profile, apply, manage, launch } = await fixture(t)
+  await apply()
+  await mkdir(path.join(profile, 'provider-data', id), { recursive: true })
+  await manage('remove', id, approve)
+  const next = launch()
+  const review = await next('review', 'another/synth')
+  const modes = []
+  const denied = await next('apply', review.token, async prompt => {
+    modes.push(prompt.mode)
+    assert.equal(prompt.repo, 'another/synth')
+    return prompt.mode === 'Install'
+  })
+  assert.deepEqual(modes, ['Install', 'Reuse'])
+  assert.deepEqual(denied.plugins, [])
+  const approved = await next('apply', (await next('review', repo)).token, approve)
+  assert.equal(approved.plugins[0].repo, repo)
 })

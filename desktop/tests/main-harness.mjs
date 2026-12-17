@@ -53,9 +53,11 @@ export async function mainHarness({ setupComplete = false, musicFolders = [], mi
     const root = path.join(state.profile.directory, 'adapters', 'spotify')
     await mkdir(root, { recursive: true })
     const code = `${access}
+      export const manifest = { id: 'spotify', apiVersion: 1, name: 'Spotify' }
       export function createAdapter() {
         return {
           init: () => state.spotifyConfig.promise,
+          connect() {}, disconnect() {}, command() {}, playback() {},
           status: () => ({ connected: false, clientId: ${JSON.stringify(spotifyClientId)} }),
           library: () => ({ collections: [] }),
         }

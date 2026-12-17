@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-import { initProviders, providerFor } from './providers.svelte'
+import { initProviders, installedProviders, providerFor } from './providers.svelte'
 import { library, mountCollections, songsOf } from './library.svelte'
 import { catalogSearch, disposeCatalogSearch, startCatalogSearch } from './catalog-search.svelte'
 import { disposePlayback, play, player } from './player.svelte'
@@ -89,4 +89,26 @@ test('the opt-in trace is bounded, omits metadata and clears when disabled', () 
     provider.setTracing(false)
   }
   expect(provider.state.timeline).toEqual([])
+})
+
+test('confirmed removal retires active playback and hides only the removed provider', async () => {
+  vi.stubGlobal('musicProviders', { first: fixtures.first, second: fixtures.second })
+  const dispose = initProviders(mountCollections)
+  try {
+    await vi.waitFor(() => expect(library.tiles).toHaveLength(2))
+    const first = library.tiles.find(tile => tile.source === 'plugin:first')!
+    const provider = providerFor(first.source)!
+    play(await songsOf(first))
+    await vi.waitFor(() => expect(player.playing).toBe(true))
+    await provider.removePlugin()
+    expect(fixtures.events.at(-1)).toBe('first:pause')
+    expect(player.playing).toBe(false)
+    expect(installedProviders()).not.toContain(provider)
+    expect(library.tiles.map(tile => tile.source)).toEqual(['plugin:second'])
+  } finally {
+    dispose()
+    disposePlayback()
+    disposeHistory()
+    vi.unstubAllGlobals()
+  }
 })

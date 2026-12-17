@@ -100,7 +100,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
   let index = new Map<string, Collection>()
   let revision = 0
   let timer: ReturnType<typeof setTimeout> | undefined
-  let removed = false
+  let removed = $state(false)
 
   function schedule() {
     clearTimeout(timer)
@@ -112,11 +112,23 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     }, Math.min(MAX_TIMER_MS, Math.max(MIN_SYNC_MS, interval)))
   }
 
-  function removePlugin() {
+  async function removePlugin() {
     removed = true
+    operation++
+    state.signingOut = true
+    // Retire through the transport lane while the bridge still owns the device.
+    // Removal keeps credentials, so do not call the service's disconnect method.
+    const retiring = release?.()
     clearLibrary()
+    const clearing = forgetCollections(source)
+    await retiring
     state.available = state.connected = false
-    return forgetCollections(source)
+    state.busy = state.connecting = state.signingOut = false
+    setTracing(false)
+    deviceSearch++
+    state.results = []
+    state.devices = []
+    await bounded(clearing)
   }
 
   function stopReads() {
@@ -338,7 +350,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
   let operation = 0
   async function run<T>(task: (bridge: ProviderBridge) => Promise<T>, publish: (value: T) => void, { connecting = false, signingOut = false, supersede = false } = {}) {
     const bridge = bridgeFor()
-    if (!bridge || (state.busy && !supersede)) return
+    if (removed || !bridge || (state.busy && !supersede)) return
     const mine = ++operation
     state.busy = true
     state.connecting = connecting
@@ -400,7 +412,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     })
   }
 
-  return { source, state, removePlugin, trace, setTracing, bridge: bridgeFor, ready, toTrack, init, pages, refresh: () => refresh(), connect, disconnect, cancel, findDevices, select, search, onSignOut }
+  return { source, state, get removed() { return removed }, removePlugin, trace, setTracing, bridge: bridgeFor, ready, toTrack, init, pages, refresh: () => refresh(), connect, disconnect, cancel, findDevices, select, search, onSignOut }
 }
 
 export type Provider = ReturnType<typeof createProvider>
@@ -411,7 +423,7 @@ export const providers: Provider[] = [
 ]
 export const providerFor = (source: Source) => providers.find(provider => provider.source === source)
 export const providerName = (source: Source) => providerFor(source)?.state.info.name ?? source
-export const installedProviders = () => providers.filter(provider => provider.bridge())
+export const installedProviders = () => providers.filter(provider => !provider.removed && provider.bridge())
 
 export function initProviders(publish: (items: Collection[]) => void) {
   const installed = installedProviders()

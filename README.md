@@ -42,6 +42,8 @@ Public repositories work without a GitHub account. Private repositories use the 
 
 For example, with a separately installed Spotify adapter, choose **Playlists** and open the sliders menu → **Filters → Source → Spotify**. Choose **Kept** for local music or **All sources** to mix libraries again. Kept ships without the Spotify adapter or its service credentials.
 
+If you used the earlier Spotify trial, the old feature flag no longer enables playback. Install a trusted Spotify adapter from **Settings → Plugins**, restart Kept and sign in under **Online** if prompted.
+
 ### Update or disconnect
 
 - **Settings → Plugins → Check for updates** shows the latest commit on the repository’s default branch. Review the change and choose **Update**. Restart if prompted. Use **Restore** to roll back when a previous revision is available.

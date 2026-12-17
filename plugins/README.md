@@ -132,7 +132,7 @@ Sign out to hide the library and stop its playback. Other providers remain conne
 node plugins/install.mjs remove "$KEPT_PROFILE" tone-demo
 ```
 
-Removal leaves provider data in place. Sign out before removal to clear credentials. Reinstalling updates the module on the next launch.
+Removal leaves provider data in place. If Kept asks to reuse saved data during installation, check the repository carefully. A different plugin using the same ID could inherit saved credentials and queue references. Sign out before removal to clear credentials. Reinstalling updates the module on the next launch.
 
 Use a temporary profile with two plugins. Verify equal raw IDs remain separate, repeated playlist entries retain their positions, playback hands off without overlap, and sign-out during a delayed refresh hides only that provider. Check restart, failure, seek and cleanup. Real provider access, licensing and device behavior need separate verification.
 

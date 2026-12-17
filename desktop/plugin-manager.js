@@ -78,9 +78,14 @@ async function directory(folder) {
   return !!info
 }
 
+export const providerDirectory = (profile, id) => id === 'spotify'
+  ? path.join(profile, id)
+  : path.join(profile, 'provider-data', id)
+
 export function pluginManager(profile, loaded, request = github) {
   const root = path.join(profile, 'adapters')
   const initial = new Map([...loaded].map(([id, loader]) => [id, loader.hash]))
+  let removedRunningPlugin = false
   let pending
   let tail = Promise.resolve()
   let disk = Promise.resolve()
@@ -134,7 +139,7 @@ export function pluginManager(profile, loaded, request = github) {
         plugins.push({ ...summary, previousSha: previous?.sha })
       } catch { plugins.push({ id, name: id, error: 'Cannot manage this folder. Check the files and permissions.' }) }
     }
-    return { plugins, restart: active.size !== initial.size || [...active].some(([id, hash]) => initial.get(id) !== hash) }
+    return { plugins, restart: removedRunningPlugin || active.size !== initial.size || [...active].some(([id, hash]) => initial.get(id) !== hash) }
   }
 
   // Stage the complete replacement outside discovery. A failed rename restores the old installation.
@@ -205,6 +210,10 @@ export function pluginManager(profile, loaded, request = github) {
       const { review, item, snapshot } = pending
       pending = undefined
       if (!await confirm(review)) return list()
+      // An ID can outlive its installation. Never silently hand its data to a new repository.
+      if (review.mode === 'Install' && (initial.has(item.id) || await directory(providerDirectory(profile, item.id)))) {
+        if (!await confirm({ ...review, mode: 'Reuse' })) return list()
+      }
       const before = await read(item.id)
       if (fingerprint(before) !== snapshot) throw new Error('The installation changed. Review it again.')
       if (review.mode === 'Link') {
@@ -233,6 +242,9 @@ export function pluginManager(profile, loaded, request = github) {
         if (await confirm({ name: item.name, mode: 'Remove' })) {
           if (fingerprint(await read(value)) !== fingerprint(item)) throw new Error('The installation changed. Review it again.')
           await replace(value, undefined)
+          // The renderer retired this provider. Reinstalling identical bytes
+          // cannot reactivate its old session until the desktop restarts.
+          if (initial.has(value)) removedRunningPlugin = true
         }
       } else if (action === 'enable' || action === 'disable') {
         if (!item.verified) throw new Error('The installed files changed. Reinstall from a trusted repository.')

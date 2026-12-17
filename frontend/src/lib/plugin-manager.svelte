@@ -39,7 +39,8 @@
     void run(action === 'list' ? 'Loading plugins…' : 'Managing plugin…', async () => {
       review = undefined
       installation = await manage(action, value)
-      if (action === 'remove' && value) {
+      // The native confirmation also returns the installation list on Cancel.
+      if (action === 'remove' && value && !installation.plugins.some(item => item.id === value)) {
         const source = value === 'spotify' ? 'spotify' : `plugin:${value}` as const
         await (providerFor(source)?.removePlugin() ?? forgetCollections(source))
       }

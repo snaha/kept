@@ -199,3 +199,10 @@ test('plugin cache policy and conditional library responses cross the bridge exp
     await host.dispose()
   }
 })
+
+test('the Spotify compatibility path also requires the plugin contract', async () => {
+  const createAdapter = () => ({})
+  const manifest = { id: 'spotify', name: 'Spotify', apiVersion: 1 }
+  await assert.rejects(startAdapter('spotify', async () => ({ createAdapter }), {}).ready, /manifest/)
+  await assert.rejects(startAdapter('spotify', async () => ({ manifest, createAdapter }), {}).ready, /Incomplete/)
+})

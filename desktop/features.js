@@ -96,7 +96,7 @@ export function startAdapter(id, load, context) {
   })
   const ready = Promise.resolve().then(load).then(async ({ manifest, createAdapter }) => {
     abort.signal.throwIfAborted()
-    if (!legacy && (manifest?.apiVersion !== 1 || manifest.id !== id || !text(manifest.name).trim())) {
+    if (manifest?.apiVersion !== 1 || manifest.id !== id || !text(manifest.name).trim()) {
       throw new Error('Invalid library plugin manifest or unsupported API version')
     }
     const provider = createAdapter({
@@ -104,7 +104,7 @@ export function startAdapter(id, load, context) {
       onChange: value => { if (!abort.signal.aborted && info) context.onChange(status(value)) },
     })
     instance = provider
-    if (!legacy && (!REQUIRED.every(method => typeof provider[method] === 'function') || !!provider.devices !== !!provider.selectDevice)) throw new Error('Incomplete library plugin')
+    if (!REQUIRED.every(method => typeof provider[method] === 'function') || !!provider.devices !== !!provider.selectDevice) throw new Error('Incomplete library plugin')
     const capabilities = { albums: true, playlists: true, seek: true, reportsEnd: false }
     for (const key of Object.keys(capabilities)) {
       const value = provider.capabilities?.[key]
