@@ -222,7 +222,7 @@ export function coverRevision(tile: Collection) {
 const colorQueue = new Map<string, Collection>();
 let colorRunning = false, colorLifetime = 0;
 export function warmColors(tiles: Collection[]) {
-  for (const tile of tiles) if (tile.cover && (!catalog.colors[tile.id]?.colorReady || catalog.colors[tile.id]?.colorRevision !== coverRevision(tile))) colorQueue.set(tile.id, tile);
+  for (const tile of tiles) if (tile.source === 'local' && tile.cover && (!catalog.colors[tile.id]?.colorReady || catalog.colors[tile.id]?.colorRevision !== coverRevision(tile))) colorQueue.set(tile.id, tile);
   if (!colorRunning) void consumeColors();
 }
 async function consumeColors() {

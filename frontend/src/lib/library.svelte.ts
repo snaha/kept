@@ -1,10 +1,10 @@
 import type { ScanStatus } from 'subsonic-api';
 import { ok, session } from './api.svelte';
 import { setOrder, continueQueue, appendToSession, enqueue, play, player, beginCollectionOperation, queueSession, remote, type Grid } from './player.svelte';
-import { type Collection, type Track } from './music';
+import { type Collection, type Source, type Track } from './music';
 import { localCatalog } from './local-catalog';
 export { album, playlist, localTrack } from './local-catalog';
-import { spotifyReady } from './spotify.svelte'
+import { providerFor } from './providers.svelte'
 import { browseItems, wallAtRest, type BrowseItem } from './browse-source';
 import { albumPages, artistAlbumsOf, catalogAwaited, catalogReady, catalogSource, chooseCatalog, fallBackToServer, resetCatalogChoice, trackPagesOf } from './catalog-source.svelte';
 
@@ -18,7 +18,7 @@ class LibraryState {
   loading = $state(false);
   artistLoading = $state(false);
   error = $state('');
-  source = $state<'all' | 'local'>('all');
+  source = $state<Source | 'all'>('all')
   scan = $state({ scanning: false, count: 0, checked: false, error: '', pending: false, startError: '' });
   details = $state.raw<Tile | undefined>(undefined)
   // Alias ID -> the ID of the tile that answers to it (see Collection.aliases).
@@ -30,8 +30,20 @@ let viewAccount: typeof session.api
 /** The tile a collection ID names here: itself, or the catalog album the music server knows by that ID. */
 export const tileIdOf = (id: string | undefined) => (id === undefined ? undefined : library.aliases.get(id) ?? id);
 
+let mounted: Tile[] = []
+export const mountedCollections = () => mounted
+
+export function mountCollections(items: Tile[]) {
+  mounted = items
+  const selected = library.details
+  if (selected && selected.source !== 'local') library.details = items.find(tile => tile.id === selected.id)
+  if (listing) publish(true)
+  library.revision++
+}
+
 function publish(preserve: boolean) {
-  const next = localTiles;
+  const kind = library.mode === 'albums' ? 'album' : 'playlist'
+  const next = [...localTiles, ...mounted.filter(tile => tile.kind === kind)]
   library.aliases = new Map(next.flatMap(tile => (tile.aliases ?? []).map(alias => [alias, tile.id] as const)));
   if (preserve) {
     const map = new Map(next.map((t) => [t.id, t]));
@@ -169,7 +181,13 @@ export async function songsOf(t: Tile): Promise<Track[]> {
   for await (const page of trackPages(t)) tracks.push(...page);
   return tracks;
 }
-export async function* trackPages(t: Tile): AsyncGenerator<Track[]> {
+export async function* trackPages(t: Tile, current = () => true, wait = false): AsyncGenerator<Track[]> {
+  if (t.source !== 'local') {
+    const provider = providerFor(t.source)
+    if (!provider) throw new Error('This library plugin is not installed.')
+    yield* provider.pages(t, current, wait)
+    return
+  }
   if (t.indexing) throw new Error('This album is still being indexed. Its included tracks will appear shortly.');
   if (!t.available) throw new Error('This collection has no playable tracks. Check your music folders in Settings.');
   const api = session.api; if (!api) throw new Error('Your library is not connected.');
@@ -191,7 +209,7 @@ async function browseArtist(t: Tile) {
   } finally { if (mine === artistRequest) library.artistLoading = false; }
 }
 const playable = (item: BrowseItem) => item.available && (!('kind' in item) || !item.indexing)
-  && (item.source !== 'spotify' || !!remote.send || spotifyReady())
+  && (item.source === 'local' || !!remote.send || providerFor(item.source)?.ready())
 
 async function* displayedPages(items: BrowseItem[], current: () => boolean) {
   for (const [index, item] of items.entries()) {
@@ -202,7 +220,7 @@ async function* displayedPages(items: BrowseItem[], current: () => boolean) {
     }
     let started = false
     try {
-      for await (const page of trackPages(item)) {
+      for await (const page of trackPages(item, current, true)) {
         if (!current()) return
         const included = page.filter(track => track.available).map(track => ({ ...track, playbackOrigin: item }))
         if (included.length) {
@@ -280,7 +298,7 @@ export function addCollection(t: Tile, { revealQueue = true } = {}) {
     let includedTracks = false;
     try {
       if (version !== queueSession() || api !== session.api) return;
-      for await (const tracks of trackPages(t)) {
+      for await (const tracks of trackPages(t, () => version === queueSession() && api === session.api)) {
         if (version !== queueSession() || api !== session.api) return;
         const included = tracks.filter(track => track.available).map(track => ({ ...track, playbackOrigin: t }));
         if (!included.length) continue;

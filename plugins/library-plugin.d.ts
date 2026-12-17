@@ -1,0 +1,47 @@
+// Public contract for a bundled, single-file ESM library plugin.
+export type Manifest = { apiVersion: 1; id: string; name: string }
+type Result<T> = T | Promise<T>
+export type Status = { connected: boolean; account?: string; error?: string; deviceId?: string; deviceName?: string }
+export type Context = {
+  directory: string
+  signal: AbortSignal
+  onChange(status: Status): void
+  openExternal(url: string): Promise<void>
+  safeStorage: {
+    isEncryptionAvailable(): boolean
+    getSelectedStorageBackend?(): string
+    encryptString(value: string): Uint8Array
+    decryptString(value: Uint8Array): string
+  }
+}
+export type Collection = {
+  revision?: string; id: string; title: string; sub?: string; count?: number; available?: boolean
+  year?: number; addedAt?: string; cover?: string; genres?: string[]; favorite?: boolean
+}
+export type Song = { cover?: string; coverVariants?: string[]; id: string; title: string; artist?: string; album?: string; albumId?: string; track?: number; disc?: number; duration: number }
+export type PageRequest =
+  | { kind: 'albums' | 'playlists'; offset: number; validator?: string }
+  | { kind: 'album' | 'playlist'; id: string; offset: number }
+export type Page = { next?: number } & ({ collections: Collection[]; validator?: string } | { unchanged: true } | { tracks: Song[] })
+export type Retention = number | 'persistent'
+export type CachePolicy = { collectionsMs?: Retention; tracksMs?: Retention; syncIntervalMs?: number; maxSyncPages?: number }
+export type Capabilities = { cache?: CachePolicy; albums?: boolean; playlists?: boolean; seek?: boolean; reportsEnd?: boolean }
+export type Playback = { ended?: boolean; trackId: string; playing: boolean; progress: number; duration: number; deviceId?: string }
+export type Command = ['play', string] | ['pause' | 'resume'] | ['seek', number]
+export type LibraryPlugin = {
+  capabilities?: Capabilities
+  init?(): Result<void>
+  status(): Result<Status>
+  connect(): Result<Status>
+  disconnect(): Result<Status>
+  library(request: PageRequest): Result<Page>
+  command(...args: Command): Result<string | void>
+  search?(query: string): Result<Song[]>
+  open?(ref: { kind: 'album' | 'playlist' | 'track'; id: string }): Result<void>
+  dispose?(): Result<void>
+} & ({
+  playback(): Result<(Playback & { deviceId: string }) | { retryAfterMs: number } | undefined>
+  devices(): Result<{ id: string; name: string; type?: string }[]>
+  selectDevice(id: string): Result<Status>
+} | { playback(): Result<Playback | { retryAfterMs: number } | undefined>; devices?: never; selectDevice?: never })
+export type CreateAdapter = (context: Context) => LibraryPlugin

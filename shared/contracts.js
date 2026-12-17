@@ -3,9 +3,13 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const text = value => typeof value === 'string';
 const CATALOG_REF_KINDS = ['navidrome', 'asset', 'spotify'];
 export const TRACK_SOURCES = ['local', 'spotify'];
-export const isCatalogRef = ref => object(ref) && CATALOG_REF_KINDS.includes(ref.kind) && text(ref.id) && ref.id.length > 0;
+export const isPluginSource = source => text(source) && /^plugin:[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(source)
+export const isTrackSource = source => TRACK_SOURCES.includes(source) || isPluginSource(source)
+export const isCatalogRef = ref => object(ref) && (CATALOG_REF_KINDS.includes(ref.kind) || isPluginSource(ref.kind)) && text(ref.id) && ref.id.length > 0;
 export function isStoredTrack(track) {
-  return object(track) && text(track.id) && text(track.rawId) && text(track.title) && TRACK_SOURCES.includes(track.source)
+  return object(track) && text(track.id) && text(track.rawId) && text(track.title) && isTrackSource(track.source)
+    && (!isPluginSource(track.source) || (track.catalogRef?.kind === track.source && track.catalogRef.id === track.rawId && track.id === `${track.source}:track:${track.rawId}`))
+    && (!isPluginSource(track.catalogRef?.kind) || track.catalogRef.kind === track.source)
     && typeof track.available === 'boolean' && text(track.cover) && (track.catalogRef === undefined || isCatalogRef(track.catalogRef))
     && (track.playbackOriginIndex === undefined || (Number.isInteger(track.playbackOriginIndex) && track.playbackOriginIndex >= 0));
 }

@@ -3,15 +3,29 @@
   import Slider from './ui/slider.svelte';
   import { tick } from 'svelte';
   import { session } from './api.svelte';
-  import { jumpRandom, next, prev, player, seek, setOrder, setVolume, toggle, type Order } from './player.svelte';
+  import { canSeek, jumpRandom, next, prev, player, seek, setOrder, setVolume, toggle, type Order } from './player.svelte';
   import { canDiscoverMusic, playDisplayed, grid, library, tileIdOf } from './library.svelte';
   import Queue from './Queue.svelte';
   import { artworkPalette, fallbackPalette } from './artwork-palette';
   let palette = $state(fallbackPalette);
-  let failedCover = $state('');
-  const playingCover = $derived(player.song?.cover ?? '');
+  const ANNOUNCE_DELAY_MS = 1500
+  let announceWait = $state(false)
   $effect(() => {
-    const cover = playingCover;
+    announceWait = false
+    if (!player.pending || player.error) return
+    const timer = setTimeout(() => { announceWait = true }, ANNOUNCE_DELAY_MS)
+    return () => clearTimeout(timer)
+  })
+
+  const playingCover = $derived(player.song?.cover || player.song?.playbackOrigin?.cover || player.song?.albumInfo?.cover || '')
+  let thumbnail = $derived(playingCover)
+  function coverFailed(event: Event & { currentTarget: Element }) {
+    if (event.currentTarget.getAttribute('src') !== thumbnail) return
+    const fallback = player.song?.playbackOrigin?.cover
+    thumbnail = thumbnail === playingCover && fallback !== thumbnail ? fallback || '' : ''
+  }
+  $effect(() => {
+    const cover = player.song?.source === 'local' ? playingCover : ''
     let active = true;
     if (!cover) palette = fallbackPalette;
     artworkPalette(cover).then(value => { if (active) palette = value; });
@@ -98,6 +112,16 @@
   const volumeSupported = true;
   let rememberedLocal = 100;
   function mute() { if (volume > 0) { rememberedLocal = volume; setVolume(0); } else setVolume(rememberedLocal); }
+  let scrub = $state<{ pointer: number; entry: string | undefined; fraction: number }>()
+  const seekable = $derived(canSeek())
+  $effect(() => {
+    if (scrub && (!seekable || scrub.entry !== player.song?.queueEntryId)) scrub = undefined
+  })
+  const displayedTime = $derived(scrub && scrub.entry === player.song?.queueEntryId ? scrub.fraction * player.duration : player.time)
+  function fractionAt(event: PointerEvent & { currentTarget: HTMLElement }) {
+    const bounds = event.currentTarget.getBoundingClientRect()
+    return Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width))
+  }
 </script>
 
 <svelte:window {onclick} onresize={() => { if (menu) void tick().then(positionMenu); }} />
@@ -135,10 +159,13 @@
       {/each}
     </span>
   </div>
-  {#if player.error || player.pending || player.requesting || player.randomRequesting}
-    <div class="playback-status" role="status">{player.error || (player.requesting || player.randomRequesting ? 'Loading tracks…' : 'Connecting playback…')}
-      {#if player.error}<button onclick={() => { player.viewFrom = 'right'; player.view = 'settings'; }}>Settings</button><button onclick={() => (player.error = '')} aria-label="Dismiss playback message">×</button>{/if}
+  {#if player.error}
+    <div class="playback-status" role="alert">{player.error}
+      <button onclick={() => { player.viewFrom = 'right'; player.view = 'settings'; }}>Settings</button>
+      <button onclick={() => (player.error = '')} aria-label="Dismiss playback message">×</button>
     </div>
+  {:else if player.requesting || player.randomRequesting}
+    <div class="playback-status" role="status">Loading tracks…</div>
   {/if}
   <div class="bar library-bar" class:discover class:hidden={hidden && discover && !canDiscover && !player.queueOpen && !player.view && !menu && !player.pending && !player.error} class:lit={player.queueOpen || !!player.view || menu || !!library.details} bind:clientHeight={barHeight} role="group" aria-label="Playback bar">
     <div class="bar-content">
@@ -146,9 +173,12 @@
         aria-disabled={!playingAlbum} tabindex={playingAlbum ? 0 : -1} aria-expanded={showingCollection} aria-controls="album-view"></button>
       {#if player.song}
         <span class="left">
-          {#if playingCover && playingCover !== failedCover}<img src={playingCover} alt="" onerror={() => (failedCover = playingCover)} />
+          {#if thumbnail}<img src={thumbnail} alt="" onerror={coverFailed} />
           {:else}<span class="cover-fallback" aria-hidden="true"></span>{/if}
-          <span class="meta"><b>{player.song.title}</b> <span>{player.song.artist}{#if player.song.album}{' · '}{player.song.album}{/if}</span></span>
+          <span class="meta">
+            <b>{player.song.title}</b>
+            <span><span class="playback-wait" role="status">{announceWait ? 'Waiting for playback…' : ''}</span>{#if !announceWait}{player.song.artist}{#if player.song.album}{' · '}{player.song.album}{/if}{/if}</span>
+          </span>
         </span>
       {:else}
         <span class="left"></span>
@@ -156,7 +186,7 @@
       <span class="ctl">
         <span class="btns">
           <button onclick={prev} disabled={!player.song} aria-label="Previous track" aria-keyshortcuts="ArrowLeft"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M5 5h2v14H5zM19 5v14L8 12z" /></svg></button>
-          <button class="primary" onclick={playOrDiscover} disabled={discover && !canDiscover}
+          <button class="primary" aria-busy={player.pending} onclick={playOrDiscover} disabled={discover && !canDiscover}
             aria-label={discover ? 'Play current view' : player.playing || player.pending ? 'Pause' : 'Play'}><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">{#if player.pending}<circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="24 20" />{:else if player.playing}<path d="M7 5h4v14H7zM14 5h4v14h-4z" />{:else}<path d="m8 4 13 8-13 8z" />{/if}</svg>
             {#if discover}<span class="dig-caption">Play current view</span>{/if}
           </button>
@@ -171,11 +201,24 @@
         {#if player.queueOpen}<Icon name="close" />{:else}<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>{/if}
       </button>
       {#if player.song}
-      <div class="progress" role="slider" tabindex="0" aria-label="Seek" aria-valuemin={0} aria-valuemax={player.duration || 0} aria-valuenow={Math.min(player.time, player.duration || 0)} aria-valuetext={`${fmt(player.time)} of ${fmt(player.duration)}`}
-        onclick={(e) => { const bounds = e.currentTarget.getBoundingClientRect(); seek((e.clientX - bounds.left) / bounds.width); }}
-        onkeydown={(e) => { if (!player.duration || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); e.stopPropagation(); seek(e.key === 'Home' ? 0 : e.key === 'End' ? 1 : (player.time + (e.key === 'ArrowLeft' ? -10 : 10)) / player.duration); }}>
-        <span class="seek-times"><span>{fmt(player.time)}</span><span>−{fmt(Math.max(0, player.duration - player.time))}</span></span>
-        <i style:width="{player.duration ? (player.time / player.duration) * 100 : 0}%"></i>
+      <div class="progress" role="slider" aria-disabled={!seekable} tabindex={seekable ? 0 : -1} aria-label="Seek" aria-valuemin={0} aria-valuemax={player.duration || 0} aria-valuenow={Math.min(displayedTime, player.duration || 0)} aria-valuetext={`${fmt(displayedTime)} of ${fmt(player.duration)}`}
+        onpointerdown={event => {
+          if (!event.isPrimary || event.button !== 0 || !seekable) return
+          event.currentTarget.setPointerCapture(event.pointerId)
+          scrub = { pointer: event.pointerId, entry: player.song?.queueEntryId, fraction: fractionAt(event) }
+        }}
+        onpointermove={event => { if (scrub?.pointer === event.pointerId) scrub.fraction = fractionAt(event) }}
+        onpointercancel={event => { if (scrub?.pointer === event.pointerId) scrub = undefined }}
+        onlostpointercapture={event => { if (scrub?.pointer === event.pointerId) scrub = undefined }}
+        onpointerup={event => {
+          if (scrub?.pointer !== event.pointerId) return
+          const entry = scrub.entry
+          scrub = undefined
+          if (entry === player.song?.queueEntryId) void seek(fractionAt(event))
+        }}
+        onkeydown={(e) => { if (!seekable || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); e.stopPropagation(); seek(e.key === 'Home' ? 0 : e.key === 'End' ? 1 : (player.time + (e.key === 'ArrowLeft' ? -10 : 10)) / player.duration); }}>
+        <span class="seek-times"><span>{fmt(displayedTime)}</span><span>−{fmt(Math.max(0, player.duration - displayedTime))}</span></span>
+        <i style:width="{player.duration ? (displayedTime / player.duration) * 100 : 0}%"></i>
       </div>
       {/if}
     </div>
@@ -212,9 +255,11 @@
   .bar .btns button { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; }
 
   .bar .btns .primary { width: 36px; height: 36px; border-radius: 10px; color: #111; background: var(--ui-accent); }
+  @keyframes playback-pending { to { rotate: 1turn; } }
   .bar .btns .primary:hover:enabled { background: white; }
   .bar .btns .primary:focus-visible { outline-offset: 2px; }
   @media (prefers-reduced-motion: no-preference) {
+    .primary[aria-busy="true"] svg { animation: playback-pending 1s linear infinite; }
     .bar button { transition: background-color 120ms ease-out; }
     .btns svg { transition: transform 140ms var(--ui-ease); }
     .btns button:active:enabled svg { transform: scale(.86); }
@@ -223,7 +268,8 @@
   .volume button { display: grid; place-items: center; width: 36px; height: 40px; padding: 0; flex-shrink: 0; }
   .volume :global([data-slot=slider]) { flex: 1; width: auto; min-width: 0; } .volume :global([data-slot=slider-track]) { background: #555; height: 3px; } .volume :global([data-slot=slider-range]) { background: #eee; } .volume :global([data-slot=slider-thumb]) { background: #eee; border-color: #eee; width: 9px; height: 9px; }
   .bar .key { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; margin-right: -8px; flex-shrink: 0; } .bar .key svg { width: 20px; height: 20px; }
-  .progress { --h: 2px; position: absolute; left: 0; right: 0; top: -9px; height: 18px; cursor: pointer; z-index: 1; }
+  .progress[aria-disabled="true"] { cursor: default; opacity: .6; }
+  .progress { touch-action: none; user-select: none; --h: 2px; position: absolute; left: 0; right: 0; top: -9px; height: 18px; cursor: pointer; z-index: 1; }
   .progress::before { content: ''; position: absolute; left: 0; right: 0; top: 9px; height: var(--h); background: #ffffff24; } .progress i { position: absolute; left: 0; top: 9px; height: var(--h); background: #bcbcbc; }
   .progress:hover, .progress:focus-visible { --h: 5px; } .progress:hover i, .progress:focus-visible i { background: #fff; }
   .seek-times { display: flex; justify-content: space-between; position: absolute; left: 16px; right: 16px; bottom: 14px; font-size: 11px; opacity: 0; pointer-events: none; font-variant-numeric: tabular-nums; } .seek-times span { background: #141414; padding: 2px 5px; border-radius: 2px; } .progress:hover .seek-times, .progress:focus-visible .seek-times { opacity: 1; }

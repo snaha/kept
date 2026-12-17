@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -47,19 +48,24 @@ export async function mainHarness({ setupComplete = false, musicFolders = [], mi
   const fixtures = globalThis.__musicMainFixtures ??= new Map();
   fixtures.set(key, state);
   const access = `const state = globalThis.__musicMainFixtures.get(${JSON.stringify(key)});`;
-  if (spotifyClientId) state.spotifyConfig = Promise.withResolvers();
-  const mocks = {
-    'spotify-files': `${access}
-      export * from 'fs/promises';
-      import { readFile as read } from 'fs/promises';
-      export async function readFile(file, ...args) {
-        if (file.endsWith('/spotify/config.json') && file.startsWith(state.profile.directory)) {
-          await state.spotifyConfig.promise;
-          return JSON.stringify({ clientId: ${JSON.stringify(spotifyClientId)} });
+  if (spotifyClientId) {
+    state.spotifyConfig = Promise.withResolvers()
+    const root = path.join(state.profile.directory, 'adapters', 'spotify')
+    await mkdir(root, { recursive: true })
+    const code = `${access}
+      export const manifest = { id: 'spotify', apiVersion: 1, name: 'Spotify' }
+      export function createAdapter() {
+        return {
+          init: () => state.spotifyConfig.promise,
+          connect() {}, disconnect() {}, command() {}, playback() {},
+          status: () => ({ connected: false, clientId: ${JSON.stringify(spotifyClientId)} }),
+          library: () => ({ collections: [] }),
         }
-        return read(file, ...args);
-      }
-    `,
+      }`
+    await writeFile(path.join(root, 'adapter.mjs'), code)
+    await writeFile(path.join(root, 'enabled.sha256'), createHash('sha256').update(code).digest('hex'))
+  }
+  const mocks = {
     electron: `${access}
       import { EventEmitter } from 'node:events';
       export const app = state.app;
@@ -170,9 +176,6 @@ export async function mainHarness({ setupComplete = false, musicFolders = [], mi
       banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
       plugins: [{ name: 'main-fixture', setup(builder) {
         builder.onResolve({ filter: /^(electron|node:child_process|\.\/(profiles|storage-migration|music-database|catalog-database|library-service)\.js)$/ }, ({ path: name }) => ({ path: mapping[name], namespace: 'fixture' }));
-        if (spotifyClientId) builder.onResolve({ filter: /^node:fs\/promises$/ }, ({ importer }) => {
-          if (importer.endsWith('/spotify.js')) return { path: 'spotify-files', namespace: 'fixture' };
-        });
         builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path: name }) => ({ contents: mocks[name], loader: 'js' }));
       } }],
     });

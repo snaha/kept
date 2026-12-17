@@ -14,4 +14,4 @@ export function assertAnalysable(source, what = 'analysis') {
 }
 
 // Catalog IDs of provider playback entities (Spotify tracks). Tools and feature stores must skip them.
-export const isUnanalysableId = id => isSpotifyCatalogId(id)
+export const isUnanalysableId = id => isSpotifyCatalogId(id) || (typeof id === 'string' && id.startsWith('plugin:'))

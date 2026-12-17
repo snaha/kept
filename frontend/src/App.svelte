@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import { restore, session } from './lib/api.svelte';
-  import { library, MODES, pick, setMode, tileIdOf } from './lib/library.svelte';
+  import { mountCollections, library, MODES, pick, setMode, tileIdOf } from './lib/library.svelte';
   import { next, player, prev, toggle } from './lib/player.svelte';
-  import { initSpotify } from './lib/spotify.svelte';
+  import { initProviders } from './lib/providers.svelte';
   import { wideQueue } from './lib/queue-layout'
   import Bar from './lib/Bar.svelte';
   import Login from './lib/Login.svelte';
@@ -27,7 +27,7 @@
 
   onMount(() => { if (!window.desktop) restore().finally(() => (ready = true)); return startRuntime(); });
   onMount(initDesktop);
-  onMount(initSpotify);
+  onMount(() => initProviders(mountCollections));
   onMount(() => { wake(); return () => clearTimeout(idleTimer); });
   $effect(() => { if (session.api) untrack(() => setMode('albums')); });
   let attempted = false;

@@ -6,8 +6,8 @@ import { session, streamUrl } from './api.svelte';
 import { PlaybackController, type PlaybackAdapter } from './playback-controller';
 import { moveTo, shuffle } from './shuffle';
 import { resolveTrackPlayback, type PlaybackRef } from './playback-ref';
-import { createSpotifyAdapter } from './spotify-adapter';
-import { spotify, spotifyBridge, spotifyReady, onSpotifySignOut } from './spotify.svelte';
+import { createProviderAdapter } from './provider-adapter';
+import { providerFor, providers, type Provider } from './providers.svelte'
 import type { Track, Collection } from './music';
 import { watchPlaybackActivity } from './playback-activity';
 import { recordHistory, saveHistory, historyTrack, prepareBrowserHistoryPlayback, type ListeningContext, type HistoryEntry } from './listening-history.svelte';
@@ -136,51 +136,70 @@ const localAdapter: PlaybackAdapter = {
   async resume() { graph?.ctx.resume(); await audio.play(); },
   async seek(seconds) { audio.currentTime = seconds; },
 };
-// Spotify plays on the user's own Spotify device, driven from the main process. It is a second adapter
-// of the same controller: it adds no await to the local play and skip path.
-const spotifyCommands = {
-  command(action: 'play' | 'pause' | 'resume' | 'seek', value?: string | number) {
-    const bridge = spotifyBridge(); if (!bridge) throw new Error('Spotify is not available in this build.');
-    return bridge.command(action, value);
-  },
-  playback() { const bridge = spotifyBridge(); if (!bridge) throw new Error('Spotify is not available in this build.'); return bridge.playback(); },
-};
-const spotifyAdapter = createSpotifyAdapter({
-  commands: spotifyCommands, ready: spotifyReady, connected: () => spotify.connected, resolve: resolveTrackPlayback,
-  observer: {
-    progress(trackId, seconds, duration) { if (controller.active === 'spotify' && !player.pending && player.song?.rawId === trackId) { player.time = seconds; if (duration) player.duration = duration; } },
-    ended(trackId, devicePlaying) {
-      if (controller.active !== 'spotify') return
-      if (!devicePlaying) controller.releaseSource('spotify')
-      if (!player.pending && player.song?.rawId === trackId) {
-        // Autoplay needs to stop even if the queue cannot start a successor.
-        if (devicePlaying) void controller.retire('spotify').catch(() => {})
-        playing(false)
-        next()
-      }
+function playbackFor(provider: Provider) {
+  const { source, state, ready } = provider
+  function bridge() {
+    const api = provider.bridge()
+    if (!api) throw new Error(`${state.info.name} is not installed.`)
+    return api
+  }
+  function syncPlaying(trackId: string, value: boolean) {
+    if (controller.active !== source || player.pending || player.song?.source !== source || player.song.rawId !== trackId) return
+    player.suspended = false
+    playing(value)
+  }
+  const adapter = createProviderAdapter({
+    trace: provider.trace,
+    name: () => state.info.name,
+    commands: {
+      command: (action, value) => bridge().command(action, value),
+      playback: () => bridge().playback(),
     },
-    lost(message) {
-      if (controller.active !== 'spotify') return
-      controller.releaseSource('spotify')
-      if (!player.pending) fail(new Error(message))
+    ready, connected: () => state.connected,
+    resolve: track => track.catalogRef?.kind === source && track.catalogRef.id === track.rawId ? resolveTrackPlayback(track) : undefined,
+    observer: {
+      progress(trackId, seconds, duration) { if (controller.active === source && !player.pending && player.song?.rawId === trackId) { player.time = seconds; if (duration) player.duration = duration; } },
+      ended(trackId, devicePlaying) {
+        if (controller.active !== source) return
+        if (!devicePlaying) controller.releaseSource(source)
+        if (!player.pending && player.song?.rawId === trackId) {
+          // Autoplay needs to stop even if the queue cannot start a successor.
+          const retiring = devicePlaying ? controller.retire(source) : undefined
+          playing(false)
+          next()
+          const mine = intent
+          void retiring?.catch(error => {
+            if (mine !== intent || player.song?.source !== source || player.song.rawId !== trackId) return
+            const reason = error instanceof Error ? error.message : String(error)
+            player.error = [player.error, reason].filter(Boolean).join(' ')
+          })
+        }
+      },
+      lost(message) {
+        if (controller.active !== source) return
+        controller.releaseSource(source)
+        if (!player.pending) fail(new Error(message))
+      },
+      paused(trackId) { syncPlaying(trackId, false) },
+      resumed(trackId) { syncPlaying(trackId, true) },
     },
-    paused(trackId) { if (controller.active === 'spotify' && !player.pending && player.song?.rawId === trackId) playing(false); },
-    resumed(trackId) { if (controller.active === 'spotify' && !player.pending && player.song?.rawId === trackId) playing(true); },
-  },
-});
-const controller = new PlaybackController({ local: localAdapter, spotify: spotifyAdapter });
-// Signing out of Spotify while it owns playback: stop the device, drop the poll, release ownership, show it paused.
-onSpotifySignOut(async () => {
-  const selected = player.song?.source === 'spotify'
-  if (controller.active !== 'spotify' && !selected) return
-  const mine = selected ? ++intent : undefined
-  await controller.retire('spotify').catch(() => {})
-  spotifyAdapter.stop()
-  if (mine === undefined || mine !== intent) return
-  player.pending = false
-  player.suspended = true
-  playing(false)
-})
+  })
+  provider.onSignOut(async () => {
+    const selected = player.song?.source === source
+    if (controller.active !== source && !selected) return
+    const mine = selected ? ++intent : undefined
+    await controller.retire(source).catch(() => {})
+    adapter.stop()
+    if (mine === undefined || mine !== intent) return
+    player.pending = false
+    player.suspended = true
+    playing(false)
+  })
+  return adapter
+}
+
+const remoteAdapters = new Map(providers.map(provider => [provider.source, playbackFor(provider)]))
+const controller = new PlaybackController({ local: localAdapter, ...Object.fromEntries(remoteAdapters) })
 
 function playing(value: boolean) {
   player.playing = value;
@@ -221,8 +240,8 @@ function prepareNext() {
   else if (warmAudio.src !== url) warmAudio.src = url
 }
 function blocked(track: Track | undefined) {
-  // Spotify not ready is known now: refuse before the queue is replaced, so the playing track and the queue stay as they were.
-  if (track?.source === 'spotify') { try { controller.available(track); } catch (error) { player.error = (error as Error).message; player.view = 'settings'; return true; } }
+  // A missing provider is known now: refuse before the queue is replaced, so the playing track and the queue stay as they were.
+  if (track && track.source !== 'local') { try { controller.available(track); } catch (error) { player.error = (error as Error).message; player.view = 'settings'; return true; } }
   if (track && !controller.supports(track.source)) { player.error = 'This build cannot play this music source.'; return true; }
   if (track && !track.available) { player.error = 'This track is unavailable. Check its music folder or skip it.'; return true; }
   return false;
@@ -528,7 +547,7 @@ export function prev() {
   if (remote.send) return remote.send({ type: 'command', name: 'prev' });
   player.requestRevision++; cancelPlayOperations(); player.loadingCollectionId = '';
   cancelRandomLookup();
-  if (player.time > 3) return seek(0);
+  if (player.time > 3 && canSeek()) return seek(0)
   if (player.order === 'shuffle') { if (cursor > 0 && !blocked(player.queue[perm[cursor - 1]])) void start(perm[--cursor]); }
   else if (player.index > 0) void start(player.index - 1);
 }
@@ -554,9 +573,12 @@ export async function toggle() {
   catch (error) { if (mine === intent) fail(error); }
 }
 export function cancelCollectionLoading() { if (remote.send) return remote.send({ type: 'command', name: 'cancel' }); player.requestRevision++; cancelPlayOperations(); player.loadingCollectionId = ''; }
+export function canSeek() {
+  return !!player.song && !!player.duration && !player.pending && providerFor(player.song.source)?.state.info.seek !== false
+}
 export async function seek(fraction: number) {
   if (remote.send) return remote.send({ type: 'command', name: 'seek', value: fraction, entryId: player.song?.queueEntryId ?? '' })
-  if (!player.duration || player.pending || !Number.isFinite(fraction)) return;
+  if (!canSeek() || !Number.isFinite(fraction)) return
   const seconds = Math.max(0, Math.min(1, fraction)) * player.duration;
   player.time = seconds;
   const mine = ++intent;
@@ -595,7 +617,7 @@ if (jobsBridge) watchPlaybackActivity(audio, report => jobsBridge.reportPlayback
 export function disposePlayback() {
   stopFilling()
   intent++; queueVersion++; player.requestRevision++; cancelRandomLookup(); cancelPlayOperations();
-  spotifyAdapter.stop()
+  for (const adapter of remoteAdapters.values()) adapter.stop()
   controller.release(); playbackListeners?.abort(); playbackListeners = undefined;
   if (audio) { audio.pause(); audio.removeAttribute('src'); audio.load(); }
   clearWarm(); localTrack = undefined;

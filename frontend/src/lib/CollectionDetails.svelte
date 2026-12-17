@@ -3,6 +3,7 @@
   import { fly } from 'svelte/transition';
   import { prefersReducedMotion } from 'svelte/motion';
   import { keyboardScope } from './keyboard';
+  import { providerFor, providerName } from './providers.svelte'
   import { session } from './api.svelte';
   import { library, trackPages, pick, addCollection, grid, type Tile } from './library.svelte';
   import { collectionTrackIsCurrent, play, player, toggle, enqueue, setOrder } from './player.svelte';
@@ -29,8 +30,7 @@
     tagPanel.scrollIntoView({ block: 'nearest' })
   })
   const info = $derived(metadata(tile));
-  const coverUrl = $derived(tile.cover);
-  let coverImage = $derived({ url: coverUrl, failed: false });
+
   let artworkActive = false;
   onMount(() => { artworkActive = true; return () => { artworkActive = false; }; });
   const requestKey = $derived(`${tile.id}:${tile.available}:${tile.indexing}:${tile.count}:${tile.incomplete}:${library.revision}`);
@@ -38,6 +38,22 @@
   let trackSearch = $state<HTMLInputElement>()
   let loadedId = '';
   let tracks = $state.raw<Track[]>([]), loading = $state(true), error = $state(''), query = $state(''), actions = $state(false), preferences = $state(untrack(() => startTagging)), reviewing = $state(false), palette = $state(fallbackPalette);
+  const coverUrl = $derived.by(() => {
+    if (tile.source === 'local' || !playlist) return tile.cover
+    const rendition = tracks.find(track => track.cover && track.coverVariants?.includes(tile.cover))
+    if (rendition) return rendition.cover
+
+    // An album saved as a playlist can have a separate low-resolution release image.
+    // Wait for all pages so the first album of a mix never takes over its artwork.
+    const first = tracks[0]
+    if (loading || error || !first?.album || !first.cover || tracks.length !== tile.count) return tile.cover
+    const title = tile.title.trim().toLowerCase()
+    const album = first.album.trim().toLowerCase()
+    const namedForAlbum = title === album || [' – ', ' — ', ' - '].some(separator => title.endsWith(separator + album))
+    return namedForAlbum && tracks.every(track => track.album === first.album && track.cover === first.cover)
+      ? first.cover : tile.cover
+  })
+  let coverImage = $derived({ url: coverUrl, failed: false })
   const shown = $derived(tracks.map((track, index) => ({ track, index })).filter(({ track }) => `${track.title} ${track.artist ?? ''}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())));
   const totalSeconds = $derived(tracks.reduce((sum, track) => sum + (track.duration ?? 0), 0));
   const genreYear = $derived([...info.genres, ...(info.year ? [String(info.year)] : [])].join(' • '));
@@ -48,7 +64,7 @@
     const title = heading.getBoundingClientRect(), row = heading.closest('.album-view')?.querySelector('header')?.getBoundingClientRect().bottom ?? 0;
     collapsed = title.top + title.height / 2 <= row;
   }
-  $effect(() => { const cover = tile.cover; let active = true; void artworkPalette(cover).then(value => { if (active) palette = value; }); return () => { active = false; }; });
+  $effect(() => { const cover = tile.source === 'local' ? tile.cover : ''; let active = true; void artworkPalette(cover).then(value => { if (active) palette = value; }); return () => { active = false; }; });
   $effect(() => {
     requestKey
     retryRevision
@@ -56,7 +72,7 @@
     if (selected.id !== loadedId) tracks = [];
     loadedId = selected.id; loading = true; error = '';
     void (async () => {
-      try { let nextTracks: Track[] = []; for await (const page of trackPages(selected)) { if (canceled) return; nextTracks = [...nextTracks, ...page]; tracks = nextTracks; } }
+      try { let nextTracks: Track[] = []; for await (const page of trackPages(selected, () => !canceled)) { if (canceled) return; nextTracks = [...nextTracks, ...page]; tracks = nextTracks; } }
       catch (e) { if (!canceled) error = (e as Error).message; }
       finally { if (!canceled) loading = false; }
     })();
@@ -139,9 +155,10 @@
   {#snippet artwork()}
     <div class="art-stack" class:editing={preferences || reviewing || !!reviewedAsset}>
       {#if coverImage.url && !coverImage.failed}
-        <img class="detail-cover" src={coverImage.url} alt="{tile.title} cover" onerror={event => {
+        <img class="detail-cover" class:provider-cover={tile.source !== 'local'} src={coverImage.url} alt="{tile.title} cover" onerror={event => {
           if (!artworkActive) return;
-          if (event.currentTarget.getAttribute('src') === coverImage.url) coverImage = { ...coverImage, failed: true };
+          if (event.currentTarget.getAttribute('src') !== coverImage.url) return
+          coverImage = coverImage.url !== tile.cover ? { url: tile.cover, failed: false } : { ...coverImage, failed: true }
         }} />
       {:else}<div class="no-art detail-cover" role="img" aria-label="Artwork unavailable for {tile.title}">{tile.title}</div>{/if}
       {#if preferences}
@@ -159,6 +176,9 @@
     <h1 bind:this={heading}>{tile.title}</h1>
     <div class="heading-meta">
       <p class="artist">{tile.sub}</p>
+      {#if providerFor(tile.source)?.state.info.open}
+        <button class="provider-link" onclick={() => providerFor(tile.source)?.bridge()?.open?.({ kind: tile.kind, id: tile.rawId }).catch(reason => { error = reason.message })}>Open in {providerName(tile.source)} ↗</button>
+      {/if}
       {#if genreYear}<p class="genre-year">{genreYear}</p>{/if}
     </div>
   </div>
@@ -216,6 +236,7 @@
   .compact-title { min-width: 0; font-size: 18px; line-height: 28px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .heading { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding-top: 32px; }
   h1 { margin: 0; font-size: 30px; line-height: 36px; font-weight: 700; overflow-wrap: anywhere; }
+  .provider-link { background: transparent; border: 0; padding: 6px 0; color: var(--play-text); text-decoration: underline; }
   .heading-meta { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .artist { flex: 1 1 0; min-width: 0; margin: 0; font-size: 18px; line-height: 28px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .genre-year { flex: 1 1 0; min-width: 0; margin: 0; text-align: right; font-size: 14px; line-height: 20px; color: var(--play-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -241,6 +262,9 @@
   .notice { overflow-wrap: anywhere; color: var(--play-muted); margin: 16px 0 0; line-height: 1.6; }
   .art-stack { width: 100%; margin: auto 0; display: flex; flex-direction: column; align-items: center; gap: 16px; min-width: 0; }
   .detail-cover { display: block; width: min(100%, calc(100dvh - var(--botbar, 60px) - 64px)); aspect-ratio: 1; object-fit: contain; border-radius: 2px; }
+  @media (min-width: 701px) {
+    .detail-cover.provider-cover { width: auto; max-width: min(100%, calc(100dvh - var(--botbar, 60px) - 64px)); }
+  }
   .editing.art-stack { margin: 0; }
   .editing .detail-cover { width: min(128px, 18dvh); height: auto; }
   .editing .no-art { display: none; }

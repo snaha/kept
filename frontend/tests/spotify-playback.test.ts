@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PlaybackController, type PlaybackAdapter } from '../src/lib/playback-controller.ts'
-import { createSpotifyAdapter, SPOTIFY_NOT_READY, type SpotifyRemoteState } from '../src/lib/spotify-adapter.ts'
+import { createProviderAdapter, type ProviderRemoteState } from '../src/lib/provider-adapter.ts'
 import { createPlaybackResolver } from '../src/lib/playback-ref.ts'
 import { spotifyTrack } from '../src/lib/spotify-track.ts'
 import { isListeningContext, isStoredTrack } from '../../shared/contracts.js'
@@ -23,10 +23,11 @@ function setup(options: { ready?: () => boolean; deviceId?: string } = {}) {
     start: async track => { assert.equal(sounding.size, 0, 'players never overlap'); sounding.add('local'); events.push(`play:${track.id}`) },
     pause: async () => { sounding.delete('local'); events.push('pause:local') }, resume: async () => {}, seek: async () => {},
   }
-  const remote: { state?: SpotifyRemoteState; commands: string[]; ended: string[]; lost: string[]; progress: number[]; paused: string[]; resumed: string[] } = { commands: [], ended: [], lost: [], progress: [], paused: [], resumed: [] }
+  const remote: { state?: ProviderRemoteState; commands: string[]; ended: string[]; lost: string[]; progress: number[]; paused: string[]; resumed: string[] } = { commands: [], ended: [], lost: [], progress: [], paused: [], resumed: [] }
   const timers: (() => void)[] = []
   let now = 0
-  const adapter = createSpotifyAdapter({
+  const adapter = createProviderAdapter({
+    name: () => 'Spotify',
     ready: options.ready ?? (() => true), resolve, pollMs: POLL_MS, clock: () => now,
     setTimer: run => { timers.push(run); return timers.length }, clearTimer: () => { timers.length = 0 },
     commands: {
@@ -75,7 +76,7 @@ test('a mixed queue replays: skipping through local and spotify entries starts e
 test('spotify tracks are refused with a clear message when the user is not signed in, and the local track keeps playing', async () => {
   const { controller, sounding } = setup({ ready: () => false })
   await controller.play(local('1'))
-  assert.throws(() => controller.available(spotify()), new RegExp(SPOTIFY_NOT_READY.slice(0, 20)))
+  assert.throws(() => controller.available(spotify()), /Sign in to Spotify/)
   assert.deepEqual([...sounding], ['local'])
   assert.doesNotThrow(() => controller.available(local('1')))
 })
@@ -96,8 +97,8 @@ test('a skip while spotify is starting supersedes it and stops it before the nex
 test('the adapter reports progress, detects the end of the track and stops watching', async () => {
   const { controller, remote, tick } = setup()
   await controller.play(spotify())
-  remote.state = { deviceId: 'd', playing: true, progress: 5, trackId: SPOTIFY_ID, duration: DURATION }
-  await tick(); assert.deepEqual(remote.progress, [5])
+  remote.state = { deviceId: 'd', playing: true, progress: 4, trackId: SPOTIFY_ID, duration: DURATION }
+  await tick(); assert.deepEqual(remote.progress, [4])
   remote.state = { deviceId: 'd', playing: true, progress: DURATION - 1, trackId: SPOTIFY_ID, duration: DURATION }
   await tick(); assert.deepEqual(remote.ended, [])
   remote.state = { deviceId: 'd', playing: false, progress: 0, trackId: SPOTIFY_ID, duration: DURATION }
@@ -110,13 +111,16 @@ test('another track playing on the device is reported as lost, not as a finished
   await controller.play(spotify())
   remote.state = { deviceId: 'd', playing: true, progress: 3, trackId: 'someoneelse', duration: DURATION }
   await tick()
+  assert.equal(remote.lost.length, 0)
+  const afterStartup = 5
+  await tick(afterStartup)
   assert.equal(remote.lost.length, 1); assert.deepEqual(remote.ended, [])
 })
 
 test('a pause or resume made on the device reaches the player, mid-track', async () => {
   const { controller, remote, tick } = setup()
   await controller.play(spotify())
-  remote.state = { deviceId: 'd', playing: true, progress: 5, trackId: SPOTIFY_ID, duration: DURATION }
+  remote.state = { deviceId: 'd', playing: true, progress: 4, trackId: SPOTIFY_ID, duration: DURATION }
   await tick()
   remote.state = { deviceId: 'd', playing: false, progress: 6, trackId: SPOTIFY_ID, duration: DURATION }
   await tick(); await tick()
@@ -129,11 +133,11 @@ test('a pause or resume made on the device reaches the player, mid-track', async
 test('the same track handed to another device is reported as lost', async () => {
   const { controller, remote, tick } = setup({ deviceId: 'mine' })
   await controller.play(spotify())
-  remote.state = { deviceId: 'mine', playing: true, progress: 5, trackId: SPOTIFY_ID, duration: DURATION }
+  remote.state = { deviceId: 'mine', playing: true, progress: 4, trackId: SPOTIFY_ID, duration: DURATION }
   await tick(); assert.equal(remote.lost.length, 0)
   remote.state = { deviceId: 'phone', playing: true, progress: 6, trackId: SPOTIFY_ID, duration: DURATION }
   await tick()
-  assert.equal(remote.lost.length, 1); assert.deepEqual(remote.progress, [5])
+  assert.equal(remote.lost.length, 1); assert.deepEqual(remote.progress, [4])
 })
 
 test('history and queue contracts accept mixed local and spotify occurrences', () => {

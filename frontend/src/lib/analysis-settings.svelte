@@ -4,7 +4,7 @@
   import SettingGroup from './setting-group.svelte'
   import SettingRow from './setting-row.svelte'
   import { analysisPaused, jobs, loadCoverage, pauseAnalysis, restartAnalysis, setAnalysisHidden } from './jobs.svelte'
-  import { spotifyBridge } from './spotify.svelte'
+  import { installedProviders } from './providers.svelte'
 
   // Sound analysis at a glance: how much of the collection has been heard, and the controls for it.
   const COVERAGE_REFRESH_MS = 2000
@@ -31,7 +31,7 @@
   const details = $derived([
     !unavailable && left.length && `${left.join(' · ')}.`,
     'Kept listens to three short excerpts of each track to learn how it sounds. That powers Dig, similar albums and the energy and mood estimates. It slows down while music plays.',
-    spotifyBridge() && 'Spotify tracks are never analyzed.',
+    ...installedProviders().map(provider => `${provider.state.info.name} tracks are never analyzed.`),
   ].filter(Boolean).join(' '))
 
   // The counts follow the work: refreshed on open and at most every two seconds while tracks finish.

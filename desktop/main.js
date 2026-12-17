@@ -31,8 +31,8 @@ import { createHistoryStats } from './tool-services.js'
 import { createAssistant } from './assistant.js'
 import { createAssistantService } from './assistant-service.js'
 import { createAssistantSettings } from './assistant-settings.js'
-import { createSpotifyService, defaultSpotifyClientId, loopbackAuthorize } from './spotify.js'
-import { readFeatures } from './features.js'
+import { installedAdapters, startAdapter } from './features.js'
+import { pluginManager, providerDirectory } from './plugin-manager.js'
 import { featureArgument } from './feature-argument.js'
 import { SPOTIFY_CONSENT, SPOTIFY_SOURCE } from '../shared/spotify-source.js'
 import { CatalogDatabase } from './catalog-database.js'
@@ -63,11 +63,16 @@ async function fetchDevServer(target, tries = 50) { // Vite may still be startin
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
 const build = readJSON(path.join(here, 'build-info.json'), { version: app.getVersion(), channel: 'stable', commit: '', branch: '', builtAt: '', runUrl: '' });
 app.setName(build.channel === 'preview' ? 'Kept Preview' : 'Kept')
-let profile, config, trialFeatures = {}, launchError = '', hasInstanceLock = false;
+const trialFeatures = {}
+const PROVIDER_SHUTDOWN_MS = 2000
+const providers = []
+let adapters = new Map()
+let profile, config, launchError = '', hasInstanceLock = false;
 try {
   profile = launchProfile({ argv: process.argv.slice(1), env: process.env, appData: app.getPath('appData'), channel: build.channel });
   mkdirSync(profile.directory, { recursive: true, mode: 0o700 });
-  trialFeatures = readFeatures(profile.directory);
+  adapters = installedAdapters(profile.directory)
+  for (const id of adapters.keys()) trialFeatures[id === 'spotify' ? id : `provider-${id}`] = true
   app.setPath('userData', profile.directory);
   app.setPath('sessionData', profile.directory);
   hasInstanceLock = app.requestSingleInstanceLock();
@@ -431,33 +436,24 @@ app.whenReady().then(async () => {
     trusted(event)
     try { return { value: await call(request, event.sender) } } catch (error) { return { error: error.message } }
   })
-  // Spotify is a trial feature: without "spotify": true in the profile's features.json it is never started and the
-  // window gets no bridge, so nothing of it shows.
-  if (trialFeatures.spotify) {
-    // Spotify, playback only and off until the user signs in. Signing in is the consent; signing out withdraws it.
-    // Its tokens are encrypted here and never reach the window. A known client ID makes sign-in one button.
-    const spotifyService = createSpotifyService({
-      directory: path.join(profile.directory, 'spotify'), safeStorage,
-      defaultClientId: () => defaultSpotifyClientId({ env: process.env, build, existingDirectory: profile.existing ? '' : profile.existingDirectory }),
-      authorize: loopbackAuthorize({ openExternal: url => shell.openExternal(url) }),
-      onChange: status => sendToWindows('spotify:changed', status),
+  for (const [id, load] of adapters) {
+    const channel = id === 'spotify' ? id : `provider-${id}`
+    const provider = startAdapter(id, load, {
+      directory: providerDirectory(profile.directory, id),
+      safeStorage,
+      openExternal: url => shell.openExternal(url),
+      onChange: status => sendToWindows(`${channel}:changed`, status),
       onConsent: async value => {
+        if (id !== 'spotify') return
         await catalogDatabase.service.registerSource(SPOTIFY_SOURCE)
         await catalogDatabase.service.setConsent({ consent: SPOTIFY_CONSENT, value, decidedAt: Date.now() })
       },
     })
-    const spotifyInitialized = spotifyService.init()
-    void spotifyInitialized.catch(error => console.error('Kept Spotify:', error.message))
-    const spotifyRequests = {
-      status: () => spotifyService.status(), connect: clientId => spotifyService.connect(clientId), disconnect: () => spotifyService.disconnect(),
-      devices: () => spotifyService.devices(), 'select-device': id => spotifyService.selectDevice(id), search: query => spotifyService.search(query),
-      command: ({ action, value }) => spotifyService.command(action, value), playback: () => spotifyService.playback(),
-    }
-    for (const [name, call] of Object.entries(spotifyRequests)) ipcMain.handle(`spotify:${name}`, async (event, request) => {
+    providers.push(provider)
+    for (const [name, call] of Object.entries(provider.operations)) ipcMain.handle(`${channel}:${name}`, async (event, request) => {
       trusted(event)
       try {
-        await spotifyInitialized
-        return { value: await call(request) }
+        return { value: await call(await provider.ready, request) }
       } catch (error) { return { error: error.message } }
     })
   }
@@ -506,6 +502,26 @@ app.whenReady().then(async () => {
     try { validateDesktopRequest(name, args); return { value: await fn(event, ...args) }; }
     catch (error) { return { error: error.message }; }
   });
+  const managePlugin = pluginManager(profile.directory, adapters)
+  handleDesktop('plugin', (event, action, value) => managePlugin(action, value, async review => {
+    if (review.mode === 'Reuse') {
+      const result = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+        type: 'warning', message: `Reuse saved data for “${review.id}”?`,
+        detail: `${review.repo} will inherit this plugin ID’s saved credentials, preferences and library references. Only continue if you recognize the repository as the original provider.`,
+        buttons: ['Cancel', 'Reuse saved data'], defaultId: 0, cancelId: 0,
+      })
+      return result.response === 1
+    }
+    const removing = review.mode === 'Remove'
+    const result = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+      type: 'warning', message: `${review.mode} ${review.name}?`,
+      detail: removing
+        ? 'This removes the plugin files. Saved credentials and preferences remain in this profile. Sign out first to clear credentials.'
+        : `${review.repo}\nCommit ${review.sha}\n\nPlugins run with Kept’s full desktop permissions, including access to files and the network. Only proceed if you trust this code.`,
+      buttons: ['Cancel', removing ? 'Remove' : `Trust and ${review.mode.toLowerCase()}`], defaultId: 0, cancelId: 0,
+    })
+    return result.response === 1
+  }, url => shell.openExternal(url)))
   handleDesktop('status', () => desktopStatus());
   handleDesktop('lan-ip', () => lanIp());
   handleDesktop('lan-share', () => createLanShare(st?.sharePassword, shareAddresses()))
@@ -730,6 +746,15 @@ app.on('before-quit', event => {
   clearTimeout(catalogChangeTimer)
   roots.stop()
   void (async () => {
+    if (providers.length) {
+      let deadline
+      try {
+        await Promise.race([
+          Promise.allSettled(providers.map(provider => provider.dispose())),
+          new Promise(resolve => { deadline = setTimeout(resolve, PROVIDER_SHUTDOWN_MS) }),
+        ])
+      } finally { clearTimeout(deadline) }
+    }
     await stopServices();
     await tidy?.dispose()
     await library?.stop().catch(error => console.error('Kept cleanup:', error))

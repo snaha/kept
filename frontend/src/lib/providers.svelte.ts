@@ -1,0 +1,441 @@
+import { forgetCollections, providerCache, purgeExpired, type Listing } from './provider-cache'
+import type { Capabilities, Song } from '../../../plugins/library-plugin'
+import type { Collection, ProviderSource, Source, Track } from './music'
+import type { PlaybackEvent, ProviderCommands } from './provider-adapter'
+
+export type ProviderStatus = { info?: ProviderInfo; connected: boolean; account: string; clientId: string; deviceId: string; deviceName: string; error: string }
+export type ProviderDevice = { id: string; name: string; type: string }
+export type ProviderBridge = ProviderCommands & {
+  open?(request: { kind: string; id: string }): Promise<void>
+  library?(request: LibraryRequest): Promise<LibraryPage>
+  status(): Promise<ProviderStatus>
+  connect(clientId: string): Promise<ProviderStatus>
+  disconnect(): Promise<ProviderStatus>
+  devices(): Promise<ProviderDevice[]>
+  selectDevice(id: string): Promise<ProviderStatus>
+  search(query: string): Promise<Song[]>
+  onChange(callback: (status: ProviderStatus) => void): () => void
+}
+
+type LibraryRequest = { validator?: string; kind: 'albums' | 'playlists' | 'album' | 'playlist'; id?: string; offset: number }
+type ProviderInfo = Capabilities & { name: string; devices: boolean; search: boolean; open: boolean }
+const MAX_SYNC_PAGES = 10
+const MIN_SYNC_MS = 60_000
+const MAX_TIMER_MS = 2_147_483_647
+const STORAGE_WAIT_MS = 250
+async function bounded<T>(read: Promise<T> | undefined) {
+  if (!read) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([read, new Promise<undefined>(resolve => {
+      timer = setTimeout(() => resolve(undefined), STORAGE_WAIT_MS)
+    })])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+const TRACE_LIMIT = 50
+const CHECK_OWNER_MS = 1000
+type LibraryPage = { unchanged?: boolean; validator?: string; retryAfterMs?: number; collections?: Collection[]; tracks?: Song[]; next?: number }
+
+// A separate session owns each provider's library, device list and outstanding operations.
+function createProvider(source: ProviderSource, name: string, bridgeFor: () => ProviderBridge | undefined) {
+  const state = $state({
+    info: { name, devices: source === 'spotify', search: true, open: source === 'spotify' } as ProviderInfo,
+    available: false, connected: false, account: '', clientId: '', deviceId: '', deviceName: '', error: '',
+    tracing: false, timeline: [] as string[],
+    refreshing: false, collectionCount: 0, libraryError: '', devicesError: '',
+    devices: [] as ProviderDevice[], results: [] as Track[], busy: false, connecting: false, signingOut: false, findingDevices: false,
+  })
+
+  let origin = 0
+  function setTracing(enabled: boolean) {
+    state.tracing = enabled
+    state.timeline = []
+    origin = performance.now()
+  }
+  function trace(event: PlaybackEvent, generation: number) {
+    if (!state.tracing) return
+    state.timeline.push(`${Math.round(performance.now() - origin)} ms · ${generation} · ${event}`)
+    if (state.timeline.length > TRACE_LIMIT) state.timeline.shift()
+  }
+  const ready = () => state.connected && (!state.info.devices || !!state.deviceId) && !state.signingOut
+  const toTrack = (item: Song): Track => ({
+    id: `${source}:track:${item.id}`, source, rawId: item.id, catalogRef: { kind: source, id: item.id },
+    albumId: item.albumId ? `${source}:album:${item.albumId}` : undefined, track: item.track, disc: item.disc,
+    title: item.title, artist: item.artist, album: item.album, duration: item.duration, cover: item.cover ?? '', coverVariants: item.coverVariants, available: true,
+  })
+
+  let accountGeneration = 0
+  let refreshGeneration = 0
+  let publish: ((items: Collection[]) => void) | undefined
+
+  const waiting = new Set<() => void>()
+  async function readPage(request: LibraryRequest, current: () => boolean, wait = true) {
+    const bridge = bridgeFor()
+    if (!bridge?.library) return
+    while (current()) {
+      const page = await bridge.library(request)
+      if (!current()) return
+      if (!page.retryAfterMs) return page
+      if (!wait) throw new Error(`${state.info.name} is rate-limiting requests. Try again later.`)
+      const until = Date.now() + Math.max(CHECK_OWNER_MS, page.retryAfterMs)
+      while (current() && Date.now() < until) {
+        await new Promise<void>(resolve => {
+          const wake = () => {
+            clearTimeout(timer)
+            waiting.delete(wake)
+            resolve()
+          }
+          const timer = setTimeout(wake, Math.min(CHECK_OWNER_MS, until - Date.now()))
+          waiting.add(wake)
+        })
+      }
+    }
+  }
+
+  let cache: ReturnType<typeof providerCache> | undefined
+  let listing: Listing = {}
+  let index = new Map<string, Collection>()
+  let revision = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let removed = $state(false)
+
+  function schedule() {
+    clearTimeout(timer)
+    const interval = state.info.cache?.syncIntervalMs
+    if (!interval || removed || !state.connected) return
+    timer = setTimeout(() => {
+      if (navigator.onLine === false || document.hidden || state.signingOut) schedule()
+      else void refresh()
+    }, Math.min(MAX_TIMER_MS, Math.max(MIN_SYNC_MS, interval)))
+  }
+
+  async function removePlugin() {
+    removed = true
+    operation++
+    state.signingOut = true
+    // Retire through the transport lane while the bridge still owns the device.
+    // Removal keeps credentials, so do not call the service's disconnect method.
+    const retiring = release?.()
+    clearLibrary()
+    const clearing = forgetCollections(source)
+    await retiring
+    state.available = state.connected = false
+    state.busy = state.connecting = state.signingOut = false
+    setTracing(false)
+    deviceSearch++
+    state.results = []
+    state.devices = []
+    await bounded(clearing)
+  }
+
+  function stopReads() {
+    clearTimeout(timer)
+    accountGeneration++
+    refreshGeneration++
+    for (const wake of waiting) wake()
+    state.refreshing = false
+  }
+
+  function clearLibrary() {
+    stopReads()
+    revision++
+    listing = {}
+    index.clear()
+    cache = undefined
+    state.collectionCount = 0
+    state.libraryError = ''
+    publish?.([])
+  }
+
+  async function refresh(restore = false) {
+    const bridge = bridgeFor()
+    if (!bridge?.library || !state.connected || state.signingOut || removed) return
+    clearTimeout(timer)
+    const mine = ++refreshGeneration
+    state.refreshing = true
+    state.libraryError = ''
+    const items = new Map<string, Collection>()
+    const incoming: Listing = {}
+    let publishedSize = -1
+    try {
+      if (restore && cache) {
+        const saved = await bounded(cache.restore())
+        if (mine !== refreshGeneration) return
+        if (saved) {
+          listing = saved
+          for (const page of Object.values(saved)) {
+            for (const tile of page.collections) if (state.info[tile.kind === 'album' ? 'albums' : 'playlists'] !== false) index.set(tile.id, tile)
+          }
+          state.collectionCount = index.size
+          if (index.size) publish?.([...index.values()])
+        }
+      }
+      let changed = false
+      for (const kind of ['albums', 'playlists'] as const) {
+        if (state.info[kind] === false) continue
+        let offset = 0
+        while (true) {
+          const key = kind + '/' + offset
+          const previous = listing[key]
+          const request = { kind, offset, ...(previous?.validator ? { validator: previous.validator } : {}) }
+          const page = await readPage(request, () => mine === refreshGeneration)
+          if (!page || mine !== refreshGeneration) return
+          if (page.unchanged && !previous?.validator) throw new Error('Unexpected unchanged page')
+          if (!page.unchanged && !page.collections) throw new Error('Incomplete library page')
+          const result = page.unchanged ? previous : {
+            collections: page.collections ?? [], next: page.next, validator: page.validator,
+          }
+          incoming[key] = result
+          for (const tile of result.collections) {
+            const old = index.get(tile.id)
+            if (old && (old === tile || JSON.stringify(old) === JSON.stringify(tile))) items.set(tile.id, old)
+            else {
+              items.set(tile.id, tile)
+              changed = true
+            }
+          }
+          if (!state.collectionCount && items.size) {
+            publishedSize = items.size
+            state.collectionCount = items.size
+            publish?.([...items.values()])
+          }
+          if (result.next === undefined) break
+          offset = result.next
+        }
+      }
+      revision++
+      listing = incoming
+      const committed = cache?.commit(incoming, items)
+      const ids = [...items.keys()]
+      if (publishedSize !== items.size && (changed || state.collectionCount !== items.size ||
+          [...index.keys()].some((id, position) => id !== ids[position]))) publish?.([...items.values()])
+      index = items
+      state.collectionCount = items.size
+      const budget = Math.min(MAX_SYNC_PAGES, state.info.cache?.maxSyncPages ?? 0)
+      if (budget && state.info.cache?.tracksMs && committed) {
+        const changedLists = await bounded(committed)
+        if (changedLists?.length) await updateChanged(changedLists, budget, mine)
+      }
+    } catch (error) {
+      if (mine === refreshGeneration) state.libraryError = errorMessage(error)
+    } finally {
+      if (mine === refreshGeneration) {
+        state.refreshing = false
+        schedule()
+      }
+    }
+  }
+
+  // Only re-fetch previously opened, versioned lists. Never publish a partial
+  // result when interrupted, rate-limited or out of background page budget.
+  async function updateChanged(tiles: Collection[], budget: number, mine: number) {
+    const owner = cache
+    const current = () => mine === refreshGeneration && owner === cache && !state.signingOut && !document.hidden
+    if (!owner) return
+    let remaining = budget
+    for (const tile of tiles) {
+      if (!current() || !remaining || tile.kind === 'artist') return
+      let offset = 0
+      const songs: Song[] = []
+      try {
+        while (remaining && current()) {
+          remaining--
+          const page = await readPage({ kind: tile.kind, id: tile.rawId, offset }, current, false)
+          if (!page?.tracks || !current()) return
+          songs.push(...page.tracks)
+          if (page.next === undefined) {
+            void owner.save(tile, songs)
+            break
+          }
+          offset = page.next
+        }
+      } catch {
+        // Foreground reads can retry without affecting the verified listing.
+        return
+      }
+    }
+  }
+
+  async function* pages(tile: Collection, current = () => true, wait = false): AsyncGenerator<Track[]> {
+    const bridge = bridgeFor()
+    if (tile.source !== source || !bridge?.library || !state.connected || state.signingOut || tile.kind === 'artist') throw new Error(`${state.info.name} is disconnected.`)
+    const mine = accountGeneration
+    const version = revision
+    const owner = cache
+    const mapSong = (item: Song) => {
+      const track = toTrack(item)
+      if (tile.kind === 'album') return { ...track, album: tile.title, albumId: tile.id, cover: track.cover || tile.cover }
+      return track
+    }
+    const selected = index.get(tile.id) ?? tile
+    const valid = () => version === revision || (!!selected.revision && selected.revision === index.get(tile.id)?.revision)
+    const cached = owner && await bounded(owner.read(selected))
+    if (mine !== accountGeneration || !current()) return
+    if (cached && valid() && owner === cache) {
+      if (cached.length) yield cached.map(mapSong)
+      return
+    }
+    const collected: Song[] = []
+    let offset = 0
+    while (mine === accountGeneration) {
+      const page = await readPage({ kind: tile.kind, id: tile.rawId, offset }, () => mine === accountGeneration && current(), wait)
+      if (!page || mine !== accountGeneration || !current()) return
+      const songs = page.tracks ?? []
+      if (owner && collected.length <= owner.maxTracks) collected.push(...songs)
+      if (songs.length) yield songs.map(mapSong)
+      if (page.next === undefined) break
+      offset = page.next
+    }
+    if (mine === accountGeneration && valid() && owner === cache && current()) void owner?.save(selected, collected)
+  }
+
+  let deviceSearch = 0
+  const apply = (status: ProviderStatus, disposing = false) => {
+    if (removed && !disposing) return
+    if (!disposing && (!status.connected || !status.account || (state.connected && state.account !== status.account))) forgetCollections(source)
+    const policyChanged = status.info && (JSON.stringify(state.info.cache) !== JSON.stringify(status.info.cache) ||
+      state.info.albums !== status.info.albums || state.info.playlists !== status.info.playlists)
+    if (status.info) state.info = status.info
+    const accountChanged = status.account !== state.account || status.connected !== state.connected
+    state.connected = status.connected
+    state.account = status.account
+    state.clientId = status.clientId
+    state.deviceId = status.deviceId
+    state.deviceName = status.deviceName
+    state.error = status.error
+    if (!status.connected || accountChanged || policyChanged) {
+      setTracing(false)
+      clearLibrary()
+      if (status.connected) {
+        if (!removed && status.account && state.info.cache) cache = providerCache(source, status.account, { ...state.info.cache })
+        else void forgetCollections(source)
+        void refresh(true)
+      }
+      deviceSearch++
+      state.findingDevices = false
+      state.devicesError = ''
+      state.devices = []
+      state.results = []
+    }
+  }
+  const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
+  const failure = (error: unknown) => { state.error = errorMessage(error) }
+
+  function init(onCollections?: (items: Collection[]) => void) {
+    const bridge = bridgeFor()
+    state.available = !!bridge
+    if (!bridge) return () => {}
+    publish = onCollections
+    const initialOperation = operation
+    let initial = true
+    const dispose = bridge.onChange(status => {
+      initial = false
+      apply(status)
+    })
+    void bridge.status().then(status => {
+      if (initial && operation === initialOperation) apply(status)
+    }).catch(error => { if (initial && operation === initialOperation) failure(error) })
+    return () => {
+      initial = false
+      dispose()
+      operation++
+      state.busy = state.connecting = state.signingOut = false
+      apply({ connected: false, account: '', deviceId: '', deviceName: '', clientId: '', error: '' }, true)
+      publish = undefined
+    }
+  }
+  let operation = 0
+  async function run<T>(task: (bridge: ProviderBridge) => Promise<T>, publish: (value: T) => void, { connecting = false, signingOut = false, supersede = false } = {}) {
+    const bridge = bridgeFor()
+    if (removed || !bridge || (state.busy && !supersede)) return
+    const mine = ++operation
+    state.busy = true
+    state.connecting = connecting
+    state.signingOut = signingOut
+    state.error = ''
+    try {
+      const value = await task(bridge)
+      if (mine !== operation) return
+      publish(value)
+      return true
+    } catch (error) {
+      if (mine === operation) failure(error)
+    } finally {
+      if (mine === operation) {
+        state.busy = false
+        state.connecting = false
+        state.signingOut = false
+        if (signingOut && state.connected) schedule()
+      }
+    }
+  }
+  const connect = async (clientId: string) => {
+    const connected = await run(bridge => bridge.connect(clientId.trim()), apply, { connecting: true })
+    if (connected) await findDevices()
+  }
+  // The player gives up playback before the sign-in is dropped: no poll or command outlives the token.
+  let release: (() => Promise<void>) | undefined
+  const onSignOut = (handler: (() => Promise<void>) | undefined) => { release = handler }
+  const disconnect = () => run(async bridge => {
+    stopReads()
+    await release?.()
+    return bridge.disconnect()
+  }, apply, { signingOut: true })
+  const cancel = () => run(bridge => bridge.disconnect(), apply, { supersede: true })
+  // Finding devices runs beside other provider work, so it never disables the picker. The latest search lands,
+  // and none lands after sign-out.
+  async function findDevices() {
+    const bridge = bridgeFor()
+    if (!bridge || !state.connected || !state.info.devices) return
+    const mine = ++deviceSearch
+    state.findingDevices = true
+    try {
+      const devices = await bridge.devices()
+      if (mine === deviceSearch) {
+        state.devices = devices
+        state.devicesError = ''
+      }
+    } catch (error) {
+      if (mine === deviceSearch) state.devicesError = errorMessage(error)
+    } finally {
+      if (mine === deviceSearch) state.findingDevices = false
+    }
+  }
+  const select = (id: string) => run(bridge => bridge.selectDevice(id), apply)
+  const search = (query: string) => {
+    const mine = accountGeneration
+    return run(bridge => bridge.search(query), results => {
+      if (mine === accountGeneration) state.results = results.map(toTrack)
+    })
+  }
+
+  return { source, state, get removed() { return removed }, removePlugin, trace, setTracing, bridge: bridgeFor, ready, toTrack, init, pages, refresh: () => refresh(), connect, disconnect, cancel, findDevices, select, search, onSignOut }
+}
+
+export type Provider = ReturnType<typeof createProvider>
+export const spotifyProvider = createProvider('spotify', 'Spotify', () => window.musicSpotify)
+export const providers: Provider[] = [
+  spotifyProvider,
+  ...Object.entries(globalThis.window?.musicProviders ?? {}).map(([id, bridge]) => createProvider(`plugin:${id}`, id, () => bridge)),
+]
+export const providerFor = (source: Source) => providers.find(provider => provider.source === source)
+export const providerName = (source: Source) => providerFor(source)?.state.info.name ?? source
+export const installedProviders = () => providers.filter(provider => !provider.removed && provider.bridge())
+
+export function initProviders(publish: (items: Collection[]) => void) {
+  const installed = installedProviders()
+  if (installed.length || window.desktop) void purgeExpired()
+  const cleanup = installed.length ? setInterval(() => void purgeExpired(), MIN_SYNC_MS) : undefined
+  const snapshots = new Map<Source, Collection[]>()
+  const disposers = installed.map(provider => provider.init(items => {
+    snapshots.set(provider.source, items)
+    publish([...snapshots.values()].flat())
+  }))
+  return () => {
+    clearInterval(cleanup)
+    for (const dispose of disposers) dispose()
+  }
+}

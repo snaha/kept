@@ -264,10 +264,19 @@ describe('catalog generations and asynchronous intent', () => {
     response.resolve(ok({ album: { song: [child()] } })); await add;
     expect(player.queue.map(t => t.rawId)).toEqual(['replacement']); expect(player.requesting).toBe(false);
   });
-  it('canceling one operation cannot clear another operation status', () => {
-    const a = beginCollectionOperation('add', 'a'), b = beginCollectionOperation('add', 'b');
-    a.finish(); expect(player.requesting).toBe(true); b.finish(); expect(player.requesting).toBe(false);
-  });
+  it('shows track loading until the last outstanding collection operation finishes', async () => {
+    render(Bar, { hidden: false })
+    const a = beginCollectionOperation('add', 'a')
+    const b = beginCollectionOperation('add', 'b')
+    a.finish()
+    await tick()
+    expect(player.requesting).toBe(true)
+    expect(document.querySelector('.playback-status')?.textContent).toContain('Loading tracks')
+    b.finish()
+    await tick()
+    expect(player.requesting).toBe(false)
+    expect(document.querySelector('.playback-status')).toBeFalsy()
+  })
   it('publishes a revision after a successful refresh even when the collection count stays constant', async () => {
     const before = library.revision; await setMode('albums', true); expect(library.revision).toBeGreaterThan(before);
   });
@@ -1098,3 +1107,101 @@ describe('review regressions', () => {
     spotify.connected = false;
   });
 });
+
+it('unifies playlists and scopes the wall by source until disconnect', async () => {
+  const local = { ...tile, id: 'local:playlist:list', kind: 'playlist' as const }
+  const remote = { ...local, id: 'spotify:playlist:liked', source: 'spotify' as const, title: 'Liked Songs' }
+  library.mode = 'playlists'
+  library.source = 'all'
+  library.loading = false
+  spotify.connected = true
+  const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+  async function open(label: string) {
+    document.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!.click()
+    await vi.waitFor(() => expect(options().length).toBeGreaterThan(0))
+  }
+  async function choose(label: string) {
+    await open('Source')
+    const option = options().find(item => item.textContent?.includes(label))!
+    option.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }))
+    await vi.waitFor(() => expect(options()).toHaveLength(0))
+  }
+  try {
+    render(Grid, { tiles: [local, remote], onpick: () => {}, hidden: false })
+    await tick()
+    await open('Collection type')
+    expect(options()).toHaveLength(2)
+    expect(options().map(item => item.textContent).join(' ')).not.toContain('Spotify')
+    document.querySelector<HTMLInputElement>('[aria-label="Collection type"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    toolbar.mode = 'filters'
+    await vi.waitFor(() => expect(options()).toHaveLength(0))
+    const ids = () => browseItems().map(item => item.id)
+    await choose('Spotify')
+    expect(ids()).toEqual([remote.id])
+    await choose('Kept')
+    expect(ids()).toEqual([local.id])
+    await choose('All sources')
+    expect(ids()).toHaveLength(2)
+    await choose('Spotify')
+    spotify.connected = false
+    await vi.waitFor(() => expect(library.source).toBe('all'))
+    expect(ids()).toContain(local.id)
+  } finally {
+    spotify.connected = false
+    toolbar.mode = 'library'
+    library.mode = 'albums'
+    library.source = 'all'
+  }
+})
+
+it('cancels the scrub preview when the queue occurrence changes', async () => {
+  play([track, track])
+  await vi.waitFor(() => expect(player.playing && !player.pending).toBe(true))
+  render(Bar, { hidden: false })
+  await tick()
+  const slider = document.querySelector<HTMLElement>('[aria-label="Seek"]')!
+  vi.spyOn(slider, 'setPointerCapture').mockImplementation(() => {})
+  const bounds = slider.getBoundingClientRect()
+  const pointer = { bubbles: true, button: 0, isPrimary: true, pointerId: 1, clientX: bounds.left + bounds.width / 2 }
+  slider.dispatchEvent(new PointerEvent('pointerdown', pointer))
+  await tick()
+  expect(Number(slider.getAttribute('aria-valuenow'))).toBeGreaterThan(0)
+  next()
+  await vi.waitFor(() => expect(player.index === 1 && !player.pending).toBe(true))
+  expect(slider.getAttribute('aria-valuenow')).toBe('0')
+  slider.dispatchEvent(new PointerEvent('pointerup', pointer))
+  expect(player.time).toBe(0)
+})
+
+it('upgrades only matching playlist art and shows the playing album in the mini player', async () => {
+  const image = (width: number) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${width}"/>`)}`
+  const thumb = image(30)
+  const cover = image(240)
+  const custom = image(120)
+  const playlist = { ...tile, source: 'spotify' as const, kind: 'playlist' as const, id: 'spotify:playlist:a', cover: thumb }
+  const song = { ...track, album: 'Fixture album', cover, coverVariants: [thumb] }
+  spotify.connected = true
+  vi.stubGlobal('musicSpotify', { library: async () => ({ tracks: [song] }) })
+  try {
+    const view = render(CollectionDetails, { tile: playlist, onclose: () => {} })
+    const art = () => document.querySelector<HTMLImageElement>('img.detail-cover')
+    await vi.waitFor(() => expect(art()?.src).toBe(cover))
+    art()!.dispatchEvent(new Event('error'))
+    await tick()
+    expect(art()?.src).toBe(thumb)
+    await view.rerender({ tile: { ...playlist, cover: custom } })
+    expect(art()?.src).toBe(custom)
+    await view.rerender({ tile: { ...playlist, count: 1, title: 'Fixture – Fixture album', cover: custom } })
+    await vi.waitFor(() => expect(art()?.src).toBe(cover))
+    player.queue = [{ ...song, source: 'spotify', playbackOrigin: playlist }]
+    player.index = 0
+    render(Bar, { hidden: false })
+    await tick()
+    expect(document.querySelector<HTMLImageElement>('.bar .left img')?.src).toBe(cover)
+    player.queue = [{ ...song, source: 'spotify', playbackOrigin: playlist, cover: '' }]
+    await tick()
+    expect(document.querySelector<HTMLImageElement>('.bar .left img')?.src).toBe(thumb)
+  } finally {
+    spotify.connected = false
+  }
+})

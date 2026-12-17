@@ -82,7 +82,6 @@ jobs:
       notarized: ${{ steps.package.outputs.notarized }}
     env:
       MUSIC_CHANNEL: ${{ needs.prepare.outputs.channel }}
-      SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }} # Kept's Spotify app; public, so a variable, not a secret
       # Stable and preview builds without credentials are explicitly unnotarized.
       # Only same-repository PRs can access signing credentials.
       # electron-builder otherwise skips signing on pull requests.

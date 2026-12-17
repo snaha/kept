@@ -125,6 +125,7 @@ try {
     }
     if (process.env.MUSIC_AUDIT_VIEWPORT) throw new Error('Full validation requires all four viewports; unset MUSIC_AUDIT_VIEWPORT')
   })
+  await stage('plugin-kit', () => launch(process.execPath, ['--experimental-strip-types', 'plugins/validate.mjs'], 'plugin-kit').completion)
   await pnpm('frontend', 'check')
   await pnpm('frontend', 'test:unit', 'components')
   await pnpm('desktop', 'test', 'desktop-and-helpers')

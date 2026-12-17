@@ -1,0 +1,232 @@
+import { expect, test, vi } from 'vitest'
+import { library, mountCollections, setMode, songsOf, trackPages } from './library.svelte'
+import { initSpotify, refreshSpotifyLibrary, spotify, type SpotifyStatus } from './spotify.svelte'
+import { forgetCollections, providerCache, purgeExpired } from './provider-cache'
+import type { Collection } from './music'
+
+const interval = 60_000
+const info = { name: 'Spotify', devices: true, search: true, open: true, cache: { collectionsMs: interval, tracksMs: interval } }
+const album: Collection = {
+  source: 'spotify', kind: 'album', id: 'spotify:album:a', rawId: 'a', title: 'Fixture',
+  count: 2, sub: '', cover: '', available: true,
+}
+const song = { id: 'a', title: 'Fixture', album: '', artist: '', duration: 1 }
+
+test('a mounted library pages tracks, retains a failed refresh and drops late results on disconnect', async () => {
+  const status = { info, connected: true, account: 'fixture', deviceId: '', deviceName: '', clientId: '', error: '' }
+  let change!: (next: SpotifyStatus) => void
+  const page = vi.fn(async ({ kind, offset }: { kind: string; offset: number }) => {
+    if (kind === 'album') return { tracks: [song], next: offset ? undefined : 1 }
+    if (kind === 'playlists') return { collections: [{ ...album, id: 'spotify:playlist:liked', kind: 'playlist', title: 'Liked Songs' }] }
+    return { collections: kind === 'albums' ? [album] : [] }
+  })
+  vi.stubGlobal('musicSpotify', {
+    status: async () => status, library: page,
+    onChange: (listener: typeof change) => { change = listener; return () => {} },
+  })
+  const dispose = initSpotify(mountCollections)
+  try {
+    await vi.waitFor(() => expect(spotify.collectionCount).toBe(2))
+    expect(library.tiles).toEqual([album])
+    expect((await songsOf(album)).map(track => track.albumId)).toEqual([album.id, album.id])
+    page.mockClear()
+    expect(await songsOf(album)).toHaveLength(2)
+    expect(page).not.toHaveBeenCalled()
+    await refreshSpotifyLibrary()
+    page.mockClear()
+    expect(await songsOf(album)).toHaveLength(2)
+    expect(page).toHaveBeenCalledTimes(2)
+    page.mockRejectedValueOnce(new Error('offline'))
+    await refreshSpotifyLibrary()
+    expect(spotify.libraryError).toBe('offline')
+    expect(library.tiles).toEqual([album])
+    await setMode('playlists')
+    expect(library.tiles[0].title).toBe('Liked Songs')
+    library.details = library.tiles[0]
+    const pending = refreshSpotifyLibrary()
+    change({ ...status, connected: false, account: '' })
+    await pending
+    expect(library.tiles).toEqual([])
+    expect(library.details).toBeUndefined()
+    expect(spotify.refreshing).toBe(false)
+  } finally {
+    dispose()
+    vi.unstubAllGlobals()
+    await setMode('albums')
+  }
+})
+
+test('retry the exact provider page after cooldown unless the queue changed', async () => {
+  const status = { info: { ...info, cache: undefined }, connected: true, account: 'fixture', deviceId: '', deviceName: '', clientId: '', error: '' }
+  const delay = 1500
+  const page = vi.fn(async ({ kind }: { kind: string }): Promise<{ tracks?: typeof song[], collections?: Collection[], retryAfterMs?: number }> => kind === 'album' ? { tracks: [song] } : { collections: [] })
+  vi.stubGlobal('musicSpotify', { status: async () => status, library: page, onChange: () => () => {} })
+  const dispose = initSpotify()
+  try {
+    await vi.waitFor(() => expect(spotify.connected && !spotify.refreshing).toBe(true))
+    vi.useFakeTimers()
+    const limited = async () => ({ retryAfterMs: delay })
+    page.mockClear().mockImplementationOnce(limited)
+    const pending = trackPages(album, () => true, true).next()
+    await vi.advanceTimersByTimeAsync(delay - 1)
+    expect(page).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    expect((await pending).value).toHaveLength(1)
+    expect(page.mock.calls[0]).toEqual(page.mock.calls[1])
+    let current = true
+    page.mockClear().mockImplementationOnce(limited)
+    const cancelled = trackPages(album, () => current, true).next()
+    await vi.advanceTimersByTimeAsync(1)
+    current = false
+    await vi.advanceTimersByTimeAsync(delay)
+    expect((await cancelled).done).toBe(true)
+    expect(page).toHaveBeenCalledOnce()
+    page.mockImplementationOnce(limited)
+    await expect(songsOf(album)).rejects.toThrow('rate-limiting')
+  } finally {
+    dispose()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+test('restores only connected account collections, replaces equal counts and purges on logout', async () => {
+  const status = { info, connected: true, account: 'cache-owner', deviceId: '', deviceName: '', clientId: '', error: '' }
+  let change!: (next: SpotifyStatus) => void
+  let release!: () => void
+  const blocked = new Promise<void>(resolve => { release = resolve })
+  const page = vi.fn(async ({ kind }: { kind: string }) => ({ collections: kind === 'albums' ? [album] : [] }))
+  vi.stubGlobal('musicSpotify', {
+    status: async () => status, library: page,
+    onChange: (listener: typeof change) => { change = listener; return () => {} },
+  })
+  let dispose = initSpotify(mountCollections)
+  try {
+    await vi.waitFor(() => expect(spotify.collectionCount === 1 && !spotify.refreshing).toBe(true))
+    dispose()
+    page.mockImplementationOnce(async () => {
+      await blocked
+      return { collections: [{ ...album, title: 'Updated' }] }
+    })
+    dispose = initSpotify(mountCollections)
+    await vi.waitFor(() => expect(library.tiles).toEqual([album]))
+    library.details = library.tiles[0]
+    release()
+    await vi.waitFor(() => expect(library.tiles[0]?.title).toBe('Updated'))
+    expect(library.details?.title).toBe('Updated')
+    change({ ...status, connected: false, account: '' })
+    page.mockRejectedValueOnce(new Error('offline'))
+    change(status)
+    await vi.waitFor(() => expect(spotify.libraryError).toBe('offline'))
+    expect(await providerCache('spotify', status.account, info.cache).restore()).toBeUndefined()
+    expect(library.tiles).toEqual([])
+  } finally {
+    release()
+    dispose()
+    vi.unstubAllGlobals()
+  }
+})
+
+test('provider policies isolate accounts, expire metadata and require opt-in', async () => {
+  const source = 'plugin:cache-test'
+  const tile: Collection = { ...album, source, revision: 'r1' }
+  const pages = { albums: { collections: [tile] } }
+  const cache = providerCache(source, 'first', { collectionsMs: 'persistent', tracksMs: interval })
+  const denied = providerCache(source, 'first', {})
+  await denied.commit(pages, new Map())
+  await denied.save(tile, [song])
+  expect(await cache.restore()).toBeUndefined()
+  expect(await cache.read(tile)).toBeUndefined()
+  await cache.commit(pages, new Map())
+  await cache.save(tile, [song])
+  expect(await providerCache('plugin:other', 'first', info.cache).restore()).toBeUndefined()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + interval)
+  try {
+    await purgeExpired()
+    expect(await cache.restore()).toEqual(pages)
+    expect(await cache.read(tile)).toBeUndefined()
+    await cache.save(tile, [song])
+    expect(await providerCache(source, 'second', info.cache).restore()).toBeUndefined()
+    expect(await cache.restore()).toBeUndefined()
+    expect(await cache.read(tile)).toBeUndefined()
+  } finally {
+    clock.mockRestore()
+    await forgetCollections(source)
+  }
+})
+
+test('background sync reuses unchanged pages across restarts and invalidates only changed lists', async () => {
+  const status = { info: { ...info, cache: { collectionsMs: 'persistent', tracksMs: 'persistent', syncIntervalMs: interval, maxSyncPages: 1 } },
+    connected: true, account: 'sync-owner', deviceId: '', deviceName: '', clientId: '', error: '' }
+  const first = { ...album, revision: 'r1' }
+  const second = { ...first, rawId: 'b', id: 'spotify:album:b' }
+  let changed = false
+  let unchanged = 0
+  const tracks = vi.fn(() => ({ tracks: [song, song] }))
+  const page = vi.fn(async ({ kind, offset, validator }: { kind: string; offset: number; validator?: string }) => {
+    if (kind === 'album') return tracks()
+    if (kind === 'playlists') return { collections: [] }
+    if (offset) return { collections: [{ ...second, revision: changed ? 'r2' : 'r1' }] }
+    if (validator === 'page-one') {
+      unchanged++
+      return { unchanged: true }
+    }
+    return { collections: [first], next: 1, validator: 'page-one' }
+  })
+  vi.stubGlobal('musicSpotify', { status: async () => status, library: page, onChange: () => () => {} })
+  let dispose = initSpotify(mountCollections)
+  try {
+    await vi.waitFor(() => expect(spotify.collectionCount === 2 && !spotify.refreshing).toBe(true))
+    await songsOf(first)
+    await songsOf(second)
+    dispose()
+    vi.useFakeTimers()
+    dispose = initSpotify(mountCollections)
+    await vi.waitFor(() => expect(unchanged === 1 && !spotify.refreshing).toBe(true))
+    expect(await songsOf(first)).toHaveLength(2)
+    expect(await songsOf(second)).toHaveLength(2)
+    expect(tracks).toHaveBeenCalledTimes(2)
+    changed = true
+    await vi.advanceTimersByTimeAsync(interval)
+    await vi.waitFor(() => expect(unchanged === 2 && !spotify.refreshing).toBe(true))
+    expect(tracks).toHaveBeenCalledTimes(3)
+    await songsOf(first)
+    expect(tracks).toHaveBeenCalledTimes(3)
+    await songsOf(second)
+    expect(tracks).toHaveBeenCalledTimes(3)
+    dispose()
+    page.mockClear()
+    await vi.advanceTimersByTimeAsync(interval)
+    expect(page).not.toHaveBeenCalled()
+  } finally {
+    dispose()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    await forgetCollections('spotify')
+  }
+})
+
+test('track-only retention survives a cold listing and removes absent and superseded versions', async () => {
+  const source = 'plugin:tracks-only'
+  const tile: Collection = { ...album, source, revision: 'one' }
+  const cache = providerCache(source, 'owner', { tracksMs: 'persistent' })
+  const items = new Map([[tile.id, tile]])
+  try {
+    await cache.save(tile, [song])
+    const restored = providerCache(source, 'owner', { tracksMs: 'persistent' })
+    expect(await restored.restore()).toBeUndefined()
+    expect(await restored.commit({}, items)).toEqual([])
+    expect(await restored.read(tile)).toEqual([song])
+    const changed = { ...tile, revision: 'two' }
+    expect(await restored.commit({}, new Map([[tile.id, changed]]))).toEqual([changed])
+    expect(await restored.read(tile)).toBeUndefined()
+    await restored.save(changed, [song])
+    await restored.commit({}, new Map())
+    expect(await restored.read(changed)).toBeUndefined()
+    await restored.save(tile, [song])
+    await providerCache(source, 'owner', { tracksMs: 0 }).restore()
+    expect(await restored.read(tile)).toBeUndefined()
+  } finally {
+    await forgetCollections(source)
+  }
+})

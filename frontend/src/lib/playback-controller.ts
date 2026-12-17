@@ -5,6 +5,7 @@ export type PlaybackAdapter = {
   prepare(track: Track): Promise<void>;
   start(track: Track): Promise<void>;
   pause(): Promise<void>;
+  stop?(): void
   resume(): Promise<void>;
   seek(seconds: number): Promise<void>;
 };
@@ -47,7 +48,8 @@ export class PlaybackController {
       if (outgoing) {
         try { await this.adapters[outgoing]?.pause() }
         catch (error) {
-          if (outgoing !== 'spotify' || track.source !== 'local') throw error
+          if (outgoing === 'local' || track.source !== 'local') throw error
+          if (!current()) return
           this.releaseSource(outgoing)
         }
       }
@@ -66,6 +68,7 @@ export class PlaybackController {
   // A lost source has nothing left to pause. Already queued intentions still own the lane.
   releaseSource(source: Source) {
     if (this.active !== source) return
+    this.adapters[source]?.stop?.()
     this.active = undefined
     this.current = undefined
   }

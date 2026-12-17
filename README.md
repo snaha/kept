@@ -1,134 +1,147 @@
+<img src="frontend/public/icon-192.png" width="80" alt="">
+
 # Kept
 
-A music player for the collection you already have on your computer. Your albums show up as a wall of covers:
-click one to play it, or let the app pick for you. Phones on your home network can join in by
-scanning a QR code and play from your library too.
+Kept is a desktop music player for macOS and Linux. Browse your records by cover, put a local album and a playlist from a connected service in the same queue, or let **Dig** help you choose what to hear next.
 
-Nothing to set up. The app reads the music in your system's Music folder and keeps its index up to date on its
-own. Under the hood it runs [Navidrome](https://www.navidrome.org/), a music server, which the app starts and
-stops for you.
+[Download Kept](https://github.com/snaha/kept/releases/latest) · [First start](#first-start) · [Library plugins](#library-plugins) · [Build a plugin](plugins/README.md) · [Run from source](#building-from-source)
+
+## First start
+
+1. Open Kept. Your system Music folder is selected. Use **Add music folder** to include another folder or an external drive. Kept scans files in place.
+2. Choose **Open my library**. Covers appear as the scan progresses, so you can start listening while Kept indexes the rest. Choose **Explore first** if you want to look around before adding music.
+3. Open a cover to see its tracks. Play the whole album, start at a particular song, or use **+ Queue** to line up a track for later.
+
+Kept starts and stops [Navidrome](https://www.navidrome.org/) for you. Your local library works without a streaming account. Change the folders Kept scans in **Settings → Library**.
+
+## Find something to play
+
+| What you want to do | Where to go |
+| --- | --- |
+| Flip through records one at a time | Open the toolbar’s sliders menu and choose **Layout → Cover Flow**. Choose **Grid** to see the wall again. |
+| Find a song when you only remember part of its name | Type in the library filter and press **Enter** to search beyond the covers on screen. |
+| Narrow the choice by mood or energy | Open **Dig**. The results depend on the information available for each album. |
+| See local and connected playlists together | Switch **Albums** to **Playlists**. Use **Filters → Source** to narrow the list to one library. |
+| Pick up on a phone | Open **Share** on the desktop and scan the QR code on the same trusted network. |
+
+Keep Kept running while listening on a phone. The share link grants access to your library, and ordinary HTTP traffic on Wi-Fi is unencrypted. Keep the link private and use a trusted network or Tailscale. See [phone sharing](frontend/README.md#sharing).
+
+## Library plugins
+
+A desktop plugin adds a music source and handles playback for that source. Kept provides the album wall, playlists, search, queue, history and player controls. You can connect several plugins at once. Each one can support different features, such as search, seeking or playback device selection.
+
+**Plugins run with Kept’s permissions.** They can read files, access the network and start other programs. Install only code you trust.
+
+### Connect a service
+
+1. In a desktop build with **Settings → Plugins**, paste the plugin’s GitHub repository URL or `owner/repository`. Choose **Review**.
+2. Check the repository and commit. Use **View code** to inspect that revision, then choose **Install**.
+3. Choose **Restart Kept** when you’re ready to stop playback. Open **Settings → Online**, connect the service and select a playback device if prompted.
+
+Public repositories work without a GitHub account. Private repositories use the computer’s existing GitHub CLI login with read access. Keep tokens out of the repository field.
+
+For example, with a separately installed Spotify adapter, choose **Playlists** and open the sliders menu → **Filters → Source → Spotify**. Choose **Kept** for local music or **All sources** to mix libraries again. Kept ships without the Spotify adapter or its service credentials.
+
+If you used the earlier Spotify trial, the old feature flag no longer enables playback. Install a trusted Spotify adapter from **Settings → Plugins**, restart Kept and sign in under **Online** if prompted.
+
+### Update or disconnect
+
+- **Settings → Plugins → Check for updates** shows the latest commit on the repository’s default branch. Review the change and choose **Update**. Restart if prompted. Use **Restore** to roll back when a previous revision is available.
+- **Settings → Online → Refresh library** checks the connected service for library changes. Plugins can allow Kept to cache metadata across restarts and check for changes in the background. The library cache contains no audio.
+- **Sign out** hides that source’s collections and clears its library cache. Queue and history references can remain. Other libraries stay connected.
+- **Disable** keeps the plugin installed. To remove it and clear its credentials, sign out first, then choose **Remove** in **Settings → Plugins**.
+
+### Build a plugin
+
+Start with the [plugin author guide](plugins/README.md), the [API v1 contract](plugins/library-plugin.d.ts) and the [Tone demo](plugins/tone-demo/). The example provides an album, a playlist with repeated tracks and a player. You can exercise it without a streaming account.
+
+From a Kept checkout with Node.js 22.13+ and pnpm, run the offline kit against the example or a trusted plugin checkout.
+
+```sh
+pnpm validate-plugin
+pnpm validate-plugin ../my-library
+```
+
+The kit executes the plugin and its test fixture on your computer. See [validation](plugins/README.md#check-a-contribution) and [publishing](plugins/README.md#publish-a-plugin) before sharing a repository.
 
 ## Install
 
 Download the file for your computer from the [latest release](https://github.com/snaha/kept/releases/latest).
 
 | Computer | File |
-|---|---|
+| --- | --- |
 | Mac with Apple Silicon (M1 or later) | `Kept-<version>-arm64.dmg` |
 | Linux, 64-bit PC | `Kept-<version>.AppImage` or `kept-desktop_<version>_amd64.deb` |
-| Linux, 64-bit ARM (Raspberry Pi with a 64-bit system) | `Kept-<version>-arm64.AppImage` or `kept-desktop_<version>_arm64.deb` |
+| Linux, 64-bit ARM (including Raspberry Pi with a 64-bit system) | `Kept-<version>-arm64.AppImage` or `kept-desktop_<version>_arm64.deb` |
 
-Windows and Intel Macs are not supported yet.
+Windows and Intel Macs are currently unsupported.
 
 ### macOS
 
-1. Open the `.dmg` and drag **Kept** onto **Applications**.
-2. Open Kept from Applications.
+Open the DMG, drag **Kept** into **Applications**, and open it there. Apple Music stays untouched.
 
-This is a separate app from Apple Music, which stays untouched.
+To update, quit Kept with **Cmd+Q** and replace the app in Applications. If you’re upgrading from Music, keep the old app until you confirm your library opens in Kept.
 
 #### Opening the app the first time
 
-**Preview downloads without Apple credentials are clearly labelled “not notarized—Open Anyway required.”** To install a preview you trust:
+Stable Mac releases require signing and notarization. Some previews are labelled **not notarized**. For a preview you trust, open it once, dismiss the verification warning, then choose **System Settings → Privacy & Security → Open Anyway** for Kept Preview. The DMG includes instructions. See [Apple’s guidance](https://support.apple.com/en-us/102445).
 
-1. Drag **Kept Preview** to Applications, then open it once.
-2. Dismiss the “Apple could not verify” warning.
-3. Open **System Settings → Privacy & Security**, choose **Open Anyway** for Kept Preview, and confirm.
-
-The DMG includes these instructions. See [Apple’s guidance](https://support.apple.com/en-us/102445). Do not disable Gatekeeper globally. If macOS reports actual malware or a damaged download, stop and report the build version.
-
-Stable Mac releases require Developer ID signing and Apple notarization. Once the [CI credentials](desktop/README.md#macos) are configured, previews use notarization too; a failed notarization does not fall back to an unnotarized download. Notarized apps may still show the ordinary downloaded-app confirmation.
-
-#### Updating on macOS
-
-Quit the running app with Cmd+Q, then drag the new Kept onto Applications and choose **Replace**. When upgrading from Music, install Kept and remove the old Music app after confirming your library opens. Existing library data and preferences stay in their original folders.
+Keep Gatekeeper enabled. If macOS reports malware or a damaged download, stop and report the build version.
 
 ### Linux
 
-**AppImage**, which runs on most distributions:
+For AppImage, make the file executable and launch it.
 
-```
+```sh
 chmod +x Kept-*.AppImage
 ./Kept-*.AppImage
 ```
 
-**Debian and Ubuntu**, which also adds Kept to your applications menu:
+For Debian or Ubuntu, install the package for your architecture. On a 64-bit PC, use the following command. On ARM, replace `amd64` with `arm64`.
 
-```
+```sh
 sudo apt install ./kept-desktop_*_amd64.deb
 ```
 
-## First start
-
-- Fresh startup selects your Music folder and offers **Add music folder**, **Open my library**, or **Explore first**. Added folders are scanned alongside the default folder without moving audio files. Existing installations keep their current library.
-- It reads your whole collection the first time. Albums appear while it works, and a counter at the bottom
-  shows how many songs it has found. Large collections can take several minutes.
-- To play on a phone, choose **Share** on the desktop and scan the QR code with a phone on the same
-  home network. HTTP sharing is unencrypted on ordinary Wi-Fi; use a trusted network or Tailscale.
-- Ctrl+Q quits the app, or Cmd+Q on macOS.
+Use **Ctrl+Q** to quit.
 
 ## Preview builds
 
-Previews have their own library and preferences. You can start fresh, copy an existing Kept profile after quitting it, or continue a previous preview. Settings → About shows the active build and lets you switch profiles. Music folders are under Settings → Library.
+Previews have their own library and preferences. Start fresh, copy an existing profile after quitting Kept, or continue a previous preview. **Settings → About** shows the active build and profile.
 
-A portable download keeps its profiles inside an adjacent `Data` folder. Extract the whole archive and use **Open Kept.command** (Mac) or **Open Kept.sh** (Linux). When upgrading from Music, replace the app and launcher together and keep `Data`. For later updates, keep Data; duplicate the complete folder to compare builds independently.
+A portable download keeps profiles in an adjacent `Data` folder. Extract the whole archive and use **Open Kept.command** on Mac or **Open Kept.sh** on Linux. When upgrading, replace the app and launcher together and keep `Data`. Duplicate the complete folder to compare builds independently.
 
-For publishing branch previews and signing configuration, see the [desktop distribution guide](desktop/README.md#share-a-preview-with-github-actions).
+See [publishing previews](desktop/README.md#share-a-preview-with-github-actions) and [Mac signing](desktop/README.md#macos).
 
 ## Troubleshooting
 
-**macOS won't open the app.**
-See [Opening the app the first time](#opening-the-app-the-first-time) for old previews and verification failures.
+**Some albums are missing.** Check the scan counter, the folders in **Settings → Library**, and whether external drives are mounted. Clear filters and select **All sources** if available. For a connected library, check **Settings → Online**.
 
-**The AppImage doesn't start on Ubuntu 22.04 or later.**
-AppImages need the FUSE 2 library, which newer Ubuntu releases don't install by default. Install it with
-`sudo apt install libfuse2` on 22.04, or `sudo apt install libfuse2t64` on 24.04 and later. You can also
-start it without FUSE:
+**A plugin won’t install or update.** Check the repository URL and access to its default branch. The manifest and adapter must be at the repository root. For a private repository, check that GitHub CLI can read it. See the [plugin guide](plugins/README.md#install-and-manage-from-github).
 
-```
-./Kept-*.AppImage --appimage-extract-and-run
-```
+**A phone can’t open the shared link.** Keep Kept running and connect both devices to the same network. Guest Wi-Fi may isolate devices. Allow incoming connections to Kept in the firewall. Reopen **Share** after a network change.
 
-**No albums, or some albums are missing.**
-While the counter at the bottom is visible, the app is still reading your collection, and albums keep
-appearing. Afterwards, check that the files are inside your system's Music folder: the app looks only there.
-New files are picked up automatically within an hour.
+**The AppImage won’t start.** On Ubuntu 22.04, check for `libfuse2`. On 24.04 or later, check for `libfuse2t64`. You can also run `./Kept-*.AppImage --appimage-extract-and-run`.
 
-**A phone can't open the shared link.**
-Keep Kept running and connect both devices to the same network. Guest Wi-Fi may isolate devices.
-Allow incoming connections to Kept in the Mac firewall. If the Mac changes networks, reopen Share to
-get its current address. Tailscale users can connect using the Mac's Tailscale address; see
-[phone sharing](frontend/README.md#sharing).
+**Navidrome stopped.** Quit every copy of Kept, including any still running in the Mac Dock, then reopen the app. If the problem persists, try a fresh profile and keep your existing data for troubleshooting.
 
-**"Navidrome stopped" appears on start.**
-Another copy of the app may still be running. Quit every copy, on macOS also from the Dock, and start it
-again. If the message returns, reset the app as described below.
+**The visualizer stays black.** Check WebGL 2 support and update your graphics drivers.
 
-**The visualizer stays black.**
-It needs WebGL 2 graphics support. Updating the graphics drivers usually helps, especially on Linux.
+**The window has no title bar.** Toggle **Native window frame** in **Settings → Appearance**.
 
-**The window has no title bar, or you want to hide it.**
-Turn **native window frame** on or off under **Settings → Appearance**, reached from the top-right menu.
+### Where Kept stores data
 
-**Starting over.**
-Quit the app and delete its data folder. It holds only the app's own index, settings and passwords, never
-your music files.
+Use **Settings → About → Show data folder** to locate the active profile. It can contain your index, history, preferences, credentials and installed plugins. Keep it private and back it up before changing it.
 
-| System | Data folder |
-|---|---|
+| System | Regular profile |
+| --- | --- |
 | macOS | `~/Library/Application Support/Kept` |
 | Linux | `~/.config/Kept` |
 
-Older versions kept their data in a `Music` folder there. The first launch of a newer version moves Kept's files to
-`Kept` and leaves the rest: on macOS, Apple Music also uses `~/Library/Application Support/Music`.
-
-The next start reads your collection from scratch. Share links and QR codes change, so phones need to scan
-the new code.
+Older versions used a folder named `Music`. Kept migrates its own data on startup. On macOS, Apple Music also uses the old location. Leave that folder intact.
 
 ## Building from source
 
-See [desktop/README.md](desktop/README.md) for the desktop app and [frontend/README.md](frontend/README.md)
-for the web frontend.
+Kept uses Electron, Svelte and Navidrome. See the [desktop setup](desktop/README.md) for native dependencies and packaging, or the [frontend setup](frontend/README.md) for running the browser UI against an existing server.
 
-Run `pnpm --dir desktop validate` for the complete automated build gate, including
-the application journey. See [testing](docs/testing.md) for setup and device checks.
+Run `pnpm --dir desktop validate` for the full automated build gate. The [testing guide](docs/testing.md) covers prerequisites, the synthetic library and manual device checks. Use synthetic data in contributions and keep real music, library metadata and credentials out of Git.

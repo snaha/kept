@@ -23,6 +23,7 @@ interface Window {
   };
   // The optional LLM assistant (desktop/preload.js). The key is kept by the main process; the window only learns that one exists.
   // Spotify, playback only (desktop/preload.js). Tokens stay in the main process.
+  musicProviders?: Record<string, import('./lib/providers.svelte').ProviderBridge>
   musicSpotify?: import('./lib/spotify.svelte').SpotifyBridge;
   musicAssistant?: {
     status(): Promise<import('./lib/assistant.svelte').AssistantStatus>;
@@ -40,6 +41,7 @@ interface Window {
     showData: () => Promise<string>;
     changeFolder: (mode?: 'replace' | 'add' | 'remove', folder?: string) => Promise<void>;
     restart: () => Promise<void>;
+    plugin?: import('./lib/plugin-manager').PluginManager
     onChange: (callback: (status: DesktopStatus) => void) => () => void;
     lanIp: () => Promise<string>;
     lanShare?: () => Promise<import('./lib/lan-catalog').LanShare | undefined>;
