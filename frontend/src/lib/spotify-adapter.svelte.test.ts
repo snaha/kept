@@ -182,3 +182,17 @@ test('a device that stops reporting a confirmed track is distinct from a failed 
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * lostAfter)
   expect(observer.lost).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('stopped reporting'))
 })
+
+test('old playback during startup does not count toward a takeover after settling', async () => {
+  const { adapter, playback, observer } = setup()
+  const delayedPolls = 5
+  const state = { deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: delayedPolls + 1, duration: TRACK_DURATION }
+  for (let index = 0; index < delayedPolls; index++) {
+    playback.mockResolvedValueOnce({ ...state, trackId: 'previous' })
+  }
+  playback.mockResolvedValue(state)
+  await adapter.start(track)
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * (delayedPolls + 1))
+  expect(observer.lost).not.toHaveBeenCalled()
+  expect(observer.progress).toHaveBeenCalledOnce()
+})

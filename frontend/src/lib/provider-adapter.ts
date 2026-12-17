@@ -134,16 +134,16 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
     const settling = !reconciling && clock() < settlingUntil
     const plausibleEnd = atEnd && (!matches || terminal)
     const stalePosition = awaitingPosition && state && Math.abs(state.progress - position) > POSITION_TOLERANCE_SECONDS
-    // Old snapshots can arrive even after the first correct poll. Only a repeated
-    // playing item on this device is evidence that another track took over.
-    const other = state?.playing && state.deviceId === expected.deviceId && !matches ? state.trackId : undefined
-    const takeover = !!other && competingTrack === other
-    competingTrack = other
     if (settling && !plausibleEnd && (!matches || !state?.playing || stalePosition)) {
       record('stale')
       schedule(mine)
       return
     }
+    // Old snapshots can arrive even after the first correct poll. Only a repeated
+    // playing item on this device is evidence that another track took over.
+    const other = state?.playing && state.deviceId === expected.deviceId && !matches ? state.trackId : undefined
+    const takeover = !!other && competingTrack === other
+    competingTrack = other
     // Allow one ambiguous observation, including a stopped device retaining a
     // paused item. Bound recovery even if the device alternates between replies.
     const ambiguous = !state || (!matches && state.deviceId === expected.deviceId && !takeover)
