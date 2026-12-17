@@ -130,7 +130,10 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
     const terminal = state && matches && !state.playing && (state.ended ||
       (duration > 0 && (state.progress >= duration - END_JITTER_SECONDS ||
         (state.progress < END_JITTER_SECONDS && position >= duration - END_WINDOW_SECONDS))))
-    const settling = !reconciling && clock() < settlingUntil
+    const other = !!state?.playing && state.deviceId === expected.deviceId && !matches
+    // Reconcile the requested track immediately after a failed pause, but
+    // the previous song can still be stale until the original start settles.
+    const settling = clock() < settlingUntil && (!reconciling || other)
     const plausibleEnd = atEnd && (!matches || terminal)
     const stalePosition = awaitingPosition && state && Math.abs(state.progress - position) > POSITION_TOLERANCE_SECONDS
     if (settling && !plausibleEnd && (!matches || !state?.playing || stalePosition)) {
@@ -140,7 +143,6 @@ export function createProviderAdapter({ name, commands, observer, ready, connect
     }
     // Require two observations of other playback on this device, even after a
     // failed pause. The listener may skip between the two observations.
-    const other = !!state?.playing && state.deviceId === expected.deviceId && !matches
     const takeover = other && competing
     competing = other
     // Give an ambiguous reply one recheck. Failed pauses still reconcile a

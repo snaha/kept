@@ -212,3 +212,16 @@ test.each([false, true])('competing playback can change tracks while confirming 
   expect(observer.lost).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('playing something else'))
   expect(observer.ended).not.toHaveBeenCalled()
 })
+
+test('a rejected pause during startup does not promote stale tracks to a takeover', async () => {
+  const { adapter, playback, observer } = setup(true)
+  const state = { deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: 2, duration: TRACK_DURATION }
+  const previous = { ...state, trackId: 'previous' }
+  playback.mockResolvedValueOnce(previous).mockResolvedValueOnce(previous).mockResolvedValue(state)
+  await adapter.start(track)
+  await expect(adapter.pause()).rejects.toThrow()
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * 2)
+  expect(observer.lost).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  expect(observer.resumed).toHaveBeenCalledExactlyOnceWith(TRACK_ID)
+})
