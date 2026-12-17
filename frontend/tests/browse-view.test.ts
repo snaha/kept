@@ -29,3 +29,32 @@ test('a Spotify playlist view includes Liked Songs and filters out local and oth
   view.query = 'liked'
   assert.deepEqual(selectBrowseCollections(view).map(item => item.id), ['liked'])
 })
+
+test('random order keeps Dig filters without grouping matches by score', () => {
+  const view = input(false)
+  view.sort = 'random'
+  view.digActive = true
+  const shuffled = selectBrowseCollections(view)
+  view.score = item => item === shuffled[1] ? 0 : item === shuffled[0] ? 1 : 2
+  assert.deepEqual(selectBrowseCollections(view), [shuffled[0], shuffled[2]])
+})
+
+test('date added and play count follow the indicated direction', () => {
+  const view = input(false)
+  const older = { ...view.tiles[0], addedAt: '2026-01-01' }
+  const newer = { ...view.tiles[1], addedAt: '2026-02-01' }
+  view.tiles = [newer, older]
+  view.plays = item => item === newer ? 2 : 1
+  for (const sort of ['recent', 'plays']) {
+    assert.deepEqual(selectBrowseCollections({ ...view, sort, direction: 1 }), [older, newer])
+    assert.deepEqual(selectBrowseCollections({ ...view, sort, direction: -1 }), [newer, older])
+  }
+})
+
+test('newest and most played first keep library and title order for ties', () => {
+  const view = input(false)
+  view.direction = -1
+  const [covered, bare, mix] = view.tiles
+  assert.deepEqual(selectBrowseCollections({ ...view, sort: 'recent' }), view.tiles)
+  assert.deepEqual(selectBrowseCollections({ ...view, sort: 'plays' }), [bare, covered, mix])
+})

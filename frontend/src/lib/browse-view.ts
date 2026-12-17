@@ -14,7 +14,12 @@ const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: tr
 function randomOrder(id: string, seed: number) {
   let hash = Math.floor(seed * 2147483647);
   for (const character of id) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
-  return hash >>> 0;
+  // Mix the last digits too, so sequential collection IDs do not stay together.
+  const MIX = 0x45d9f3b
+  const HALF_WORD = 16
+  hash = Math.imul(hash ^ (hash >>> HALF_WORD), MIX)
+  hash = Math.imul(hash ^ (hash >>> HALF_WORD), MIX)
+  return (hash ^ (hash >>> HALF_WORD)) >>> 0
 }
 
 export function selectBrowseCollections(input: BrowseInput): Collection[] {
@@ -28,18 +33,23 @@ export function selectBrowseCollections(input: BrowseInput): Collection[] {
       (input.show !== 'mood' || input.tagged(tile)) && input.score(tile) > 0 &&
       words.every(word => normalize(`${tile.title} ${tile.sub} ${info.genres.join(' ')}`).includes(word));
   });
+  if (input.sort === 'random') {
+    // Rank each match once, after filtering and without re-grouping by Dig score.
+    return result.map(tile => ({ tile, rank: randomOrder(tile.id, input.randomSeed) }))
+      .sort((a, b) => a.rank - b.rank)
+      .map(entry => entry.tile)
+  }
   const title = (a: Collection, b: Collection) => collator.compare(a.title, b.title);
   const comparators: Record<string, (a: Collection, b: Collection) => number> = {
-    recent: (a, b) => (b.addedAt ?? '').localeCompare(a.addedAt ?? ''),
+    recent: (a, b) => input.direction * (a.addedAt ?? '').localeCompare(b.addedAt ?? ''),
     title, artist: (a, b) => collator.compare(a.sub, b.sub) || title(a, b),
     year: (a, b) => (input.metadata(a).year ?? 10000) - (input.metadata(b).year ?? 10000) || title(a, b),
-    plays: (a, b) => input.plays(b) - input.plays(a) || title(a, b),
+    plays: (a, b) => input.direction * (input.plays(a) - input.plays(b)) || title(a, b),
     color: (a, b) => (input.colorOrder[a.id] ?? 361) - (input.colorOrder[b.id] ?? 361) || title(a, b),
-    random: (a, b) => randomOrder(a.id, input.randomSeed) - randomOrder(b.id, input.randomSeed),
   };
   const compare = comparators[input.sort];
   if (compare) result.sort(compare);
-  if (input.direction === -1 && input.sort !== 'random') result.reverse();
+  if (input.direction === -1 && input.sort !== 'recent' && input.sort !== 'plays') result.reverse()
   if (input.digActive) result.sort((a, b) => input.score(b) - input.score(a));
   return result;
 }

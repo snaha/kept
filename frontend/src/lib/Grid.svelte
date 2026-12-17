@@ -152,7 +152,13 @@
   });
   let artistFilter = $state('');
   const DEFAULT_SORT = 'artist';
-  let sort = $state(DEFAULT_SORT), sortDirection = $state(1), sortRevision = $state(0), randomSeed = $state(Math.random());
+  const nextDirection = { ascending: 'descending', descending: 'random', random: 'ascending' } as const
+  let sort = $state(DEFAULT_SORT)
+  let sortDirection = $state<keyof typeof nextDirection>('ascending')
+  let sortRevision = $state(0)
+  let randomSeed = $state(0)
+  const activeSort = $derived(sortDirection === 'random' ? 'random' : sort)
+  const sortLabel = $derived(`Sort order: ${sortDirection}. Switch to ${nextDirection[sortDirection]}`)
   let showFilter = $state('all');
   let collectionMode = $derived<string>(library.mode)
   const collectionOptions = [
@@ -180,10 +186,22 @@
     artistFilter = ''
   })
   let colorOrder = $state.raw<Record<string, number>>({});
-  $effect(() => { const tiles = sourceTiles; if (sort === 'color') untrack(() => warmColors(tiles)); });
+  $effect(() => { const tiles = sourceTiles; if (activeSort === 'color') untrack(() => warmColors(tiles)); });
   function applySort() { colorOrder = Object.fromEntries(sourceTiles.map(tile => [tile.id, catalog.colors[tile.id]?.hue ?? 361])); sortRevision++; filterChanged(); }
-  function sortChanged() { if (sort === 'random') randomSeed = Math.random(); applySort(); }
-  let favoritesOnly = $state(false);
+  function selectSort(field: string) {
+    if (field === 'random') {
+      setDirection('random')
+      return
+    }
+    sort = field
+    setDirection(field === 'recent' || field === 'plays' ? 'descending' : 'ascending')
+  }
+  function setDirection(direction: keyof typeof nextDirection) {
+    sortDirection = direction
+    if (direction === 'random') randomSeed = Math.random()
+    applySort()
+  }
+  let favoritesOnly = $state(false)
   // the album view stays under the visualizer, as the expanded player does
   $effect(() => { if (player.queueOpen) library.details = undefined; }); // share and the visualizer open over the album, it stays underneath
   const docked = $derived(player.queueOpen && wideQueue.current)
@@ -235,7 +253,7 @@
   const artists = $derived([...new Set(sourceTiles.filter((t) => t.kind === 'album').map((t) => t.sub).filter(Boolean))].sort(collator.compare));
   const view = createBrowseView(() => ({
     tiles, source: library.source, query, artist: artistFilter, show: showFilter, favoritesOnly, coversOnly,
-    sort, direction: sortDirection, randomSeed, colorOrder, digActive: digActive(),
+    sort: activeSort, direction: sortDirection === 'descending' ? -1 : 1, randomSeed, colorOrder, digActive: digActive(),
     metadata, score: digScore, tagged: tile => hasTraitReadings(tile.id),
     plays: albumPlays,
     key: JSON.stringify([library.mode, library.source, query, artistFilter, sort, sortDirection, sortRevision,
@@ -253,7 +271,7 @@
     if (showFilter.startsWith('genre:') && !genres.includes(showFilter.slice('genre:'.length))) showFilter = 'all'
     filterChanged()
   }
-  function resetFilters() { extended = false; query = ''; artistFilter = ''; library.source = 'all'; sort = DEFAULT_SORT; sortDirection = 1; showFilter = 'all'; favoritesOnly = false; coversOnly = false; resetDig(); filterChanged(); }
+  function resetFilters() { extended = false; query = ''; artistFilter = ''; library.source = 'all'; sort = DEFAULT_SORT; sortDirection = 'ascending'; showFilter = 'all'; favoritesOnly = false; coversOnly = false; resetDig(); filterChanged(); }
 
   let viewportWidth = $state(innerWidth), viewportHeight = $state(innerHeight), scrollTop = $state(0)
   // Search changes the scrollbar gutters without resizing the outer box.
@@ -532,8 +550,11 @@
       {:else}
       <div class="show-filter"><LibrarySelect {covered} label="Show music" bind:value={showFilter} onchange={filterChanged} options={[{ value: 'all', label: 'All music' }, { value: 'favorites', label: 'Favorites' }, { value: 'mood', label: 'Tagged for Dig' }, ...genres.map(genre => ({ value: `genre:${genre}`, label: genre }))]} /></div>
       <div class="collection-filter"><LibrarySelect {covered} label="Collection type" bind:value={collectionMode} onchange={chooseCollection} options={collectionOptions} /></div>
-      <div class="sort-filter"><LibrarySelect {covered} label="Sort library" bind:value={sort} onchange={sortChanged} options={[{ value: 'title', label: library.mode === 'playlists' ? 'Playlist title' : 'Album title' }, { value: 'artist', label: 'Artist name' }, { value: 'year', label: 'Release year' }, { value: 'plays', label: 'Number of plays' }, { value: 'color', label: 'Cover color' }, { value: 'random', label: 'Random order' }, { value: 'recent', label: 'Recently added' }, { value: 'library', label: 'Library order' }]} /></div>
-      <button class="sort-direction icon-button" aria-label="Reverse sort order" aria-pressed={sortDirection === -1} disabled={sort === 'random'} title="Reverse sort order" onclick={() => { sortDirection *= -1; applySort(); }}><Icon name="sort" /></button>
+      <div class="sort-filter"><LibrarySelect {covered} label="Sort library" bind:value={() => activeSort, selectSort} options={[{ value: 'title', label: library.mode === 'playlists' ? 'Playlist title' : 'Album title' }, { value: 'artist', label: 'Artist name' }, { value: 'year', label: 'Release year' }, { value: 'plays', label: 'Number of plays' }, { value: 'color', label: 'Cover color' }, { value: 'random', label: 'Random order' }, { value: 'recent', label: 'Recently added' }, { value: 'library', label: 'Library order' }]} /></div>
+      <span class="sort-status" role="status">Sort order {sortDirection}</span>
+      <button class="sort-direction icon-button" aria-label={sortLabel} title={sortLabel} onclick={() => setDirection(nextDirection[sortDirection])}>
+        <Icon name={sortDirection === 'random' ? 'shuffle' : sortDirection} />
+      </button>
       {/if}
       </div>
       {#if extended}
@@ -597,7 +618,7 @@
       </div>
     {/if}
     {#if revealMessage}<div class="color-status" role="status">{revealMessage}{#if previousBrowse}<button onclick={() => void returnToBrowse()}>Return to previous view</button>{/if}</div>{/if}
-    {#if sort === 'color'}<div class="color-status" role="status">{catalog.colorsLoading ? `Reading cover colors · ${colorsReady} ready` : 'Cover colors ready'}<button disabled={catalog.colorsLoading} onclick={applySort}>Apply color sort</button></div>{/if}
+    {#if activeSort === 'color'}<div class="color-status" role="status">{catalog.colorsLoading ? `Reading cover colors · ${colorsReady} ready` : 'Cover colors ready'}<button disabled={catalog.colorsLoading} onclick={applySort}>Apply color sort</button></div>{/if}
   </div>
 </div>
 
@@ -790,6 +811,7 @@
   .compact-bar :global(.library-select-field) { width: 100%; min-width: 0; box-sizing: border-box; }
   .library-controls { display: contents; }
   .compact-bar :global(.library-select-field input) { padding: 6px 8px; font-size: inherit; }
+  .sort-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .icon-button { display: grid; place-items: center; flex: 0 0 34px; width: 34px; min-height: 34px; padding: 0; }
   .inline-size { display: flex; align-items: center; gap: 8px; flex: 0 0 140px; } .inline-size :global(svg) { width: 16px; height: 16px; } .inline-size :global([data-slot=slider]) { width: 100%; min-width: 70px; }
   .bar-modes { position: relative; }
