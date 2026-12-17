@@ -1,7 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity'
 import { session } from './api.svelte'
 import { tileIdOf } from './library.svelte'
-import { readJsonPreference, readPreference, writePreference } from './preferences'
+import { cancelPreferenceRetry, readJsonPreference, readPreference, writePreference } from './preferences'
 import { providers } from './providers.svelte'
 import { nextSleeve, sleeveChoice, sleeveStyles } from './sleeve-choice'
 
@@ -10,7 +10,7 @@ const PRINT = 'music.sleeve.v1:'
 const MONOCHROME = 360
 type Editions = { current: number, latest: number, hue?: number, tintedFrom?: number }
 type Index = Map<string, Editions>
-const unsaved = new Map<string, Set<string>>()
+const unsaved = new Map<string, Index>()
 const initial = new Map<string, Index>()
 const updates = new SvelteMap<string, Index>()
 const versions = new SvelteMap<string, string>()
@@ -26,7 +26,7 @@ export function canSaveCover(id: string) {
   return !!owner(id)
 }
 
-function readIndex(key: string) {
+function readIndex(key: string, edits = unsaved.get(key)) {
   const index: Index = new Map()
   const saved = readJsonPreference<Record<string, Editions>>(key, {})
   for (const [name, entry] of Object.entries(saved ?? {})) {
@@ -39,11 +39,18 @@ function readIndex(key: string) {
       ...(Number.isSafeInteger(tintedFrom) ? { tintedFrom } : {}),
     })
   }
-  for (const id of unsaved.get(key) ?? []) {
-    const entry = updates.get(key)?.get(id)
-    if (entry) index.set(id, entry)
-  }
+  if (edits) for (const [id, entry] of edits) index.set(id, entry)
   return index
+}
+
+// Retry only our edits against the latest stored index. Another tab may
+// have saved unrelated covers while the storage error was visible.
+function saveIndex(key: string, edits: Index, index = readIndex(key, edits)) {
+  updates.set(key, index)
+  initial.delete(key)
+  const saved = writePreference(key, JSON.stringify(Object.fromEntries(index)), () => saveIndex(key, edits))
+  if (saved) unsaved.delete(key)
+  else unsaved.set(key, edits)
 }
 
 // A sparse index avoids reading localStorage for every original on scroll.
@@ -69,10 +76,7 @@ export function selectEdition(albumId: string, selection: number | 'new', hue?: 
   const account = owner(id)
   if (!account) return
   const key = REMIX + JSON.stringify(account)
-  // Re-read at the point of editing to retain other tabs' choices. Keep
-  // session-only edits if the preference store is temporarily unavailable.
-  const index = new Map(updates.get(key) ?? initial.get(key))
-  for (const [name, value] of readIndex(key)) index.set(name, value)
+  const index = readIndex(key)
   const previous = index.get(id) ?? { current: 0, latest: 0 }
   const latest = previous.latest + (selection === 'new' ? 1 : 0)
   const current = selection === 'new' ? latest : selection
@@ -82,15 +86,10 @@ export function selectEdition(albumId: string, selection: number | 'new', hue?: 
     edition.hue = hue
     if (current > 1) edition.tintedFrom = current
   }
+  const edits = unsaved.get(key) ?? new Map<string, Editions>()
+  edits.set(id, edition)
   index.set(id, edition)
-  updates.set(key, index)
-  initial.delete(key)
-  if (writePreference(key, JSON.stringify(Object.fromEntries(index)))) unsaved.delete(key)
-  else {
-    const dirty = unsaved.get(key) ?? new Set<string>()
-    dirty.add(id)
-    unsaved.set(key, dirty)
-  }
+  saveIndex(key, edits, index)
 }
 
 function savedChoice(key: string) {
@@ -120,7 +119,11 @@ export function regenerateCover(albumId: string) {
 
 export function syncChoices(event: StorageEvent) {
   const key = event.key
-  if (key?.startsWith(PRINT)) versions.set(key, readPreference(key))
+  if (key?.startsWith(PRINT)) {
+    // A newer selection now owns this print, including any pending retry.
+    cancelPreferenceRetry(key)
+    versions.set(key, readPreference(key))
+  }
   if (key?.startsWith(REMIX) && (initial.has(key) || updates.has(key))) updates.set(key, readIndex(key))
 }
 

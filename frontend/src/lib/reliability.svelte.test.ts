@@ -4,7 +4,7 @@ import { createRawSnippet, tick } from 'svelte';
 import type { SubsonicAPI } from 'subsonic-api';
 import { nextSleeve, sleeveChoice } from './sleeve-choice'
 import { disposeSleeves } from './sleeves.svelte'
-import { coverEditions, printChoice, selectEdition, syncChoices, canSaveCover } from './sleeve-preferences.svelte'
+import { coverEditions, printChoice, regenerateCover, selectEdition, syncChoices, canSaveCover } from './sleeve-preferences.svelte'
 import { historyTrack } from './listening-history.svelte'
 import { session } from './api.svelte';
 import { library, addCollection, grid, gridFor, playDisplayed, pick, setMode, watchScan, requestScan } from './library.svelte';
@@ -506,9 +506,13 @@ describe('component integration and occurrence identity', () => {
     const album = { ...tile, cover: document.createElement('canvas').toDataURL() }
     try {
       render(CollectionDetails, { tile: album, onclose: () => {} })
-      vi.spyOn(Worker.prototype, 'postMessage').mockImplementationOnce(() => { throw new Error('Unavailable') })
-      document.querySelector<HTMLButtonElement>('.remix')!.click()
-      await vi.waitFor(() => expect(document.querySelector<HTMLImageElement>('.generated img')?.src).toBe(album.cover))
+      const job = vi.spyOn(Worker.prototype, 'postMessage')
+      for (const attempt of [1, 2]) {
+        job.mockImplementationOnce(() => { throw new Error('Unavailable') })
+        document.querySelector<HTMLButtonElement>('.remix')!.click()
+        await vi.waitFor(() => expect(job).toHaveBeenCalledTimes(attempt))
+        expect(document.querySelector<HTMLImageElement>('.generated img')?.src).toBe(album.cover)
+      }
     } finally {
       localStorage.removeItem('music.remixes.v1:' + JSON.stringify([session.base, session.username]))
       disposeSleeves()
@@ -547,6 +551,44 @@ describe('component integration and occurrence identity', () => {
       selectEdition(tile.id, 'new')
       selectEdition(tile.id, 'new')
       expect(JSON.parse(localStorage.getItem(key)!)[tile.id].latest).toBe(3)
+    } finally {
+      localStorage.removeItem(key)
+      disposeSleeves()
+    }
+  })
+
+  it('merges another tab’s changes when retrying a failed remix save', () => {
+    const key = 'music.remixes.v1:' + JSON.stringify([session.base, session.username])
+    const other = 'local:album:other'
+    try {
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('Full') })
+      selectEdition(tile.id, 'new')
+      localStorage.setItem(key, JSON.stringify({ [other]: { current: 1, latest: 1 } }))
+      syncChoices(new StorageEvent('storage', { key }))
+      retryPreferences()
+      expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({
+        [tile.id]: { current: 1 }, [other]: { current: 1 },
+      })
+      localStorage.setItem(key, JSON.stringify({ [tile.id]: { current: 0, latest: 1 } }))
+      syncChoices(new StorageEvent('storage', { key }))
+      expect(coverEditions(tile.id)?.current).toBe(0)
+    } finally {
+      localStorage.removeItem(key)
+      disposeSleeves()
+    }
+  })
+
+  it('does not retry a failed regeneration over a newer print from another tab', () => {
+    const key = 'music.sleeve.v1:' + JSON.stringify([session.base, session.username, tile.id])
+    const newer = '3:jazz'
+    try {
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('Full') })
+      regenerateCover(tile.id)
+      localStorage.setItem(key, newer)
+      syncChoices(new StorageEvent('storage', { key, newValue: newer }))
+      retryPreferences()
+      expect(localStorage.getItem(key)).toBe(newer)
+      expect(printChoice(tile.id)).toEqual(sleeveChoice(tile.id, newer))
     } finally {
       localStorage.removeItem(key)
       disposeSleeves()

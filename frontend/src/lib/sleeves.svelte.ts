@@ -1,5 +1,5 @@
 import type { Track } from './music'
-import { library } from './library.svelte'
+import { albumIdentity } from './library.svelte'
 import type { SleeveStyle } from './sleeve-choice'
 import { coverEditions, disposeChoices, hasRemix, printChoice } from './sleeve-preferences.svelte'
 import SleeveWorker from './sleeve-worker?worker'
@@ -34,7 +34,7 @@ export function trackSleeve(track: Track) {
   const origin = track.playbackOrigin ?? track.albumInfo
   if (origin && origin.kind !== 'artist' && hasRemix(origin.id)) return { id: origin.id, title: origin.title }
   if (track.albumId && (!track.cover || hasRemix(track.albumId))) {
-    return library.albumIdentities.get(track.albumId) ?? { id: track.albumId, title: track.album || 'Album' }
+    return albumIdentity(track.albumId) ?? { id: track.albumId, title: track.album || 'Album' }
   }
   if (!track.cover && origin && !origin.cover && origin.kind !== 'artist') return { id: origin.id, title: origin.title }
 }
@@ -151,7 +151,7 @@ function trimCache(cache: Map<string, Cached>) {
 function request(image: HTMLImageElement, sleeve: Sleeve, priority: boolean, fallback: string) {
   const originalAlt = image.alt
   originals.set(image, fallback)
-  const failed = () => showFallback(image, sleeve.title)
+  const failed = () => showFallback(image, sleeve.title, true)
   image.addEventListener('error', failed)
   const key = JSON.stringify(sleeve)
   const cache = sleeve.large ? largeCovers : thumbnails
@@ -186,10 +186,11 @@ function request(image: HTMLImageElement, sleeve: Sleeve, priority: boolean, fal
 }
 
 const originals = new WeakMap<HTMLImageElement, string>()
-function showFallback(image: HTMLImageElement, title: string) {
+function showFallback(image: HTMLImageElement, title: string, decodeFailed = false) {
   const original = originals.get(image)
-  if (original && image.getAttribute('src') !== original) image.src = original
-  else {
+  if (original && (!decodeFailed || image.getAttribute('src') !== original)) {
+    image.src = original
+  } else {
     image.removeAttribute('src')
     image.alt = title
   }
@@ -205,7 +206,7 @@ export function generatedCover(albumId: string, title: string, surface: 'tile' |
   const large = surface === 'player'
   return (image: HTMLImageElement) => {
     // Playlist tracks can use the music server's alias for a desktop album.
-    const alias = $derived(library.albumIdentities.get(albumId))
+    const alias = $derived(albumIdentity(albumId))
     const id = $derived(alias?.id ?? albumId)
     let visible = $state(priority)
     const edition = $derived(visible ? coverEditions(id) : undefined)

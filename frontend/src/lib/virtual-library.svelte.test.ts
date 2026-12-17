@@ -4,7 +4,7 @@ import { tick } from 'svelte'
 import type { SubsonicAPI } from 'subsonic-api'
 import { session } from './api.svelte'
 import { registerWallRest } from './browse-source'
-import { library, pick, playDisplayed, gridFor, setMode, songsOf, tileIdOf, watchCatalog } from './library.svelte'
+import { library, mountCollections, pick, playDisplayed, gridFor, setMode, songsOf, tileIdOf, watchCatalog } from './library.svelte'
 import { catalogSearch, disposeCatalogSearch, moreCatalogSearch, startCatalogSearch } from './catalog-search.svelte'
 import { catalogSource, primePlayback, setCatalogEnabled } from './catalog-source.svelte'
 import { collectionPlayback, disposePlayback, enqueue, play, player, next, prev, setOrder, replayHistory } from './player.svelte'
@@ -322,6 +322,25 @@ describe('browse, search and details on the same anchor', () => {
     expect(collectionPlayback(tile).current).toBe(true)
     // pick listed the album once more; starting the track asked nothing further.
     expect(album.mock.calls.length).toBe(asked + 1)
+  })
+
+  it('drops stale provider album titles when a playlist stays open across account changes', async () => {
+    install()
+    jobs(0)
+    await setMode('albums')
+    const album = { ...tileOf('Record'), id: 'spotify:album:record', source: 'spotify' as const, aliases: [] }
+    try {
+      mountCollections([album])
+      await setMode('playlists')
+      const [song] = await songsOf(tileOf('Mix'))
+      const remote = { ...song, source: album.source, albumId: album.id, album: 'Track title fallback', cover: '' }
+      mountCollections([{ ...album, title: 'Updated album' }])
+      expect(trackSleeve(remote)?.title).toBe('Updated album')
+      mountCollections([])
+      expect(trackSleeve(remote)?.title).toBe(remote.album)
+    } finally {
+      mountCollections([])
+    }
   })
 
   it('keeps a remixed catalog sleeve when the playlist uses the server album name and ID', async () => {
