@@ -56,7 +56,7 @@ beforeEach(() => {
   player.queue = []; player.index = -1; player.order = 'normal'; player.collectionOperations = []; player.error = ''; player.loadingCollectionId = ''; player.queueTab = 'queue';
   player.queueOpen = false; player.shortcutsOpen = false;
 });
-afterEach(() => { cleanup(); disposeCatalogSearch(); disposePlayback(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); disposeSleeves(); disposeCatalogSearch(); disposePlayback(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('catalog generations and asynchronous intent', () => {
   it('reconciles unchanged-query refreshes, removing deleted results and preserving surviving order', async () => {
@@ -490,6 +490,16 @@ describe('component integration and occurrence identity', () => {
     document.querySelector<HTMLButtonElement>('[aria-label="Regenerate playlist cover"]')!.click()
     await vi.waitFor(() => expect(image.src).not.toBe(original))
     localStorage.removeItem('music.sleeve.v1:' + JSON.stringify([session.base, session.username, playlist.id]))
+  })
+
+  it('keeps a visible print through a refresh of the same library card', async () => {
+    const view = render(Grid, { tiles: [tile], onpick: pick, hidden: false })
+    const card = () => document.querySelector<HTMLImageElement>('.tile img')!
+    await vi.waitFor(() => expect(card().naturalWidth).toBeGreaterThan(0))
+    const src = card().src
+    await view.rerender({ tiles: [{ ...tile, sub: 'Updated caption' }] })
+    expect(card().src).toBe(src)
+    expect(card().naturalWidth).toBeGreaterThan(0)
   })
 
   it('leaves a real cover alone and cancels an unmounted sleeve', async () => {
@@ -1597,11 +1607,37 @@ it('scopes a generated Spotify playlist sleeve to the connected account and shar
   }
 })
 
+const fixtureCover = (width: number) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${width}"/>`)}`
+
+it('restores the upgraded Spotify image after a failed remix', async () => {
+  const thumb = fixtureCover(30)
+  const cover = fixtureCover(240)
+  const playlist = { ...tile, source: 'spotify' as const, kind: 'playlist' as const, id: 'spotify:playlist:upgrade', cover: thumb }
+  const previous = spotify.account
+  spotify.account = crypto.randomUUID()
+  spotify.connected = true
+  vi.stubGlobal('musicSpotify', { library: async () => ({ tracks: [{ ...track, cover, coverVariants: [thumb] }] }) })
+  try {
+    render(CollectionDetails, { tile: playlist, onclose: () => {} })
+    await vi.waitFor(() => expect(document.querySelector<HTMLImageElement>('img.detail-cover')?.src).toBe(cover))
+    vi.spyOn(Worker.prototype, 'postMessage').mockImplementationOnce(() => { throw new Error('Unavailable') })
+    document.querySelector<HTMLButtonElement>('.remix')!.click()
+    const art = () => document.querySelector<HTMLImageElement>('.generated img')!
+    await vi.waitFor(() => expect(art()?.src).toBe(cover))
+    art().dispatchEvent(new Event('error'))
+    expect(art().src).toBe(thumb)
+  } finally {
+    localStorage.removeItem('music.remixes.v1:' + JSON.stringify(['spotify', spotify.account]))
+    spotify.account = previous
+    spotify.connected = false
+    disposeSleeves()
+  }
+})
+
 it('upgrades only matching playlist art and shows the playing album in the mini player', async () => {
-  const image = (width: number) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${width}"/>`)}`
-  const thumb = image(30)
-  const cover = image(240)
-  const custom = image(120)
+  const thumb = fixtureCover(30)
+  const cover = fixtureCover(240)
+  const custom = fixtureCover(120)
   const playlist = { ...tile, source: 'spotify' as const, kind: 'playlist' as const, id: 'spotify:playlist:a', cover: thumb }
   const song = { ...track, album: 'Fixture album', cover, coverVariants: [thumb] }
   spotify.connected = true

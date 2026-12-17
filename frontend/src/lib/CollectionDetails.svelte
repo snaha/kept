@@ -171,7 +171,7 @@
     <div class="art-stack" class:editing={preferences || reviewing || !!reviewedAsset}>
       {#if tile.kind !== 'artist' && (current || !coverUrl)}
         <div class="generated detail-cover">
-          <img alt="Generated cover for {tile.title}" decoding="async" {@attach generatedCover(tile.id, tile.title, 'player', tile.cover)} />
+          <img alt="Generated cover for {tile.title}" decoding="async" {@attach generatedCover(tile.id, tile.title, 'player', coverImage.url, tile.cover)} />
         </div>
       {:else if coverImage.url && !coverImage.failed}
         <img bind:this={original} class="detail-cover" class:provider-cover={tile.source !== 'local'} src={coverImage.url} alt="{tile.title} cover" onerror={event => {
@@ -185,7 +185,7 @@
           {#if coverUrl || latest}
             {#if latest}
               <button aria-label="Original cover" aria-pressed={current === 0} onclick={() => selectEdition(tile.id, 0)}>
-                {#if tile.cover && !coverImage.failed}<img src={tile.cover} alt="" />{/if}Original
+                {#if tile.cover && !coverImage.failed}<img src={coverImage.url} alt="" />{/if}Original
               </button>
               <button class="step" aria-label="Previous cover" disabled={!current} onclick={() => selectEdition(tile.id, current - 1)}><Icon name="back" size={16} /></button>
               <span aria-live="polite">{current ? `№ ${current}` : '—'}</span>

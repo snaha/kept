@@ -148,9 +148,9 @@ function trimCache(cache: Map<string, Cached>) {
   }
 }
 
-function request(image: HTMLImageElement, sleeve: Sleeve, priority: boolean, fallback: string) {
+function request(image: HTMLImageElement, sleeve: Sleeve, priority: boolean, fallback: string, thumbnail: string) {
   const originalAlt = image.alt
-  originals.set(image, fallback)
+  originals.set(image, { fallback, thumbnail })
   const failed = () => showFallback(image, sleeve.title, true)
   image.addEventListener('error', failed)
   const key = JSON.stringify(sleeve)
@@ -160,7 +160,7 @@ function request(image: HTMLImageElement, sleeve: Sleeve, priority: boolean, fal
     cache.delete(key)
     cache.set(key, cached)
     cached.viewers.add(image)
-    image.src = cached.url
+    if (image.src !== cached.url) image.src = cached.url
   } else {
     const job = pending.get(key) ?? { sleeve, viewers: new Set<HTMLImageElement>(), priority }
     job.viewers.add(image)
@@ -185,43 +185,55 @@ function request(image: HTMLImageElement, sleeve: Sleeve, priority: boolean, fal
   }
 }
 
-const originals = new WeakMap<HTMLImageElement, string>()
+const originals = new WeakMap<HTMLImageElement, { fallback: string, thumbnail: string }>()
 function showFallback(image: HTMLImageElement, title: string, decodeFailed = false) {
-  const original = originals.get(image)
-  if (original && (!decodeFailed || image.getAttribute('src') !== original)) {
-    image.src = original
+  const sources = originals.get(image)
+  const failed = decodeFailed ? image.getAttribute('src') : undefined
+  if (sources?.fallback && failed !== sources.fallback && failed !== sources.thumbnail) {
+    image.src = sources.fallback
+  } else if (sources?.thumbnail && failed !== sources.thumbnail) {
+    image.src = sources.thumbnail
   } else {
     image.removeAttribute('src')
     image.alt = title
   }
 }
 
+// Svelte may replace the attachment on a still-mounted card when only
+// its metadata changes. Reuse its visibility without waiting another frame.
+const visibleTiles = new WeakMap<Element, string>()
 const visibility = new WeakMap<Element, (visible: boolean) => void>()
 const observer = new IntersectionObserver(entries => {
   for (const entry of entries) visibility.get(entry.target)?.(entry.isIntersecting)
 })
 
-export function generatedCover(albumId: string, title: string, surface: 'tile' | 'bar' | 'player' = 'tile', fallback = '') {
+export function generatedCover(albumId: string, title: string, surface: 'tile' | 'bar' | 'player' = 'tile', fallback = '', thumbnail = '') {
   const priority = surface !== 'tile'
   const large = surface === 'player'
   return (image: HTMLImageElement) => {
     // Playlist tracks can use the music server's alias for a desktop album.
     const alias = $derived(albumIdentity(albumId))
     const id = $derived(alias?.id ?? albumId)
-    let visible = $state(priority)
+    const retained = !priority && visibleTiles.get(image) === albumId
+    if (!retained) image.removeAttribute('src')
+    let visible = $state(priority || retained)
     const edition = $derived(visible ? coverEditions(id) : undefined)
     const saved = $derived(visible ? printChoice(id, edition) : undefined)
     if (!priority) {
-      visibility.set(image, value => { visible = value })
+      visibility.set(image, value => {
+        visible = value
+        if (value) visibleTiles.set(image, albumId)
+        else visibleTiles.delete(image)
+      })
       observer.observe(image)
     }
     $effect(() => {
-      if (saved !== undefined) return request(image, { id, title: alias?.title ?? title, large, ...saved }, priority, fallback)
+      if (saved !== undefined) return request(image, { id, title: alias?.title ?? title, large, ...saved }, priority, fallback, thumbnail)
     })
     return () => {
       visibility.delete(image)
       observer.unobserve(image)
-      image.removeAttribute('src')
+      if (!image.isConnected) image.removeAttribute('src')
     }
   }
 }
