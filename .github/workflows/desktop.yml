@@ -16,10 +16,17 @@ on:
         description: Publish a preview download page
         type: boolean
         default: false
-  pull_request: # preview builds, linked from a comment on the PR
-    paths: ['frontend/**', 'desktop/**', 'shared/**', '.github/workflows/desktop.yml']
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
     tags: ['v*']
+# An unrelated label must neither start checks nor stop an active run.
+concurrency:
+  group: >-
+    desktop-${{ github.event_name == 'pull_request' && github.run_attempt == '1' &&
+    (github.event.action != 'labeled' || contains(fromJSON('["build:mac","build:linux","build:all"]'), github.event.label.name)) &&
+    format('pr-{0}', github.event.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 env:
@@ -27,6 +34,7 @@ env:
   MUSIC_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
 jobs:
   prepare:
+    if: github.event.action != 'labeled' || contains(fromJSON('["build:mac","build:linux","build:all"]'), github.event.label.name)
     runs-on: ubuntu-latest
     outputs:
       channel: ${{ steps.options.outputs.channel }}
@@ -34,23 +42,13 @@ jobs:
       linux: ${{ steps.options.outputs.linux }}
       publish: ${{ steps.options.outputs.publish }}
     steps:
+      - uses: actions/checkout@v4
       - id: options
-        env:
-          BUILD_EVENT: ${{ github.event_name }}
-          BUILD_REF: ${{ github.ref }}
-          INPUT_CHANNEL: ${{ inputs.channel }}
-          INPUT_PLATFORMS: ${{ inputs.platforms }}
-          INPUT_PUBLISH: ${{ inputs.publish }}
-        run: |
-          node --input-type=module <<'JS'
-          import { appendFileSync } from 'node:fs';
-          const tagged = process.env.BUILD_EVENT === 'push' && process.env.BUILD_REF.startsWith('refs/tags/v');
-          const channel = tagged ? 'stable' : process.env.INPUT_CHANNEL || 'preview';
-          const platforms = tagged ? 'both' : process.env.INPUT_PLATFORMS || 'both';
-          const publish = tagged || (process.env.BUILD_EVENT === 'workflow_dispatch' && channel === 'preview' && process.env.INPUT_PUBLISH === 'true');
-          appendFileSync(process.env.GITHUB_OUTPUT, `channel=${channel}\nmac=${platforms !== 'linux'}\nlinux=${platforms !== 'mac'}\npublish=${publish}\n`);
-          JS
+        run: node desktop/scripts/desktop-plan.mjs
   checks:
+    # A skipped run for an unrelated label must not mask a failing checks result.
+    name: ${{ github.event.action == 'labeled' && !contains(fromJSON('["build:mac","build:linux","build:all"]'), github.event.label.name) && 'ignored label' || 'checks' }}
+    needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -72,6 +70,7 @@ jobs:
         with:
           name: validation-${{ env.MUSIC_COMMIT }}
           include-hidden-files: true
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 0 }}
           if-no-files-found: error
           path: .audit-results/
   mac:
@@ -121,6 +120,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Kept-mac-arm64-${{ steps.package.outputs.notarized == 'true' && 'notarized' || 'not-notarized' }}-${{ env.MUSIC_COMMIT }}
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 0 }}
           if-no-files-found: error
           path: |
             desktop/release/*.dmg
@@ -161,6 +161,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Kept-linux-${{ matrix.arch }}-${{ env.MUSIC_COMMIT }}
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 0 }}
           if-no-files-found: error
           path: |
             desktop/release/*.AppImage
@@ -170,15 +171,15 @@ jobs:
   release:
     needs: [prepare, checks, mac, linux]
     if: >-
-      always() && !cancelled() && needs.checks.result == 'success' && needs.prepare.outputs.publish == 'true' &&
+      github.event_name != 'pull_request' && always() && !cancelled() && needs.checks.result == 'success' && needs.prepare.outputs.publish == 'true' &&
       (needs.mac.result == 'success' || needs.mac.result == 'skipped') &&
       (needs.linux.result == 'success' || needs.linux.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     concurrency:
-      group: desktop-release-${{ github.sha }}-${{ github.run_number }}
-      cancel-in-progress: false
+      group: desktop-release-${{ needs.prepare.outputs.channel == 'preview' && 'preview' || github.ref }}
+      queue: max
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -190,11 +191,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           MUSIC_CHANNEL: ${{ needs.prepare.outputs.channel }}
+          MUSIC_LINUX_INCLUDED: ${{ needs.linux.result == 'success' }}
           MUSIC_MAC_INCLUDED: ${{ needs.mac.result == 'success' }}
           MUSIC_NOTARIZED: ${{ needs.mac.outputs.notarized }}
   # a PR build keeps one comment on the PR pointing at the run's artifacts, so previews stay off the releases page
   preview:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository   # fork PRs get a read-only token
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.checks.result == 'success' && (needs.mac.result == 'success' || needs.linux.result == 'success') &&
+      needs.mac.result != 'failure' && needs.linux.result != 'failure'
     needs: [checks, mac, linux]
     runs-on: ubuntu-latest
     permissions: { actions: read, pull-requests: write }
@@ -210,10 +215,10 @@ jobs:
       - run: |
           {
             echo "### Preview build for ${SHA::7}"
-            echo "Installs as **Kept Preview** next to the regular app. Use Fresh or a portable folder for independent state. Downloads need a GitHub login and expire after 90 days."
+            echo "Installs as **Kept Preview** next to the regular app. Use Fresh or a portable folder for independent state. Downloads need a GitHub login and expire after seven days."
             if [ "$MAC_NOTARIZED" = true ]; then
               echo "Mac app: Developer ID signed, notarized by Apple and verified with Gatekeeper."
-            else
+            elif [ "${{ needs.mac.result }}" = success ]; then
               echo
               echo "**Mac preview: NOT NOTARIZED — Open Anyway required.** macOS may offer to move this preview to the Trash on first launch. To keep and open it:"
               echo
@@ -226,6 +231,10 @@ jobs:
               echo "These steps apply to DMG and ZIP downloads. The DMG also includes **read-me-first.txt**. Only approve a build you trust; this is for the verification warning, not a malware-detection alert. [Apple’s instructions](https://support.apple.com/en-us/102445)."
             fi
             echo
-            gh api "repos/$GH_REPO/actions/runs/$RUN/artifacts" -q ".artifacts[] | \"- [\(.name)](https://github.com/$GH_REPO/actions/runs/$RUN/artifacts/\(.id))\""
+            gh api "repos/$GH_REPO/actions/runs/$RUN/artifacts" -q ".artifacts[] | select(.name | startswith(\"Kept-\")) | \"- [\(.name)](https://github.com/$GH_REPO/actions/runs/$RUN/artifacts/\(.id))\""
           } > comment.md
+          if [ "$(gh pr view "$PR" --json headRefOid --jq .headRefOid)" != "$SHA" ]; then
+            echo "A newer revision has replaced this preview."
+            exit 0
+          fi
           gh pr comment "$PR" --edit-last --body-file comment.md || gh pr comment "$PR" --body-file comment.md

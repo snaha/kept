@@ -213,6 +213,7 @@ artifact paths. Pending native/audio/performance checks stay explicitly pending.
 
 ### Kept packaging and Mac verification — 14 November 2026
 
+- `desktop/preview.test.js` covers one-time PR labels, explicit publication, stable tags, platform downloads and stale or incomplete page updates. For a hosted smoke check, label a test PR, confirm the requested seven-day artifacts, push a new commit and check that only validation runs. On the next intentional preview publication, check the public links signed out and verify that stable Latest is unchanged.
 - `desktop/mac-distribution.test.js` covers stable/preview branding with unchanged bundle IDs, complete authentication methods, rejection of missing/partial credentials and stopping on signature, staple or Gatekeeper failures. The original preview-only exception was extended to stable releases on 15 November 2026 by explicit product decision; both retain signature checks and explicit notices without credentials.
 - Profile tests retain the original Music directories and existing data. The Linux portable test launches the renamed app through Open Kept and preserves its Data folder across updates.
 - All Mac downloads require `codesign` success. Notarized builds additionally require `stapler` and `spctl` success before installer/portable packaging. Local development bundles remain ad-hoc and are explicitly excluded from distribution.

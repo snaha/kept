@@ -35,6 +35,28 @@ This project uses **pnpm** (not npm or yarn). Always use `pnpm` commands:
 - The repo deletes the head branch automatically when a PR is merged, so don't pass `--delete-branch` or delete branches by hand. Deleting a branch that another open PR is stacked on auto-closes that PR, so let the merge do it.
 - Keep a **linear history**: rebase onto `main` to update a branch or resolve a conflict — never merge `main` into the branch. Rebasing a branch that is already pushed ends in `git push --force-with-lease`.
 
+## Desktop previews and agent handoffs
+
+Codex and Claude Code share this workflow. When taking over, confirm the intended
+PR, branch and full head SHA on GitHub. A local worktree or branch prefix alone
+doesn't identify the requested build. Check `gh run list -w desktop.yml --commit <sha>`
+and inspect the matching run's jobs and unexpired artifacts. Reuse a matching
+package or follow a build in progress. A green validation job alone produces no app.
+
+- Ordinary pushes validate automatically. Keep the local `pnpm --dir desktop validate`
+  gate for candidate builds. Never request packages just to run checks.
+- For a temporary PR download, use one label with `gh pr edit <number> --add-label <label>`.
+  Choose `build:mac` by default, `build:linux` for both Linux architectures or
+  `build:all` for both platforms. To request a fresh build when the label is already
+  present, remove and reapply it. New commits supersede the request.
+- Only publish a public preview when asked to share publicly or update the permanent
+  page. Follow [the publishing instructions](desktop/README.md#share-a-preview-with-github-actions)
+  with the requested remote branch. Use `main` for the latest merged Kept.
+- When handing off, include the PR or branch, commit, platforms, run URL and remaining
+  work. Verify the commit and downloads before sharing. PR artifacts need a GitHub
+  login and expire in seven days. For published previews use the versioned URL for
+  that exact build or the permanent page for the latest shared preview.
+
 ## Modules
 
 - Use ESM `import`, not CommonJS `require` — in source, scripts, and ad-hoc

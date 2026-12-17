@@ -107,6 +107,8 @@ Use **Ctrl+Q** to quit.
 
 ## Preview builds
 
+[Kept Preview downloads](https://github.com/snaha/kept/releases/tag/preview) always links to the most recent explicitly shared preview, starting with the first publication. Choose a download from the table for your computer. You can download it without a GitHub account.
+
 Previews have their own library and preferences. Start fresh, copy an existing profile after quitting Kept, or continue a previous preview. **Settings → About** shows the active build and profile.
 
 A portable download keeps profiles in an adjacent `Data` folder. Extract the whole archive and use **Open Kept.command** on Mac or **Open Kept.sh** on Linux. When upgrading, replace the app and launcher together and keep `Data`. Duplicate the complete folder to compare builds independently.

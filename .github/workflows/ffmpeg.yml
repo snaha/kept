@@ -10,6 +10,9 @@ on:
     paths: ['shared/third-party.js', 'desktop/scripts/build-ffmpeg.mjs', '.github/workflows/ffmpeg.yml']
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.run_attempt == '1' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   build:
     strategy:
@@ -49,6 +52,7 @@ jobs:
           grep -qE '^ok [0-9]+ - a track with an unknown duration and an error-like title saves features through the queue$' "$results"
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 0 }}
           name: ffmpeg-${{ matrix.name }}-${{ github.sha }}
           if-no-files-found: error
           path: |
