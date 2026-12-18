@@ -14,9 +14,15 @@ type ToolRunOptions = {
 export type ToolRunner = {
   run<Name extends ToolName>(name: Name, input: unknown, options?: ToolRunOptions): Promise<ToolRun<Name>>
 }
-export function createToolRunner(services: { catalog: CatalogService; features?: FeatureSource; history?: HistoryStats }): ToolRunner & {
+export function createToolRunner(services: {
+  catalog: CatalogService
+  features?: FeatureSource
+  history?: HistoryStats
+}): ToolRunner & {
   loadCatalog(): Promise<CatalogSnapshot>
-  runWithSnapshot<Name extends ToolName>(name: Name, input: unknown,
+  runWithSnapshot<Name extends ToolName>(
+    name: Name,
+    input: unknown,
     resolveOptions?: (snapshot: CatalogSnapshot) => Promise<ToolRunOptions | undefined>,
   ): Promise<{ result: ToolRun<Name>; snapshot: CatalogSnapshot }>
 }

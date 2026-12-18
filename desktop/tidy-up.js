@@ -17,13 +17,31 @@ export const TIDY_IDLE = Object.freeze({ state: 'idle', total: 0, checked: 0, ed
 
 // store, service: the catalog. library: the library service (worker, reconstruct). suggestions: createTrackSuggestions.
 // onChange(status): what the window shows. onCatalogChange(): songs changed.
-export function createTidyUp({ store, service, library, suggestions, folders = () => [], onChange, onCatalogChange, onError, now = Date.now }) {
+export function createTidyUp({
+  store,
+  service,
+  library,
+  suggestions,
+  folders = () => [],
+  onChange,
+  onCatalogChange,
+  onError,
+  now = Date.now,
+}) {
   // Reads kept answers only: the run asks by itself, and waits.
   const bridge = createCatalogBridge(service, { suggestions: suggestions.kept })
-  let status = TIDY_IDLE, run, sentAt = 0, timer
+  let status = TIDY_IDLE,
+    run,
+    sentAt = 0,
+    timer
   const troubled = new Map()
 
-  const send = () => { clearTimeout(timer); timer = undefined; sentAt = now(); onChange?.(status) }
+  const send = () => {
+    clearTimeout(timer)
+    timer = undefined
+    sentAt = now()
+    onChange?.(status)
+  }
   // At once when the state changes, else a few times a second.
   function update(change) {
     const moved = change.state !== undefined && change.state !== status.state
@@ -35,20 +53,30 @@ export function createTidyUp({ store, service, library, suggestions, folders = (
   // Waits for a job to end, or to fail once: the queue retries it later by itself, and its answer is kept for the next run.
   async function settled(id, signal) {
     let failed
-    const trouble = new Promise(resolve => { failed = () => resolve(false) })
+    const trouble = new Promise((resolve) => {
+      failed = () => resolve(false)
+    })
     troubled.set(id, failed)
     const ended = new AbortController()
     const stop = () => ended.abort()
     signal.addEventListener('abort', stop, { once: true })
     if (signal.aborted) stop()
-    try { return await Promise.race([library.worker.waitFor(id, ended.signal).then(() => true, () => false), trouble]) } finally {
+    try {
+      return await Promise.race([
+        library.worker.waitFor(id, ended.signal).then(
+          () => true,
+          () => false,
+        ),
+        trouble,
+      ])
+    } finally {
       ended.abort()
       signal.removeEventListener('abort', stop)
       troubled.delete(id)
     }
   }
   async function finished(current, ids) {
-    const results = await Promise.all(ids.map(id => settled(id, current.controller.signal)))
+    const results = await Promise.all(ids.map((id) => settled(id, current.controller.signal)))
     if (current.controller.signal.aborted) return
     for (const done of results) current.trouble = done ? 0 : current.trouble + 1
     if (current.trouble >= TROUBLE_LIMIT) throw new Error('lookups-failing')
@@ -60,8 +88,13 @@ export function createTidyUp({ store, service, library, suggestions, folders = (
     for (const { assetId } of songs) {
       const { asset } = await service.getAsset({ assetId })
       if (!asset || signal.aborted) continue
-      const fields = Object.fromEntries(SUGGESTED_FIELDS.map(field => [field, typeof asset.fields[field]?.value === 'string' ? asset.fields[field].value : undefined]))
-      ids.push(...await suggestions.refresh({ assetId, fields }))
+      const fields = Object.fromEntries(
+        SUGGESTED_FIELDS.map((field) => [
+          field,
+          typeof asset.fields[field]?.value === 'string' ? asset.fields[field].value : undefined,
+        ]),
+      )
+      ids.push(...(await suggestions.refresh({ assetId, fields })))
     }
     await finished(current, ids)
     const items = []
@@ -71,7 +104,13 @@ export function createTidyUp({ store, service, library, suggestions, folders = (
         if (row.origin === 'user') continue
         const { suggested, confident, options } = compareField(row.candidates, row.value)
         // Where the sources name different things, the user decides: the answers are offered in the editor.
-        if (confident && options.filter(option => !option.current && option.witnesses > 0).length === 1) items.push({ assetId, field: row.field, value: suggested, sourceIds: options.find(option => option.value === suggested).sources.map(source => source.id) })
+        if (confident && options.filter((option) => !option.current && option.witnesses > 0).length === 1)
+          items.push({
+            assetId,
+            field: row.field,
+            value: suggested,
+            sourceIds: options.find((option) => option.value === suggested).sources.map((source) => source.id),
+          })
       }
     }
     if (items.length && !signal.aborted) await store.fillSongs({ items, batch: current.batch, now: now() })
@@ -81,17 +120,26 @@ export function createTidyUp({ store, service, library, suggestions, folders = (
     // From the start: a repair that was on its way for this album is the run's as well, and its Undo's.
     // An album of which only some songs were chosen is not the run's to repair.
     if (current.only && !current.only[entry.albumId]) return tidyAlbum(current, entry)
-    const claim = library.reconstruct.claim(entry.albumId, { folders: folders(), batch: current.batch, only: current.only?.[entry.albumId], signal: current.controller.signal })
-    try { await tidyAlbum(current, entry, claim) } finally { await claim.release() }
+    const claim = library.reconstruct.claim(entry.albumId, {
+      folders: folders(),
+      batch: current.batch,
+      only: current.only?.[entry.albumId],
+      signal: current.controller.signal,
+    })
+    try {
+      await tidyAlbum(current, entry, claim)
+    } finally {
+      await claim.release()
+    }
   }
   async function tidyAlbum(current, { albumId, songs }, claim) {
     const { signal } = current.controller
-    const ids = songs.map(song => song.assetId)
+    const ids = songs.map((song) => song.assetId)
     const before = await store.songValues({ assetIds: ids })
-    const asking = songs.filter(song => song.asks)
+    const asking = songs.filter((song) => song.asks)
     if (asking.length) await fillSongs(current, asking)
     // The songs first: what they are called is how an album is found.
-    if (claim && !signal.aborted && songs.some(song => song.albumAsks)) await finished(current, await claim.repair())
+    if (claim && !signal.aborted && songs.some((song) => song.albumAsks)) await finished(current, await claim.repair())
     await claim?.release()
     const after = await store.songValues({ assetIds: ids })
     const changed = ids.filter((_, at) => before.values[at] !== after.values[at]).length
@@ -123,9 +171,11 @@ export function createTidyUp({ store, service, library, suggestions, folders = (
       if (!current.left) await (current.listed = list(current))
       const queue = [...current.left.values()]
       let at = 0
-      await Promise.all(Array.from({ length: Math.min(ALBUMS_AT_ONCE, queue.length) }, async () => {
-        while (at < queue.length && !signal.aborted) await album(current, queue[at++])
-      }))
+      await Promise.all(
+        Array.from({ length: Math.min(ALBUMS_AT_ONCE, queue.length) }, async () => {
+          while (at < queue.length && !signal.aborted) await album(current, queue[at++])
+        }),
+      )
       if (run === current && !signal.aborted) update({ state: 'finished' })
     } catch (error) {
       current.controller.abort()
@@ -134,7 +184,13 @@ export function createTidyUp({ store, service, library, suggestions, folders = (
       update({ state: 'failed' })
     }
   }
-  const begin = current => { current.controller = new AbortController(); current.trouble = 0; run = current; current.done = work(current); return status }
+  const begin = (current) => {
+    current.controller = new AbortController()
+    current.trouble = 0
+    run = current
+    current.done = work(current)
+    return status
+  }
 
   return {
     status: () => status,
@@ -172,7 +228,13 @@ export function createTidyUp({ store, service, library, suggestions, folders = (
       return status
     },
     // From the library service: a job failed and may be tried again later.
-    jobFailed: id => troubled.get(id)?.(),
-    async dispose() { run?.controller?.abort(); clearTimeout(timer); timer = undefined; onChange = undefined; await run?.done },
+    jobFailed: (id) => troubled.get(id)?.(),
+    async dispose() {
+      run?.controller?.abort()
+      clearTimeout(timer)
+      timer = undefined
+      onChange = undefined
+      await run?.done
+    },
   }
 }

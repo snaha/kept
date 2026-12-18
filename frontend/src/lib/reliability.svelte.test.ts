@@ -1,99 +1,209 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, cleanup } from 'vitest-browser-svelte';
-import { createRawSnippet, tick } from 'svelte';
-import type { SubsonicAPI } from 'subsonic-api';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, cleanup } from 'vitest-browser-svelte'
+import { createRawSnippet, tick } from 'svelte'
+import type { SubsonicAPI } from 'subsonic-api'
 import { nextSleeve, sleeveChoice } from './sleeve-choice'
 import { disposeSleeves } from './sleeves.svelte'
 import QueueCover from './queue-cover.svelte'
-import { coverEditions, printChoice, regenerateCover, selectEdition, syncChoices, canSaveCover } from './sleeve-preferences.svelte'
+import {
+  coverEditions,
+  printChoice,
+  regenerateCover,
+  selectEdition,
+  syncChoices,
+  canSaveCover,
+} from './sleeve-preferences.svelte'
 import { historyTrack } from './listening-history.svelte'
-import { session } from './api.svelte';
-import { library, addCollection, grid, gridFor, playDisplayed, pick, setMode, watchScan, requestScan } from './library.svelte';
-import { catalogSearch, startCatalogSearch, moreCatalogSearch, disposeCatalogSearch, captureCatalogSearch, restoreCatalogSearch } from './catalog-search.svelte';
-import { spotify } from './spotify.svelte';
-import { player, play, jump, next, prev, setOrder, seek, pause, moveQueue, enqueue, disposePlayback, beginCollectionOperation } from './player.svelte';
-import { readJsonPreference, writePreference, retryPreferences, subscribePreferences } from './preferences';
-import { reconcileBrowseOrder, orderedBrowseCollections } from './browse-view';
-import { browseItems, registerBrowseSource } from './browse-source';
-import { isElementVisible } from './dom';
-import { startRuntime } from './runtime';
+import { session } from './api.svelte'
+import {
+  library,
+  addCollection,
+  grid,
+  gridFor,
+  playDisplayed,
+  pick,
+  setMode,
+  watchScan,
+  requestScan,
+} from './library.svelte'
+import {
+  catalogSearch,
+  startCatalogSearch,
+  moreCatalogSearch,
+  disposeCatalogSearch,
+  captureCatalogSearch,
+  restoreCatalogSearch,
+} from './catalog-search.svelte'
+import { spotify } from './spotify.svelte'
+import {
+  player,
+  play,
+  jump,
+  next,
+  prev,
+  setOrder,
+  seek,
+  pause,
+  moveQueue,
+  enqueue,
+  disposePlayback,
+  beginCollectionOperation,
+} from './player.svelte'
+import { readJsonPreference, writePreference, retryPreferences, subscribePreferences } from './preferences'
+import { reconcileBrowseOrder, orderedBrowseCollections } from './browse-view'
+import { browseItems, registerBrowseSource } from './browse-source'
+import { isElementVisible } from './dom'
+import { startRuntime } from './runtime'
 import { ui, toolbar } from './ui-style.svelte'
-import { dig, coverRevision } from './discovery.svelte';
-import { artworkFocusScope, restoreFocusOnClose, wrapArtworkTab } from './artwork-focus';
-import DigPanel from './DigPanel.svelte';
-import Queue from './Queue.svelte';
-import CollectionDetails from './CollectionDetails.svelte';
-import Settings from './Settings.svelte';
-import Bar from './Bar.svelte';
-import Grid from './Grid.svelte';
-import App from '../App.svelte';
-import LibraryFolders from './library-folders.svelte';
-import { desktop } from './desktop.svelte';
+import { dig, coverRevision } from './discovery.svelte'
+import { artworkFocusScope, restoreFocusOnClose, wrapArtworkTab } from './artwork-focus'
+import DigPanel from './DigPanel.svelte'
+import Queue from './Queue.svelte'
+import CollectionDetails from './CollectionDetails.svelte'
+import Settings from './Settings.svelte'
+import Bar from './Bar.svelte'
+import Grid from './Grid.svelte'
+import App from '../App.svelte'
+import LibraryFolders from './library-folders.svelte'
+import { desktop } from './desktop.svelte'
 import { jobs, setAnalysisHidden } from './jobs.svelte'
-import type { Collection, Track } from './music';
+import type { Collection, Track } from './music'
 
-const tile: Collection = { id: 'local:album:a', rawId: 'a', source: 'local', kind: 'album', title: 'Album', sub: 'Artist', cover: '', count: 2, available: true };
-const track: Track = { id: 'local:track:one', rawId: 'one', source: 'local', title: 'Song', cover: '', available: true, duration: 180 };
-const child = (id = 'one', title = 'Song') => ({ id, title, albumId: 'a', album: 'Album', artist: 'Artist', duration: 180 });
-const ok = <T,>(value: T) => ({ status: 'ok', ...value });
-function deferred<T>() { let resolve!: (value: T) => void; let reject!: (reason: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
-const api = (overrides: Record<string, unknown> = {}) => ({
-  getPlaylists: vi.fn(async () => ok({ playlists: { playlist: [] } })),
-  getAlbum: vi.fn(async () => ok({ album: { song: [child()] } })),
-  getAlbumList2: vi.fn(async () => ok({ albumList2: { album: [] } })),
-  search3: vi.fn(async () => ok({ searchResult3: { song: [child()] } })),
-  scrobble: vi.fn(async () => ok({})), ...overrides,
-}) as unknown as SubsonicAPI;
+const tile: Collection = {
+  id: 'local:album:a',
+  rawId: 'a',
+  source: 'local',
+  kind: 'album',
+  title: 'Album',
+  sub: 'Artist',
+  cover: '',
+  count: 2,
+  available: true,
+}
+const track: Track = {
+  id: 'local:track:one',
+  rawId: 'one',
+  source: 'local',
+  title: 'Song',
+  cover: '',
+  available: true,
+  duration: 180,
+}
+const child = (id = 'one', title = 'Song') => ({
+  id,
+  title,
+  albumId: 'a',
+  album: 'Album',
+  artist: 'Artist',
+  duration: 180,
+})
+const ok = <T>(value: T) => ({ status: 'ok', ...value })
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes
+    reject = no
+  })
+  return { promise, resolve, reject }
+}
+const api = (overrides: Record<string, unknown> = {}) =>
+  ({
+    getPlaylists: vi.fn(async () => ok({ playlists: { playlist: [] } })),
+    getAlbum: vi.fn(async () => ok({ album: { song: [child()] } })),
+    getAlbumList2: vi.fn(async () => ok({ albumList2: { album: [] } })),
+    search3: vi.fn(async () => ok({ searchResult3: { song: [child()] } })),
+    scrobble: vi.fn(async () => ok({})),
+    ...overrides,
+  }) as unknown as SubsonicAPI
 class TestAudio extends EventTarget {
-  src = ''; paused = true; currentTime = 0; duration = 180; volume = 1;
-  async play() { this.paused = false; this.dispatchEvent(new Event('play')); }
-  pause() { this.paused = true; this.dispatchEvent(new Event('pause')); }
-  load() {} removeAttribute() { this.src = ''; }
+  src = ''
+  paused = true
+  currentTime = 0
+  duration = 180
+  volume = 1
+  async play() {
+    this.paused = false
+    this.dispatchEvent(new Event('play'))
+  }
+  pause() {
+    this.paused = true
+    this.dispatchEvent(new Event('pause'))
+  }
+  load() {}
+  removeAttribute() {
+    this.src = ''
+  }
 }
 beforeEach(() => {
-  vi.stubGlobal('Audio', TestAudio);
-  session.api = api(); session.username = crypto.randomUUID(); session.base = 'http://localhost:1234';
-  library.tiles = []; library.revision = 0;
-  player.queue = []; player.index = -1; player.order = 'normal'; player.collectionOperations = []; player.error = ''; player.loadingCollectionId = ''; player.queueTab = 'queue';
-  player.queueOpen = false; player.shortcutsOpen = false;
-});
-afterEach(() => { cleanup(); disposeSleeves(); disposeCatalogSearch(); disposePlayback(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+  vi.stubGlobal('Audio', TestAudio)
+  session.api = api()
+  session.username = crypto.randomUUID()
+  session.base = 'http://localhost:1234'
+  library.tiles = []
+  library.revision = 0
+  player.queue = []
+  player.index = -1
+  player.order = 'normal'
+  player.collectionOperations = []
+  player.error = ''
+  player.loadingCollectionId = ''
+  player.queueTab = 'queue'
+  player.queueOpen = false
+  player.shortcutsOpen = false
+})
+afterEach(() => {
+  cleanup()
+  disposeSleeves()
+  disposeCatalogSearch()
+  disposePlayback()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 describe('catalog generations and asynchronous intent', () => {
   it('reconciles unchanged-query refreshes, removing deleted results and preserving surviving order', async () => {
-    startCatalogSearch('song', 'all');
-    await vi.waitFor(() => expect(catalogSearch.loading).toBe(false));
-    expect(catalogSearch.tracks.map(t => t.rawId)).toEqual(['one']);
-    const response = deferred<ReturnType<typeof ok>>();
-    session.api = api({ search3: vi.fn(() => response.promise) });
-    startCatalogSearch('song', 'all');
-    expect(catalogSearch.tracks.map(t => t.rawId)).toEqual(['one']);
-    response.resolve(ok({ searchResult3: { song: [child('two')] } }));
-    await vi.waitFor(() => expect(catalogSearch.loading).toBe(false));
-    expect(catalogSearch.tracks.map(t => t.rawId)).toEqual(['two']);
-  });
+    startCatalogSearch('song', 'all')
+    await vi.waitFor(() => expect(catalogSearch.loading).toBe(false))
+    expect(catalogSearch.tracks.map((t) => t.rawId)).toEqual(['one'])
+    const response = deferred<ReturnType<typeof ok>>()
+    session.api = api({ search3: vi.fn(() => response.promise) })
+    startCatalogSearch('song', 'all')
+    expect(catalogSearch.tracks.map((t) => t.rawId)).toEqual(['one'])
+    response.resolve(ok({ searchResult3: { song: [child('two')] } }))
+    await vi.waitFor(() => expect(catalogSearch.loading).toBe(false))
+    expect(catalogSearch.tracks.map((t) => t.rawId)).toEqual(['two'])
+  })
   it('refreshes all previously loaded pages before pruning and retains their order', async () => {
-    const all = Array.from({ length: 120 }, (_, i) => child(String(i), `Song ${i}`));
-    let refreshing = false; const lastPage = deferred<ReturnType<typeof ok>>();
-    session.api = api({ search3: vi.fn(async (request: { songOffset: number; songCount: number }) => {
-      if (refreshing && request.songOffset === 50) return lastPage.promise;
-      return ok({ searchResult3: { song: all.slice(request.songOffset, request.songOffset + request.songCount) } });
-    }) });
-    startCatalogSearch('song', 'all'); await vi.waitFor(() => expect(catalogSearch.loading).toBe(false));
-    moreCatalogSearch(); await vi.waitFor(() => expect(catalogSearch.loading).toBe(false)); expect(catalogSearch.tracks).toHaveLength(100);
+    const all = Array.from({ length: 120 }, (_, i) => child(String(i), `Song ${i}`))
+    let refreshing = false
+    const lastPage = deferred<ReturnType<typeof ok>>()
+    session.api = api({
+      search3: vi.fn(async (request: { songOffset: number; songCount: number }) => {
+        if (refreshing && request.songOffset === 50) return lastPage.promise
+        return ok({ searchResult3: { song: all.slice(request.songOffset, request.songOffset + request.songCount) } })
+      }),
+    })
+    startCatalogSearch('song', 'all')
+    await vi.waitFor(() => expect(catalogSearch.loading).toBe(false))
+    moreCatalogSearch()
+    await vi.waitFor(() => expect(catalogSearch.loading).toBe(false))
+    expect(catalogSearch.tracks).toHaveLength(100)
     const saved = captureCatalogSearch()
     startCatalogSearch('', 'all')
     expect(catalogSearch.tracks).toHaveLength(0)
     restoreCatalogSearch(saved)
     expect(catalogSearch.tracks).toHaveLength(100)
-    refreshing = true;
-    startCatalogSearch('song', 'all'); // Cancel a refresh before its debounce resolves.
-    startCatalogSearch('song', 'all');
-    await new Promise(resolve => setTimeout(resolve, 180));
-    expect(catalogSearch.tracks).toHaveLength(100); expect(catalogSearch.loading).toBe(true);
-    lastPage.resolve(ok({ searchResult3: { song: all.slice(50, 100) } })); await vi.waitFor(() => expect(catalogSearch.loading).toBe(false));
-    expect(catalogSearch.tracks.map(t => t.rawId)).toEqual(all.slice(0, 100).map(t => t.id));
-  });
+    refreshing = true
+    startCatalogSearch('song', 'all') // Cancel a refresh before its debounce resolves.
+    startCatalogSearch('song', 'all')
+    await new Promise((resolve) => setTimeout(resolve, 180))
+    expect(catalogSearch.tracks).toHaveLength(100)
+    expect(catalogSearch.loading).toBe(true)
+    lastPage.resolve(ok({ searchResult3: { song: all.slice(50, 100) } }))
+    await vi.waitFor(() => expect(catalogSearch.loading).toBe(false))
+    expect(catalogSearch.tracks.map((t) => t.rawId)).toEqual(all.slice(0, 100).map((t) => t.id))
+  })
   it('plays only the filtered wall and scopes song playback to the visible search group', async () => {
     const TOTAL = 7
     const PREVIEW = 5
@@ -105,7 +215,7 @@ describe('catalog generations and asynchronous intent', () => {
     search.value = 'Album'
     search.dispatchEvent(new Event('input', { bubbles: true }))
     await tick()
-    expect(grid().collections?.map(item => item.id)).toEqual([tile.id])
+    expect(grid().collections?.map((item) => item.id)).toEqual([tile.id])
     await playDisplayed()
     await vi.waitFor(() => expect(player.playing).toBe(true))
     expect(player.song?.playbackOrigin?.id).toBe(tile.id)
@@ -114,8 +224,8 @@ describe('catalog generations and asynchronous intent', () => {
     // All results also shows the songs’ parent album.
     expect(grid().count).toBe(PREVIEW + 1)
     document.querySelectorAll<HTMLButtonElement>('.song-row .song')[1].click()
-    const previewOrder = [...songs.slice(1, PREVIEW).map(song => song.id), 'one', songs[0].id]
-    await vi.waitFor(() => expect(player.queue.map(song => song.rawId)).toEqual(previewOrder))
+    const previewOrder = [...songs.slice(1, PREVIEW).map((song) => song.id), 'one', songs[0].id]
+    await vi.waitFor(() => expect(player.queue.map((song) => song.rawId)).toEqual(previewOrder))
     document.querySelector<HTMLButtonElement>('[aria-label="Song results"] .browse-all')!.click()
     await tick()
     expect(grid().count).toBe(TOTAL)
@@ -123,12 +233,16 @@ describe('catalog generations and asynchronous intent', () => {
   })
 
   it('skips a failed upcoming album and unready Spotify results without opening Settings', async () => {
-    session.api = api({ getAlbum: async () => { throw new Error('offline') } })
+    session.api = api({
+      getAlbum: async () => {
+        throw new Error('offline')
+      },
+    })
     const last = { ...track, id: 'later' }
     const unavailable = { ...track, id: 'spotify', source: 'spotify' as const }
     player.view = ''
     await playDisplayed(track, [track, tile, unavailable, last])
-    await vi.waitFor(() => expect(player.queue.map(item => item.id)).toEqual([track.id, last.id]))
+    await vi.waitFor(() => expect(player.queue.map((item) => item.id)).toEqual([track.id, last.id]))
     next()
     await vi.waitFor(() => expect(player.playing).toBe(true))
     expect(player.song?.id).toBe(last.id)
@@ -164,69 +278,86 @@ describe('catalog generations and asynchronous intent', () => {
     expect(player.blockedIndex).toBe(-1)
   })
 
-  it.each(['album', 'playlist'] as const)('cycles sort order and plays the shuffled %s wall from the clicked card', async kind => {
-    const TOTAL = 8
-    library.mode = kind === 'album' ? 'albums' : 'playlists'
-    const tiles = Array.from({ length: TOTAL }, (_, index) => ({
-      ...tile, kind, id: `local:${kind}:${index}`, rawId: String(index), title: `Item ${index}`, count: 1,
-    }))
-    session.api = api({
-      getAlbum: async ({ id }: { id: string }) => ok({ album: { song: [child(id)] } }),
-      getPlaylist: async ({ id }: { id: string }) => ok({ playlist: { entry: [child(id)] } }),
-    })
-    const wall = render(Grid, { tiles, onpick: pick, hidden: false })
-    await tick()
-    const field = document.querySelector<HTMLInputElement>('[aria-label="Sort library"]')!
-    const button = document.querySelector<HTMLButtonElement>('.sort-direction')!
-    const ids = () => grid().collections?.map(item => item.id) ?? []
-    const ascending = tiles.map(item => item.id)
-    expect(ids()).toEqual(ascending)
-    button.click()
-    await tick()
-    expect(ids()).toEqual([...ascending].reverse())
-    vi.spyOn(Math, 'random').mockReturnValueOnce(0)
-    button.click()
-    await tick()
-    expect(field.value).toBe('Random order')
-    const shuffled = ids()
-    await wall.rerender({ tiles: [...tiles].reverse() })
-    await tick()
-    expect(ids()).toEqual(shuffled)
-    expect(shuffled).not.toEqual(ascending)
-    expect(shuffled).not.toEqual([...ascending].reverse())
-    expect([...shuffled].sort()).toEqual(ascending)
-    const card = document.querySelectorAll<HTMLElement>('.tile-wrap')[1]
-    expect(card.querySelector('.tile')?.getAttribute('data-collection-id')).toBe(shuffled[1])
-    card.querySelector<HTMLButtonElement>('.collection-play')!.click()
-    const expected = [...shuffled.slice(1), shuffled[0]]
-    const queued = () => player.queue.map(song => song.playbackOrigin?.id)
-    await vi.waitFor(() => expect(queued()).toEqual(expected))
-    expect(ids()).toEqual(shuffled)
-    button.click()
-    await tick()
-    expect(field.value).toBe('Artist name')
-    expect(ids()).toEqual(ascending)
-    expect(queued()).toEqual(expected)
-  })
+  it.each(['album', 'playlist'] as const)(
+    'cycles sort order and plays the shuffled %s wall from the clicked card',
+    async (kind) => {
+      const TOTAL = 8
+      library.mode = kind === 'album' ? 'albums' : 'playlists'
+      const tiles = Array.from({ length: TOTAL }, (_, index) => ({
+        ...tile,
+        kind,
+        id: `local:${kind}:${index}`,
+        rawId: String(index),
+        title: `Item ${index}`,
+        count: 1,
+      }))
+      session.api = api({
+        getAlbum: async ({ id }: { id: string }) => ok({ album: { song: [child(id)] } }),
+        getPlaylist: async ({ id }: { id: string }) => ok({ playlist: { entry: [child(id)] } }),
+      })
+      const wall = render(Grid, { tiles, onpick: pick, hidden: false })
+      await tick()
+      const field = document.querySelector<HTMLInputElement>('[aria-label="Sort library"]')!
+      const button = document.querySelector<HTMLButtonElement>('.sort-direction')!
+      const ids = () => grid().collections?.map((item) => item.id) ?? []
+      const ascending = tiles.map((item) => item.id)
+      expect(ids()).toEqual(ascending)
+      button.click()
+      await tick()
+      expect(ids()).toEqual([...ascending].reverse())
+      vi.spyOn(Math, 'random').mockReturnValueOnce(0)
+      button.click()
+      await tick()
+      expect(field.value).toBe('Random order')
+      const shuffled = ids()
+      await wall.rerender({ tiles: [...tiles].reverse() })
+      await tick()
+      expect(ids()).toEqual(shuffled)
+      expect(shuffled).not.toEqual(ascending)
+      expect(shuffled).not.toEqual([...ascending].reverse())
+      expect([...shuffled].sort()).toEqual(ascending)
+      const card = document.querySelectorAll<HTMLElement>('.tile-wrap')[1]
+      expect(card.querySelector('.tile')?.getAttribute('data-collection-id')).toBe(shuffled[1])
+      card.querySelector<HTMLButtonElement>('.collection-play')!.click()
+      const expected = [...shuffled.slice(1), shuffled[0]]
+      const queued = () => player.queue.map((song) => song.playbackOrigin?.id)
+      await vi.waitFor(() => expect(queued()).toEqual(expected))
+      expect(ids()).toEqual(shuffled)
+      button.click()
+      await tick()
+      expect(field.value).toBe('Artist name')
+      expect(ids()).toEqual(ascending)
+      expect(queued()).toEqual(expected)
+    },
+  )
 
   it('queues every displayed album before advancing, starting in the middle and wrapping once', async () => {
     const ALBUMS = 30
     const TRACKS = 10
     const START = 7
     const items = Array.from({ length: ALBUMS }, (_, index) => ({
-      ...tile, id: `local:album:${index}`, rawId: String(index), count: TRACKS,
+      ...tile,
+      id: `local:album:${index}`,
+      rawId: String(index),
+      count: TRACKS,
     }))
-    session.api = api({ getAlbum: async ({ id }: { id: string }) => ok({ album: {
-      song: Array.from({ length: TRACKS }, (_, index) => child(`${id}-${index}`)),
-    } }) })
+    session.api = api({
+      getAlbum: async ({ id }: { id: string }) =>
+        ok({
+          album: {
+            song: Array.from({ length: TRACKS }, (_, index) => child(`${id}-${index}`)),
+          },
+        }),
+    })
     await playDisplayed(items[START], items)
     const expected = [...items.slice(START), ...items.slice(0, START)]
     items.length = 0
     await vi.waitFor(() => expect(player.queue).toHaveLength(ALBUMS * TRACKS))
     expect(player.index).toBe(0)
-    expect(player.queue.map(song => song.rawId)).toEqual(expected.flatMap(item =>
-      Array.from({ length: TRACKS }, (_, index) => `${item.rawId}-${index}`)))
-    expect(new Set(player.queue.map(song => song.queueEntryId)).size).toBe(ALBUMS * TRACKS)
+    expect(player.queue.map((song) => song.rawId)).toEqual(
+      expected.flatMap((item) => Array.from({ length: TRACKS }, (_, index) => `${item.rawId}-${index}`)),
+    )
+    expect(new Set(player.queue.map((song) => song.queueEntryId)).size).toBe(ALBUMS * TRACKS)
   })
 
   it('loads the following result when skipping straight through the last buffered track', async () => {
@@ -250,7 +381,7 @@ describe('catalog generations and asynchronous intent', () => {
     play([{ ...track, id: 'replacement' }])
     delayed.resolve(ok({ album: { song: [child('stale')] } }))
     await vi.waitFor(() => expect(player.playing).toBe(true))
-    expect(player.queue.map(song => song.id)).toEqual(['replacement'])
+    expect(player.queue.map((song) => song.id)).toEqual(['replacement'])
     expect(player.index).toBe(0)
   })
 
@@ -275,45 +406,70 @@ describe('catalog generations and asynchronous intent', () => {
     next()
     delayed.resolve(ok({ album: { song: [child('two')] } }))
     await vi.waitFor(() => expect(player.song?.rawId).toBe('two'))
-    expect(player.queue.map(song => song.rawId)).toEqual(['one', 'two'])
+    expect(player.queue.map((song) => song.rawId)).toEqual(['one', 'two'])
   })
 
   it('a new play selection releases superseded collection loading immediately', async () => {
-    const delayed = deferred<ReturnType<typeof ok>>(); session.api = api({ getAlbum: vi.fn(() => delayed.promise) });
-    const old = pick(tile); expect(player.requesting).toBe(true);
-    play([track]); expect(player.requesting).toBe(false);
-    delayed.resolve(ok({ album: { song: [child('stale')] } })); await old;
-    expect(player.queue.map(t => t.rawId)).toEqual(['one']);
-  });
+    const delayed = deferred<ReturnType<typeof ok>>()
+    session.api = api({ getAlbum: vi.fn(() => delayed.promise) })
+    const old = pick(tile)
+    expect(player.requesting).toBe(true)
+    play([track])
+    expect(player.requesting).toBe(false)
+    delayed.resolve(ok({ album: { song: [child('stale')] } }))
+    await old
+    expect(player.queue.map((t) => t.rawId)).toEqual(['one'])
+  })
   it('keeps the successful snapshot on a failed refresh and ignores a superseded response', async () => {
-    startCatalogSearch('song', 'all'); await vi.waitFor(() => expect(catalogSearch.loading).toBe(false));
-    const late = deferred<ReturnType<typeof ok>>();
-    session.api = api({ search3: vi.fn(() => late.promise) });
-    startCatalogSearch('song', 'all'); await new Promise(resolve => setTimeout(resolve, 170));
-    session.api = api({ search3: vi.fn(async () => { throw new Error('offline'); }) });
-    startCatalogSearch('song', 'all'); await vi.waitFor(() => expect(catalogSearch.loading).toBe(false));
-    late.resolve(ok({ searchResult3: { song: [child('stale')] } })); await tick();
-    expect(catalogSearch.tracks.map(t => t.rawId)).toEqual(['one']); expect(catalogSearch.errors['Local music']).toBe('offline');
-  });
+    startCatalogSearch('song', 'all')
+    await vi.waitFor(() => expect(catalogSearch.loading).toBe(false))
+    const late = deferred<ReturnType<typeof ok>>()
+    session.api = api({ search3: vi.fn(() => late.promise) })
+    startCatalogSearch('song', 'all')
+    await new Promise((resolve) => setTimeout(resolve, 170))
+    session.api = api({
+      search3: vi.fn(async () => {
+        throw new Error('offline')
+      }),
+    })
+    startCatalogSearch('song', 'all')
+    await vi.waitFor(() => expect(catalogSearch.loading).toBe(false))
+    late.resolve(ok({ searchResult3: { song: [child('stale')] } }))
+    await tick()
+    expect(catalogSearch.tracks.map((t) => t.rawId)).toEqual(['one'])
+    expect(catalogSearch.errors['Local music']).toBe('offline')
+  })
   it('keeps loading owned by both queued adds, even while playback is paused', async () => {
-    const first = deferred<ReturnType<typeof ok>>(), second = deferred<ReturnType<typeof ok>>();
-    const load = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-    session.api = api({ getAlbum: load });
-    const a = addCollection(tile), b = addCollection(tile);
-    expect(player.collectionOperations).toHaveLength(2);
-    await pause(); expect(player.requesting).toBe(true);
-    first.resolve(ok({ album: { song: [child()] } })); await a;
-    expect(player.requesting).toBe(true); expect(load).toHaveBeenCalledTimes(2);
-    second.resolve(ok({ album: { song: [child('two')] } })); await b;
-    expect(player.requesting).toBe(false); expect(player.queue).toHaveLength(2); expect(player.playing).toBe(false);
-  });
+    const first = deferred<ReturnType<typeof ok>>(),
+      second = deferred<ReturnType<typeof ok>>()
+    const load = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    session.api = api({ getAlbum: load })
+    const a = addCollection(tile),
+      b = addCollection(tile)
+    expect(player.collectionOperations).toHaveLength(2)
+    await pause()
+    expect(player.requesting).toBe(true)
+    first.resolve(ok({ album: { song: [child()] } }))
+    await a
+    expect(player.requesting).toBe(true)
+    expect(load).toHaveBeenCalledTimes(2)
+    second.resolve(ok({ album: { song: [child('two')] } }))
+    await b
+    expect(player.requesting).toBe(false)
+    expect(player.queue).toHaveLength(2)
+    expect(player.playing).toBe(false)
+  })
   it('does not append a delayed collection to a replacement queue', async () => {
-    const response = deferred<ReturnType<typeof ok>>(); session.api = api({ getAlbum: vi.fn(() => response.promise) });
-    const add = addCollection(tile); await tick();
-    play([{ ...track, rawId: 'replacement', id: 'local:track:replacement' }]);
-    response.resolve(ok({ album: { song: [child()] } })); await add;
-    expect(player.queue.map(t => t.rawId)).toEqual(['replacement']); expect(player.requesting).toBe(false);
-  });
+    const response = deferred<ReturnType<typeof ok>>()
+    session.api = api({ getAlbum: vi.fn(() => response.promise) })
+    const add = addCollection(tile)
+    await tick()
+    play([{ ...track, rawId: 'replacement', id: 'local:track:replacement' }])
+    response.resolve(ok({ album: { song: [child()] } }))
+    await add
+    expect(player.queue.map((t) => t.rawId)).toEqual(['replacement'])
+    expect(player.requesting).toBe(false)
+  })
   it('shows track loading until the last outstanding collection operation finishes', async () => {
     render(Bar, { hidden: false })
     const a = beginCollectionOperation('add', 'a')
@@ -328,40 +484,56 @@ describe('catalog generations and asynchronous intent', () => {
     expect(document.querySelector('.playback-status')).toBeFalsy()
   })
   it('publishes a revision after a successful refresh even when the collection count stays constant', async () => {
-    const before = library.revision; await setMode('albums', true); expect(library.revision).toBeGreaterThan(before);
-  });
-});
+    const before = library.revision
+    await setMode('albums', true)
+    expect(library.revision).toBeGreaterThan(before)
+  })
+})
 
 describe('component integration and occurrence identity', () => {
   it('preserves a queue row and keyboard focus after moving a duplicate occurrence', async () => {
-    play([track, { ...track, rawId: 'two', id: 'local:track:two' }, track]);
-    const ids = player.queue.map(t => t.queueEntryId); expect(new Set(ids).size).toBe(3);
-    const options = createRawSnippet(() => ({ render: () => '<span></span>' }));
-    render(Queue, { onclose: () => {}, options }); await tick();
-    const buttons = [...document.querySelectorAll<HTMLButtonElement>('.track-menu')];
-    const selected = buttons[2]; selected.focus(); moveQueue(2, 1); await tick();
-    expect([...document.querySelectorAll('.track-menu')][1]).toBe(selected); expect(document.activeElement).toBe(selected);
-    expect(player.queue[1].queueEntryId).toBe(ids[2]);
-    enqueue([track]); expect(new Set(player.queue.map(t => t.queueEntryId)).size).toBe(4);
-  });
+    play([track, { ...track, rawId: 'two', id: 'local:track:two' }, track])
+    const ids = player.queue.map((t) => t.queueEntryId)
+    expect(new Set(ids).size).toBe(3)
+    const options = createRawSnippet(() => ({ render: () => '<span></span>' }))
+    render(Queue, { onclose: () => {}, options })
+    await tick()
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('.track-menu')]
+    const selected = buttons[2]
+    selected.focus()
+    moveQueue(2, 1)
+    await tick()
+    expect([...document.querySelectorAll('.track-menu')][1]).toBe(selected)
+    expect(document.activeElement).toBe(selected)
+    expect(player.queue[1].queueEntryId).toBe(ids[2])
+    enqueue([track])
+    expect(new Set(player.queue.map((t) => t.queueEntryId)).size).toBe(4)
+  })
   it('opens and closes queue actions when native popovers are unavailable', async () => {
-    const show = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'showPopover');
-    const hide = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'hidePopover');
-    Object.defineProperty(HTMLElement.prototype, 'showPopover', { value: undefined, configurable: true });
-    Object.defineProperty(HTMLElement.prototype, 'hidePopover', { value: undefined, configurable: true });
+    const show = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'showPopover')
+    const hide = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'hidePopover')
+    Object.defineProperty(HTMLElement.prototype, 'showPopover', { value: undefined, configurable: true })
+    Object.defineProperty(HTMLElement.prototype, 'hidePopover', { value: undefined, configurable: true })
     try {
-      play([track, track]); const options = createRawSnippet(() => ({ render: () => '<span></span>' }));
-      render(Queue, { onclose: () => {}, options }); await tick();
-      const trigger = document.querySelector<HTMLButtonElement>('.track-menu')!; trigger.click(); await tick();
-      const menu = document.querySelector<HTMLElement>('[data-queue-actions]:not([hidden])')!;
-      expect(menu).not.toBeNull(); expect(menu.contains(document.activeElement)).toBe(true);
-      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await tick();
-      expect(document.activeElement).toBe(trigger); expect(menu.hidden).toBe(true);
+      play([track, track])
+      const options = createRawSnippet(() => ({ render: () => '<span></span>' }))
+      render(Queue, { onclose: () => {}, options })
+      await tick()
+      const trigger = document.querySelector<HTMLButtonElement>('.track-menu')!
+      trigger.click()
+      await tick()
+      const menu = document.querySelector<HTMLElement>('[data-queue-actions]:not([hidden])')!
+      expect(menu).not.toBeNull()
+      expect(menu.contains(document.activeElement)).toBe(true)
+      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await tick()
+      expect(document.activeElement).toBe(trigger)
+      expect(menu.hidden).toBe(true)
     } finally {
-      if (show) Object.defineProperty(HTMLElement.prototype, 'showPopover', show);
-      if (hide) Object.defineProperty(HTMLElement.prototype, 'hidePopover', hide);
+      if (show) Object.defineProperty(HTMLElement.prototype, 'showPopover', show)
+      if (hide) Object.defineProperty(HTMLElement.prototype, 'hidePopover', hide)
     }
-  });
+  })
   it('refreshes the saved rows when the history tab opens', async () => {
     const context = { id: 'saved', queue: [track], order: 'normal' as const, permutation: [] }
     const entry = { id: 'earlier', playedAt: Date.now(), index: 0, cursor: 0, context }
@@ -409,16 +581,23 @@ describe('component integration and occurrence identity', () => {
   })
 
   it('replaces failed queue artwork and retries when the cover URL changes', async () => {
-    play([{ ...track, cover: '/invalid-queue-cover.png' }]);
-    const options = createRawSnippet(() => ({ render: () => '<span></span>' }));
-    render(Queue, { onclose: () => {}, options }); await tick();
-    const image = document.querySelector<HTMLImageElement>('.now-playing img.detail-cover')!;
-    image.dispatchEvent(new Event('error')); await tick();
-    expect(document.querySelector('.now-playing img.detail-cover')).toBeNull();
-    expect(document.querySelector('.now-playing .empty-art')?.getAttribute('aria-label')).toBe('Artwork unavailable for Song');
-    play([{ ...track, cover: '/replacement-queue-cover.png' }]); await tick();
-    expect(document.querySelector('.now-playing img.detail-cover')?.getAttribute('src')).toBe('/replacement-queue-cover.png');
-  });
+    play([{ ...track, cover: '/invalid-queue-cover.png' }])
+    const options = createRawSnippet(() => ({ render: () => '<span></span>' }))
+    render(Queue, { onclose: () => {}, options })
+    await tick()
+    const image = document.querySelector<HTMLImageElement>('.now-playing img.detail-cover')!
+    image.dispatchEvent(new Event('error'))
+    await tick()
+    expect(document.querySelector('.now-playing img.detail-cover')).toBeNull()
+    expect(document.querySelector('.now-playing .empty-art')?.getAttribute('aria-label')).toBe(
+      'Artwork unavailable for Song',
+    )
+    play([{ ...track, cover: '/replacement-queue-cover.png' }])
+    await tick()
+    expect(document.querySelector('.now-playing img.detail-cover')?.getAttribute('src')).toBe(
+      '/replacement-queue-cover.png',
+    )
+  })
   it('keeps old five-style choices and cycles through all six sleeves', () => {
     const id = 'local:album:album-2'
     expect(sleeveChoice(id, '').style).toBe('silk')
@@ -484,7 +663,9 @@ describe('component integration and occurrence identity', () => {
     const label = image.alt
     await vi.waitFor(() => expect(image.naturalWidth).toBeGreaterThan(0))
     const first = image.src
-    vi.spyOn(Worker.prototype, 'postMessage').mockImplementationOnce(() => { throw new Error('Unavailable') })
+    vi.spyOn(Worker.prototype, 'postMessage').mockImplementationOnce(() => {
+      throw new Error('Unavailable')
+    })
     change.click()
     await vi.waitFor(() => expect(image.alt).toBe(tile.title))
     expect(image.hasAttribute('src')).toBe(false)
@@ -520,13 +701,15 @@ describe('component integration and occurrence identity', () => {
 
   it('resumes visible tiles after a worker failure without scrolling', async () => {
     const tiles = [tile, { ...tile, id: 'local:album:other', title: 'Second print' }]
-    const jobs = vi.spyOn(Worker.prototype, 'postMessage').mockImplementationOnce(() => { throw new Error('Unavailable') })
+    const jobs = vi.spyOn(Worker.prototype, 'postMessage').mockImplementationOnce(() => {
+      throw new Error('Unavailable')
+    })
     render(Grid, { tiles, onpick: pick, hidden: false })
     await vi.waitFor(() => expect(jobs).toHaveBeenCalledTimes(1))
     await new Promise(requestAnimationFrame)
     await new Promise(requestAnimationFrame)
-    const titles = () => Array.from(document.querySelectorAll<HTMLImageElement>('.tile img'), image => image.alt)
-    expect(titles()).toEqual(tiles.map(item => item.title))
+    const titles = () => Array.from(document.querySelectorAll<HTMLImageElement>('.tile img'), (image) => image.alt)
+    expect(titles()).toEqual(tiles.map((item) => item.title))
     render(CollectionDetails, { tile, onclose: () => {} })
     await vi.waitFor(() => {
       const images = document.querySelectorAll<HTMLImageElement>('.tile img')
@@ -581,7 +764,9 @@ describe('component integration and occurrence identity', () => {
       render(CollectionDetails, { tile: album, onclose: () => {} })
       const job = vi.spyOn(Worker.prototype, 'postMessage')
       for (const attempt of [1, 2]) {
-        job.mockImplementationOnce(() => { throw new Error('Unavailable') })
+        job.mockImplementationOnce(() => {
+          throw new Error('Unavailable')
+        })
         document.querySelector<HTMLButtonElement>('.remix')!.click()
         await vi.waitFor(() => expect(job).toHaveBeenCalledTimes(attempt))
         expect(document.querySelector<HTMLImageElement>('.generated img')?.src).toBe(album.cover)
@@ -620,7 +805,9 @@ describe('component integration and occurrence identity', () => {
     const key = 'music.remixes.v1:' + JSON.stringify([session.base, session.username])
     try {
       selectEdition(tile.id, 'new')
-      vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('Full') })
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+        throw new Error('Full')
+      })
       selectEdition(tile.id, 'new')
       selectEdition(tile.id, 'new')
       expect(JSON.parse(localStorage.getItem(key)!)[tile.id].latest).toBe(3)
@@ -634,13 +821,16 @@ describe('component integration and occurrence identity', () => {
     const key = 'music.remixes.v1:' + JSON.stringify([session.base, session.username])
     const other = 'local:album:other'
     try {
-      vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('Full') })
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+        throw new Error('Full')
+      })
       selectEdition(tile.id, 'new')
       localStorage.setItem(key, JSON.stringify({ [other]: { current: 1, latest: 1 } }))
       syncChoices(new StorageEvent('storage', { key }))
       retryPreferences()
       expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({
-        [tile.id]: { current: 1 }, [other]: { current: 1 },
+        [tile.id]: { current: 1 },
+        [other]: { current: 1 },
       })
       localStorage.setItem(key, JSON.stringify({ [tile.id]: { current: 0, latest: 1 } }))
       syncChoices(new StorageEvent('storage', { key }))
@@ -655,7 +845,9 @@ describe('component integration and occurrence identity', () => {
     const key = 'music.sleeve.v1:' + JSON.stringify([session.base, session.username, tile.id])
     const newer = '3:jazz'
     try {
-      vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('Full') })
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+        throw new Error('Full')
+      })
       regenerateCover(tile.id)
       localStorage.setItem(key, newer)
       syncChoices(new StorageEvent('storage', { key, newValue: newer }))
@@ -735,14 +927,25 @@ describe('component integration and occurrence identity', () => {
   })
 
   it('keeps a Spotify playlist remix private to its account and restores track artwork', async () => {
-    const playlist: Collection = { ...tile, id: 'spotify:playlist:test', source: 'spotify', kind: 'playlist', cover: '/fixture.png' }
+    const playlist: Collection = {
+      ...tile,
+      id: 'spotify:playlist:test',
+      source: 'spotify',
+      kind: 'playlist',
+      cover: '/fixture.png',
+    }
     const previous = spotify.account
     const account = crypto.randomUUID()
     spotify.account = account
     spotify.connected = true
     vi.stubGlobal('musicSpotify', { library: async () => ({ tracks: [] }) })
     try {
-      const song = { ...track, source: 'spotify' as const, playbackOrigin: playlist, cover: document.createElement('canvas').toDataURL() }
+      const song = {
+        ...track,
+        source: 'spotify' as const,
+        playbackOrigin: playlist,
+        cover: document.createElement('canvas').toDataURL(),
+      }
       player.queue = [song]
       player.index = 0
       render(Grid, { tiles: [playlist], onpick: pick, hidden: false })
@@ -778,121 +981,199 @@ describe('component integration and occurrence identity', () => {
   })
 
   it('replaces failed album artwork with an accessible placeholder', async () => {
-    render(CollectionDetails, { tile: { ...tile, cover: '/invalid-album-cover.png' }, onclose: () => {} }); await tick();
-    const image = document.querySelector<HTMLImageElement>('.album-view img.detail-cover')!;
-    image.dispatchEvent(new Event('error')); await tick();
-    expect(document.querySelector('.album-view img.detail-cover')).toBeNull();
-    expect(document.querySelector('.album-view .no-art')?.getAttribute('aria-label')).toBe('Artwork unavailable for Album');
-  });
+    render(CollectionDetails, { tile: { ...tile, cover: '/invalid-album-cover.png' }, onclose: () => {} })
+    await tick()
+    const image = document.querySelector<HTMLImageElement>('.album-view img.detail-cover')!
+    image.dispatchEvent(new Event('error'))
+    await tick()
+    expect(document.querySelector('.album-view img.detail-cover')).toBeNull()
+    expect(document.querySelector('.album-view .no-art')?.getAttribute('aria-label')).toBe(
+      'Artwork unavailable for Album',
+    )
+  })
   it('ignores late artwork errors after the player and album details close', async () => {
-    play([{ ...track, cover: '/late-queue-cover.png' }]);
-    const options = createRawSnippet(() => ({ render: () => '<span></span>' }));
-    render(Queue, { onclose: () => {}, options }); await tick();
-    const queueImage = document.querySelector<HTMLImageElement>('.now-playing img.detail-cover')!;
-    cleanup();
-    render(CollectionDetails, { tile: { ...tile, cover: '/late-album-cover.png' }, onclose: () => {} }); await tick();
-    const albumImage = document.querySelector<HTMLImageElement>('.album-view img.detail-cover')!;
-    cleanup();
-    const warn = vi.spyOn(console, 'warn');
-    queueImage.dispatchEvent(new Event('error')); albumImage.dispatchEvent(new Event('error')); await tick();
-    expect(warn).not.toHaveBeenCalled();
-  });
+    play([{ ...track, cover: '/late-queue-cover.png' }])
+    const options = createRawSnippet(() => ({ render: () => '<span></span>' }))
+    render(Queue, { onclose: () => {}, options })
+    await tick()
+    const queueImage = document.querySelector<HTMLImageElement>('.now-playing img.detail-cover')!
+    cleanup()
+    render(CollectionDetails, { tile: { ...tile, cover: '/late-album-cover.png' }, onclose: () => {} })
+    await tick()
+    const albumImage = document.querySelector<HTMLImageElement>('.album-view img.detail-cover')!
+    cleanup()
+    const warn = vi.spyOn(console, 'warn')
+    queueImage.dispatchEvent(new Event('error'))
+    albumImage.dispatchEvent(new Event('error'))
+    await tick()
+    expect(warn).not.toHaveBeenCalled()
+  })
   it('refreshes open album details after a revision with an unchanged song count', async () => {
-    const getAlbum = vi.fn().mockResolvedValueOnce(ok({ album: { song: [child('one', 'Old track')] } })).mockResolvedValueOnce(ok({ album: { song: [child('two', 'Replacement track')] } }));
-    session.api = api({ getAlbum }); render(CollectionDetails, { tile, onclose: () => {} });
-    await vi.waitFor(() => expect(document.querySelector('.track-list')?.textContent).toContain('Old track'));
-    library.revision++; await vi.waitFor(() => expect(document.querySelector('.track-list')?.textContent).toContain('Replacement track'));
-    expect(document.querySelector('.track-list')?.textContent).not.toContain('Old track');
-  });
+    const getAlbum = vi
+      .fn()
+      .mockResolvedValueOnce(ok({ album: { song: [child('one', 'Old track')] } }))
+      .mockResolvedValueOnce(ok({ album: { song: [child('two', 'Replacement track')] } }))
+    session.api = api({ getAlbum })
+    render(CollectionDetails, { tile, onclose: () => {} })
+    await vi.waitFor(() => expect(document.querySelector('.track-list')?.textContent).toContain('Old track'))
+    library.revision++
+    await vi.waitFor(() => expect(document.querySelector('.track-list')?.textContent).toContain('Replacement track'))
+    expect(document.querySelector('.track-list')?.textContent).not.toContain('Old track')
+  })
   it('keeps background ordering stable and applies explicit sort changes', () => {
-    const a = tile, b = { ...tile, id: 'b' }, c = { ...tile, id: 'c' };
-    const previous = { key: 'sort-a', ids: [a.id, b.id] };
-    const next = reconcileBrowseOrder(previous, 'sort-a', [b, c, a]);
-    expect(orderedBrowseCollections([b, c, a], next).map(t => t.id)).toEqual([a.id, b.id, c.id]);
-    const removed = reconcileBrowseOrder(next, 'sort-a', [c, b]); expect(removed.ids).toEqual([b.id, c.id]);
-    expect(reconcileBrowseOrder(removed, 'sort-b', [c, b]).ids).toEqual([c.id, b.id]);
-  });
+    const a = tile,
+      b = { ...tile, id: 'b' },
+      c = { ...tile, id: 'c' }
+    const previous = { key: 'sort-a', ids: [a.id, b.id] }
+    const next = reconcileBrowseOrder(previous, 'sort-a', [b, c, a])
+    expect(orderedBrowseCollections([b, c, a], next).map((t) => t.id)).toEqual([a.id, b.id, c.id])
+    const removed = reconcileBrowseOrder(next, 'sort-a', [c, b])
+    expect(removed.ids).toEqual([b.id, c.id])
+    expect(reconcileBrowseOrder(removed, 'sort-b', [c, b]).ids).toEqual([c.id, b.id])
+  })
   it('reads the current browse source synchronously and disposes it', () => {
-    let selected = [tile]; const dispose = registerBrowseSource(() => selected);
-    expect(browseItems([])).toEqual([tile]); selected = []; expect(browseItems([tile])).toEqual([]);
-    dispose(); expect(browseItems([tile])).toEqual([tile]);
-  });
+    let selected = [tile]
+    const dispose = registerBrowseSource(() => selected)
+    expect(browseItems([])).toEqual([tile])
+    selected = []
+    expect(browseItems([tile])).toEqual([])
+    dispose()
+    expect(browseItems([tile])).toEqual([tile])
+  })
   it('supports settings focus checks without checkVisibility', () => {
-    const button = document.createElement('button'); document.body.append(button);
-    Object.defineProperty(button, 'checkVisibility', { value: undefined });
-    expect(isElementVisible(button)).toBe(true); button.style.display = 'none'; expect(isElementVisible(button)).toBe(false); button.remove();
-  });
-});
+    const button = document.createElement('button')
+    document.body.append(button)
+    Object.defineProperty(button, 'checkVisibility', { value: undefined })
+    expect(isElementVisible(button)).toBe(true)
+    button.style.display = 'none'
+    expect(isElementVisible(button)).toBe(false)
+    button.remove()
+  })
+})
 
 describe('guarded preferences', () => {
   it('recovers malformed saved JSON and retries failed writes', () => {
-    const key = `test:${crypto.randomUUID()}`; localStorage.setItem(key, '{bad'); expect(readJsonPreference(key, { enabled: true })).toEqual({ enabled: true });
-    let status = ''; const dispose = subscribePreferences(message => { status = message; });
-    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('quota'); });
-    expect(writePreference(key, 'saved')).toBe(false); expect(status).not.toBe('');
-    write.mockRestore(); retryPreferences(); expect(localStorage.getItem(key)).toBe('saved'); expect(status).toBe('');
-    dispose(); localStorage.removeItem(key);
-  });
-});
+    const key = `test:${crypto.randomUUID()}`
+    localStorage.setItem(key, '{bad')
+    expect(readJsonPreference(key, { enabled: true })).toEqual({ enabled: true })
+    let status = ''
+    const dispose = subscribePreferences((message) => {
+      status = message
+    })
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+      throw new Error('quota')
+    })
+    expect(writePreference(key, 'saved')).toBe(false)
+    expect(status).not.toBe('')
+    write.mockRestore()
+    retryPreferences()
+    expect(localStorage.getItem(key)).toBe('saved')
+    expect(status).toBe('')
+    dispose()
+    localStorage.removeItem(key)
+  })
+})
 
 it('starts side effects once and disposes preference subscriptions and pending playback', async () => {
-  const original = ui.components; const write = vi.spyOn(Storage.prototype, 'setItem');
-  const stop = startRuntime(); expect(startRuntime()).toBe(stop); await tick();
-  ui.components = original === 'classic' ? 'studio' : 'classic'; await tick();
-  expect(document.documentElement.dataset.components).toBe(ui.components);
-  stop(); const writes = write.mock.calls.length;
-  ui.components = original; await tick(); expect(write.mock.calls).toHaveLength(writes);
-  expect(player.pending).toBe(false); expect(player.playing).toBe(false);
-  stop();
-});
-
+  const original = ui.components
+  const write = vi.spyOn(Storage.prototype, 'setItem')
+  const stop = startRuntime()
+  expect(startRuntime()).toBe(stop)
+  await tick()
+  ui.components = original === 'classic' ? 'studio' : 'classic'
+  await tick()
+  expect(document.documentElement.dataset.components).toBe(ui.components)
+  stop()
+  const writes = write.mock.calls.length
+  ui.components = original
+  await tick()
+  expect(write.mock.calls).toHaveLength(writes)
+  expect(player.pending).toBe(false)
+  expect(player.playing).toBe(false)
+  stop()
+})
 
 describe('review regressions', () => {
   it('retains the cover fingerprint across auth salts and local port changes', () => {
-    const cover = (id: string, port: number, salt: string) => `http://127.0.0.1:${port}/rest/getCoverArt?id=${id}&size=512&s=${salt}&t=token`;
-    expect(coverRevision({ ...tile, cover: cover('album-one', 1234, 'old') })).toBe(coverRevision({ ...tile, cover: cover('album-one', 4321, 'new') }));
-    expect(coverRevision({ ...tile, cover: cover('album-one', 1234, 'old') })).not.toBe(coverRevision({ ...tile, cover: cover('album-two', 1234, 'old') }));
-    expect(coverRevision({ ...tile, cover: '/cover-v1.png' })).not.toBe(coverRevision({ ...tile, cover: '/cover-v2.png' }));
-    expect(coverRevision({ ...tile, cover: 'https://example.com/cover-v1.png' })).not.toBe(coverRevision({ ...tile, cover: 'https://example.com/cover-v2.png' }));
-  });
+    const cover = (id: string, port: number, salt: string) =>
+      `http://127.0.0.1:${port}/rest/getCoverArt?id=${id}&size=512&s=${salt}&t=token`
+    expect(coverRevision({ ...tile, cover: cover('album-one', 1234, 'old') })).toBe(
+      coverRevision({ ...tile, cover: cover('album-one', 4321, 'new') }),
+    )
+    expect(coverRevision({ ...tile, cover: cover('album-one', 1234, 'old') })).not.toBe(
+      coverRevision({ ...tile, cover: cover('album-two', 1234, 'old') }),
+    )
+    expect(coverRevision({ ...tile, cover: '/cover-v1.png' })).not.toBe(
+      coverRevision({ ...tile, cover: '/cover-v2.png' }),
+    )
+    expect(coverRevision({ ...tile, cover: 'https://example.com/cover-v1.png' })).not.toBe(
+      coverRevision({ ...tile, cover: 'https://example.com/cover-v2.png' }),
+    )
+  })
   it('owns one Dig pointer, commits cancellation and discards an unmounted draft', async () => {
-    dig.mood = 50; dig.energy = 50; dig.moodOn = false;
-    const view = render(DigPanel, { matches: 1, total: 1, tagged: 1, onrandom: () => {} }); await tick();
-    const map = document.querySelector<HTMLButtonElement>('.mood-map')!;
-    vi.spyOn(map, 'setPointerCapture').mockImplementation(() => {});
-    const bounds = map.getBoundingClientRect();
-    const event = (type: string, id: number, x: number) => new PointerEvent(type, { bubbles: true, pointerId: id, button: 0, clientX: bounds.left + bounds.width * x, clientY: bounds.top + bounds.height * .2 });
+    dig.mood = 50
+    dig.energy = 50
+    dig.moodOn = false
+    const view = render(DigPanel, { matches: 1, total: 1, tagged: 1, onrandom: () => {} })
+    await tick()
+    const map = document.querySelector<HTMLButtonElement>('.mood-map')!
+    vi.spyOn(map, 'setPointerCapture').mockImplementation(() => {})
+    const bounds = map.getBoundingClientRect()
+    const event = (type: string, id: number, x: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        pointerId: id,
+        button: 0,
+        clientX: bounds.left + bounds.width * x,
+        clientY: bounds.top + bounds.height * 0.2,
+      })
     try {
-      map.dispatchEvent(event('pointerdown', 1, .6));
-      map.dispatchEvent(event('pointermove', 2, .9));
-      map.dispatchEvent(event('pointerup', 2, .9));
-      expect(dig.mood).toBe(50);
-      map.dispatchEvent(event('pointercancel', 1, .6)); await tick();
-      expect(dig.mood).toBe(60);
-      map.dispatchEvent(event('pointerdown', 3, .8));
-      await view.unmount(); await new Promise(requestAnimationFrame); await tick();
-      expect(dig.mood).toBe(60);
-    } finally { dig.mood = 50; dig.energy = 50; dig.moodOn = false; }
-  });
+      map.dispatchEvent(event('pointerdown', 1, 0.6))
+      map.dispatchEvent(event('pointermove', 2, 0.9))
+      map.dispatchEvent(event('pointerup', 2, 0.9))
+      expect(dig.mood).toBe(50)
+      map.dispatchEvent(event('pointercancel', 1, 0.6))
+      await tick()
+      expect(dig.mood).toBe(60)
+      map.dispatchEvent(event('pointerdown', 3, 0.8))
+      await view.unmount()
+      await new Promise(requestAnimationFrame)
+      await tick()
+      expect(dig.mood).toBe(60)
+    } finally {
+      dig.mood = 50
+      dig.energy = 50
+      dig.moodOn = false
+    }
+  })
   it('isolates covered Grid containers including newly inserted empty-library controls', async () => {
-    const grid = render(Grid, { tiles: [tile], onpick: () => {}, hidden: false });
-    await tick();
-    const opener = document.querySelector<HTMLButtonElement>('.tile')!;
-    opener.focus(); opener.click(); await tick();
-    const background = document.querySelector<HTMLElement>('.scroll')!;
-    const toolbar = document.querySelector<HTMLElement>('.browse')!;
-    expect(background.inert).toBe(true); expect(toolbar.inert).toBe(true);
-    expect(document.activeElement?.closest('.album-view')).not.toBeNull();
+    const grid = render(Grid, { tiles: [tile], onpick: () => {}, hidden: false })
+    await tick()
+    const opener = document.querySelector<HTMLButtonElement>('.tile')!
+    opener.focus()
+    opener.click()
+    await tick()
+    const background = document.querySelector<HTMLElement>('.scroll')!
+    const toolbar = document.querySelector<HTMLElement>('.browse')!
+    expect(background.inert).toBe(true)
+    expect(toolbar.inert).toBe(true)
+    expect(document.activeElement?.closest('.album-view')).not.toBeNull()
     // Background catalog changes can insert a whole new control container.
-    await grid.rerender({ tiles: [] }); await tick();
-    const empty = document.querySelector<HTMLElement>('.empty-library')!;
-    expect(empty.inert).toBe(true);
-    const reset = empty.querySelector<HTMLButtonElement>('button')!;
-    reset.focus(); expect(document.activeElement).not.toBe(reset);
-    document.querySelector<HTMLButtonElement>('[aria-label="Back to music"]')!.click(); await tick();
-    expect(background.inert).toBe(false); expect(toolbar.inert).toBe(false); expect(empty.inert).toBe(false);
-    reset.focus(); expect(document.activeElement).toBe(reset);
-  });
+    await grid.rerender({ tiles: [] })
+    await tick()
+    const empty = document.querySelector<HTMLElement>('.empty-library')!
+    expect(empty.inert).toBe(true)
+    const reset = empty.querySelector<HTMLButtonElement>('button')!
+    reset.focus()
+    expect(document.activeElement).not.toBe(reset)
+    document.querySelector<HTMLButtonElement>('[aria-label="Back to music"]')!.click()
+    await tick()
+    expect(background.inert).toBe(false)
+    expect(toolbar.inert).toBe(false)
+    expect(empty.inert).toBe(false)
+    reset.focus()
+    expect(document.activeElement).toBe(reset)
+  })
   it('isolates the jobs controls under Queue, artwork and Settings, and Hide focuses library search without scrolling', async () => {
     const previousStatus = jobs.status
     const wasHidden = jobs.analysisHidden
@@ -940,110 +1221,179 @@ describe('review regressions', () => {
     }
   })
   it('keeps the library and details interactive while non-modal shortcuts are open', async () => {
-    render(Grid, { tiles: [tile], onpick: () => {}, hidden: false });
-    player.shortcutsOpen = true; await tick();
-    const opener = document.querySelector<HTMLButtonElement>('.tile')!;
-    expect(document.querySelector<HTMLElement>('.scroll')!.inert).toBe(false);
-    expect(document.querySelector<HTMLElement>('.browse')!.inert).toBe(false);
-    opener.focus(); expect(document.activeElement).toBe(opener);
-    opener.click(); await tick();
-    const details = document.querySelector<HTMLElement>('.album-view')!;
-    expect(details.inert).toBe(false);
-    const back = details.querySelector<HTMLButtonElement>('[aria-label="Back to music"]')!;
-    back.focus(); expect(document.activeElement).toBe(back);
-    back.click(); await tick(); expect(document.querySelector('.album-view')).toBeNull();
-    player.shortcutsOpen = false;
-  });
+    render(Grid, { tiles: [tile], onpick: () => {}, hidden: false })
+    player.shortcutsOpen = true
+    await tick()
+    const opener = document.querySelector<HTMLButtonElement>('.tile')!
+    expect(document.querySelector<HTMLElement>('.scroll')!.inert).toBe(false)
+    expect(document.querySelector<HTMLElement>('.browse')!.inert).toBe(false)
+    opener.focus()
+    expect(document.activeElement).toBe(opener)
+    opener.click()
+    await tick()
+    const details = document.querySelector<HTMLElement>('.album-view')!
+    expect(details.inert).toBe(false)
+    const back = details.querySelector<HTMLButtonElement>('[aria-label="Back to music"]')!
+    back.focus()
+    expect(document.activeElement).toBe(back)
+    back.click()
+    await tick()
+    expect(document.querySelector('.album-view')).toBeNull()
+    player.shortcutsOpen = false
+  })
   it('restores playback focus when the artwork opener has been removed', async () => {
-    const opener = document.createElement('button');
-    const overlay = document.createElement('section');
-    const close = document.createElement('button'); overlay.append(close);
-    const fallback = document.createElement('button'); fallback.className = 'bar-toggle';
-    document.body.append(opener, overlay, fallback);
+    const opener = document.createElement('button')
+    const overlay = document.createElement('section')
+    const close = document.createElement('button')
+    overlay.append(close)
+    const fallback = document.createElement('button')
+    fallback.className = 'bar-toggle'
+    document.body.append(opener, overlay, fallback)
     try {
-      opener.focus();
-      const dispose = artworkFocusScope(overlay); await tick();
-      opener.remove(); dispose(); overlay.remove(); await tick();
-      expect(document.activeElement).toBe(fallback);
-    } finally { opener.remove(); overlay.remove(); fallback.remove(); }
-  });
+      opener.focus()
+      const dispose = artworkFocusScope(overlay)
+      await tick()
+      opener.remove()
+      dispose()
+      overlay.remove()
+      await tick()
+      expect(document.activeElement).toBe(fallback)
+    } finally {
+      opener.remove()
+      overlay.remove()
+      fallback.remove()
+    }
+  })
   it('restores playback focus when artwork mounts without a focused opener', async () => {
-    const overlay = document.createElement('section');
-    const close = document.createElement('button'); overlay.append(close);
-    const fallback = document.createElement('button'); fallback.className = 'bar-toggle';
-    document.body.append(overlay, fallback);
+    const overlay = document.createElement('section')
+    const close = document.createElement('button')
+    overlay.append(close)
+    const fallback = document.createElement('button')
+    fallback.className = 'bar-toggle'
+    document.body.append(overlay, fallback)
     try {
-      (document.activeElement as HTMLElement)?.blur();
-      expect(document.activeElement).toBe(document.body);
-      const dispose = artworkFocusScope(overlay); await tick();
-      expect(document.activeElement).toBe(close);
-      dispose(); overlay.remove(); await tick();
-      expect(document.activeElement).toBe(fallback);
-    } finally { overlay.remove(); fallback.remove(); }
-  });
+      ;(document.activeElement as HTMLElement)?.blur()
+      expect(document.activeElement).toBe(document.body)
+      const dispose = artworkFocusScope(overlay)
+      await tick()
+      expect(document.activeElement).toBe(close)
+      dispose()
+      overlay.remove()
+      await tick()
+      expect(document.activeElement).toBe(fallback)
+    } finally {
+      overlay.remove()
+      fallback.remove()
+    }
+  })
   it('wraps artwork Tab boundaries without taking ownership from a native dialog', async () => {
-    const background = document.createElement('div'); background.inert = true;
-    background.append(document.createElement('button'));
-    const overlay = document.createElement('section'); overlay.className = 'artwork-view';
-    const first = document.createElement('button'); overlay.append(first);
-    const last = document.createElement('button');
-    const dialog = document.createElement('dialog'); dialog.append(document.createElement('button'));
-    document.body.append(background, overlay, last, dialog);
+    const background = document.createElement('div')
+    background.inert = true
+    background.append(document.createElement('button'))
+    const overlay = document.createElement('section')
+    overlay.className = 'artwork-view'
+    const first = document.createElement('button')
+    overlay.append(first)
+    const last = document.createElement('button')
+    const dialog = document.createElement('dialog')
+    dialog.append(document.createElement('button'))
+    document.body.append(background, overlay, last, dialog)
     try {
-      last.focus();
-      const forward = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true });
-      wrapArtworkTab(forward); expect(forward.defaultPrevented).toBe(true); expect(document.activeElement).toBe(first);
-      const backward = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, cancelable: true });
-      wrapArtworkTab(backward); expect(backward.defaultPrevented).toBe(true); expect(document.activeElement).toBe(last);
-      dialog.showModal();
-      const native = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true });
-      wrapArtworkTab(native); expect(native.defaultPrevented).toBe(false); expect(dialog.contains(document.activeElement)).toBe(true);
-    } finally { dialog.close(); dialog.remove(); background.remove(); overlay.remove(); last.remove(); }
-  });
+      last.focus()
+      const forward = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true })
+      wrapArtworkTab(forward)
+      expect(forward.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(first)
+      const backward = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, cancelable: true })
+      wrapArtworkTab(backward)
+      expect(backward.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(last)
+      dialog.showModal()
+      const native = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true })
+      wrapArtworkTab(native)
+      expect(native.defaultPrevented).toBe(false)
+      expect(dialog.contains(document.activeElement)).toBe(true)
+    } finally {
+      dialog.close()
+      dialog.remove()
+      background.remove()
+      overlay.remove()
+      last.remove()
+    }
+  })
   it('restores the artwork opener without scrolling and yields to a competing focus owner', async () => {
-    const opener = document.createElement('button');
-    const overlay = document.createElement('section');
-    const close = document.createElement('button'); overlay.append(close);
-    const next = document.createElement('button');
-    document.body.append(opener, overlay, next);
+    const opener = document.createElement('button')
+    const overlay = document.createElement('section')
+    const close = document.createElement('button')
+    overlay.append(close)
+    const next = document.createElement('button')
+    document.body.append(opener, overlay, next)
     try {
-      opener.focus();
-      const restore = vi.spyOn(opener, 'focus');
-      const dispose = artworkFocusScope(overlay);
-      await tick(); expect(document.activeElement).toBe(close);
-      dispose(); await tick();
-      expect(document.activeElement).toBe(opener);
-      expect(restore).toHaveBeenLastCalledWith({ preventScroll: true });
-      const superseded = artworkFocusScope(overlay);
-      next.focus(); await tick(); expect(document.activeElement).toBe(next);
-      superseded(); await tick(); expect(document.activeElement).toBe(next);
-      opener.focus();
-      const canceled = artworkFocusScope(overlay);
-      canceled(); await tick(); expect(document.activeElement).toBe(opener);
-    } finally { opener.remove(); overlay.remove(); next.remove(); }
-  });
+      opener.focus()
+      const restore = vi.spyOn(opener, 'focus')
+      const dispose = artworkFocusScope(overlay)
+      await tick()
+      expect(document.activeElement).toBe(close)
+      dispose()
+      await tick()
+      expect(document.activeElement).toBe(opener)
+      expect(restore).toHaveBeenLastCalledWith({ preventScroll: true })
+      const superseded = artworkFocusScope(overlay)
+      next.focus()
+      await tick()
+      expect(document.activeElement).toBe(next)
+      superseded()
+      await tick()
+      expect(document.activeElement).toBe(next)
+      opener.focus()
+      const canceled = artworkFocusScope(overlay)
+      canceled()
+      await tick()
+      expect(document.activeElement).toBe(opener)
+    } finally {
+      opener.remove()
+      overlay.remove()
+      next.remove()
+    }
+  })
   it('restores a nested artwork opener and never takes focus from an already open native dialog', async () => {
-    const lower = document.createElement('section');
-    const lowerButton = document.createElement('button'); lower.append(lowerButton);
-    const upper = document.createElement('section');
-    const upperButton = document.createElement('button'); upper.append(upperButton);
-    const dialog = document.createElement('dialog');
-    const input = document.createElement('input'); dialog.append(input);
-    document.body.append(lower, upper, dialog);
+    const lower = document.createElement('section')
+    const lowerButton = document.createElement('button')
+    lower.append(lowerButton)
+    const upper = document.createElement('section')
+    const upperButton = document.createElement('button')
+    upper.append(upperButton)
+    const dialog = document.createElement('dialog')
+    const input = document.createElement('input')
+    dialog.append(input)
+    document.body.append(lower, upper, dialog)
     try {
-      const disposeLower = artworkFocusScope(lower); await tick();
-      expect(document.activeElement).toBe(lowerButton);
-      const disposeUpper = artworkFocusScope(upper); await tick();
-      expect(document.activeElement).toBe(upperButton);
-      disposeUpper(); upper.remove(); await tick();
-      expect(document.activeElement).toBe(lowerButton);
-      dialog.showModal(); input.focus();
-      const disposeCovered = artworkFocusScope(lower); await tick();
-      expect(document.activeElement).toBe(input);
-      disposeCovered(); disposeLower(); await tick();
-      expect(document.activeElement).toBe(input);
-    } finally { dialog.close(); dialog.remove(); lower.remove(); upper.remove(); }
-  });
+      const disposeLower = artworkFocusScope(lower)
+      await tick()
+      expect(document.activeElement).toBe(lowerButton)
+      const disposeUpper = artworkFocusScope(upper)
+      await tick()
+      expect(document.activeElement).toBe(upperButton)
+      disposeUpper()
+      upper.remove()
+      await tick()
+      expect(document.activeElement).toBe(lowerButton)
+      dialog.showModal()
+      input.focus()
+      const disposeCovered = artworkFocusScope(lower)
+      await tick()
+      expect(document.activeElement).toBe(input)
+      disposeCovered()
+      disposeLower()
+      await tick()
+      expect(document.activeElement).toBe(input)
+    } finally {
+      dialog.close()
+      dialog.remove()
+      lower.remove()
+      upper.remove()
+    }
+  })
   it('explains an empty playlist source and offers retry on failure', async () => {
     library.mode = 'playlists'
     library.error = ''
@@ -1087,75 +1437,120 @@ describe('review regressions', () => {
     }
   })
   it.each([
-    ['album', '0'], ['album', '1'], ['playlist', '0'], ['playlist', '1'],
-  ] as const)('keeps the same horizontal and vertical gap for %s with caption preference %s', async (kind, preference) => {
-    localStorage.setItem('grid.details', preference)
-    library.mode = kind === 'album' ? 'albums' : 'playlists'
-    const tiles = ['a', 'b', 'c'].map(rawId => ({
-      ...tile, kind, rawId, id: `local:${kind}:${rawId}`, title: 'A deliberately long collection title that exceeds the cover width',
-    }))
-    try {
-      render(Grid, { tiles, onpick: () => {}, hidden: false })
-      await tick()
-      const wall = document.querySelector<HTMLElement>('.grid')!
-      wall.style.setProperty('--cols', '2')
-      wall.style.width = '390px'
-      wall.style.minHeight = '844px'
-      const [first, second, third] = Array.from(wall.querySelectorAll('.tile-wrap'), card => card.getBoundingClientRect())
-      const caption = wall.querySelector<HTMLElement>('.tile-info')!
-      const title = caption.querySelector<HTMLElement>('.tile-title')!
-      expect(title.firstChild?.textContent).toBe(tiles[0].title)
-      expect(title.querySelector('small')?.textContent).toBe(tile.sub)
-      expect(title.clientWidth).toBeGreaterThan(0)
-      expect(caption.getBoundingClientRect().width).toBeLessThanOrEqual(first.width)
-      expect(title.scrollWidth).toBeGreaterThan(title.clientWidth)
-      expect(getComputedStyle(title).textOverflow).toBe('ellipsis')
-      const labelled = preference === '1'
-      expect(wall.classList.contains('captions')).toBe(labelled)
-      if (labelled) expect(caption.getBoundingClientRect().top).toBeCloseTo(first.bottom)
-      const bottom = labelled ? caption.getBoundingClientRect().bottom : first.bottom
-      expect(Math.abs((third.top - bottom) - (second.left - first.right))).toBeLessThan(1)
-    } finally {
-      library.mode = 'albums'
-      localStorage.removeItem('grid.details')
-    }
-  })
+    ['album', '0'],
+    ['album', '1'],
+    ['playlist', '0'],
+    ['playlist', '1'],
+  ] as const)(
+    'keeps the same horizontal and vertical gap for %s with caption preference %s',
+    async (kind, preference) => {
+      localStorage.setItem('grid.details', preference)
+      library.mode = kind === 'album' ? 'albums' : 'playlists'
+      const tiles = ['a', 'b', 'c'].map((rawId) => ({
+        ...tile,
+        kind,
+        rawId,
+        id: `local:${kind}:${rawId}`,
+        title: 'A deliberately long collection title that exceeds the cover width',
+      }))
+      try {
+        render(Grid, { tiles, onpick: () => {}, hidden: false })
+        await tick()
+        const wall = document.querySelector<HTMLElement>('.grid')!
+        wall.style.setProperty('--cols', '2')
+        wall.style.width = '390px'
+        wall.style.minHeight = '844px'
+        const [first, second, third] = Array.from(wall.querySelectorAll('.tile-wrap'), (card) =>
+          card.getBoundingClientRect(),
+        )
+        const caption = wall.querySelector<HTMLElement>('.tile-info')!
+        const title = caption.querySelector<HTMLElement>('.tile-title')!
+        expect(title.firstChild?.textContent).toBe(tiles[0].title)
+        expect(title.querySelector('small')?.textContent).toBe(tile.sub)
+        expect(title.clientWidth).toBeGreaterThan(0)
+        expect(caption.getBoundingClientRect().width).toBeLessThanOrEqual(first.width)
+        expect(title.scrollWidth).toBeGreaterThan(title.clientWidth)
+        expect(getComputedStyle(title).textOverflow).toBe('ellipsis')
+        const labelled = preference === '1'
+        expect(wall.classList.contains('captions')).toBe(labelled)
+        if (labelled) expect(caption.getBoundingClientRect().top).toBeCloseTo(first.bottom)
+        const bottom = labelled ? caption.getBoundingClientRect().bottom : first.bottom
+        expect(Math.abs(third.top - bottom - (second.left - first.right))).toBeLessThan(1)
+      } finally {
+        library.mode = 'albums'
+        localStorage.removeItem('grid.details')
+      }
+    },
+  )
   it('mounts a bounded window of a large library and warms covers through one deduplicated pool', async () => {
     class TestImage extends EventTarget {
-      static started: TestImage[] = []; onload: (() => void) | null = null; onerror: (() => void) | null = null; #src = '';
-      get src() { return this.#src; } set src(value: string) { this.#src = value; if (value) TestImage.started.push(this); }
+      static started: TestImage[] = []
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      #src = ''
+      get src() {
+        return this.#src
+      }
+      set src(value: string) {
+        this.#src = value
+        if (value) TestImage.started.push(this)
+      }
     }
-    vi.stubGlobal('Image', TestImage);
-    const many = (n: number) => Array.from({ length: n }, (_, i) => ({ ...tile, id: `local:album:${i}`, rawId: String(i), title: `Album ${i}`, cover: `/cover-${i}.png` }));
-    const view = render(Grid, { tiles: many(5000), onpick: () => {}, hidden: false }); await tick();
-    expect(document.querySelectorAll('.tile-wrap').length).toBeGreaterThan(0);
-    expect(document.querySelectorAll('.tile-wrap').length).toBeLessThan(400);
-    expect(TestImage.started.length).toBe(6);
-    await view.rerender({ tiles: many(4000) }); await tick();
-    await view.rerender({ tiles: many(3000) }); await tick();
-    expect(TestImage.started.length).toBe(6); // refreshed lists reuse the pool instead of starting six more loads each
-    const index = (src: string) => Number(/cover-(\d+)\.png/.exec(src)![1]);
-    const scroller = document.querySelector<HTMLElement>('.scroll')!;
-    const covered = () => [...document.querySelectorAll<HTMLImageElement>('.tile img')].map(image => index(image.src));
-    expect(covered()).toContain(0); // tiles near the viewport show their cover before any warmer load finishes
-    document.querySelector<HTMLImageElement>('.tile img')!.dispatchEvent(new Event('load'));
-    scroller.scrollTop = scroller.clientHeight + 200; scroller.dispatchEvent(new Event('scroll')); await tick();
-    expect(covered()).toContain(0); // a cover that loaded through its tile stays once the tile leaves the near band
-    const onScreen = [...document.querySelectorAll<HTMLElement>('.tile')].filter(tile => { const r = tile.getBoundingClientRect(); return r.bottom > 0 && r.top < scroller.clientHeight; }).map(tile => index(tile.querySelector('img')!.src));
-    expect(onScreen.length).toBeGreaterThan(0);
-    expect(onScreen).not.toContain(0);
-    TestImage.started[0].onload!(); await tick();
-    expect(TestImage.started.length).toBe(7);
-    expect(new Set(TestImage.started.map(image => image.src)).size).toBe(7);
-    expect(onScreen).toContain(index(TestImage.started[6].src)); // the next warm is the nearest to the scroll position, not the next in library order
-    await view.unmount(); await tick();
-    expect(TestImage.started.slice(1).every(image => image.src === '')).toBe(true); // unmount releases the loads still in flight
-  });
+    vi.stubGlobal('Image', TestImage)
+    const many = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        ...tile,
+        id: `local:album:${i}`,
+        rawId: String(i),
+        title: `Album ${i}`,
+        cover: `/cover-${i}.png`,
+      }))
+    const view = render(Grid, { tiles: many(5000), onpick: () => {}, hidden: false })
+    await tick()
+    expect(document.querySelectorAll('.tile-wrap').length).toBeGreaterThan(0)
+    expect(document.querySelectorAll('.tile-wrap').length).toBeLessThan(400)
+    expect(TestImage.started.length).toBe(6)
+    await view.rerender({ tiles: many(4000) })
+    await tick()
+    await view.rerender({ tiles: many(3000) })
+    await tick()
+    expect(TestImage.started.length).toBe(6) // refreshed lists reuse the pool instead of starting six more loads each
+    const index = (src: string) => Number(/cover-(\d+)\.png/.exec(src)![1])
+    const scroller = document.querySelector<HTMLElement>('.scroll')!
+    const covered = () => [...document.querySelectorAll<HTMLImageElement>('.tile img')].map((image) => index(image.src))
+    expect(covered()).toContain(0) // tiles near the viewport show their cover before any warmer load finishes
+    document.querySelector<HTMLImageElement>('.tile img')!.dispatchEvent(new Event('load'))
+    scroller.scrollTop = scroller.clientHeight + 200
+    scroller.dispatchEvent(new Event('scroll'))
+    await tick()
+    expect(covered()).toContain(0) // a cover that loaded through its tile stays once the tile leaves the near band
+    const onScreen = [...document.querySelectorAll<HTMLElement>('.tile')]
+      .filter((tile) => {
+        const r = tile.getBoundingClientRect()
+        return r.bottom > 0 && r.top < scroller.clientHeight
+      })
+      .map((tile) => index(tile.querySelector('img')!.src))
+    expect(onScreen.length).toBeGreaterThan(0)
+    expect(onScreen).not.toContain(0)
+    TestImage.started[0].onload!()
+    await tick()
+    expect(TestImage.started.length).toBe(7)
+    expect(new Set(TestImage.started.map((image) => image.src)).size).toBe(7)
+    expect(onScreen).toContain(index(TestImage.started[6].src)) // the next warm is the nearest to the scroll position, not the next in library order
+    await view.unmount()
+    await tick()
+    expect(TestImage.started.slice(1).every((image) => image.src === '')).toBe(true) // unmount releases the loads still in flight
+  })
   it('reveals the playing album from a matching search and restores the previous query and Dig settings', async () => {
     const ALBUM_COUNT = 240
     const PLAYING_INDEX = 150
     const MOOD = 70
-    const albums = Array.from({ length: ALBUM_COUNT }, (_, index) => ({ ...tile, id: `local:album:${index}`, rawId: String(index), title: `Album ${index}` }))
+    const albums = Array.from({ length: ALBUM_COUNT }, (_, index) => ({
+      ...tile,
+      id: `local:album:${index}`,
+      rawId: String(index),
+      title: `Album ${index}`,
+    }))
     library.mode = 'albums'
     library.loading = false
     const view = render(Grid, { tiles: albums, activeId: albums[PLAYING_INDEX].id, onpick: () => {}, hidden: false })
@@ -1168,13 +1563,17 @@ describe('review regressions', () => {
     await tick()
     search.blur()
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }))
-    await vi.waitFor(() => expect(document.activeElement?.getAttribute('data-collection-id')).toBe(albums[PLAYING_INDEX].id))
+    await vi.waitFor(() =>
+      expect(document.activeElement?.getAttribute('data-collection-id')).toBe(albums[PLAYING_INDEX].id),
+    )
     expect(search.value).toBe('')
     expect(dig.moodOn).toBe(false)
     const bounds = document.activeElement!.getBoundingClientRect()
     expect(bounds.top).toBeGreaterThanOrEqual(0)
     expect(bounds.bottom).toBeLessThanOrEqual(innerHeight)
-    const back = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Return to previous view')!
+    const back = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) => button.textContent === 'Return to previous view',
+    )!
     back.click()
     await vi.waitFor(() => expect(search.value).toBe('Album 150'))
     expect(dig.moodOn).toBe(true)
@@ -1183,41 +1582,54 @@ describe('review regressions', () => {
     await view.unmount()
     dig.moodOn = false
   })
-  it.each(['wheel', 'keyboard', 'album'])('cancels a pending reveal on competing %s intent before albums arrive', async intent => {
-    const ALBUM_COUNT = 240
-    const result = deferred<ReturnType<typeof ok>>()
-    session.api = api({ getAlbumList2: vi.fn(() => result.promise) })
-    const playlist = { ...tile, id: 'local:playlist:p', kind: 'playlist' as const }
-    const target = { ...tile, id: 'local:album:z', title: 'Z album' }
-    const albums = [...Array.from({ length: ALBUM_COUNT }, (_, index) => ({ ...tile, id: `local:album:${index}` })), target]
-    library.mode = 'playlists'
-    library.loading = false
-    const view = render(Grid, { tiles: [playlist], activeId: target.id, onpick: () => {}, hidden: false })
-    await tick()
-    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }))
-    await tick()
-    const scroller = document.querySelector<HTMLElement>('.scroll')!
-    if (intent === 'wheel') scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: 1 }))
-    else if (intent === 'keyboard') scroller.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
-    else { library.details = playlist; await tick() }
-    // Publish the destination while the fetch is still pending: settling the fetch cannot cancel this test's reveal.
-    await view.rerender({ tiles: albums })
-    expect(library.loading).toBe(true)
-    await new Promise(requestAnimationFrame)
-    await new Promise(requestAnimationFrame)
-    expect(scroller.scrollTop).toBe(0)
-    expect(document.activeElement?.getAttribute('data-collection-id')).not.toBe(target.id)
-    result.resolve(ok({ albumList2: { album: [] } }))
-    await vi.waitFor(() => expect(library.loading).toBe(false))
-    await view.unmount()
-    library.details = undefined
-  })
+  it.each(['wheel', 'keyboard', 'album'])(
+    'cancels a pending reveal on competing %s intent before albums arrive',
+    async (intent) => {
+      const ALBUM_COUNT = 240
+      const result = deferred<ReturnType<typeof ok>>()
+      session.api = api({ getAlbumList2: vi.fn(() => result.promise) })
+      const playlist = { ...tile, id: 'local:playlist:p', kind: 'playlist' as const }
+      const target = { ...tile, id: 'local:album:z', title: 'Z album' }
+      const albums = [
+        ...Array.from({ length: ALBUM_COUNT }, (_, index) => ({ ...tile, id: `local:album:${index}` })),
+        target,
+      ]
+      library.mode = 'playlists'
+      library.loading = false
+      const view = render(Grid, { tiles: [playlist], activeId: target.id, onpick: () => {}, hidden: false })
+      await tick()
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }))
+      await tick()
+      const scroller = document.querySelector<HTMLElement>('.scroll')!
+      if (intent === 'wheel') scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: 1 }))
+      else if (intent === 'keyboard')
+        scroller.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+      else {
+        library.details = playlist
+        await tick()
+      }
+      // Publish the destination while the fetch is still pending: settling the fetch cannot cancel this test's reveal.
+      await view.rerender({ tiles: albums })
+      expect(library.loading).toBe(true)
+      await new Promise(requestAnimationFrame)
+      await new Promise(requestAnimationFrame)
+      expect(scroller.scrollTop).toBe(0)
+      expect(document.activeElement?.getAttribute('data-collection-id')).not.toBe(target.id)
+      result.resolve(ok({ albumList2: { album: [] } }))
+      await vi.waitFor(() => expect(library.loading).toBe(false))
+      await view.unmount()
+      library.details = undefined
+    },
+  )
   it('opens the playing collection from the bar body and the expanded player from the Menu key', async () => {
-    const origin = { ...tile, id: 'local:album:bar', rawId: 'bar', title: 'Bar Album' };
-    render(Grid, { tiles: [origin], onpick: () => {}, hidden: false }); render(Bar, { hidden: false }); await tick();
-    const bar = () => document.querySelector<HTMLButtonElement>('.bar-toggle')!;
-    bar().click(); await tick();
-    expect(document.querySelector('.album-view')).toBeNull();
+    const origin = { ...tile, id: 'local:album:bar', rawId: 'bar', title: 'Bar Album' }
+    render(Grid, { tiles: [origin], onpick: () => {}, hidden: false })
+    render(Bar, { hidden: false })
+    await tick()
+    const bar = () => document.querySelector<HTMLButtonElement>('.bar-toggle')!
+    bar().click()
+    await tick()
+    expect(document.querySelector('.album-view')).toBeNull()
     expect(player.queueOpen).toBe(false)
     expect(bar().getAttribute('aria-disabled')).toBe('true')
     play([track])
@@ -1233,18 +1645,27 @@ describe('review regressions', () => {
     expect(library.details?.id).toBe(origin.id)
     bar().click()
     await tick()
-    play([{ ...track, playbackOrigin: origin }]); await tick();
-    bar().click(); await tick();
-    expect(document.querySelector('.album-view')?.getAttribute('aria-label')).toBe('Bar Album details'); expect(document.querySelector('.now-playing')).toBeNull();
-    expect(bar().getAttribute('aria-expanded')).toBe('true');
-    bar().click(); await tick();
-    expect(document.querySelector('.album-view')).toBeNull();
-    document.querySelector<HTMLButtonElement>('.bar [aria-label="Queue and history"]')!.click(); await tick();
-    expect(document.querySelector('.now-playing')).not.toBeNull(); expect(document.querySelector('.album-view')).toBeNull();
-    bar().click(); await tick(); // the bar body swaps the expanded player for the album
-    expect(document.querySelector('.now-playing')).toBeNull(); expect(document.querySelector('.album-view')).not.toBeNull();
-    library.details = undefined; player.queueOpen = false;
-  });
+    play([{ ...track, playbackOrigin: origin }])
+    await tick()
+    bar().click()
+    await tick()
+    expect(document.querySelector('.album-view')?.getAttribute('aria-label')).toBe('Bar Album details')
+    expect(document.querySelector('.now-playing')).toBeNull()
+    expect(bar().getAttribute('aria-expanded')).toBe('true')
+    bar().click()
+    await tick()
+    expect(document.querySelector('.album-view')).toBeNull()
+    document.querySelector<HTMLButtonElement>('.bar [aria-label="Queue and history"]')!.click()
+    await tick()
+    expect(document.querySelector('.now-playing')).not.toBeNull()
+    expect(document.querySelector('.album-view')).toBeNull()
+    bar().click()
+    await tick() // the bar body swaps the expanded player for the album
+    expect(document.querySelector('.now-playing')).toBeNull()
+    expect(document.querySelector('.album-view')).not.toBeNull()
+    library.details = undefined
+    player.queueOpen = false
+  })
   it('isolates the album under Share and Visualizer and restores the album menu after Share closes', async () => {
     session.admin = true
     const onclose = vi.fn()
@@ -1254,7 +1675,9 @@ describe('review regressions', () => {
     const menu = document.querySelector<HTMLButtonElement>('[aria-label="Album menu"]')!
     menu.click()
     await tick()
-    const share = [...document.querySelectorAll<HTMLButtonElement>('#album-actions button')].find(button => button.textContent === 'Share')!
+    const share = [...document.querySelectorAll<HTMLButtonElement>('#album-actions button')].find(
+      (button) => button.textContent === 'Share',
+    )!
     share.click()
     await tick()
     expect(document.querySelector<HTMLElement>('.album-view')!.inert).toBe(true)
@@ -1265,7 +1688,9 @@ describe('review regressions', () => {
     expect(document.querySelector<HTMLElement>('.album-view')!.inert).toBe(false)
     menu.click()
     await tick()
-    const visualizer = [...document.querySelectorAll<HTMLButtonElement>('#album-actions button')].find(button => button.textContent === 'Visualizer')!
+    const visualizer = [...document.querySelectorAll<HTMLButtonElement>('#album-actions button')].find(
+      (button) => button.textContent === 'Visualizer',
+    )!
     visualizer.click()
     await tick()
     expect(document.querySelector<HTMLElement>('.album-view')!.inert).toBe(true)
@@ -1292,7 +1717,9 @@ describe('review regressions', () => {
     const favorite = document.querySelector<HTMLButtonElement>('.album-view [aria-label="Add to favorites"]')!
     favorite.click()
     await tick()
-    expect(document.querySelector('.album-view [aria-label="Remove from favorites"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(
+      document.querySelector('.album-view [aria-label="Remove from favorites"]')?.getAttribute('aria-pressed'),
+    ).toBe('true')
     document.querySelector<HTMLButtonElement>('.album-view .track-add')!.click()
     await tick()
     expect(player.queue).toHaveLength(2)
@@ -1301,79 +1728,148 @@ describe('review regressions', () => {
     library.mode = 'albums'
   })
   it('moves the album title into the top row once the heading scrolls away, and counts hours', async () => {
-    session.api = api({ getAlbum: vi.fn(async () => ok({ album: { song: Array.from({ length: 40 }, (_, i) => child(`song-${i}`, `Song ${i}`)) } })) });
-    render(CollectionDetails, { tile: { ...tile, title: 'Long Album' }, onclose: () => {} }); await tick();
-    await vi.waitFor(() => expect(document.querySelectorAll('.album-view .track-row').length).toBe(40));
-    expect(document.querySelector('.album-count')?.textContent).toContain('40 songs • 2 hr 0 min');
-    expect(document.querySelector('.compact-title')).toBeNull();
+    session.api = api({
+      getAlbum: vi.fn(async () =>
+        ok({ album: { song: Array.from({ length: 40 }, (_, i) => child(`song-${i}`, `Song ${i}`)) } }),
+      ),
+    })
+    render(CollectionDetails, { tile: { ...tile, title: 'Long Album' }, onclose: () => {} })
+    await tick()
+    await vi.waitFor(() => expect(document.querySelectorAll('.album-view .track-row').length).toBe(40))
+    expect(document.querySelector('.album-count')?.textContent).toContain('40 songs • 2 hr 0 min')
+    expect(document.querySelector('.compact-title')).toBeNull()
     // the list scrolls on desktop and the whole view on phone; the test viewport may be either
-    const content = [...document.querySelectorAll<HTMLElement>('.album-view, .album-content')].find(element => element.scrollHeight > element.clientHeight)!;
-    content.scrollTop = 600; content.dispatchEvent(new Event('scroll')); await tick();
-    expect(content.scrollTop).toBeGreaterThan(0);
-    expect(document.querySelector('.compact-title')?.textContent).toBe('Long Album');
-    content.scrollTop = 0; content.dispatchEvent(new Event('scroll')); await tick();
-    await vi.waitFor(() => expect(document.querySelector('.compact-title')).toBeNull()); // it drops back out of the row
-  });
+    const content = [...document.querySelectorAll<HTMLElement>('.album-view, .album-content')].find(
+      (element) => element.scrollHeight > element.clientHeight,
+    )!
+    content.scrollTop = 600
+    content.dispatchEvent(new Event('scroll'))
+    await tick()
+    expect(content.scrollTop).toBeGreaterThan(0)
+    expect(document.querySelector('.compact-title')?.textContent).toBe('Long Album')
+    content.scrollTop = 0
+    content.dispatchEvent(new Event('scroll'))
+    await tick()
+    await vi.waitFor(() => expect(document.querySelector('.compact-title')).toBeNull()) // it drops back out of the row
+  })
   it('lets the real Settings modal own focus above Queue and restores the queue control', async () => {
-    play([track]);
-    render(Queue, { onclose: () => {}, options: createRawSnippet(() => ({ render: () => '<div></div>' })) }); await tick();
-    const opener = document.querySelector<HTMLButtonElement>('.now-playing button')!;
-    opener.focus();
-    const onclose = vi.fn();
-    const settings = render(Settings, { coversOnly: false, motion: false, onclose }); await tick();
-    const dialog = document.querySelector<HTMLDialogElement>('dialog.settings-dialog')!;
-    expect(dialog.open).toBe(true); expect(dialog.contains(document.activeElement)).toBe(true);
-    const close = dialog.querySelector<HTMLButtonElement>('[aria-label="Close settings"]')!;
-    close.focus(); expect(document.activeElement).toBe(close);
-    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    await vi.waitFor(() => expect(onclose).toHaveBeenCalledOnce());
-    await settings.unmount(); await tick();
-    expect(document.activeElement).toBe(opener);
-  });
+    play([track])
+    render(Queue, { onclose: () => {}, options: createRawSnippet(() => ({ render: () => '<div></div>' })) })
+    await tick()
+    const opener = document.querySelector<HTMLButtonElement>('.now-playing button')!
+    opener.focus()
+    const onclose = vi.fn()
+    const settings = render(Settings, { coversOnly: false, motion: false, onclose })
+    await tick()
+    const dialog = document.querySelector<HTMLDialogElement>('dialog.settings-dialog')!
+    expect(dialog.open).toBe(true)
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    const close = dialog.querySelector<HTMLButtonElement>('[aria-label="Close settings"]')!
+    close.focus()
+    expect(document.activeElement).toBe(close)
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(onclose).toHaveBeenCalledOnce())
+    await settings.unmount()
+    await tick()
+    expect(document.activeElement).toBe(opener)
+  })
   it('keeps the scan buttons owned by a pending start until a poll that began after it answers, and a failed start releases them', async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers()
     try {
-      const statuses: ReturnType<typeof deferred<ReturnType<typeof ok>>>[] = [];
-      const start = deferred<ReturnType<typeof ok>>(), failing = deferred<ReturnType<typeof ok>>();
-      const startScan = vi.fn((args: { fullScan: boolean }) => (args.fullScan ? failing : start).promise);
-      session.api = api({ startScan, getScanStatus: vi.fn(() => { const poll = deferred<ReturnType<typeof ok>>(); statuses.push(poll); return poll.promise; }) });
-      library.scan = { scanning: false, count: 0, checked: false, error: '', pending: false, startError: '' };
-      desktop.status = { phase: 'ready', error: '', onboarding: false, url: '', username: '', password: '', frame: true, build: { version: '0', channel: '', commit: '', branch: '', builtAt: '', runUrl: '' },
-        profile: { name: 'default', label: 'Default', directory: '/data', existing: false } as DesktopStatus['profile'], musicFolder: '/music', musicFolders: ['/music'], defaultMusicFolder: '/music', defaultMusicFolderAvailable: true, source: 'folder', canCopy: false };
-      vi.stubGlobal('desktop', { profiles: vi.fn(async () => []) });
-      const idle = (poll: (typeof statuses)[number], count = 0) => { poll.resolve(ok({ scanStatus: { scanning: false, count, lastScan: '1' } })); };
-      const stop = watchScan();
-      await vi.advanceTimersByTimeAsync(1000); idle(statuses[0]); await tick();
-      let view = render(LibraryFolders, {}); await tick();
-      const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.library-folders button')].find(b => b.textContent?.trim() === label)!;
-      const blocked = () => [button('Scan for changes').getAttribute('aria-disabled'), button('Full rescan').getAttribute('aria-disabled')];
-      expect(blocked()).toEqual(['false', 'false']);
-      button('Scan for changes').focus(); button('Scan for changes').click(); await tick();
-      expect(startScan).toHaveBeenCalledWith({ fullScan: false });
-      expect(blocked()).toEqual(['true', 'true']); expect(document.activeElement).toBe(button('Scan for changes')); // owned, and focus stays
-      button('Full rescan').click(); await tick();
-      expect(startScan).toHaveBeenCalledOnce(); // no second start while one is pending
-      await vi.advanceTimersByTimeAsync(1000); // a poll begins while the start is still pending
-      start.resolve(ok({})); await tick();
-      idle(statuses[1]); await tick(); // that poll answers idle after the start resolved: it began before, so it proves nothing
-      expect(blocked()).toEqual(['true', 'true']);
-      await view.unmount(); view = render(LibraryFolders, {}); await tick(); // closing and reopening Settings keeps the ownership
-      expect(blocked()).toEqual(['true', 'true']);
-      const status = () => document.querySelector('.library-folders .setting-state')!;
-      expect(status().textContent).toBe('Starting a scan…');
-      expect(status().getBoundingClientRect().height).toBeGreaterThan(0); // the line is reserved, so the sections below never move
-      await vi.advanceTimersByTimeAsync(1000); statuses[2].reject(new Error('boom')); await tick(); // a failing poll says why the wait goes on
-      expect(status().textContent).toBe('Cannot check music indexing: boom'); expect(status().getAttribute('role')).toBe('alert');
-      await vi.advanceTimersByTimeAsync(1000); idle(statuses[3], 3); await tick(); // the first poll that began after the start answers: a quick scan already finished
-      expect(status().textContent).toBe('');
-      expect(blocked()).toEqual(['false', 'false']);
-      button('Full rescan').click(); await tick();
-      expect(startScan).toHaveBeenLastCalledWith({ fullScan: true }); expect(blocked()).toEqual(['true', 'true']);
-      failing.reject(new Error('start timed out')); await tick(); await tick();
-      expect(status().textContent).toBe('The scan could not start: start timed out');
-      expect(blocked()).toEqual(['false', 'false']); // a failed start releases the buttons without waiting for a poll
-      await view.unmount(); view = render(LibraryFolders, {}); await tick(); // the reason survives closing Settings, like the ownership
-      expect(status().textContent).toBe('The scan could not start: start timed out');
+      const statuses: ReturnType<typeof deferred<ReturnType<typeof ok>>>[] = []
+      const start = deferred<ReturnType<typeof ok>>(),
+        failing = deferred<ReturnType<typeof ok>>()
+      const startScan = vi.fn((args: { fullScan: boolean }) => (args.fullScan ? failing : start).promise)
+      session.api = api({
+        startScan,
+        getScanStatus: vi.fn(() => {
+          const poll = deferred<ReturnType<typeof ok>>()
+          statuses.push(poll)
+          return poll.promise
+        }),
+      })
+      library.scan = { scanning: false, count: 0, checked: false, error: '', pending: false, startError: '' }
+      desktop.status = {
+        phase: 'ready',
+        error: '',
+        onboarding: false,
+        url: '',
+        username: '',
+        password: '',
+        frame: true,
+        build: { version: '0', channel: '', commit: '', branch: '', builtAt: '', runUrl: '' },
+        profile: { name: 'default', label: 'Default', directory: '/data', existing: false } as DesktopStatus['profile'],
+        musicFolder: '/music',
+        musicFolders: ['/music'],
+        defaultMusicFolder: '/music',
+        defaultMusicFolderAvailable: true,
+        source: 'folder',
+        canCopy: false,
+      }
+      vi.stubGlobal('desktop', { profiles: vi.fn(async () => []) })
+      const idle = (poll: (typeof statuses)[number], count = 0) => {
+        poll.resolve(ok({ scanStatus: { scanning: false, count, lastScan: '1' } }))
+      }
+      const stop = watchScan()
+      await vi.advanceTimersByTimeAsync(1000)
+      idle(statuses[0])
+      await tick()
+      let view = render(LibraryFolders, {})
+      await tick()
+      const button = (label: string) =>
+        [...document.querySelectorAll<HTMLButtonElement>('.library-folders button')].find(
+          (b) => b.textContent?.trim() === label,
+        )!
+      const blocked = () => [
+        button('Scan for changes').getAttribute('aria-disabled'),
+        button('Full rescan').getAttribute('aria-disabled'),
+      ]
+      expect(blocked()).toEqual(['false', 'false'])
+      button('Scan for changes').focus()
+      button('Scan for changes').click()
+      await tick()
+      expect(startScan).toHaveBeenCalledWith({ fullScan: false })
+      expect(blocked()).toEqual(['true', 'true'])
+      expect(document.activeElement).toBe(button('Scan for changes')) // owned, and focus stays
+      button('Full rescan').click()
+      await tick()
+      expect(startScan).toHaveBeenCalledOnce() // no second start while one is pending
+      await vi.advanceTimersByTimeAsync(1000) // a poll begins while the start is still pending
+      start.resolve(ok({}))
+      await tick()
+      idle(statuses[1])
+      await tick() // that poll answers idle after the start resolved: it began before, so it proves nothing
+      expect(blocked()).toEqual(['true', 'true'])
+      await view.unmount()
+      view = render(LibraryFolders, {})
+      await tick() // closing and reopening Settings keeps the ownership
+      expect(blocked()).toEqual(['true', 'true'])
+      const status = () => document.querySelector('.library-folders .setting-state')!
+      expect(status().textContent).toBe('Starting a scan…')
+      expect(status().getBoundingClientRect().height).toBeGreaterThan(0) // the line is reserved, so the sections below never move
+      await vi.advanceTimersByTimeAsync(1000)
+      statuses[2].reject(new Error('boom'))
+      await tick() // a failing poll says why the wait goes on
+      expect(status().textContent).toBe('Cannot check music indexing: boom')
+      expect(status().getAttribute('role')).toBe('alert')
+      await vi.advanceTimersByTimeAsync(1000)
+      idle(statuses[3], 3)
+      await tick() // the first poll that began after the start answers: a quick scan already finished
+      expect(status().textContent).toBe('')
+      expect(blocked()).toEqual(['false', 'false'])
+      button('Full rescan').click()
+      await tick()
+      expect(startScan).toHaveBeenLastCalledWith({ fullScan: true })
+      expect(blocked()).toEqual(['true', 'true'])
+      failing.reject(new Error('start timed out'))
+      await tick()
+      await tick()
+      expect(status().textContent).toBe('The scan could not start: start timed out')
+      expect(blocked()).toEqual(['false', 'false']) // a failed start releases the buttons without waiting for a poll
+      await view.unmount()
+      view = render(LibraryFolders, {})
+      await tick() // the reason survives closing Settings, like the ownership
+      expect(status().textContent).toBe('The scan could not start: start timed out')
       await vi.advanceTimersByTimeAsync(1000)
       statuses[4].resolve(ok({ scanStatus: { scanning: true, count: 3, lastScan: '3' } }))
       await tick()
@@ -1384,10 +1880,13 @@ describe('review regressions', () => {
       idle(statuses[5], 4)
       await tick()
       expect(status().textContent).toBe('')
-      await view.unmount();
-      stop(); desktop.status = null;
-    } finally { vi.useRealTimers(); }
-  });
+      await view.unmount()
+      stop()
+      desktop.status = null
+    } finally {
+      vi.useRealTimers()
+    }
+  })
   it('keeps a new account scan requested before the watcher notices the account change', async () => {
     const POLL_MS = 1000
     vi.useFakeTimers()
@@ -1412,7 +1911,10 @@ describe('review regressions', () => {
       await tick()
       await vi.advanceTimersByTimeAsync(POLL_MS)
       expect(library.scan.pending).toBe(false)
-    } finally { stop(); vi.useRealTimers() }
+    } finally {
+      stop()
+      vi.useRealTimers()
+    }
   })
   it('drops an old account scan and ignores its late failure while a new account owns the buttons', async () => {
     const POLL_MS = 1000
@@ -1439,64 +1941,115 @@ describe('review regressions', () => {
       await tick()
       await vi.advanceTimersByTimeAsync(POLL_MS)
       expect(library.scan.pending).toBe(false)
-    } finally { stop(); vi.useRealTimers() }
+    } finally {
+      stop()
+      vi.useRealTimers()
+    }
   })
   it('previews a Dig drag without reranking until release and keeps keyboard control immediate', async () => {
-    dig.mood = 50; dig.energy = 50; dig.moodOn = false;
-    render(DigPanel, { matches: 1, total: 1, tagged: 1, onrandom: () => {} }); await tick();
-    const map = document.querySelector<HTMLButtonElement>('.mood-map')!;
-    vi.spyOn(map, 'setPointerCapture').mockImplementation(() => {});
-    const bounds = map.getBoundingClientRect();
-    const event = (type: string, x: number) => new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, clientX: bounds.left + bounds.width * x, clientY: bounds.top + bounds.height * .2 });
-    map.dispatchEvent(event('pointerdown', .6));
-    map.dispatchEvent(event('pointermove', .8));
-    await new Promise(requestAnimationFrame); await tick();
-    expect(dig.mood).toBe(50); expect(dig.energy).toBe(50);
-    expect((map.querySelector('.point') as HTMLElement).style.left).toBe('80%');
-    map.dispatchEvent(event('pointerup', .8)); await tick();
-    expect(dig.mood).toBe(80); expect(dig.energy).toBe(80);
-    map.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); await tick();
-    expect(dig.mood).toBe(75);
-    dig.mood = 50; dig.energy = 50; dig.moodOn = false;
-  });
+    dig.mood = 50
+    dig.energy = 50
+    dig.moodOn = false
+    render(DigPanel, { matches: 1, total: 1, tagged: 1, onrandom: () => {} })
+    await tick()
+    const map = document.querySelector<HTMLButtonElement>('.mood-map')!
+    vi.spyOn(map, 'setPointerCapture').mockImplementation(() => {})
+    const bounds = map.getBoundingClientRect()
+    const event = (type: string, x: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        pointerId: 1,
+        button: 0,
+        clientX: bounds.left + bounds.width * x,
+        clientY: bounds.top + bounds.height * 0.2,
+      })
+    map.dispatchEvent(event('pointerdown', 0.6))
+    map.dispatchEvent(event('pointermove', 0.8))
+    await new Promise(requestAnimationFrame)
+    await tick()
+    expect(dig.mood).toBe(50)
+    expect(dig.energy).toBe(50)
+    expect((map.querySelector('.point') as HTMLElement).style.left).toBe('80%')
+    map.dispatchEvent(event('pointerup', 0.8))
+    await tick()
+    expect(dig.mood).toBe(80)
+    expect(dig.energy).toBe(80)
+    map.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    await tick()
+    expect(dig.mood).toBe(75)
+    dig.mood = 50
+    dig.energy = 50
+    dig.moodOn = false
+  })
   it('restores shortcut focus to the still-interactive Queue', async () => {
-    render(Queue, { onclose: () => {}, options: createRawSnippet(() => ({ render: () => '<div></div>' })) });
-    await tick();
-    const opener = document.querySelector<HTMLButtonElement>('.now-playing button')!;
-    opener.focus();
-    const help = document.createElement('button'); document.body.append(help);
+    render(Queue, { onclose: () => {}, options: createRawSnippet(() => ({ render: () => '<div></div>' })) })
+    await tick()
+    const opener = document.querySelector<HTMLButtonElement>('.now-playing button')!
+    opener.focus()
+    const help = document.createElement('button')
+    document.body.append(help)
     try {
-      const restore = restoreFocusOnClose(help, opener);
-      player.shortcutsOpen = true; await tick();
-      expect(document.querySelector<HTMLElement>('.now-playing')!.inert).toBe(false);
-      help.focus();
-      player.shortcutsOpen = false; restore(); help.remove(); await tick();
-      expect(document.querySelector<HTMLElement>('.now-playing')!.inert).toBe(false);
-      expect(document.activeElement).toBe(opener);
-    } finally { player.shortcutsOpen = false; help.remove(); }
-  });
+      const restore = restoreFocusOnClose(help, opener)
+      player.shortcutsOpen = true
+      await tick()
+      expect(document.querySelector<HTMLElement>('.now-playing')!.inert).toBe(false)
+      help.focus()
+      player.shortcutsOpen = false
+      restore()
+      help.remove()
+      await tick()
+      expect(document.querySelector<HTMLElement>('.now-playing')!.inert).toBe(false)
+      expect(document.activeElement).toBe(opener)
+    } finally {
+      player.shortcutsOpen = false
+      help.remove()
+    }
+  })
   it('leaves playback and Queue controls available under non-modal shortcuts', async () => {
-    const bar = document.createElement('div');
-    const playback = document.createElement('button'); bar.append(playback); document.body.append(bar);
+    const bar = document.createElement('div')
+    const playback = document.createElement('button')
+    bar.append(playback)
+    document.body.append(bar)
     try {
-      render(Queue, { onclose: () => {}, options: createRawSnippet(() => ({ render: () => '<div></div>' })) });
-      await tick();
-      const overlay = document.querySelector<HTMLElement>('.now-playing')!;
-      playback.focus(); expect(document.activeElement).toBe(playback);
-      player.shortcutsOpen = true; await tick(); expect(overlay.inert).toBe(false);
-      const close = overlay.querySelector<HTMLButtonElement>('button')!;
-      close.focus(); expect(document.activeElement).toBe(close);
-      player.shortcutsOpen = false; await tick(); expect(overlay.inert).toBe(false);
-      close.focus(); expect(document.activeElement).toBe(close);
-    } finally { player.shortcutsOpen = false; bar.remove(); }
-  });
+      render(Queue, { onclose: () => {}, options: createRawSnippet(() => ({ render: () => '<div></div>' })) })
+      await tick()
+      const overlay = document.querySelector<HTMLElement>('.now-playing')!
+      playback.focus()
+      expect(document.activeElement).toBe(playback)
+      player.shortcutsOpen = true
+      await tick()
+      expect(overlay.inert).toBe(false)
+      const close = overlay.querySelector<HTMLButtonElement>('button')!
+      close.focus()
+      expect(document.activeElement).toBe(close)
+      player.shortcutsOpen = false
+      await tick()
+      expect(overlay.inert).toBe(false)
+      close.focus()
+      expect(document.activeElement).toBe(close)
+    } finally {
+      player.shortcutsOpen = false
+      bar.remove()
+    }
+  })
   for (const finish of ['tap', 'cancel'] as const) {
     it(`keeps an idle album Play target uncovered through a touch ${finish}`, async () => {
       const IDLE_TIMEOUT_MS = 2500
       const ALBUM_COUNT = 40
-      session.api = api({ getAlbumList2: vi.fn(async () => ok({ albumList2: {
-        album: Array.from({ length: ALBUM_COUNT }, (_, index) => ({ id: String(index), name: `Album ${index}`, artist: 'Artist', songCount: 1 })),
-      } })) })
+      session.api = api({
+        getAlbumList2: vi.fn(async () =>
+          ok({
+            albumList2: {
+              album: Array.from({ length: ALBUM_COUNT }, (_, index) => ({
+                id: String(index),
+                name: `Album ${index}`,
+                artist: 'Artist',
+                songCount: 1,
+              })),
+            },
+          }),
+        ),
+      })
       toolbar.mode = 'library'
       toolbar.selecting = false
       player.view = ''
@@ -1520,7 +2073,8 @@ describe('review regressions', () => {
         const bounds = button.getBoundingClientRect()
         const point = { clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2 }
         expect(button.contains(document.elementFromPoint(point.clientX, point.clientY))).toBe(true)
-        const pointer = (type: string) => new PointerEvent(type, { ...point, bubbles: true, pointerType: 'touch', pointerId: 1, isPrimary: true })
+        const pointer = (type: string) =>
+          new PointerEvent(type, { ...point, bubbles: true, pointerType: 'touch', pointerId: 1, isPrimary: true })
         button.dispatchEvent(pointer('pointerdown'))
         button.dispatchEvent(pointer('pointermove'))
         await tick()
@@ -1532,43 +2086,70 @@ describe('review regressions', () => {
           button.click()
           await vi.waitFor(() => expect(player.playing).toBe(true))
           expect(player.index).toBe(0)
-          expect(player.queue.slice(0, 2).map(track => track.playbackOrigin?.id)).toEqual(
-            [...document.querySelectorAll('.tile[data-collection-id]')].slice(0, 2).map(tile => tile.getAttribute('data-collection-id')))
+          expect(player.queue.slice(0, 2).map((track) => track.playbackOrigin?.id)).toEqual(
+            [...document.querySelectorAll('.tile[data-collection-id]')]
+              .slice(0, 2)
+              .map((tile) => tile.getAttribute('data-collection-id')),
+          )
           expect(browse.classList.contains('hidden')).toBe(false)
         } else {
           await tick()
           expect(player.queue).toHaveLength(0)
           expect(browse.classList.contains('hidden')).toBe(true)
         }
-      } finally { cleanup(); vi.useRealTimers() }
+      } finally {
+        cleanup()
+        vi.useRealTimers()
+      }
     })
   }
-  for (const [shortcut, init] of [['/', {}], ['k', { ctrlKey: true }]] as const) {
+  for (const [shortcut, init] of [
+    ['/', {}],
+    ['k', { ctrlKey: true }],
+  ] as const) {
     it(`returns Escape from search opened with ${shortcut} in details to the opening tile`, async () => {
-      session.api = api({ getAlbumList2: vi.fn(async () => ok({ albumList2: { album: [{ id: 'a', name: 'Album', artist: 'Artist', songCount: 1 }] } })) });
-      render(App);
-      await vi.waitFor(() => expect(document.querySelector('.tile')).not.toBeNull());
-      const opener = document.querySelector<HTMLButtonElement>('.tile')!;
-      opener.focus(); opener.click();
-      await vi.waitFor(() => expect(document.activeElement?.closest('.album-view')).not.toBeNull());
-      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: shortcut, bubbles: true, cancelable: true, ...init }));
-      await vi.waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Search library'));
-      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-      await tick();
-      expect(document.activeElement).toBe(document.querySelector('.tile'));
-    });
+      session.api = api({
+        getAlbumList2: vi.fn(async () =>
+          ok({ albumList2: { album: [{ id: 'a', name: 'Album', artist: 'Artist', songCount: 1 }] } }),
+        ),
+      })
+      render(App)
+      await vi.waitFor(() => expect(document.querySelector('.tile')).not.toBeNull())
+      const opener = document.querySelector<HTMLButtonElement>('.tile')!
+      opener.focus()
+      opener.click()
+      await vi.waitFor(() => expect(document.activeElement?.closest('.album-view')).not.toBeNull())
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: shortcut, bubbles: true, cancelable: true, ...init }),
+      )
+      await vi.waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Search library'))
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      )
+      await tick()
+      expect(document.activeElement).toBe(document.querySelector('.tile'))
+    })
   }
   it('keeps the queue and the playing track when a spotify track cannot start yet', () => {
-    play([track], 0);
-    const before = player.queue.map(t => t.queueEntryId);
-    spotify.connected = true; spotify.deviceId = '';
-    const spotifyTrack: Track = { id: 'spotify:track:abc', rawId: 'abc', source: 'spotify', title: 'S', cover: '', available: true, catalogRef: { kind: 'spotify', id: 'abc' } } as Track;
-    expect(play([spotifyTrack], 0)).toBe(-1);
-    expect(player.queue.map(t => t.queueEntryId)).toEqual(before);
-    expect(player.error).toMatch(/Spotify/);
-    spotify.connected = false;
-  });
-});
+    play([track], 0)
+    const before = player.queue.map((t) => t.queueEntryId)
+    spotify.connected = true
+    spotify.deviceId = ''
+    const spotifyTrack: Track = {
+      id: 'spotify:track:abc',
+      rawId: 'abc',
+      source: 'spotify',
+      title: 'S',
+      cover: '',
+      available: true,
+      catalogRef: { kind: 'spotify', id: 'abc' },
+    } as Track
+    expect(play([spotifyTrack], 0)).toBe(-1)
+    expect(player.queue.map((t) => t.queueEntryId)).toEqual(before)
+    expect(player.error).toMatch(/Spotify/)
+    spotify.connected = false
+  })
+})
 
 it('unifies playlists and scopes the wall by source until disconnect', async () => {
   const local = { ...tile, id: 'local:playlist:list', kind: 'playlist' as const }
@@ -1584,7 +2165,7 @@ it('unifies playlists and scopes the wall by source until disconnect', async () 
   }
   async function choose(label: string) {
     await open('Source')
-    const option = options().find(item => item.textContent?.includes(label))!
+    const option = options().find((item) => item.textContent?.includes(label))!
     option.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }))
     await vi.waitFor(() => expect(options()).toHaveLength(0))
   }
@@ -1593,11 +2174,17 @@ it('unifies playlists and scopes the wall by source until disconnect', async () 
     await tick()
     await open('Collection type')
     expect(options()).toHaveLength(2)
-    expect(options().map(item => item.textContent).join(' ')).not.toContain('Spotify')
-    document.querySelector<HTMLInputElement>('[aria-label="Collection type"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(
+      options()
+        .map((item) => item.textContent)
+        .join(' '),
+    ).not.toContain('Spotify')
+    document
+      .querySelector<HTMLInputElement>('[aria-label="Collection type"]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     toolbar.mode = 'filters'
     await vi.waitFor(() => expect(options()).toHaveLength(0))
-    const ids = () => browseItems().map(item => item.id)
+    const ids = () => browseItems().map((item) => item.id)
     await choose('Spotify')
     expect(ids()).toEqual([remote.id])
     await choose('Kept')
@@ -1637,7 +2224,12 @@ it('cancels the scrub preview when the queue occurrence changes', async () => {
 
 it('scopes a generated Spotify playlist sleeve to the connected account and shares it with unillustrated tracks', async () => {
   const playlist: Collection = {
-    ...tile, id: 'spotify:playlist:liked', rawId: 'liked', source: 'spotify', kind: 'playlist', title: 'Liked Songs',
+    ...tile,
+    id: 'spotify:playlist:liked',
+    rawId: 'liked',
+    source: 'spotify',
+    kind: 'playlist',
+    title: 'Liked Songs',
   }
   const account = crypto.randomUUID()
   const previous = spotify.account
@@ -1670,12 +2262,19 @@ it('scopes a generated Spotify playlist sleeve to the connected account and shar
   }
 })
 
-const fixtureCover = (width: number) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${width}"/>`)}`
+const fixtureCover = (width: number) =>
+  `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${width}"/>`)}`
 
 it('restores the upgraded Spotify image after a failed remix', async () => {
   const thumb = fixtureCover(30)
   const cover = fixtureCover(240)
-  const playlist = { ...tile, source: 'spotify' as const, kind: 'playlist' as const, id: 'spotify:playlist:upgrade', cover: thumb }
+  const playlist = {
+    ...tile,
+    source: 'spotify' as const,
+    kind: 'playlist' as const,
+    id: 'spotify:playlist:upgrade',
+    cover: thumb,
+  }
   const previous = spotify.account
   spotify.account = crypto.randomUUID()
   spotify.connected = true
@@ -1683,7 +2282,9 @@ it('restores the upgraded Spotify image after a failed remix', async () => {
   try {
     render(CollectionDetails, { tile: playlist, onclose: () => {} })
     await vi.waitFor(() => expect(document.querySelector<HTMLImageElement>('img.detail-cover')?.src).toBe(cover))
-    vi.spyOn(Worker.prototype, 'postMessage').mockImplementationOnce(() => { throw new Error('Unavailable') })
+    vi.spyOn(Worker.prototype, 'postMessage').mockImplementationOnce(() => {
+      throw new Error('Unavailable')
+    })
     document.querySelector<HTMLButtonElement>('.remix')!.click()
     const art = () => document.querySelector<HTMLImageElement>('.generated img')!
     await vi.waitFor(() => expect(art()?.src).toBe(cover))
@@ -1701,7 +2302,13 @@ it('upgrades only matching playlist art and shows the playing album in the mini 
   const thumb = fixtureCover(30)
   const cover = fixtureCover(240)
   const custom = fixtureCover(120)
-  const playlist = { ...tile, source: 'spotify' as const, kind: 'playlist' as const, id: 'spotify:playlist:a', cover: thumb }
+  const playlist = {
+    ...tile,
+    source: 'spotify' as const,
+    kind: 'playlist' as const,
+    id: 'spotify:playlist:a',
+    cover: thumb,
+  }
   const song = { ...track, album: 'Fixture album', cover, coverVariants: [thumb] }
   spotify.connected = true
   vi.stubGlobal('musicSpotify', { library: async () => ({ tracks: [song] }) })

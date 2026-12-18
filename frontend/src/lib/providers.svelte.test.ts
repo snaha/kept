@@ -10,19 +10,32 @@ const fixtures = vi.hoisted(() => {
   const events: string[] = []
   function fixture(id: string) {
     const status = (connected: boolean) => ({
-      connected, account: id, error: '', clientId: '', deviceName: '', deviceId: '',
+      connected,
+      account: id,
+      error: '',
+      clientId: '',
+      deviceName: '',
+      deviceId: '',
       info: { name: id, devices: false, search: true, open: false },
     })
     const album: Collection = {
-      id: `plugin:${id}:album:shared`, rawId: 'shared', kind: 'album', source: `plugin:${id}`,
-      title: 'Test album', count: 1, sub: '', cover: '', available: true,
+      id: `plugin:${id}:album:shared`,
+      rawId: 'shared',
+      kind: 'album',
+      source: `plugin:${id}`,
+      title: 'Test album',
+      count: 1,
+      sub: '',
+      cover: '',
+      available: true,
     }
     const song = { id: 'song', title: 'Test song', artist: '', album: '', duration: 1 }
     return {
       status: async () => status(true),
       disconnect: async () => status(false),
       onChange: () => () => {},
-      library: async ({ kind }: { kind: string }) => kind === 'album' ? { tracks: [song] } : { collections: kind === 'albums' ? [album] : [] },
+      library: async ({ kind }: { kind: string }) =>
+        kind === 'album' ? { tracks: [song] } : { collections: kind === 'albums' ? [album] : [] },
       search: vi.fn(async () => [song]),
       command: async (action: string) => {
         events.push(`${id}:${action}`)
@@ -96,7 +109,7 @@ test('confirmed removal retires active playback and hides only the removed provi
   const dispose = initProviders(mountCollections)
   try {
     await vi.waitFor(() => expect(library.tiles).toHaveLength(2))
-    const first = library.tiles.find(tile => tile.source === 'plugin:first')!
+    const first = library.tiles.find((tile) => tile.source === 'plugin:first')!
     const provider = providerFor(first.source)!
     play(await songsOf(first))
     await vi.waitFor(() => expect(player.playing).toBe(true))
@@ -104,7 +117,7 @@ test('confirmed removal retires active playback and hides only the removed provi
     expect(fixtures.events.at(-1)).toBe('first:pause')
     expect(player.playing).toBe(false)
     expect(installedProviders()).not.toContain(provider)
-    expect(library.tiles.map(tile => tile.source)).toEqual(['plugin:second'])
+    expect(library.tiles.map((tile) => tile.source)).toEqual(['plugin:second'])
   } finally {
     dispose()
     disposePlayback()

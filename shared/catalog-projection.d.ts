@@ -1,5 +1,14 @@
 import type { EntityRef, JsonValue, ScanTags } from './catalog'
-import type { AlbumView, AssetView, CatalogAlbum, CatalogAlbumDetail, CatalogArtist, CatalogSearchKind, CatalogSort, CatalogTrack } from './catalog'
+import type {
+  AlbumView,
+  AssetView,
+  CatalogAlbum,
+  CatalogAlbumDetail,
+  CatalogArtist,
+  CatalogSearchKind,
+  CatalogSort,
+  CatalogTrack,
+} from './catalog'
 
 export type ProjectedAlbum = Omit<CatalogAlbumDetail, 'version'>
 export type SearchRow = { kind: 'album' | 'track'; id: string; albumId: string; title: string; artist: string }
@@ -16,7 +25,12 @@ export function sortKey(text: unknown): string
 export function searchTerms(text: unknown): string[]
 export function ftsQuery(terms: readonly string[]): string
 export function matchesTerms(terms: readonly string[], ...texts: unknown[]): boolean
-export function projectAlbum(view: AlbumView, assetOf: (assetId: string) => Pick<AssetView, 'duration' | 'fields' | 'availability' | 'playbackLinks'>, locks: readonly string[], addedAt: number): ProjectedAlbum
+export function projectAlbum(
+  view: AlbumView,
+  assetOf: (assetId: string) => Pick<AssetView, 'duration' | 'fields' | 'availability' | 'playbackLinks'>,
+  locks: readonly string[],
+  addedAt: number,
+): ProjectedAlbum
 export function albumSummary(album: ProjectedAlbum, version: number): CatalogAlbum
 export function albumDetail(album: ProjectedAlbum, version: number): CatalogAlbumDetail
 export function isConnected(track: { availability: string }): boolean
@@ -28,6 +42,17 @@ export function isScanTags(tags: unknown): tags is ScanTags
 export const SONG_TAGS: readonly ['year', 'genre', 'bpm', 'composer', 'comment']
 export const NO_VALUE: ''
 export function isNewReading(latest: JsonValue | undefined, value: JsonValue): boolean
-export function bestCopyTags(copies: readonly { tags?: ScanTags; path?: string; track?: number }[]): { title?: string; artist?: string }
-export function tagObservations(files: readonly { assetId: string; tags?: ScanTags; path?: string; track?: number }[], albumOf: (assetId: string) => string | undefined): { subject: EntityRef; field: string; value: JsonValue }[]
-export function normalSearch(request: unknown): { terms: string[]; kinds: readonly CatalogSearchKind[]; limit: number; offset: number }
+export function bestCopyTags(copies: readonly { tags?: ScanTags; path?: string; track?: number }[]): {
+  title?: string
+  artist?: string
+}
+export function tagObservations(
+  files: readonly { assetId: string; tags?: ScanTags; path?: string; track?: number }[],
+  albumOf: (assetId: string) => string | undefined,
+): { subject: EntityRef; field: string; value: JsonValue }[]
+export function normalSearch(request: unknown): {
+  terms: string[]
+  kinds: readonly CatalogSearchKind[]
+  limit: number
+  offset: number
+}

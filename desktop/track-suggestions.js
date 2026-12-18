@@ -30,7 +30,16 @@ export async function commitSuggestion(job, result, store, now = Date.now) {
   // Kept before the answer is judged: a song that was retitled meanwhile still sounds the same.
   if (result?.heard?.length) await store.storeSoundMatches({ entries: result.heard, now: now() })
   if (!result?.candidates) return { status: 'skipped' }
-  const stored = await store.storeSuggestions({ assetId: job.payload.assetId, sourceId: job.payload.sourceId, query: result.query, candidates: result.candidates, fetchedAt: now(), issued: job.payload.issued, places: result.places, album: result.album })
+  const stored = await store.storeSuggestions({
+    assetId: job.payload.assetId,
+    sourceId: job.payload.sourceId,
+    query: result.query,
+    candidates: result.candidates,
+    fetchedAt: now(),
+    issued: job.payload.issued,
+    places: result.places,
+    album: result.album,
+  })
   if (stored.status === 'stale') throw new Error('The track changed while its suggestions were being fetched')
   return stored
 }
@@ -46,13 +55,22 @@ export function createTrackSuggestions({ store, enqueue, folders = () => [], sou
     return planSuggestions({ entries, fields, now: now(), online, sound: soundAllowed && sound?.() !== undefined })
   }
   const ask = (assetId, { due, query }) => {
-    const roots = Object.fromEntries(folders().map(folder => [folderSourceId(folder), folder]))
+    const roots = Object.fromEntries(folders().map((folder) => [folderSourceId(folder), folder]))
     const issued = issue()
-    return enqueue(due.map(sourceId => ({ class: SUGGEST_CLASS, subject: suggestionSubject(assetId, sourceId), priority: SUGGEST_PRIORITY, payload: { assetId, sourceId, query, issued, roots } })))
+    return enqueue(
+      due.map((sourceId) => ({
+        class: SUGGEST_CLASS,
+        subject: suggestionSubject(assetId, sourceId),
+        priority: SUGGEST_PRIORITY,
+        payload: { assetId, sourceId, query, issued, roots },
+      })),
+    )
   }
   return {
     // The same hook for a reader that asks for nothing: what is kept.
-    async kept(request) { return { candidates: (await planOf(request)).served, refreshing: false } },
+    async kept(request) {
+      return { candidates: (await planOf(request)).served, refreshing: false }
+    },
     // Asks what is due and answers with the IDs of the jobs, to wait for.
     async refresh({ assetId, fields }) {
       const plan = await planOf({ assetId, fields })
@@ -66,7 +84,9 @@ export function createTrackSuggestions({ store, enqueue, folders = () => [], sou
         try {
           await ask(assetId, plan)
           refreshing = true
-        } catch { /* the kept answers are still shown */ }
+        } catch {
+          /* the kept answers are still shown */
+        }
       }
       return { candidates: plan.served, refreshing }
     },

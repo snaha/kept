@@ -30,12 +30,12 @@ const SECONDS_PER_MINUTE = 60
 const MAJOR_PROFILE = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
 const MINOR_PROFILE = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
 
-const hzToMel = hz => 2595 * Math.log10(1 + hz / 700)
-const melToHz = mel => 700 * (10 ** (mel / 2595) - 1)
-const mean = values => values.reduce((sum, value) => sum + value, 0) / Math.max(values.length, 1)
-const std = values => {
+const hzToMel = (hz) => 2595 * Math.log10(1 + hz / 700)
+const melToHz = (mel) => 700 * (10 ** (mel / 2595) - 1)
+const mean = (values) => values.reduce((sum, value) => sum + value, 0) / Math.max(values.length, 1)
+const std = (values) => {
   const m = mean(values)
-  return Math.sqrt(mean(values.map(value => (value - m) ** 2)))
+  return Math.sqrt(mean(values.map((value) => (value - m) ** 2)))
 }
 
 function correlation(a, b) {
@@ -56,10 +56,13 @@ export function createDsp(sampleRate) {
   const fft = createFft(N_FFT)
   const window = hannWindow(N_FFT)
   const binHz = sampleRate / N_FFT
-  const bin = hz => Math.round(hz / binHz)
+  const bin = (hz) => Math.round(hz / binHz)
   const frameRate = sampleRate / HOP
 
-  const melEdges = Array.from({ length: N_MEL + 2 }, (_, i) => melToHz((hzToMel(sampleRate / 2) * i) / (N_MEL + 1)) / binHz)
+  const melEdges = Array.from(
+    { length: N_MEL + 2 },
+    (_, i) => melToHz((hzToMel(sampleRate / 2) * i) / (N_MEL + 1)) / binHz,
+  )
   const melFilters = Array.from({ length: N_MEL }, (_, m) => {
     const [lo, mid, hi] = [melEdges[m], melEdges[m + 1], melEdges[m + 2]]
     const first = Math.ceil(lo)
@@ -67,7 +70,9 @@ export function createDsp(sampleRate) {
     for (let b = first; b < hi && b < N_BINS; b++) weights.push(b < mid ? (b - lo) / (mid - lo) : (hi - b) / (hi - mid))
     return { first, weights }
   })
-  const dct = Array.from({ length: N_MFCC }, (_, k) => Array.from({ length: N_MEL }, (_, m) => Math.cos((Math.PI * k * (m + 0.5)) / N_MEL)))
+  const dct = Array.from({ length: N_MFCC }, (_, k) =>
+    Array.from({ length: N_MEL }, (_, m) => Math.cos((Math.PI * k * (m + 0.5)) / N_MEL)),
+  )
   const chromaOfBin = new Int8Array(N_BINS).fill(-1)
   for (let b = bin(CHROMA_BAND_HZ[0]); b <= bin(CHROMA_BAND_HZ[1]); b++) {
     const midi = Math.round(A4_MIDI + N_CHROMA * Math.log2((b * binHz) / A4_HZ))
@@ -78,7 +83,19 @@ export function createDsp(sampleRate) {
   function frames(samples) {
     const count = Math.floor((samples.length - N_FFT) / HOP) + 1
     const power = new Float64Array(N_BINS)
-    const out = { rmsDb: [], zcr: [], centroid: [], rolloff: [], flatness: [], highRatio: [], lowRatio: [], voiceBand: [], onset: [], mfcc: [], chroma: new Float64Array(N_CHROMA) }
+    const out = {
+      rmsDb: [],
+      zcr: [],
+      centroid: [],
+      rolloff: [],
+      flatness: [],
+      highRatio: [],
+      lowRatio: [],
+      voiceBand: [],
+      onset: [],
+      mfcc: [],
+      chroma: new Float64Array(N_CHROMA),
+    }
     let previousMel
     for (let f = 0; f < count; f++) {
       const frame = samples.subarray(f * HOP, f * HOP + N_FFT)
@@ -130,13 +147,13 @@ export function createDsp(sampleRate) {
       out.highRatio.push(high / (total + EPSILON))
       out.lowRatio.push(low / (total + EPSILON))
       out.voiceBand.push(Math.log(voice + EPSILON))
-      out.mfcc.push(dct.map(row => row.reduce((sum, weight, m) => sum + weight * logMel[m], 0)))
+      out.mfcc.push(dct.map((row) => row.reduce((sum, weight, m) => sum + weight * logMel[m], 0)))
     }
     return out
   }
 
   function autocorrelation(onset, minLag, maxLag) {
-    const centred = onset.map(value => value - mean(onset))
+    const centred = onset.map((value) => value - mean(onset))
     const energy = centred.reduce((sum, value) => sum + value * value, 0) + EPSILON
     const result = new Float64Array(maxLag + 1)
     for (let lag = minLag; lag <= maxLag; lag++) {
@@ -150,8 +167,8 @@ export function createDsp(sampleRate) {
   /** Share of the voice-band envelope's variance that sits at syllabic rates (2–8 Hz). */
   function syllabicModulation(envelope) {
     if (envelope.length < frameRate * 2) return 0
-    const centred = envelope.map(value => value - mean(envelope))
-    const variance = mean(centred.map(value => value * value)) + EPSILON
+    const centred = envelope.map((value) => value - mean(envelope))
+    const variance = mean(centred.map((value) => value * value)) + EPSILON
     let band = 0
     for (let hz = SYLLABIC_BAND_HZ[0]; hz <= SYLLABIC_BAND_HZ[1]; hz += 0.5) {
       let re = 0
@@ -168,7 +185,7 @@ export function createDsp(sampleRate) {
   /** Track summary from its excerpts. Scalar names are stable; `mfccMean`/`mfccStd` are vectors. */
   function analyse(excerpts) {
     const parts = excerpts.map(frames)
-    const all = key => parts.flatMap(part => part[key])
+    const all = (key) => parts.flatMap((part) => part[key])
     const minLag = Math.floor((frameRate * SECONDS_PER_MINUTE) / TEMPO_RANGE_BPM[1])
     const maxLag = Math.ceil((frameRate * SECONDS_PER_MINUTE) / TEMPO_RANGE_BPM[0])
     const acf = new Float64Array(maxLag + 1)
@@ -201,7 +218,10 @@ export function createDsp(sampleRate) {
     let major = 0
     for (let shift = 0; shift < N_CHROMA; shift++) {
       const rotated = chroma.map((_, i) => chroma[(i + shift) % N_CHROMA])
-      for (const [profile, isMajor] of [[MAJOR_PROFILE, 1], [MINOR_PROFILE, 0]]) {
+      for (const [profile, isMajor] of [
+        [MAJOR_PROFILE, 1],
+        [MINOR_PROFILE, 0],
+      ]) {
         const r = correlation(rotated, profile)
         if (r > keyStrength) {
           keyStrength = r
@@ -211,7 +231,7 @@ export function createDsp(sampleRate) {
     }
     const rmsDb = all('rmsDb')
     const mfcc = all('mfcc')
-    const mfccColumn = k => mfcc.map(row => row[k])
+    const mfccColumn = (k) => mfcc.map((row) => row[k])
     return {
       loudnessDb: mean(rmsDb),
       dynamicsDb: std(rmsDb),
@@ -228,7 +248,7 @@ export function createDsp(sampleRate) {
       tempoStrength,
       keyStrength,
       major,
-      syllabicModulation: mean(parts.map(part => syllabicModulation(part.voiceBand))),
+      syllabicModulation: mean(parts.map((part) => syllabicModulation(part.voiceBand))),
       mfccMean: Array.from({ length: N_MFCC }, (_, k) => mean(mfccColumn(k))),
       mfccStd: Array.from({ length: N_MFCC }, (_, k) => std(mfccColumn(k))),
     }

@@ -15,7 +15,12 @@ const PRIVATE_FILE = 0o600
 export function createSoundSettings({ directory, safeStorage, client, fpcalc, check = checkSoundKey }) {
   const file = path.join(directory, SOUND_FILE)
   const read = () => {
-    try { const { key } = JSON.parse(readFileSync(file, 'utf8')); return typeof key === 'string' ? key : undefined } catch { return undefined }
+    try {
+      const { key } = JSON.parse(readFileSync(file, 'utf8'))
+      return typeof key === 'string' ? key : undefined
+    } catch {
+      return undefined
+    }
   }
   // Decrypted once: a job asks for it every time it starts.
   let opened
@@ -23,14 +28,23 @@ export function createSoundSettings({ directory, safeStorage, client, fpcalc, ch
     const cipher = read()
     if (!cipher) return undefined
     if (opened?.cipher !== cipher) {
-      try { opened = { cipher, key: safeStorage.decryptString(Buffer.from(cipher, 'base64')) } } catch { return undefined }
+      try {
+        opened = { cipher, key: safeStorage.decryptString(Buffer.from(cipher, 'base64')) }
+      } catch {
+        return undefined
+      }
     }
     return opened.key
   }
   const available = Boolean(client && fpcalc)
   const status = () => {
     const { ok, reason } = secretStorage(safeStorage)
-    return { available, hasKey: available && keyOf() !== undefined, canStoreKey: ok, ...ok ? {} : { storeKeyReason: reason } }
+    return {
+      available,
+      hasKey: available && keyOf() !== undefined,
+      canStoreKey: ok,
+      ...(ok ? {} : { storeKeyReason: reason }),
+    }
   }
   return {
     status,
@@ -45,11 +59,14 @@ export function createSoundSettings({ directory, safeStorage, client, fpcalc, ch
       if (!available) throw new Error('This version of Kept cannot recognise songs by their sound.')
       if (!storage.ok) throw new Error(storage.reason)
       const typed = typeof key === 'string' ? key.trim() : ''
-      if (!USER_KEY.test(typed)) throw new Error('That does not look like an AcoustID key. Copy it from acoustid.org/api-key.')
+      if (!USER_KEY.test(typed))
+        throw new Error('That does not look like an AcoustID key. Copy it from acoustid.org/api-key.')
       await check({ client, key: typed })
       mkdirSync(directory, { recursive: true, mode: PRIVATE_DIRECTORY })
       const temporary = `${file}.${process.pid}.tmp`
-      writeFileSync(temporary, JSON.stringify({ key: safeStorage.encryptString(typed).toString('base64') }), { mode: PRIVATE_FILE })
+      writeFileSync(temporary, JSON.stringify({ key: safeStorage.encryptString(typed).toString('base64') }), {
+        mode: PRIVATE_FILE,
+      })
       renameSync(temporary, file)
       return status()
     },

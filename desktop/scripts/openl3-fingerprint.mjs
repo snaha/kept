@@ -22,11 +22,12 @@ const PROBES = {
     let state = PROBE_SEED
     return () => {
       state = Math.imul(state, LCG_MULTIPLIER) + LCG_INCREMENT
-      return -(state >>> HIGH_BYTE_SHIFT) * MEL_RANGE_DB / BYTE_VALUES
+      return (-(state >>> HIGH_BYTE_SHIFT) * MEL_RANGE_DB) / BYTE_VALUES
     }
   },
-  'low-band': mels => index => Math.floor(index / MEL_FRAMES) < mels / LOW_BAND_DIVISOR ? LOW_BAND_DB : -MEL_RANGE_DB,
-  'time-step': () => index => index % MEL_FRAMES < MEL_FRAMES / 2 ? LOUD_STEP_DB : -MEL_RANGE_DB,
+  'low-band': (mels) => (index) =>
+    Math.floor(index / MEL_FRAMES) < mels / LOW_BAND_DIVISOR ? LOW_BAND_DB : -MEL_RANGE_DB,
+  'time-step': () => (index) => (index % MEL_FRAMES < MEL_FRAMES / 2 ? LOUD_STEP_DB : -MEL_RANGE_DB),
 }
 
 export async function openl3Fingerprint(bytes, mels) {
@@ -64,7 +65,9 @@ export async function verifyOpenl3Fingerprint(bytes, mels, expected) {
       const reference = expected[name][component]
       const tolerance = ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * Math.abs(reference)
       if (Math.abs(value - reference) > tolerance) {
-        throw new Error(`Embedding component ${component} for ${name}: expected ${reference} ± ${tolerance}, got ${value}`)
+        throw new Error(
+          `Embedding component ${component} for ${name}: expected ${reference} ± ${tolerance}, got ${value}`,
+        )
       }
     }
   }

@@ -1,6 +1,6 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
-import { mainHarness, until } from './tests/main-harness.mjs';
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mainHarness, until } from './tests/main-harness.mjs'
 import { featuresFromArgv } from './feature-argument.js'
 import { mkdir, mkdtemp, readdir, readlink, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -23,7 +23,9 @@ test('the renderer’s first Spotify status waits for the profile client ID', as
     await until(() => state.windows[0].url === 'app://music/', 'Library document did not load')
     const request = state.handlers.get('spotify:status')(state.event())
     let response
-    void request.then(result => { response = result })
+    void request.then((result) => {
+      response = result
+    })
     await new Promise(setImmediate)
     assert.equal(response, undefined, 'status is still waiting for the saved settings')
     state.spotifyConfig.resolve()
@@ -31,20 +33,33 @@ test('the renderer’s first Spotify status waits for the profile client ID', as
     assert.equal(value.clientId, clientId)
     assert.equal(featuresFromArgv(state.windows[0].options.webPreferences.additionalArguments).has('spotify'), true)
     const page = { kind: 'albums', offset: 0 }
-    assert.deepEqual(await state.handlers.get('spotify:library')(state.event(), page), { value: { collections: [], next: undefined } })
+    assert.deepEqual(await state.handlers.get('spotify:library')(state.event(), page), {
+      value: { collections: [], next: undefined },
+    })
     assert.equal(value.connected, false)
-  } finally { await dispose() }
+  } finally {
+    await dispose()
+  }
 })
 
 test('Spotify stays out of a profile that has not turned it on', async () => {
-  for (const [features, enabled] of [[undefined, false], [{ spotify: false }, false], [{ spotify: true }, false]]) {
+  for (const [features, enabled] of [
+    [undefined, false],
+    [{ spotify: false }, false],
+    [{ spotify: true }, false],
+  ]) {
     const { state, dispose } = await mainHarness({ features })
     try {
       state.finishMigration()
       await until(() => state.windows[0]?.url === 'app://music/', 'Library document did not load')
       assert.equal(state.handlers.has('spotify:status'), enabled, JSON.stringify(features))
-      assert.equal(featuresFromArgv(state.windows[0].options.webPreferences.additionalArguments).has('spotify'), enabled)
-    } finally { await dispose() }
+      assert.equal(
+        featuresFromArgv(state.windows[0].options.webPreferences.additionalArguments).has('spotify'),
+        enabled,
+      )
+    } finally {
+      await dispose()
+    }
   }
 })
 
@@ -82,98 +97,128 @@ test('frontend contains malformed paths and file errors without stopping the des
     assert.equal((await state.invoke('status')).value.phase, 'ready')
     assert.equal(state.stopped, undefined)
     assert.equal(state.children[0].exitCode, null)
-    assert.equal(state.children[0].options.env.ND_ADDRESS, '0.0.0.0', 'the phone can reach the shared library on the home network')
+    assert.equal(
+      state.children[0].options.env.ND_ADDRESS,
+      '0.0.0.0',
+      'the phone can reach the shared library on the home network',
+    )
     const { env } = state.children[0].options
     assert.equal(env.ND_ENABLEEXTERNALSERVICES, 'false', 'the bundled server never calls out')
-    for (const key of ['ND_LASTFM_ENABLED', 'ND_DEEZER_ENABLED', 'ND_LISTENBRAINZ_ENABLED', 'ND_PLUGINS_ENABLED', 'ND_ENABLEINSIGHTSCOLLECTOR']) assert.equal(env[key], 'false', key)
+    for (const key of [
+      'ND_LASTFM_ENABLED',
+      'ND_DEEZER_ENABLED',
+      'ND_LISTENBRAINZ_ENABLED',
+      'ND_PLUGINS_ENABLED',
+      'ND_ENABLEINSIGHTSCOLLECTOR',
+    ])
+      assert.equal(env[key], 'false', key)
     assert.doesNotMatch(`${env.ND_COVERARTPRIORITY} ${env.ND_ARTISTARTPRIORITY}`, /external/, 'no external art sources')
-  } finally { await dispose() }
+  } finally {
+    await dispose()
+  }
 })
 
 for (const migrationError of [undefined, new Error('fixture import unavailable')]) {
   test(`main shows a window before ${migrationError ? 'failed' : 'successful'} storage import and remains usable`, async () => {
-    const { state, dispose } = await mainHarness({ migrationError });
+    const { state, dispose } = await mainHarness({ migrationError })
     try {
-      assert.deepEqual(state.trace.at(-1), ['migrate', true], 'a visible window exists while import is pending');
-      assert.equal(state.windows[0].url, 'app://music/__music_starting');
+      assert.deepEqual(state.trace.at(-1), ['migrate', true], 'a visible window exists while import is pending')
+      assert.equal(state.windows[0].url, 'app://music/__music_starting')
       assert.equal(state.appName, 'Kept')
-      state.finishMigration();
-      await until(() => state.windows[0].url === 'app://music/', 'Library document did not load after migration');
-      const { value: status } = await state.invoke('status');
-      assert.equal(status.phase, 'setup');
-      assert.equal(Boolean(status.warning), Boolean(migrationError));
-      assert.equal(state.fatal, undefined);
-      assert.equal(state.stopped, undefined);
-      const { value } = await state.invoke('start', { source: 'empty' });
-      assert.equal(value.phase, 'ready', 'an import error must not prevent local library startup');
-    } finally { await dispose(); }
-  });
+      state.finishMigration()
+      await until(() => state.windows[0].url === 'app://music/', 'Library document did not load after migration')
+      const { value: status } = await state.invoke('status')
+      assert.equal(status.phase, 'setup')
+      assert.equal(Boolean(status.warning), Boolean(migrationError))
+      assert.equal(state.fatal, undefined)
+      assert.equal(state.stopped, undefined)
+      const { value } = await state.invoke('start', { source: 'empty' })
+      assert.equal(value.phase, 'ready', 'an import error must not prevent local library startup')
+    } finally {
+      await dispose()
+    }
+  })
 }
 
 test('main retry after a server exit closes the prior HTTP server and database before reusing saved ports', async () => {
-  const { state, dispose } = await mainHarness();
+  const { state, dispose } = await mainHarness()
   try {
     const data = path.join(state.profile.directory, 'navidrome')
     const oldCredentials = { username: 'admin', password: 'fixture-admin', sharePassword: 'fixture-library' }
     await mkdir(data, { recursive: true })
     await writeFile(path.join(data, 'credentials.json'), JSON.stringify(oldCredentials))
-    state.finishMigration();
-    const { value: initial } = await state.invoke('start', { source: 'empty' });
-    assert.equal(initial.phase, 'ready');
+    state.finishMigration()
+    const { value: initial } = await state.invoke('start', { source: 'empty' })
+    assert.equal(initial.phase, 'ready')
     assert.equal(initial.share.password, oldCredentials.sharePassword)
     assert.ok(initial.share.controlSecret)
     assert.notEqual(initial.share.controlSecret, oldCredentials.sharePassword)
     assert.notEqual(initial.share.controlSecret, oldCredentials.password)
-    assert.equal((await fetch(`http://127.0.0.1:${initial.share.webPort}`)).status, 200);
-    const child = state.children[0];
-    child.exitCode = 1;
-    child.emit('exit', 1, null);
-    assert.equal((await state.invoke('status')).value.phase, 'error');
-    const { value: retry } = await state.invoke('start');
-    assert.equal(retry.phase, 'ready');
-    assert.equal(retry.share.webPort, initial.share.webPort, 'old frontend server must not force a new share port');
-    assert.equal(retry.share.port, initial.share.port);
+    assert.equal((await fetch(`http://127.0.0.1:${initial.share.webPort}`)).status, 200)
+    const child = state.children[0]
+    child.exitCode = 1
+    child.emit('exit', 1, null)
+    assert.equal((await state.invoke('status')).value.phase, 'error')
+    const { value: retry } = await state.invoke('start')
+    assert.equal(retry.phase, 'ready')
+    assert.equal(retry.share.webPort, initial.share.webPort, 'old frontend server must not force a new share port')
+    assert.equal(retry.share.port, initial.share.port)
     assert.equal(retry.share.controlSecret, initial.share.controlSecret)
-    assert.equal(state.databases[0].closed, true);
-    assert.equal(state.databases[1].closed, undefined);
-    const history = state.handlers.get('music-history:list');
-    assert.deepEqual(await history(state.event(), { scope: 'desktop:admin' }), { databaseId: 1 }, 'history IPC belongs to the replacement worker');
-    const write = state.handlers.get('music-history:write');
+    assert.equal(state.databases[0].closed, true)
+    assert.equal(state.databases[1].closed, undefined)
+    const history = state.handlers.get('music-history:list')
+    assert.deepEqual(
+      await history(state.event(), { scope: 'desktop:admin' }),
+      { databaseId: 1 },
+      'history IPC belongs to the replacement worker',
+    )
+    const write = state.handlers.get('music-history:write')
     // The mocked worker accepts contents here; contracts/store tests establish
     // full rejection there. Main must only validate this request's envelope.
-    assert.deepEqual(await write(state.event(), { scope: 'desktop:admin', contexts: [{}], entries: [{}] }), { databaseId: 1 }, 'snapshot validation belongs to the worker, not the UI thread');
-    assert.equal((await fetch(`http://127.0.0.1:${retry.share.webPort}`)).status, 200);
-  } finally { await dispose(); }
-});
+    assert.deepEqual(
+      await write(state.event(), { scope: 'desktop:admin', contexts: [{}], entries: [{}] }),
+      { databaseId: 1 },
+      'snapshot validation belongs to the worker, not the UI thread',
+    )
+    assert.equal((await fetch(`http://127.0.0.1:${retry.share.webPort}`)).status, 200)
+  } finally {
+    await dispose()
+  }
+})
 
 test('main cleans up a partially completed start and trusted IPC rejects subframes', async () => {
-  const { state, dispose } = await mainHarness();
+  const { state, dispose } = await mainHarness()
   try {
-    state.finishMigration();
-    state.saveError = new Error('fixture profile write failure');
-    const failed = await state.invoke('start', { source: 'empty' });
-    assert.match(failed.error, /profile write failure/);
-    assert.equal(state.databases[0].closed, true);
-    assert.equal(state.children[0].exitCode, 0);
-    const saved = (await state.invoke('status')).value.share;
-    await assert.rejects(fetch(`http://127.0.0.1:${saved.webPort}`), /fetch failed/);
-    const { value: ready } = await state.invoke('start');
-    assert.equal(ready.phase, 'ready');
-    assert.equal(ready.share.webPort, saved.webPort);
-    const status = state.handlers.get('desktop:status');
-    assert.equal((await status(state.event('app://music/?view=queue#history'))).value.phase, 'ready');
-    await assert.rejects(status(state.event('https://music/')), /only in Kept/);
-    const subframe = state.event();
-    subframe.senderFrame = { url: 'app://music/' };
-    await assert.rejects(status(subframe), /only in Kept/);
-  } finally { await dispose(); }
-});
+    state.finishMigration()
+    state.saveError = new Error('fixture profile write failure')
+    const failed = await state.invoke('start', { source: 'empty' })
+    assert.match(failed.error, /profile write failure/)
+    assert.equal(state.databases[0].closed, true)
+    assert.equal(state.children[0].exitCode, 0)
+    const saved = (await state.invoke('status')).value.share
+    await assert.rejects(fetch(`http://127.0.0.1:${saved.webPort}`), /fetch failed/)
+    const { value: ready } = await state.invoke('start')
+    assert.equal(ready.phase, 'ready')
+    assert.equal(ready.share.webPort, saved.webPort)
+    const status = state.handlers.get('desktop:status')
+    assert.equal((await status(state.event('app://music/?view=queue#history'))).value.phase, 'ready')
+    await assert.rejects(status(state.event('https://music/')), /only in Kept/)
+    const subframe = state.event()
+    subframe.senderFrame = { url: 'app://music/' }
+    await assert.rejects(status(subframe), /only in Kept/)
+  } finally {
+    await dispose()
+  }
+})
 
 test('a launch that cannot pick a profile keeps Electron out of the default Kept folder', async () => {
   const { state, dispose } = await mainHarness({ launchFailure: 'Kept could not finish moving its data' })
   try {
     assert.equal(state.fatal, 'Kept could not finish moving its data')
-    assert.ok(state.paths.userData?.startsWith(path.join(os.tmpdir(), 'kept-launch-')), 'Electron stores this launch in a throwaway folder')
+    assert.ok(
+      state.paths.userData?.startsWith(path.join(os.tmpdir(), 'kept-launch-')),
+      'Electron stores this launch in a throwaway folder',
+    )
     assert.equal(state.paths.sessionData, state.paths.userData)
   } finally {
     await dispose()
@@ -188,29 +233,47 @@ test('the catalog opens with the profile, answers only trusted and valid request
     const [catalog] = state.catalogs
     assert.equal(catalog.file, path.join(state.profile.directory, 'library.sqlite'))
     assert.deepEqual(state.trace.at(-1), ['migrate', true], 'the catalog is reachable before the storage import ends')
-    assert.deepEqual(await call('consent', state.event()), { value: { 'online-lookups': 'not-asked', acoustid: 'not-asked' } })
+    assert.deepEqual(await call('consent', state.event()), {
+      value: { 'online-lookups': 'not-asked', acoustid: 'not-asked' },
+    })
     assert.deepEqual(await call('albums', state.event()), { value: { albums: {} } })
     await assert.rejects(call('consent', state.event('https://example.com/')), /only in Kept/)
-    assert.deepEqual(await call('set-trait', state.event(), { providerAlbumId: 'album', trait: 'tempo', value: 1 }), { error: 'Invalid catalog request' })
-    assert.deepEqual(await call('set-consent', state.event(), { consent: 'online-lookups', value: 'granted' }), { value: {} })
+    assert.deepEqual(await call('set-trait', state.event(), { providerAlbumId: 'album', trait: 'tempo', value: 1 }), {
+      error: 'Invalid catalog request',
+    })
+    assert.deepEqual(await call('set-consent', state.event(), { consent: 'online-lookups', value: 'granted' }), {
+      value: {},
+    })
     const [method, request] = catalog.calls.at(-1)
-    assert.deepEqual([method, request.consent, request.value, Number.isSafeInteger(request.decidedAt)], ['setConsent', 'online-lookups', 'granted', true])
+    assert.deepEqual(
+      [method, request.consent, request.value, Number.isSafeInteger(request.decidedAt)],
+      ['setConsent', 'online-lookups', 'granted', true],
+    )
     assert.equal(state.interruptedAfter, undefined)
-    assert.deepEqual(await call('set-consent', state.event(), { consent: 'online-lookups', value: 'denied' }), { value: {} })
+    assert.deepEqual(await call('set-consent', state.event(), { consent: 'online-lookups', value: 'denied' }), {
+      value: {},
+    })
     assert.equal(state.interruptedAfter[0], 'setConsent')
     assert.equal(state.interruptedAfter[1].value, 'denied')
     const writes = catalog.calls.length
-    assert.deepEqual(await call('set-consent', state.event(), { consent: 'spotify', value: 'granted' }), { error: 'Invalid catalog request' })
+    assert.deepEqual(await call('set-consent', state.event(), { consent: 'spotify', value: 'granted' }), {
+      error: 'Invalid catalog request',
+    })
     assert.equal(catalog.calls.length, writes, 'the window cannot grant Spotify consent')
     const notifications = []
-    state.windows[0].webContents.send = channel => notifications.push(channel)
+    state.windows[0].webContents.send = (channel) => notifications.push(channel)
     state.publishRepair()
     state.publishRepair()
     await until(() => notifications.includes('catalog:changed'), 'repairs refresh the window')
-    assert.deepEqual(notifications.filter(channel => channel === 'catalog:changed'), ['catalog:changed'])
+    assert.deepEqual(
+      notifications.filter((channel) => channel === 'catalog:changed'),
+      ['catalog:changed'],
+    )
     assert.equal(state.handlers.has('catalog:ingestScan'), false)
     assert.equal(catalog.closed, undefined)
-  } finally { await dispose() }
+  } finally {
+    await dispose()
+  }
   assert.equal(state.catalogs[0].closed, true)
 })
 
@@ -228,7 +291,9 @@ test('a paused analysis stays paused on the next launch, and only the window may
     assert.deepEqual(state.pauses, [true, false], 'neither the bad value nor the stranger reached the worker')
     assert.deepEqual(await call('restart', state.event()), { value: { tracks: 0 } })
     assert.equal(state.restarts, 1)
-  } finally { await dispose() }
+  } finally {
+    await dispose()
+  }
 })
 
 test('invalid analysis preferences fall back to unpaused and can be replaced', async () => {
@@ -241,7 +306,9 @@ test('invalid analysis preferences fall back to unpaused and can be replaced', a
       assert.ok((await state.handlers.get('analysis:pause')(state.event(), true)).value)
       const settings = path.join(state.profile.directory, 'analysis.json')
       assert.deepEqual(JSON.parse(readFileSync(settings, 'utf8')), { paused: true })
-    } finally { await dispose() }
+    } finally {
+      await dispose()
+    }
   }
 })
 
@@ -263,13 +330,18 @@ test('a failed pause save preserves the worker and saved choice and analysis IPC
 
     state.restartError = new Error('fixture replacement sweep failed')
     assert.deepEqual(await state.handlers.get('analysis:restart')(event), { error: 'fixture replacement sweep failed' })
-  } finally { await dispose() }
+  } finally {
+    await dispose()
+  }
 })
 
 test('music folders are added and removed while the app keeps running', async () => {
   const base = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'kept-main-folders-')))
-  const [music, drive, unplugged] = ['Music', 'Drive', 'Unplugged'].map(name => path.join(base, name))
-  for (const folder of [music, drive]) { await mkdir(folder); await writeFile(path.join(folder, 'song.flac'), '') }
+  const [music, drive, unplugged] = ['Music', 'Drive', 'Unplugged'].map((name) => path.join(base, name))
+  for (const folder of [music, drive]) {
+    await mkdir(folder)
+    await writeFile(path.join(folder, 'song.flac'), '')
+  }
   const { state, dispose } = await mainHarness({ musicFolders: [music, unplugged] })
   try {
     state.finishMigration()
@@ -277,13 +349,20 @@ test('music folders are added and removed while the app keeps running', async ()
     assert.equal(error, undefined, 'a drive that is not connected does not keep Kept from starting')
     assert.deepEqual(ready.folderStates, { [music]: 'connected', [unplugged]: 'disconnected' })
     const { env } = state.children[0].options
-    const linked = async () => (await Promise.all((await readdir(env.ND_MUSICFOLDER)).map(name => readlink(path.join(env.ND_MUSICFOLDER, name))))).sort()
+    const linked = async () =>
+      (
+        await Promise.all(
+          (await readdir(env.ND_MUSICFOLDER)).map((name) => readlink(path.join(env.ND_MUSICFOLDER, name))),
+        )
+      ).sort()
     assert.deepEqual(await linked(), [music, unplugged])
     state.chosen = drive
     assert.equal((await state.invoke('change-folder', 'add')).error, undefined)
     assert.deepEqual(await linked(), [drive, music, unplugged].sort())
     // The folder being played from is out of the library at once, but its files stay reachable until the song changes.
-    const play = songId => { for (const listener of state.listeners.get('jobs:playback')) listener(state.event(), { kind: 'track', songId }) }
+    const play = (songId) => {
+      for (const listener of state.listeners.get('jobs:playback')) listener(state.event(), { kind: 'track', songId })
+    }
     state.songSources = { playing: [folderSourceId(drive)], other: [folderSourceId(music)] }
     play('playing')
     assert.equal((await state.invoke('change-folder', 'remove', drive)).error, undefined)
@@ -303,5 +382,8 @@ test('music folders are added and removed while the app keeps running', async ()
     assert.equal(state.children.length, 1, 'the music server kept running')
     assert.equal(state.children[0].exitCode, null)
     assert.equal(state.windows.length, 1)
-  } finally { await dispose(); await rm(base, { recursive: true, force: true }) }
+  } finally {
+    await dispose()
+    await rm(base, { recursive: true, force: true })
+  }
 })

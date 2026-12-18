@@ -25,7 +25,9 @@ let writeStatus = HTTP_NO_CONTENT
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>(done => { resolve = done })
+  const promise = new Promise<T>((done) => {
+    resolve = done
+  })
   return { promise, resolve }
 }
 
@@ -41,10 +43,13 @@ beforeEach(() => {
   users = []
   writeStatus = HTTP_NO_CONTENT
   requests.length = 0
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
-    requests.push({ url, init })
-    return init.method ? new Response(undefined, { status: writeStatus }) : Response.json(users)
-  }))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init: RequestInit) => {
+      requests.push({ url, init })
+      return init.method ? new Response(undefined, { status: writeStatus }) : Response.json(users)
+    }),
+  )
 })
 afterEach(() => {
   cleanup()
@@ -68,7 +73,12 @@ describe('sharing account authority', () => {
     const write = requests.at(-1)!
     expect(write.url).toBe(`${BASE}/api/user`)
     expect(write.init.method).toBe('POST')
-    expect(JSON.parse(String(write.init.body))).toEqual({ userName: 'share', name: 'Share', password: link.get('p'), isAdmin: false })
+    expect(JSON.parse(String(write.init.body))).toEqual({
+      userName: 'share',
+      name: 'Share',
+      password: link.get('p'),
+      isAdmin: false,
+    })
     expect(link.get('s')).toBe(BASE)
     expect(localStorage.getItem(key())).toBe(link.get('p'))
     expect(write.init.redirect).toBe('error')
@@ -80,7 +90,13 @@ describe('sharing account authority', () => {
     const write = requests.at(-1)!
     expect(write.url).toBe(`${BASE}/api/user/id%2Fwith%2Fslash`)
     expect(write.init.method).toBe('PUT')
-    expect(JSON.parse(String(write.init.body))).toEqual({ ...USER, id: 'id/with/slash', customSetting: 'preserve', password: 'scoped-password', isAdmin: false })
+    expect(JSON.parse(String(write.init.body))).toEqual({
+      ...USER,
+      id: 'id/with/slash',
+      customSetting: 'preserve',
+      password: 'scoped-password',
+      isAdmin: false,
+    })
   })
   it('does not export when the server rejects an account update', async () => {
     users = [USER]
@@ -126,8 +142,16 @@ describe('sharing credential ownership', () => {
   })
   it('exports the desktop LAN link without copying its profile password into browser preferences', async () => {
     const controlSecret = 'fixture-control'
-    const status = vi.fn(async () => ({ url: BASE, username: 'admin', share: { password: PROFILE_PASSWORD, controlSecret, port: SERVER_PORT, webPort: WEB_PORT } }))
-    const catalog = { origin: `http://192.0.2.10:${WEB_PORT}`, server: `http://192.0.2.10:${SERVER_PORT}`, key: 'catalog-only-fixture-key' }
+    const status = vi.fn(async () => ({
+      url: BASE,
+      username: 'admin',
+      share: { password: PROFILE_PASSWORD, controlSecret, port: SERVER_PORT, webPort: WEB_PORT },
+    }))
+    const catalog = {
+      origin: `http://192.0.2.10:${WEB_PORT}`,
+      server: `http://192.0.2.10:${SERVER_PORT}`,
+      key: 'catalog-only-fixture-key',
+    }
     vi.stubGlobal('desktop', {
       status,
       lanShare: async () => catalog,
@@ -152,7 +176,11 @@ describe('sharing credential ownership', () => {
   })
   it('does not send a desktop profile password to a different active server', async () => {
     vi.stubGlobal('desktop', {
-      status: async () => ({ url: BASE, username: 'admin', share: { password: PROFILE_PASSWORD, port: SERVER_PORT, webPort: WEB_PORT } }),
+      status: async () => ({
+        url: BASE,
+        username: 'admin',
+        share: { password: PROFILE_PASSWORD, port: SERVER_PORT, webPort: WEB_PORT },
+      }),
     })
     session.base = 'https://attacker.example'
     await expect(shareLinks()).rejects.toThrow('own library')
@@ -161,7 +189,10 @@ describe('sharing credential ownership', () => {
   })
   it('stops before a write if the account changes while user lookup is pending', async () => {
     const lookup = deferred<Response>()
-    vi.stubGlobal('fetch', vi.fn(() => lookup.promise))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => lookup.promise),
+    )
     const result = shareLinks()
     const rejection = expect(result).rejects.toThrow('cancelled')
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
@@ -211,7 +242,7 @@ describe('home network sharing', () => {
     const link = new URL((await shareLinks()).library)
     expect(link.origin + link.pathname).toBe('https://localhost/library/')
     expect(params(link.href).get('s')).toBe(session.base)
-    expect(requests.every(request => new URL(request.url).protocol === 'https:')).toBe(true)
+    expect(requests.every((request) => new URL(request.url).protocol === 'https:')).toBe(true)
   })
   it('shows the home-network tradeoff alongside the HTTP QR code', async () => {
     vi.mocked(currentPageUrl).mockReturnValue(new URL('http://192.168.1.10/'))
@@ -223,6 +254,8 @@ describe('home network sharing', () => {
   it('does not label an HTTPS link as unencrypted', async () => {
     const view = render(Share, { onclose: vi.fn() })
     await expect.element(view.getByRole('img')).toBeVisible()
-    await expect.element(view.getByText('HTTP is not encrypted on ordinary Wi-Fi.', { exact: false })).not.toBeInTheDocument()
+    await expect
+      .element(view.getByText('HTTP is not encrypted on ordinary Wi-Fi.', { exact: false }))
+      .not.toBeInTheDocument()
   })
 })

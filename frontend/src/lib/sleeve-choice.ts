@@ -15,21 +15,19 @@ export function randomFor(key: string) {
 // Numeric preferences were generated using this exact five-style order.
 const original = ['landscape', 'orbit', 'press', 'jazz', 'exposure'] as const
 export const sleeveStyles = [...original, 'silk'] as const
-export type SleeveStyle = typeof sleeveStyles[number]
+export type SleeveStyle = (typeof sleeveStyles)[number]
 
 export function sleeveChoice(id: string, saved: string) {
   const [counter, name] = saved.split(':')
   const value = Number(counter)
   const version = Number.isSafeInteger(value) && value > 0 ? value : 0
-  const chosen = sleeveStyles.find(style => style === (name === 'prism' ? 'silk' : name))
+  const chosen = sleeveStyles.find((style) => style === (name === 'prism' ? 'silk' : name))
   if (chosen) return { version, style: chosen }
 
   const random = randomFor(id)
   const first = Math.floor(random() * original.length)
   // Give Silk one share of the defaults without remapping the other five shares.
-  const style = !version && random() < 1 / sleeveStyles.length
-    ? 'silk'
-    : original[(first + version) % original.length]
+  const style = !version && random() < 1 / sleeveStyles.length ? 'silk' : original[(first + version) % original.length]
   return { version, style } as const
 }
 

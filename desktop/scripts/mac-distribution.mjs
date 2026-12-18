@@ -18,10 +18,20 @@ export function signingConfiguration(env) {
 export function requireMacDistribution(env) {
   const configuration = signingConfiguration(env)
   const notarized = configuration.developerSigned && configuration.notarizationConfigured
-  const hasNotarizationCredentials = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID', 'APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER', 'APPLE_KEYCHAIN_PROFILE'].some(key => env[key])
+  const hasNotarizationCredentials = [
+    'APPLE_ID',
+    'APPLE_APP_SPECIFIC_PASSWORD',
+    'APPLE_TEAM_ID',
+    'APPLE_API_KEY',
+    'APPLE_API_KEY_ID',
+    'APPLE_API_ISSUER',
+    'APPLE_KEYCHAIN_PROFILE',
+  ].some((key) => env[key])
   const hasSigningCredentials = Boolean(env.CSC_LINK || env.CSC_KEY_PASSWORD || (env.CSC_NAME && env.CSC_NAME !== '-'))
   if (!notarized && (hasSigningCredentials || hasNotarizationCredentials)) {
-    throw new Error('Configure complete signing and notarization credentials, or omit them for an explicitly unnotarized download. Partial credentials cannot fall back to an unnotarized build. See desktop/README.md#macos.')
+    throw new Error(
+      'Configure complete signing and notarization credentials, or omit them for an explicitly unnotarized download. Partial credentials cannot fall back to an unnotarized build. See desktop/README.md#macos.',
+    )
   }
   return configuration
 }

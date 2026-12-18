@@ -10,7 +10,7 @@ import { build } from 'esbuild'
 import { installedAdapters, startAdapter } from './features.js'
 import { featureArgument, featuresFromArgv } from './feature-argument.js'
 
-test('absent and modified modules stay disabled', async t => {
+test('absent and modified modules stay disabled', async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'kept-features-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   assert.equal(installedAdapters(directory).size, 0)
@@ -31,11 +31,25 @@ test('a window learns exactly the features that are on', () => {
 // The preload as it ships: bundled, with Electron replaced by a recorder of what it exposes to the window.
 async function exposedBy(argv) {
   const { outputFiles } = await build({
-    entryPoints: [fileURLToPath(new URL('./preload.js', import.meta.url))], bundle: true, platform: 'node', format: 'cjs', external: ['electron'], write: false,
+    entryPoints: [fileURLToPath(new URL('./preload.js', import.meta.url))],
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    external: ['electron'],
+    write: false,
   })
   const exposed = []
-  const electron = { contextBridge: { exposeInMainWorld: name => exposed.push(name) }, ipcRenderer: { invoke: async () => ({}), on() {}, removeListener() {}, send() {} } }
-  vm.runInNewContext(outputFiles[0].text, { require: () => electron, module: { exports: {} }, exports: {}, process: { argv }, console })
+  const electron = {
+    contextBridge: { exposeInMainWorld: (name) => exposed.push(name) },
+    ipcRenderer: { invoke: async () => ({}), on() {}, removeListener() {}, send() {} },
+  }
+  vm.runInNewContext(outputFiles[0].text, {
+    require: () => electron,
+    module: { exports: {} },
+    exports: {},
+    process: { argv },
+    console,
+  })
   return exposed
 }
 
@@ -47,7 +61,7 @@ test('the preload gives the window a Spotify bridge only when the main process s
   assert.equal((await exposedBy(['electron', featureArgument({ spotify: true })])).includes('musicSpotify'), true)
 })
 
-test('two plugins own separate IDs and shutdown even when a sibling fails initialization', async t => {
+test('two plugins own separate IDs and shutdown even when a sibling fails initialization', async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'kept-providers-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   for (const id of ['one', 'two', 'broken', 'local']) {
@@ -80,7 +94,11 @@ test('two plugins own separate IDs and shutdown even when a sibling fails initia
     assert.equal(collections[0].id, `plugin:${id}:album:same`)
     assert.equal(await operations.command(service, { action: 'play', value: 'same' }), `plugin:${id}`)
     await assert.rejects(operations.library(service, { kind: 'albums', offset: 1 }), /offset/)
-    const limited = { library() { throw Object.assign(new Error('limited'), { retryAfterMs: 1 }) } }
+    const limited = {
+      library() {
+        throw Object.assign(new Error('limited'), { retryAfterMs: 1 })
+      },
+    }
     assert.deepEqual(await operations.library(limited, { kind: 'playlist', offset: 0 }), { retryAfterMs: 1 })
     await dispose()
     await dispose()
@@ -91,13 +109,25 @@ test('capabilities restrict dispatch and multi-device playback needs an identity
   const command = () => 'device'
   const service = {
     capabilities: { seek: false, albums: false, reportsEnd: true },
-    devices: () => [], selectDevice() {}, status: () => ({ connected: true }),
-    connect() {}, disconnect() {}, command, library() { throw new Error('must not dispatch') },
+    devices: () => [],
+    selectDevice() {},
+    status: () => ({ connected: true }),
+    connect() {},
+    disconnect() {},
+    command,
+    library() {
+      throw new Error('must not dispatch')
+    },
     playback: () => ({ trackId: 'same', progress: 1, duration: 1, playing: false, ended: true }),
   }
-  const host = startAdapter('sample', async () => ({
-    manifest: { apiVersion: 1, id: 'sample', name: 'Sample' }, createAdapter: () => service,
-  }), {})
+  const host = startAdapter(
+    'sample',
+    async () => ({
+      manifest: { apiVersion: 1, id: 'sample', name: 'Sample' },
+      createAdapter: () => service,
+    }),
+    {},
+  )
   try {
     const plugin = await host.ready
     const { operations } = host
@@ -127,8 +157,15 @@ test('disposal while initialization is pending cannot publish a ready or failed 
         started.resolve()
         await release.promise
       },
-      connect() {}, disconnect() {}, status() {}, library() {}, command() {}, playback() {},
-      dispose() { disposals++ },
+      connect() {},
+      disconnect() {},
+      status() {},
+      library() {},
+      command() {},
+      playback() {},
+      dispose() {
+        disposals++
+      },
     }),
   })
   const host = startAdapter('pending', load, {})
@@ -144,16 +181,34 @@ test('disposal while initialization is pending cannot publish a ready or failed 
 test('plugin track artwork crosses the bridge only as HTTPS URLs', async () => {
   const cover = 'https://example.invalid/large'
   const thumb = 'https://example.invalid/small'
-  const song = { id: 'song', title: 'Synthetic', albumId: 'record', track: 2, disc: 1, duration: 1, cover, coverVariants: [thumb, 'file:///private'] }
-  const host = startAdapter('sample', async () => ({
-    manifest: { apiVersion: 1, id: 'sample', name: 'Sample' },
-    createAdapter: () => ({
-      status() {}, connect() {}, disconnect() {}, command() {}, playback() {},
-      library: ({ kind }) => kind === 'albums'
-        ? { collections: [{ id: 'record', title: 'Record', genres: [' Genre ', 'Genre', ''], favorite: true }] }
-        : { tracks: [song, { ...song, track: -1, cover: 'file:///private' }] },
+  const song = {
+    id: 'song',
+    title: 'Synthetic',
+    albumId: 'record',
+    track: 2,
+    disc: 1,
+    duration: 1,
+    cover,
+    coverVariants: [thumb, 'file:///private'],
+  }
+  const host = startAdapter(
+    'sample',
+    async () => ({
+      manifest: { apiVersion: 1, id: 'sample', name: 'Sample' },
+      createAdapter: () => ({
+        status() {},
+        connect() {},
+        disconnect() {},
+        command() {},
+        playback() {},
+        library: ({ kind }) =>
+          kind === 'albums'
+            ? { collections: [{ id: 'record', title: 'Record', genres: [' Genre ', 'Genre', ''], favorite: true }] }
+            : { tracks: [song, { ...song, track: -1, cover: 'file:///private' }] },
+      }),
     }),
-  }), {})
+    {},
+  )
   try {
     const { tracks } = await host.operations.library(await host.ready, { kind: 'playlist', id: 'list', offset: 0 })
     assert.equal(tracks[0].cover, cover)
@@ -172,15 +227,26 @@ test('plugin track artwork crosses the bridge only as HTTPS URLs', async () => {
 })
 
 test('plugin cache policy and conditional library responses cross the bridge explicitly', async () => {
-  const start = cache => startAdapter('sample', async () => ({
-    manifest: { apiVersion: 1, id: 'sample', name: 'Sample' },
-    createAdapter: () => ({
-      capabilities: { cache },
-      status: () => ({ connected: true }), connect() {}, disconnect() {}, command() {}, playback() {},
-      library: ({ validator }) => validator ? { unchanged: true }
-        : { validator: 'token', collections: [{ id: 'list', revision: 'v1', title: 'List' }] },
-    }),
-  }), {})
+  const start = (cache) =>
+    startAdapter(
+      'sample',
+      async () => ({
+        manifest: { apiVersion: 1, id: 'sample', name: 'Sample' },
+        createAdapter: () => ({
+          capabilities: { cache },
+          status: () => ({ connected: true }),
+          connect() {},
+          disconnect() {},
+          command() {},
+          playback() {},
+          library: ({ validator }) =>
+            validator
+              ? { unchanged: true }
+              : { validator: 'token', collections: [{ id: 'list', revision: 'v1', title: 'List' }] },
+        }),
+      }),
+      {},
+    )
   const invalid = start({ collectionsMs: -1 })
   await assert.rejects(invalid.ready, /Invalid cache policy/)
   await invalid.dispose()
@@ -193,7 +259,9 @@ test('plugin cache policy and conditional library responses cross the bridge exp
     const page = await host.operations.library(service, request)
     assert.equal(page.collections[0].revision, 'v1')
     assert.equal(page.validator, 'token')
-    assert.deepEqual(await host.operations.library(service, { ...request, validator: page.validator }), { unchanged: true })
+    assert.deepEqual(await host.operations.library(service, { ...request, validator: page.validator }), {
+      unchanged: true,
+    })
     await assert.rejects(host.operations.library({ library: () => ({ unchanged: true }) }, request), /validator/)
   } finally {
     await host.dispose()
@@ -218,15 +286,22 @@ test('settings are scoped to declared toggles and collection visibility survives
       return this.status()
     },
     library: () => ({ collections: [{ id: 'a', title: 'A', hiddenBy: toggle.key }] }),
-    connect() {}, disconnect() {}, command() {}, playback() {},
+    connect() {},
+    disconnect() {},
+    command() {},
+    playback() {},
   }
-  const host = startAdapter('sample', async () => ({
-    manifest: { apiVersion: 1, id: 'sample', name: 'Sample' },
-    createAdapter(context) {
-      assert.equal(context.supportsSettings, true)
-      return service
-    },
-  }), {})
+  const host = startAdapter(
+    'sample',
+    async () => ({
+      manifest: { apiVersion: 1, id: 'sample', name: 'Sample' },
+      createAdapter(context) {
+        assert.equal(context.supportsSettings, true)
+        return service
+      },
+    }),
+    {},
+  )
   try {
     const plugin = await host.ready
     const api = host.operations

@@ -6,9 +6,14 @@ import { WorkerClient } from './worker-client.js'
 export class CatalogDatabase {
   constructor(file) {
     this.client = new WorkerClient(new URL('./catalog-store-worker.js', import.meta.url), { file }, 'Catalog database')
-    const bind = methods => Object.freeze(Object.fromEntries(methods.map(method => [method, request => this.client.call(method, request)])))
+    const bind = (methods) =>
+      Object.freeze(
+        Object.fromEntries(methods.map((method) => [method, (request) => this.client.call(method, request)])),
+      )
     this.service = bind(CATALOG_METHODS)
     this.store = bind(STORE_METHODS)
   }
-  close() { return this.client.close() }
+  close() {
+    return this.client.close()
+  }
 }

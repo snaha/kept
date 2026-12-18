@@ -14,13 +14,13 @@ export class WorkerClient {
       if (error === undefined) request?.resolve(value)
       else request?.reject(new Error(error))
     })
-    const fail = error => {
+    const fail = (error) => {
       this.failure = error
       for (const request of this.pending.values()) request.reject(error)
       this.pending.clear()
     }
     this.worker.on('error', fail)
-    this.worker.on('exit', code => fail(new Error(`${label} worker stopped (${code})`)))
+    this.worker.on('exit', (code) => fail(new Error(`${label} worker stopped (${code})`)))
   }
   call(method, args) {
     if (this.closing) return Promise.reject(new Error(`${this.label} is closing`))
@@ -28,8 +28,9 @@ export class WorkerClient {
     return new Promise((resolve, reject) => {
       const id = ++this.sequence
       this.pending.set(id, { resolve, reject })
-      try { this.worker.postMessage({ id, method, args }) }
-      catch (error) {
+      try {
+        this.worker.postMessage({ id, method, args })
+      } catch (error) {
         this.pending.delete(id)
         reject(error)
       }

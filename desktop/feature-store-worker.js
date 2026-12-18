@@ -11,5 +11,7 @@ parentPort.on('message', ({ id, method, args }) => {
       return
     }
     parentPort.postMessage({ id, value: store.call(method, args) })
-  } catch (error) { parentPort.postMessage({ id, error: error.message }) }
+  } catch (error) {
+    parentPort.postMessage({ id, error: error.message })
+  }
 })

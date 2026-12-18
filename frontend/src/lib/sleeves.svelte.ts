@@ -4,9 +4,9 @@ import type { SleeveStyle } from './sleeve-choice'
 import { coverEditions, disposeChoices, printChoice } from './sleeve-preferences.svelte'
 import SleeveWorker from './sleeve-worker?worker'
 
-export type Sleeve = { id: string, title: string, version: number, style: SleeveStyle, large: boolean, hue?: number }
-type Job = { sleeve: Sleeve, viewers: Set<HTMLImageElement>, priority: boolean, retried?: boolean }
-type Cached = { url: string, viewers: Set<HTMLImageElement> }
+export type Sleeve = { id: string; title: string; version: number; style: SleeveStyle; large: boolean; hue?: number }
+type Job = { sleeve: Sleeve; viewers: Set<HTMLImageElement>; priority: boolean; retried?: boolean }
+type Cached = { url: string; viewers: Set<HTMLImageElement> }
 const SCROLL_SETTLE_MS = 90
 const FAST_SCROLL_FRACTION = 0.12
 let resumeAt = 0
@@ -208,7 +208,7 @@ function request(image: HTMLImageElement, sleeve: Sleeve, priority: boolean, fal
   }
 }
 
-const originals = new WeakMap<HTMLImageElement, { fallback: string, thumbnail: string, originalAlt: string }>()
+const originals = new WeakMap<HTMLImageElement, { fallback: string; thumbnail: string; originalAlt: string }>()
 function showFallback(image: HTMLImageElement, title: string, decodeFailed = false) {
   const sources = originals.get(image)
   const current = image.getAttribute('src')
@@ -228,11 +228,17 @@ function showFallback(image: HTMLImageElement, title: string, decodeFailed = fal
 // its metadata changes. Reuse its visibility without waiting another frame.
 const visibleTiles = new WeakMap<Element, string>()
 const visibility = new WeakMap<Element, (visible: boolean) => void>()
-const observer = new IntersectionObserver(entries => {
+const observer = new IntersectionObserver((entries) => {
   for (const entry of entries) visibility.get(entry.target)?.(entry.isIntersecting)
 })
 
-export function generatedCover(albumId: string, title: string, surface: 'tile' | 'bar' | 'player' = 'tile', fallback = '', thumbnail = '') {
+export function generatedCover(
+  albumId: string,
+  title: string,
+  surface: 'tile' | 'bar' | 'player' = 'tile',
+  fallback = '',
+  thumbnail = '',
+) {
   const priority = surface !== 'tile'
   const large = surface === 'player'
   return (image: HTMLImageElement) => {
@@ -246,7 +252,7 @@ export function generatedCover(albumId: string, title: string, surface: 'tile' |
     const edition = $derived(visible ? coverEditions(id) : undefined)
     const saved = $derived(visible ? printChoice(id, edition) : undefined)
     if (!priority) {
-      visibility.set(image, value => {
+      visibility.set(image, (value) => {
         visible = value
         if (value) visibleTiles.set(image, albumId)
         else visibleTiles.delete(image)
@@ -254,7 +260,8 @@ export function generatedCover(albumId: string, title: string, surface: 'tile' |
       observer.observe(image)
     }
     $effect(() => {
-      if (saved !== undefined) return request(image, { id, title: alias?.title ?? title, large, ...saved }, priority, fallback, thumbnail)
+      if (saved !== undefined)
+        return request(image, { id, title: alias?.title ?? title, large, ...saved }, priority, fallback, thumbnail)
     })
     return () => {
       visibility.delete(image)

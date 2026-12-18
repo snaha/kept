@@ -8,7 +8,10 @@ import { validateCatalogBridgeRequest } from '../shared/catalog-bridge.js'
 export const LAN_PREFIX = '/__kept/lan/'
 // The only bridge operations a LAN client may name. Anything else is refused before it reaches the bridge.
 export const LAN_OPERATIONS = Object.freeze({
-  'catalog-albums': 'catalogAlbums', 'catalog-album': 'catalogAlbum', 'catalog-search': 'catalogSearch', 'playback-links': 'playbackLinks',
+  'catalog-albums': 'catalogAlbums',
+  'catalog-album': 'catalogAlbum',
+  'catalog-search': 'catalogSearch',
+  'playback-links': 'playbackLinks',
 })
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000
 export const MAX_SESSIONS = 64
@@ -27,25 +30,46 @@ const HTTP_PAYLOAD_TOO_LARGE = 413
 const HTTP_TOO_MANY = 429
 const HTTP_SERVER_ERROR = 500
 // A response that names a place on disk is a bug, never something to send.
-const PATH_KEYS = new Set(['path', 'paths', 'filePath', 'filepath', 'file', 'files', 'folder', 'directory', 'locations', 'location'])
+const PATH_KEYS = new Set([
+  'path',
+  'paths',
+  'filePath',
+  'filepath',
+  'file',
+  'files',
+  'folder',
+  'directory',
+  'locations',
+  'location',
+])
 
-const digest = value => createHash('sha256').update(value).digest()
+const digest = (value) => createHash('sha256').update(value).digest()
 const same = (a, b) => typeof a === 'string' && typeof b === 'string' && timingSafeEqual(digest(a), digest(b))
 export function createLanShare(password, addresses) {
   if (!password || !addresses) return undefined
   const { origin, server } = addresses
-  const key = createHmac('sha256', password).update(JSON.stringify(['kept-lan-catalog', origin, server])).digest('base64url')
+  const key = createHmac('sha256', password)
+    .update(JSON.stringify(['kept-lan-catalog', origin, server]))
+    .digest('base64url')
   return { origin, server, key }
 }
-const hasPath = value => Array.isArray(value) ? value.some(hasPath)
-  : value && typeof value === 'object' ? Object.entries(value).some(([key, item]) => PATH_KEYS.has(key) || hasPath(item)) : false
+const hasPath = (value) =>
+  Array.isArray(value)
+    ? value.some(hasPath)
+    : value && typeof value === 'object'
+      ? Object.entries(value).some(([key, item]) => PATH_KEYS.has(key) || hasPath(item))
+      : false
 
 class Refusal extends Error {
-  constructor(status, message) { super(message); this.status = status }
+  constructor(status, message) {
+    super(message)
+    this.status = status
+  }
 }
 
 async function readJson(req) {
-  if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) throw new Refusal(HTTP_BAD_REQUEST, 'Expected JSON')
+  if (!String(req.headers['content-type'] ?? '').startsWith('application/json'))
+    throw new Refusal(HTTP_BAD_REQUEST, 'Expected JSON')
   const chunks = []
   let size = 0
   for await (const chunk of req) {
@@ -53,7 +77,11 @@ async function readJson(req) {
     if (size > MAX_BODY_BYTES) throw new Refusal(HTTP_PAYLOAD_TOO_LARGE, 'Request too large')
     chunks.push(chunk)
   }
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { throw new Refusal(HTTP_BAD_REQUEST, 'Invalid JSON') }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    throw new Refusal(HTTP_BAD_REQUEST, 'Invalid JSON')
+  }
 }
 
 /**
@@ -67,12 +95,12 @@ export function createLanCatalog({ bridge, sharePassword, shareAddresses, now = 
   const fingerprint = () => digest(sharePassword() ?? '').toString('hex')
   const recent = (table, key, window) => {
     const cutoff = now() - window
-    const times = (table.get(key) ?? []).filter(time => time > cutoff)
+    const times = (table.get(key) ?? []).filter((time) => time > cutoff)
     if (times.length) table.set(key, times)
     else table.delete(key)
     return times
   }
-  const dropSession = id => {
+  const dropSession = (id) => {
     sessions.delete(id)
     calls.delete(id)
   }
@@ -80,7 +108,7 @@ export function createLanCatalog({ bridge, sharePassword, shareAddresses, now = 
     for (const [id, session] of sessions) if (session.expiresAt <= now()) dropSession(id)
     while (sessions.size >= MAX_SESSIONS) dropSession(sessions.keys().next().value)
   }
-  const loginFailures = remote => {
+  const loginFailures = (remote) => {
     const time = now()
     if (time >= nextLoginPruneAt) {
       const cutoff = time - LOGIN_WINDOW_MS
@@ -98,7 +126,7 @@ export function createLanCatalog({ bridge, sharePassword, shareAddresses, now = 
     res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
     res.end(JSON.stringify(body))
   }
-  const sessionOf = req => {
+  const sessionOf = (req) => {
     const match = /^Bearer ([\w-]{20,128})$/.exec(String(req.headers.authorization ?? ''))
     const id = match ? digest(match[1]).toString('hex') : undefined
     const found = id ? sessions.get(id) : undefined
@@ -115,7 +143,12 @@ export function createLanCatalog({ bridge, sharePassword, shareAddresses, now = 
     const failures = loginFailures(remote)
     const expected = createLanShare(sharePassword(), shareAddresses())
     const host = req.headers.host
-    if (!expected || host !== new URL(expected.origin).host || body?.server !== expected.server || !same(body?.key, expected.key)) {
+    if (
+      !expected ||
+      host !== new URL(expected.origin).host ||
+      body?.server !== expected.server ||
+      !same(body?.key, expected.key)
+    ) {
       failures.push(now())
       logins.set(remote, failures)
       throw new Refusal(HTTP_UNAUTHORIZED, 'Wrong credentials')
@@ -136,7 +169,11 @@ export function createLanCatalog({ bridge, sharePassword, shareAddresses, now = 
     if (!method) throw new Refusal(HTTP_FORBIDDEN, 'Not available on this connection')
     const body = await readJson(req)
     let request
-    try { request = validateCatalogBridgeRequest(operation, body === undefined ? [] : [body]) } catch { throw new Refusal(HTTP_BAD_REQUEST, 'Invalid catalog request') }
+    try {
+      request = validateCatalogBridgeRequest(operation, body === undefined ? [] : [body])
+    } catch {
+      throw new Refusal(HTTP_BAD_REQUEST, 'Invalid catalog request')
+    }
     const value = await bridge[method](request)
     if (hasPath(value)) throw new Error('A catalog response named a file path')
     return value
@@ -150,11 +187,15 @@ export function createLanCatalog({ bridge, sharePassword, shareAddresses, now = 
           const name = pathname.slice(LAN_PREFIX.length)
           if (req.method !== 'POST') throw new Refusal(HTTP_METHOD_NOT_ALLOWED, 'Not allowed')
           if (name === 'session') return send(res, HTTP_OK, await open(req, req.socket.remoteAddress ?? ''))
-          if (!name.startsWith('catalog/') || name.includes('/', 'catalog/'.length)) throw new Refusal(HTTP_NOT_FOUND, 'Unknown request')
+          if (!name.startsWith('catalog/') || name.includes('/', 'catalog/'.length))
+            throw new Refusal(HTTP_NOT_FOUND, 'Unknown request')
           send(res, HTTP_OK, { value: await catalog(req, name.slice('catalog/'.length)) })
         } catch (error) {
           if (error instanceof Refusal) send(res, error.status, { error: error.message })
-          else { console.error('Kept LAN catalog:', error.message); send(res, HTTP_SERVER_ERROR, { error: 'The catalog is not available' }) }
+          else {
+            console.error('Kept LAN catalog:', error.message)
+            send(res, HTTP_SERVER_ERROR, { error: 'The catalog is not available' })
+          }
         }
       })()
       return true

@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 // A job handler for the library worker tests, loaded by the worker process as a job class module.
 const STEP_MS = 4
-export default async ctx => {
+export default async (ctx) => {
   const { kind } = ctx.payload
   if (kind === 'echo') return { value: ctx.payload.value, pid: process.pid, priority: os.getPriority(0) }
   if (kind === 'throw') throw new Error('handler failed')

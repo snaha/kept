@@ -8,11 +8,18 @@ export type JsonValue = string | number | boolean | JsonValue[] | { [key: string
 // opaque string matching ID_PATTERN: it can never be a path.
 export type EvidenceClass = 'deterministic' | 'user' | 'model'
 export type SourceKind =
-  | 'local-folder' | 'navidrome' | 'musicbrainz' | 'acoustid' | 'cover-art-archive' | 'lrclib'
-  | 'user' | 'model' | 'spotify'
+  | 'local-folder'
+  | 'navidrome'
+  | 'musicbrainz'
+  | 'acoustid'
+  | 'cover-art-archive'
+  | 'lrclib'
+  | 'user'
+  | 'model'
+  | 'spotify'
 // Ordered from least to most restrictive in LICENCE_ORDER.
 export type LicenceId =
-  | 'user' | 'CC0-1.0' | 'MIT' | 'CC-BY-4.0' | 'non-commercial' | 'CC-BY-NC-SA-3.0' | 'unknown' | 'proprietary'
+  'user' | 'CC0-1.0' | 'MIT' | 'CC-BY-4.0' | 'non-commercial' | 'CC-BY-NC-SA-3.0' | 'unknown' | 'proprietary'
 export type SourceNetwork = 'none' | 'lan' | 'internet'
 export type ConsentKey = 'online-lookups' | 'acoustid' | 'spotify'
 export type ConsentState = 'not-asked' | 'granted' | 'denied'
@@ -35,18 +42,30 @@ export type SourceInput = {
 }
 export type CatalogSource = SourceInput & { consentState: SourceConsentState }
 // Whether a route may use a source: the answer of routeSource.
-export type RouteOutcome =
-  | { status: 'permitted' }
-  | { status: 'not-permitted-by-user'; consent: ConsentKey }
+export type RouteOutcome = { status: 'permitted' } | { status: 'not-permitted-by-user'; consent: ConsentKey }
 
 // The reconstruction ladder (plan phase A4). Routes run over one album-sized cluster in order of
 // cost, and each one that ran leaves an attempt. Runtime: reconstruct.js.
-export type RouteId = 'decisions' | 'local-tags' | 'folder-structure' | 'provider-cache' | 'musicbrainz-ids' | 'musicbrainz-search' | 'acoustid'
+export type RouteId =
+  | 'decisions'
+  | 'local-tags'
+  | 'folder-structure'
+  | 'provider-cache'
+  | 'musicbrainz-ids'
+  | 'musicbrainz-search'
+  | 'acoustid'
 // 'no-match': the route looked and found nothing. 'ambiguous': it found candidates it could not
 // choose between. 'unavailable': a tool or a credential is missing. 'deferred': held back by a
 // budget. 'not-permitted-by-user': the source needs a consent the user has not given.
 export type RouteStatus =
-  | 'succeeded' | 'no-match' | 'ambiguous' | 'not-applicable' | 'unavailable' | 'deferred' | 'retryable-failure' | 'not-permitted-by-user'
+  | 'succeeded'
+  | 'no-match'
+  | 'ambiguous'
+  | 'not-applicable'
+  | 'unavailable'
+  | 'deferred'
+  | 'retryable-failure'
+  | 'not-permitted-by-user'
 export type RouteAttempt = {
   route: RouteId
   stage: number
@@ -82,7 +101,13 @@ export type EntityRef = { kind: 'album' | 'asset'; id: string }
 export type Asset = { id: string; contentHash: string; size: number; duration?: number }
 // 'unavailable': the root is offline. 'missing': the root is online and the file is gone.
 export type Availability = 'available' | 'unavailable' | 'missing'
-export type AssetLocation = { assetId: string; sourceId: string; path: string; availability: Availability; seenAt: number }
+export type AssetLocation = {
+  assetId: string
+  sourceId: string
+  path: string
+  availability: Availability
+  seenAt: number
+}
 export type ProviderLink = {
   sourceId: string
   kind: 'album' | 'track'
@@ -113,9 +138,18 @@ export type ScanSnapshot = {
 }
 // What the scanner read from the file's tags. Stored as observations of the scanned source.
 export type ScanTags = {
-  title?: string; artist?: string; album?: string; albumArtist?: string; year?: number; genre?: string; bpm?: number; composer?: string; comment?: string
+  title?: string
+  artist?: string
+  album?: string
+  albumArtist?: string
+  year?: number
+  genre?: string
+  bpm?: number
+  composer?: string
+  comment?: string
   cover?: string // the music server's ID for the song's picture
-  compilation?: boolean; artwork?: boolean // of the album: whether it is by several artists, and whether it has a cover of its own
+  compilation?: boolean
+  artwork?: boolean // of the album: whether it is by several artists, and whether it has a cover of its own
 }
 // An asset whose provider album disagrees with its anchor. Nothing is merged or split.
 export type ScanConflict = { assetId: string; albumId: string; providerAlbumId: string; linkedAlbumId?: string }
@@ -142,14 +176,31 @@ export type UserDecision = UserDecisionInput & { id: string; sourceId: string }
 export type ConsentRecord = Record<ConsentKey, ConsentState>
 
 export type FieldValue = {
-  value: JsonValue; evidenceClass: EvidenceClass; sourceId: string; licence: LicenceId; observedAt: number
+  value: JsonValue
+  evidenceClass: EvidenceClass
+  sourceId: string
+  licence: LicenceId
+  observedAt: number
   changeSetId?: string // the applied change set that set the value, when it stands in front of what the sources observed
 }
 export type TraitProvenance = 'hand-set' | 'estimated'
-export type TraitValue = { value: number; provenance: TraitProvenance; sourceId: string; licence: LicenceId; observedAt: number }
+export type TraitValue = {
+  value: number
+  provenance: TraitProvenance
+  sourceId: string
+  licence: LicenceId
+  observedAt: number
+}
 export type TraitValues = Partial<Record<TraitName, TraitValue>>
 // A track's place in an album. The ID survives reordering and provider re-IDs.
-export type TrackOccurrence = { id: string; albumId: string; assetId: string; position: number; disc?: number; track?: number }
+export type TrackOccurrence = {
+  id: string
+  albumId: string
+  assetId: string
+  position: number
+  disc?: number
+  track?: number
+}
 export type AssetView = Asset & {
   albumId?: string
   favorite: boolean
@@ -173,7 +224,12 @@ export type AlbumView = {
 }
 
 export type CatalogChangeKind = 'merge' | 'split' | 'rename' | 'set-field'
-export type ChangeEvidence = { evidenceClass: EvidenceClass; supports: boolean; sourceId?: string; observationId?: string }
+export type ChangeEvidence = {
+  evidenceClass: EvidenceClass
+  supports: boolean
+  sourceId?: string
+  observationId?: string
+}
 export type CatalogChange = { kind: CatalogChangeKind; subjects: EntityRef[]; evidence: ChangeEvidence[] }
 export type ChangeVerdict =
   | { approvable: true; basis: 'user' | 'deterministic' }
@@ -182,7 +238,8 @@ export type ChangeVerdict =
 // The change ledger (plan phase A1b). A change set is an atomic group of operations: all of
 // them apply in one transaction or none does.
 // A job that runs a route names it, so a proposal the user undid stays suppressed for that route.
-export type ChangeAuthor = { kind: 'user' } | { kind: 'route'; id: string } | { kind: 'job'; id: string; route?: string }
+export type ChangeAuthor =
+  { kind: 'user' } | { kind: 'route'; id: string } | { kind: 'job'; id: string; route?: string }
 export type ChangeOperation =
   // 'trait.<name>' is a hand-set trait and 'favorite' the favourite: both are user decisions and
   // only the user may set them. No value clears the field.
@@ -224,7 +281,12 @@ export type ChangeSetInput = {
 // change the user undid, which its route may not apply again.
 export type ChangeSetState = 'applied' | 'undone' | 'superseded' | 'suppressed'
 // before: what a set-field replaced, as the catalog showed it then. Absent when the field had no value.
-export type AppliedOperation = { operation: ChangeOperation; state: 'applied' | 'undone'; createdAlbumId?: string; before?: JsonValue }
+export type AppliedOperation = {
+  operation: ChangeOperation
+  state: 'applied' | 'undone'
+  createdAlbumId?: string
+  before?: JsonValue
+}
 // causedBy: the change set whose undo took this one with it.
 export type UndoRecord = { operations: number[]; author: ChangeAuthor; undoneAt: number; causedBy?: string }
 export type ChangeSet = {
@@ -248,15 +310,15 @@ export type CommitResult =
   // replayed: this ID was already committed, so nothing was applied again.
   | { status: 'applied'; changeSet: ChangeSet; version: number; rebased: boolean; replayed: boolean }
   | {
-    status: 'rejected'
-    reason: CommitRejection
-    version: number
-    verdict?: ChangeVerdict // 'not-approvable'
-    locks?: FieldLock[] // 'locked'
-    suppressedBy?: string // 'suppressed': the change set the user undid
-    subjects?: EntityRef[] // 'stale': what changed since baseVersion
-    dependsOn?: string[] // 'dependency-not-applied'
-  }
+      status: 'rejected'
+      reason: CommitRejection
+      version: number
+      verdict?: ChangeVerdict // 'not-approvable'
+      locks?: FieldLock[] // 'locked'
+      suppressedBy?: string // 'suppressed': the change set the user undid
+      subjects?: EntityRef[] // 'stale': what changed since baseVersion
+      dependsOn?: string[] // 'dependency-not-applied'
+    }
 export type UndoRequest = {
   id: string
   operations?: number[] // indexes into the change set: every operation when absent
@@ -269,7 +331,12 @@ export type UndoResult =
   // changeSets: the one asked for, then every dependent undone with it.
   | { status: 'undone'; changeSets: ChangeSet[]; version: number }
   // 'changed-since': a value was changed outside the ledger after the change set wrote it.
-  | { status: 'blocked'; reason: 'has-dependents' | 'changed-since' | 'nothing-to-undo'; blockedBy: string[]; version: number }
+  | {
+      status: 'blocked'
+      reason: 'has-dependents' | 'changed-since' | 'nothing-to-undo'
+      blockedBy: string[]
+      version: number
+    }
 
 // The catalog read model (plan phase A1b): a projection of assets, observations, user
 // decisions and applied change sets, kept up to date in the transaction that changes them.
@@ -316,8 +383,16 @@ export type ProjectionReport = { albums: number; tracks: number; version: number
 export type ProjectionCheck = { consistent: boolean; albums: number; differing: string[] }
 
 export type CatalogErrorCode =
-  | 'invalid-request' | 'invalid-source' | 'source-identity-immutable' | 'unknown-source' | 'unknown-subject'
-  | 'unknown-observation' | 'model-cannot-link' | 'link-conflict' | 'unknown-change-set' | 'change-set-conflict'
+  | 'invalid-request'
+  | 'invalid-source'
+  | 'source-identity-immutable'
+  | 'unknown-source'
+  | 'unknown-subject'
+  | 'unknown-observation'
+  | 'model-cannot-link'
+  | 'link-conflict'
+  | 'unknown-change-set'
+  | 'change-set-conflict'
 
 // Requests and responses are plain JSON. A failure rejects with an Error whose
 // message starts with a CatalogErrorCode followed by ':'.
@@ -325,8 +400,18 @@ export interface CatalogService {
   registerSource(source: SourceInput): Promise<CatalogSource> // creates or updates label and policy
   listSources(): Promise<{ sources: CatalogSource[] }>
   ingestScan(snapshot: ScanSnapshot): Promise<ScanResult>
-  linkProvider(request: { sourceId: string; kind: 'album' | 'track'; externalId: string; subject: EntityRef; linkedAt: number }): Promise<ProviderLink>
-  resolveProviderId(request: { sourceId: string; kind: 'album' | 'track'; externalId: string }): Promise<{ subject?: EntityRef }>
+  linkProvider(request: {
+    sourceId: string
+    kind: 'album' | 'track'
+    externalId: string
+    subject: EntityRef
+    linkedAt: number
+  }): Promise<ProviderLink>
+  resolveProviderId(request: {
+    sourceId: string
+    kind: 'album' | 'track'
+    externalId: string
+  }): Promise<{ subject?: EntityRef }>
   recordObservation(observation: ObservationInput): Promise<Observation>
   recordUserDecision(decision: UserDecisionInput): Promise<UserDecision>
   getAlbum(request: { albumId: string }): Promise<{ album?: AlbumView }>
@@ -347,13 +432,27 @@ export interface CatalogService {
   undoField(request: { subject: EntityRef; field: string; cascade?: boolean; undoneAt: number }): Promise<UndoResult>
   getChangeSet(request: { id: string }): Promise<{ changeSet?: ChangeSet }>
   // Newest first.
-  listChangeSets(request: { offset?: number; limit?: number }): Promise<{ changeSets: ChangeSet[]; total: number; version: number }>
+  listChangeSets(request: {
+    offset?: number
+    limit?: number
+  }): Promise<{ changeSets: ChangeSet[]; total: number; version: number }>
   // The read model. Albums with no track are not listed.
   // Albums with a song that can be played. all: also those whose files are not connected.
-  listCatalogAlbums(request: { offset?: number; limit?: number; sort?: CatalogSort; artist?: string; all?: boolean }): Promise<{ albums: CatalogAlbum[]; total: number; version: number }>
+  listCatalogAlbums(request: {
+    offset?: number
+    limit?: number
+    sort?: CatalogSort
+    artist?: string
+    all?: boolean
+  }): Promise<{ albums: CatalogAlbum[]; total: number; version: number }>
   getCatalogAlbum(request: { albumId: string }): Promise<{ album?: CatalogAlbumDetail; version: number }>
   // Every word of the query must start a word of the title or the artist. Case and accents are ignored.
-  searchCatalog(request: { query: string; kinds?: CatalogSearchKind[]; limit?: number; offset?: number }): Promise<{ albums: CatalogAlbum[]; artists: CatalogArtist[]; tracks: CatalogTrack[]; version: number }>
+  searchCatalog(request: {
+    query: string
+    kinds?: CatalogSearchKind[]
+    limit?: number
+    offset?: number
+  }): Promise<{ albums: CatalogAlbum[]; artists: CatalogArtist[]; tracks: CatalogTrack[]; version: number }>
   rebuildProjections(): Promise<ProjectionReport>
   // Compares the stored projections with a full rebuild, without changing them.
   verifyProjections(): Promise<ProjectionCheck>

@@ -20,11 +20,14 @@ import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from '
 import path from 'node:path'
 
 const ROOT = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).replace(/\n$/, '')
-const GIT_DIR = execFileSync('git', ['rev-parse', '--git-common-dir'], { encoding: 'utf8', cwd: ROOT }).replace(/\n$/, '')
+const GIT_DIR = execFileSync('git', ['rev-parse', '--git-common-dir'], { encoding: 'utf8', cwd: ROOT }).replace(
+  /\n$/,
+  '',
+)
 const CACHE = path.resolve(ROOT, GIT_DIR, 'kept-private-terms.json')
 // Worktrees share the main checkout's lists, so one .private-music covers them all.
 const MAIN_ROOT = path.dirname(path.resolve(ROOT, GIT_DIR))
-const listed = name => [...new Set([ROOT, MAIN_ROOT])].flatMap(root => readList(path.join(root, name)))
+const listed = (name) => [...new Set([ROOT, MAIN_ROOT])].flatMap((root) => readList(path.join(root, name)))
 const AUDIO = /\.(mp3|flac|m4a|mp4a|ogg|oga|opus|wav|aac|aiff?|wma|ape|alac|dsf|mka|wv|mpc|m4b|m4p|caf|webm|midi?)$/i
 // Synthetic audio made for the tests. Anything else that sounds is someone's music.
 const ALLOWED_AUDIO = new Set(['tagsmith/fixtures/tone.mp3'])
@@ -32,36 +35,63 @@ const ALLOWED_AUDIO = new Set(['tagsmith/fixtures/tone.mp3'])
 const PLACEHOLDER = '(?:Shared|runner|example|someone|somebody|me|you|user|username|name|alice|bob|<[^>]*>)'
 const PATH_BOUNDARY = String.raw`(?:[/\\]|$|[\s'"\x60)\]}])`
 const ACCOUNT = String.raw`(?!${PLACEHOLDER}${PATH_BOUNDARY})[\p{L}\p{N}_.-]+(?=${PATH_BOUNDARY})`
-const HOME_PATH = new RegExp(String.raw`(?:/Users/|/home/|[A-Za-z]:\\Users\\)${ACCOUNT}|/Volumes/(?!${PLACEHOLDER}${PATH_BOUNDARY})[^/]+/|/private/tmp/claude-|/private/var/folders/`, 'u')
+const HOME_PATH = new RegExp(
+  String.raw`(?:/Users/|/home/|[A-Za-z]:\\Users\\)${ACCOUNT}|/Volumes/(?!${PLACEHOLDER}${PATH_BOUNDARY})[^/]+/|/private/tmp/claude-|/private/var/folders/`,
+  'u',
+)
 const LOCAL_FIXTURES = /(^|\/)(fixtures\/local|test_library)\//
 // The guard and its test spell out what they look for.
 const SELF = new Set(['scripts/check-private-data.mjs', 'scripts/check-private-data.test.mjs'])
 // Genres name a sound, not a library: a folder called 'Drum and Bass' is not a secret.
-const GENRES = new Set(['drum and bass', 'drum & bass', 'hip hop', 'hip-hop', 'hard rock', 'new age', 'easy listening', 'rhythm and blues', 'r&b', 'trip hop', 'big beat', 'deep house', 'tech house', 'acid jazz', 'world music'])
+const GENRES = new Set([
+  'drum and bass',
+  'drum & bass',
+  'hip hop',
+  'hip-hop',
+  'hard rock',
+  'new age',
+  'easy listening',
+  'rhythm and blues',
+  'r&b',
+  'trip hop',
+  'big beat',
+  'deep house',
+  'tech house',
+  'acid jazz',
+  'world music',
+])
 const MIN_WORD = 5
 const MIN_NAME = 6
 const MIN_NAME_WORD = 4
 const MIN_TITLE_WORDS = 3
 const DICTIONARY = '/usr/share/dict/words'
 // Words common enough in code and prose that a title made of them alone says nothing.
-const COMMON = new Set(`intro outro interlude remix remixes version edit mix live the and feat featuring with from part vol volume acoustic instrumental original extended radio
+const COMMON = new Set(
+  `intro outro interlude remix remixes version edit mix live the and feat featuring with from part vol volume acoustic instrumental original extended radio
   album albums track tracks single disc various artists artist unknown untitled bonus deluxe edition remaster remastered demo
   music songs song cover front back folder artwork scans booklet change inside broken legacy train pipeline flower poison
-  default trance house techno dance mixed lounge ambient classical electronic other misc`.split(/\s+/).filter(Boolean))
+  default trance house techno dance mixed lounge ambient classical electronic other misc`
+    .split(/\s+/)
+    .filter(Boolean),
+)
 
 const GIT_BUFFER_BYTES = 1024 ** 3
 const GITLINK_MODE = '160000'
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', cwd: ROOT, maxBuffer: GIT_BUFFER_BYTES })
-const lines = text => text.split('\n').filter(Boolean)
-const paths = text => text.split('\0').filter(Boolean)
+const lines = (text) => text.split('\n').filter(Boolean)
+const paths = (text) => text.split('\0').filter(Boolean)
 
 function readList(file) {
-  return existsSync(file) ? lines(readFileSync(file, 'utf8')).map(line => line.trim()).filter(line => line && !line.startsWith('#')) : []
+  return existsSync(file)
+    ? lines(readFileSync(file, 'utf8'))
+        .map((line) => line.trim())
+        .filter((line) => line && !line.startsWith('#'))
+    : []
 }
 
 function privateFolders() {
   const fromEnv = (process.env.KEPT_PRIVATE_MUSIC || '').split(':').filter(Boolean)
-  return [...fromEnv, ...listed('.private-music')].filter(folder => existsSync(folder))
+  return [...fromEnv, ...listed('.private-music')].filter((folder) => existsSync(folder))
 }
 
 // Audio files and the folders between them and the library root: an app's database bundle beside
@@ -77,11 +107,13 @@ function walk(root, folder = root, out = new Set()) {
 }
 
 const WORD = /[\p{L}\p{N}]+/gu
-const wordsOf = text => text.normalize('NFC').toLowerCase().match(WORD) ?? []
+const wordsOf = (text) => text.normalize('NFC').toLowerCase().match(WORD) ?? []
 
 let dictionary
-const isWord = term => {
-  dictionary ??= new Set(existsSync(DICTIONARY) ? lines(readFileSync(DICTIONARY, 'utf8')).map(word => word.toLowerCase()) : [])
+const isWord = (term) => {
+  dictionary ??= new Set(
+    existsSync(DICTIONARY) ? lines(readFileSync(DICTIONARY, 'utf8')).map((word) => word.toLowerCase()) : [],
+  )
   return dictionary.has(term)
 }
 
@@ -90,37 +122,61 @@ const isWord = term => {
 function partsOf(name, role) {
   const stem = name.replace(/\.[A-Za-z0-9]{2,5}$/, '')
   const pieces = stem.split(/ - | – |_-_/)
-  const tidy = part => part.replace(/^[\d\s.\-_]+/, '').replace(/[\s\-_.,]+$/, '').trim()
-  const roleOf = index => (role === 'title' && index === pieces.length - 1 ? 'title' : 'name')
-  return [{ value: tidy(stem), role }, ...pieces.flatMap((piece, index) => [piece, ...piece.split(/[()[\]{}]/)].map(part => ({ value: tidy(part), role: roleOf(index) })))]
-    .filter(({ value }) => value)
+  const tidy = (part) =>
+    part
+      .replace(/^[\d\s.\-_]+/, '')
+      .replace(/[\s\-_.,]+$/, '')
+      .trim()
+  const roleOf = (index) => (role === 'title' && index === pieces.length - 1 ? 'title' : 'name')
+  return [
+    { value: tidy(stem), role },
+    ...pieces.flatMap((piece, index) =>
+      [piece, ...piece.split(/[()[\]{}]/)].map((part) => ({ value: tidy(part), role: roleOf(index) })),
+    ),
+  ].filter(({ value }) => value)
 }
 
 // An act or a release is distinctive even in plain words ('Glass Orchard', 'DJ Kestrel'); a title only
 // when it is long or has a word no dictionary knows, or 'Run On' and 'Too Late' would fire in every file.
 function keep({ value, role }) {
   const words = wordsOf(value)
-  if (!words.length || words.every(word => /^\d+$/.test(word))) return false
-  if (words.every(word => COMMON.has(word)) || GENRES.has(value.toLowerCase())) return false
-  const unusual = words.some(word => word.length >= MIN_WORD && !COMMON.has(word) && !isWord(word))
-  if (role === 'name') return words.length > 1 ? words.some(word => word.length >= MIN_NAME_WORD) : words[0].length >= MIN_NAME || unusual
+  if (!words.length || words.every((word) => /^\d+$/.test(word))) return false
+  if (words.every((word) => COMMON.has(word)) || GENRES.has(value.toLowerCase())) return false
+  const unusual = words.some((word) => word.length >= MIN_WORD && !COMMON.has(word) && !isWord(word))
+  if (role === 'name')
+    return words.length > 1
+      ? words.some((word) => word.length >= MIN_NAME_WORD)
+      : words[0].length >= MIN_NAME || unusual
   return words.length >= MIN_TITLE_WORDS || unusual
 }
 
 function probeTags(files) {
-  try { execFileSync('ffprobe', ['-version'], { stdio: 'ignore' }) } catch { return [] }
-  return files.flatMap(file => {
+  try {
+    execFileSync('ffprobe', ['-version'], { stdio: 'ignore' })
+  } catch {
+    return []
+  }
+  return files.flatMap((file) => {
     try {
-      const out = execFileSync('ffprobe', ['-v', 'quiet', '-show_entries', 'format_tags=artist,album,title,album_artist', '-of', 'default=nw=1', file], { encoding: 'utf8' })
-      return lines(out).map(line => line.match(/^TAG:(\w+)=(.*)$/)).filter(Boolean).map(([, key, value]) => ({ value, role: key === 'title' ? 'title' : 'name' }))
-    } catch { return [] }
+      const out = execFileSync(
+        'ffprobe',
+        ['-v', 'quiet', '-show_entries', 'format_tags=artist,album,title,album_artist', '-of', 'default=nw=1', file],
+        { encoding: 'utf8' },
+      )
+      return lines(out)
+        .map((line) => line.match(/^TAG:(\w+)=(.*)$/))
+        .filter(Boolean)
+        .map(([, key, value]) => ({ value, role: key === 'title' ? 'title' : 'name' }))
+    } catch {
+      return []
+    }
   })
 }
 
 function readCache() {
   try {
     const cached = JSON.parse(readFileSync(CACHE, 'utf8'))
-    if (Array.isArray(cached?.terms) && cached.terms.every(term => typeof term === 'string')) return cached
+    if (Array.isArray(cached?.terms) && cached.terms.every((term) => typeof term === 'string')) return cached
   } catch {
     // The cache can be missing, unreadable or interrupted during a write. Rebuild it below.
   }
@@ -132,9 +188,9 @@ function privateTerms() {
   if (!folders.length) return undefined
   // A rename changes the terms even when it preserves every track's mtime.
   const identity = createHash('sha256')
-  const files = folders.flatMap(folder => {
+  const files = folders.flatMap((folder) => {
     identity.update(JSON.stringify(folder))
-    return [...walk(folder)].sort().map(file => {
+    return [...walk(folder)].sort().map((file) => {
       const relative = path.relative(folder, file)
       identity.update(JSON.stringify([relative, statSync(file).mtimeMs]))
       return { file, relative }
@@ -144,14 +200,21 @@ function privateTerms() {
   const cached = readCache()
   let terms = cached?.signature === signature ? cached.terms : undefined
   if (!terms) {
-    const names = files.flatMap(({ relative }) => relative.split(path.sep).map((part, index, all) => ({ value: part, role: index === all.length - 1 ? 'title' : 'name' })))
+    const names = files.flatMap(({ relative }) =>
+      relative
+        .split(path.sep)
+        .map((part, index, all) => ({ value: part, role: index === all.length - 1 ? 'title' : 'name' })),
+    )
     const tagged = probeTags(files.map(({ file }) => file))
-    const parts = [...names.flatMap(({ value, role }) => partsOf(value, role)), ...tagged.flatMap(({ value, role }) => partsOf(value, role))]
+    const parts = [
+      ...names.flatMap(({ value, role }) => partsOf(value, role)),
+      ...tagged.flatMap(({ value, role }) => partsOf(value, role)),
+    ]
     terms = [...new Set(parts.filter(keep).map(({ value }) => value))]
     writeFileSync(CACHE, JSON.stringify({ signature, terms }), { mode: 0o600 })
   }
-  const allowed = new Set(listed('.private-music-allow').map(term => term.normalize('NFC').toLowerCase()))
-  return terms.filter(term => !allowed.has(term.normalize('NFC').toLowerCase()))
+  const allowed = new Set(listed('.private-music-allow').map((term) => term.normalize('NFC').toLowerCase()))
+  return terms.filter((term) => !allowed.has(term.normalize('NFC').toLowerCase()))
 }
 
 // Terms indexed by their first word: a line is only compared with the terms that start with one of
@@ -166,7 +229,7 @@ function matcher(terms) {
     list.push({ term, words })
     index.set(words[0], list)
   }
-  return text => {
+  return (text) => {
     const words = wordsOf(text)
     for (let at = 0; at < words.length; at++) {
       for (const { term, words: wanted } of index.get(words[at]) ?? []) {
@@ -185,14 +248,18 @@ function patchPath(header) {
   if (file === '/dev/null') return undefined
   // Git still C-quotes control characters, quotes and backslashes with core.quotepath off.
   if (file.startsWith('"')) {
-    return file.slice(1, -1).replace(/\\([0-7]{3}|[abtnvfr"\\])/g, (_, escape) =>
-      GIT_PATH_ESCAPES[escape] ?? String.fromCharCode(Number.parseInt(escape, OCTAL_RADIX)))
+    return file
+      .slice(1, -1)
+      .replace(
+        /\\([0-7]{3}|[abtnvfr"\\])/g,
+        (_, escape) => GIT_PATH_ESCAPES[escape] ?? String.fromCharCode(Number.parseInt(escape, OCTAL_RADIX)),
+      )
   }
   return file
 }
 
 function indexed() {
-  const entries = paths(git('ls-files', '--stage', '-z')).map(entry => {
+  const entries = paths(git('ls-files', '--stage', '-z')).map((entry) => {
     const tab = entry.indexOf('\t')
     const [mode, oid] = entry.slice(0, tab).split(' ')
     return { mode, oid, file: entry.slice(tab + 1) }
@@ -211,21 +278,33 @@ function indexed() {
     const [, type, size] = contents.toString('ascii', offset, headerEnd).split(' ')
     const start = headerEnd + 1
     const end = start + Number(size)
-    if (type !== 'blob' || !Number.isSafeInteger(end) || end >= contents.length) throw new Error('Unable to read an indexed blob')
+    if (type !== 'blob' || !Number.isSafeInteger(end) || end >= contents.length)
+      throw new Error('Unable to read an indexed blob')
     const content = contents.subarray(start, end)
     offset = end + 1
     if (content.includes(0)) continue
-    content.toString('utf8').split('\n').forEach((text, index) => rows.push({ file, line: index + 1, text }))
+    content
+      .toString('utf8')
+      .split('\n')
+      .forEach((text, index) => rows.push({ file, line: index + 1, text }))
   }
   return { files, rows, messages: [] }
 }
 
 // Compare every new commit with its first parent, including changes created by the merge itself.
 function added(mode, revisions) {
-  const source = mode === 'staged'
-    ? ['diff', '--cached']
-    : ['log', '--format=', '--no-notes', '--no-show-signature', '--root', '--diff-merges=first-parent', ...revisions]
-  const diffArgs = [...source, '--no-ext-diff', '--no-textconv', '--submodule=short', '--find-renames', '--diff-filter=ACMRT']
+  const source =
+    mode === 'staged'
+      ? ['diff', '--cached']
+      : ['log', '--format=', '--no-notes', '--no-show-signature', '--root', '--diff-merges=first-parent', ...revisions]
+  const diffArgs = [
+    ...source,
+    '--no-ext-diff',
+    '--no-textconv',
+    '--submodule=short',
+    '--find-renames',
+    '--diff-filter=ACMRT',
+  ]
   const files = [...new Set(paths(git(...diffArgs, '--name-only', '-z', '--')))]
   const rows = []
   let file
@@ -246,9 +325,12 @@ function added(mode, revisions) {
       }
     }
   }
-  const messages = mode === 'range'
-    ? paths(git('log', '-z', '--no-notes', '--no-show-signature', '--no-patch', '--format=%h%n%B', ...revisions, '--'))
-    : []
+  const messages =
+    mode === 'range'
+      ? paths(
+          git('log', '-z', '--no-notes', '--no-show-signature', '--no-patch', '--format=%h%n%B', ...revisions, '--'),
+        )
+      : []
   return { files, rows, messages }
 }
 
@@ -263,7 +345,7 @@ const privateMatch = matcher(privateTerms())
 // Matched names stay out of the output unless asked for, so a hook run inside an agent's session
 // does not copy them into its transcript. --show-terms prints them here, to allow a false positive.
 const SHOW_TERMS = args.includes('--show-terms')
-const named = term => (SHOW_TERMS ? ` ("${term}")` : '')
+const named = (term) => (SHOW_TERMS ? ` ("${term}")` : '')
 const problems = []
 const ABSOLUTE_PATH_PROBLEM = 'an absolute home or sandbox path (use a placeholder or os.tmpdir())'
 
@@ -273,10 +355,19 @@ function displayPath(file) {
 }
 
 for (const file of files) {
-  if (AUDIO.test(file) && !ALLOWED_AUDIO.has(file)) problems.push(`${displayPath(file)}: audio file outside the synthetic fixture allowlist (see AGENTS.md, Private music)`)
-  if (LOCAL_FIXTURES.test(file)) problems.push(`${displayPath(file)}: local fixtures describe a private library and stay out of git`)
+  if (AUDIO.test(file) && !ALLOWED_AUDIO.has(file))
+    problems.push(
+      `${displayPath(file)}: audio file outside the synthetic fixture allowlist (see AGENTS.md, Private music)`,
+    )
+  if (LOCAL_FIXTURES.test(file))
+    problems.push(`${displayPath(file)}: local fixtures describe a private library and stay out of git`)
   const pathTerm = privateMatch(file)
-  if (pathTerm) problems.push(SHOW_TERMS ? `${displayPath(file)}: the path contains a name from your library${named(pathTerm)}` : 'a changed path contains a name from your library')
+  if (pathTerm)
+    problems.push(
+      SHOW_TERMS
+        ? `${displayPath(file)}: the path contains a name from your library${named(pathTerm)}`
+        : 'a changed path contains a name from your library',
+    )
 }
 for (const { file, line, text } of rows) {
   if (SELF.has(file)) continue
@@ -294,8 +385,15 @@ for (const message of messages) {
 }
 
 if (problems.length) {
-  console.error(`Private music check failed (${problems.length}):\n${problems.map(problem => `  ${problem}`).join('\n')}`)
-  console.error('Real libraries are for local runs only. Use fictional names, synthetic audio or public-domain recordings (AGENTS.md, Private music).')
-  if (!SHOW_TERMS && problems.some(problem => problem.includes('name from your library'))) console.error('Run again with --show-terms to see the matched names here; add a false positive to .private-music-allow.')
+  console.error(
+    `Private music check failed (${problems.length}):\n${problems.map((problem) => `  ${problem}`).join('\n')}`,
+  )
+  console.error(
+    'Real libraries are for local runs only. Use fictional names, synthetic audio or public-domain recordings (AGENTS.md, Private music).',
+  )
+  if (!SHOW_TERMS && problems.some((problem) => problem.includes('name from your library')))
+    console.error(
+      'Run again with --show-terms to see the matched names here; add a false positive to .private-music-allow.',
+    )
   process.exit(1)
 }

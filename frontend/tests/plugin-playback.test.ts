@@ -1,15 +1,33 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { createProviderAdapter, type ProviderPlayback, type ProviderRemoteState, type PlaybackEvent } from '../src/lib/provider-adapter.ts'
+import {
+  createProviderAdapter,
+  type ProviderPlayback,
+  type ProviderRemoteState,
+  type PlaybackEvent,
+} from '../src/lib/provider-adapter.ts'
 import type { Track } from '../src/lib/music.ts'
 
 const SECOND = 1000
 const DURATION = 100
 const NEAR_END = DURATION - 1
-const track: Track = { id: 'plugin:test:track:a', rawId: 'a', title: 'Synthetic', cover: '', available: true, source: 'plugin:test', duration: DURATION }
+const track: Track = {
+  id: 'plugin:test:track:a',
+  rawId: 'a',
+  title: 'Synthetic',
+  cover: '',
+  available: true,
+  source: 'plugin:test',
+  duration: DURATION,
+}
 const sample = (progress: number, changes: Partial<ProviderRemoteState> = {}) => ({
-  deviceId: 'device', trackId: 'a', playing: true, progress, duration: DURATION, ...changes,
+  deviceId: 'device',
+  trackId: 'a',
+  playing: true,
+  progress,
+  duration: DURATION,
+  ...changes,
 })
 
 async function fixture() {
@@ -19,15 +37,25 @@ async function fixture() {
   const events: (string | number)[] = []
   const trace: PlaybackEvent[] = []
   const adapter = createProviderAdapter({
-    name: () => 'Test', ready: () => true,
+    name: () => 'Test',
+    ready: () => true,
     resolve: () => ({ kind: 'plugin-track', trackId: 'a' }),
-    commands: { command: async action => action === 'play' ? 'device' : undefined, playback: async () => snapshot },
+    commands: { command: async (action) => (action === 'play' ? 'device' : undefined), playback: async () => snapshot },
     observer: {
-      progress: (_, seconds) => events.push(seconds), paused: () => events.push('paused'),
-      ended: () => events.push('ended'), resumed: () => events.push('resumed'), lost: () => events.push('lost'),
+      progress: (_, seconds) => events.push(seconds),
+      paused: () => events.push('paused'),
+      ended: () => events.push('ended'),
+      resumed: () => events.push('resumed'),
+      lost: () => events.push('lost'),
     },
-    trace: event => trace.push(event),
-    clock: () => now, setTimer: run => { timer = run }, clearTimer: () => { timer = undefined },
+    trace: (event) => trace.push(event),
+    clock: () => now,
+    setTimer: (run) => {
+      timer = run
+    },
+    clearTimer: () => {
+      timer = undefined
+    },
   })
   async function poll(reply: typeof snapshot, elapsed = SECOND) {
     now += elapsed

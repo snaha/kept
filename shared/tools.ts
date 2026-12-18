@@ -60,12 +60,30 @@ export type ToolHandlers = { [Name in ToolName]: (input: ToolIo[Name]['input']) 
 // The subset of JSON Schema the descriptors use. Objects are closed: a key that is
 // not listed is an error.
 export type ToolSchema =
-  | { type: 'string'; description?: string; enum?: readonly string[]; pattern?: string; minLength?: number; maxLength?: number }
+  | {
+      type: 'string'
+      description?: string
+      enum?: readonly string[]
+      pattern?: string
+      minLength?: number
+      maxLength?: number
+    }
   | { type: 'number' | 'integer'; description?: string; minimum?: number; maximum?: number }
   | { type: 'boolean'; description?: string }
   | { type: 'array'; description?: string; items: ToolSchema; minItems?: number; maxItems?: number }
-  | { type: 'object'; description?: string; properties: Record<string, ToolSchema>; required?: readonly string[]; additionalProperties: false }
-export type ToolContract<Name extends ToolName = ToolName> = { name: Name; description: string; input: ToolSchema; output: ToolSchema }
+  | {
+      type: 'object'
+      description?: string
+      properties: Record<string, ToolSchema>
+      required?: readonly string[]
+      additionalProperties: false
+    }
+export type ToolContract<Name extends ToolName = ToolName> = {
+  name: Name
+  description: string
+  input: ToolSchema
+  output: ToolSchema
+}
 
 // C1: what the deterministic tools read besides the catalog. Both are injected, so the
 // tools are tested on fakes and B1's features.sqlite store implements FeatureSource.

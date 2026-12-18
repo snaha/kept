@@ -1,7 +1,8 @@
 import { MAX_QUEUE_LENGTH } from '../shared/tool-contracts.js'
 import { normalName } from '../shared/tool-support.js'
 
-const EXCLUSION = /(?:^|\s+)(?:but\s+)?(?:(?:not|nothing|none)\s+by|(?:no|without)\s+(?:tracks|songs)\s+by|excluding(?:\s+tracks\s+by)?|except(?:\s+for|\s+by)?)\s+(.+)$/d
+const EXCLUSION =
+  /(?:^|\s+)(?:but\s+)?(?:(?:not|nothing|none)\s+by|(?:no|without)\s+(?:tracks|songs)\s+by|excluding(?:\s+tracks\s+by)?|except(?:\s+for|\s+by)?)\s+(.+)$/d
 const CREDIT = /(?:^|\s)(?:(?:only\s+)?by|(?:tracks?|songs?)\s+(from))\s+(.+)$/d
 const QUOTED = /"[^"]*"|“[^”]*”|(?<![\p{L}\p{N}])(?:'.*?'(?![\p{L}\p{N}])|‘.*?’(?![\p{L}\p{N}]))/gu
 const ARTIST_SEPARATOR = /\s*,\s*(?:and\s+)?|\s+(?:and|&)\s+/g
@@ -11,11 +12,28 @@ const VERSION = new RegExp(`(?:^|\\s)(?:the\\s+)?(${VERSIONS})\\s+(?:version|tak
 const VERSION_SUFFIX = new RegExp(`^(.+?)\\s*[([](${VERSIONS})[)\\]]$`)
 const RECORDING = /^(?:the\s+)?(album|track|song|recording)\s+(.+)$/
 const CONTEXT = /\s+(?:for|with|like|similar to)\s+/
-const TRACK_COUNTS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
+const TRACK_COUNTS = [
+  'zero',
+  'one',
+  'two',
+  'three',
+  'four',
+  'five',
+  'six',
+  'seven',
+  'eight',
+  'nine',
+  'ten',
+  'eleven',
+  'twelve',
+]
 const COUNT = new RegExp(`\\b(\\d+|${TRACK_COUNTS.join('|')})\\s+(?:tracks?|songs?)\\b`)
-const name = value => normalName(value)?.replace(/^[“‘"']|[”’"']$/g, '').trim()
+const name = (value) =>
+  normalName(value)
+    ?.replace(/^[“‘"']|[”’"']$/g, '')
+    .trim()
 // Keep offsets so syntax matches can recover names with their original punctuation.
-const syntaxOf = value => value.replace(QUOTED, quoted => '#'.repeat(quoted.length))
+const syntaxOf = (value) => value.replace(QUOTED, (quoted) => '#'.repeat(quoted.length))
 const capture = (value, match, index) => match && value.slice(...match.indices[index])
 
 function artistNames(credit, knownArtists) {
@@ -29,11 +47,13 @@ function artistNames(credit, knownArtists) {
     start = separator.index + separator[0].length
   }
   parts.push(credit.slice(start))
-  return parts.map(part => {
-    const exact = name(part)
-    const context = syntaxOf(part).match(CONTEXT)
-    return context && !knownArtists.has(exact) ? name(part.slice(0, context.index)) : exact
-  }).filter(Boolean)
+  return parts
+    .map((part) => {
+      const exact = name(part)
+      const context = syntaxOf(part).match(CONTEXT)
+      return context && !knownArtists.has(exact) ? name(part.slice(0, context.index)) : exact
+    })
+    .filter(Boolean)
 }
 
 function lengthOf(request) {
@@ -54,7 +74,9 @@ function versionMatches(candidate, title, version) {
 // Names and version qualifiers are resolved from the listener's words and catalog metadata.
 // Similarity requests can use a named seed without making its title or artist a requirement.
 export async function resolveQueueConstraint(request, loadCatalog) {
-  const text = normalName(request).replace(/,?\s+please[.!?]*$|[.!?]+$/g, '').trim()
+  const text = normalName(request)
+    .replace(/,?\s+please[.!?]*$|[.!?]+$/g, '')
+    .trim()
   const syntax = syntaxOf(text)
   const exclusion = syntax.match(EXCLUSION)
   const phrase = exclusion ? text.slice(0, exclusion.index) : text
@@ -74,24 +96,37 @@ export async function resolveQueueConstraint(request, loadCatalog) {
   const snapshot = await loadCatalog()
   const tracks = [...(await snapshot.tracks()).entries()].map(([id, { albumId, track }]) => {
     const album = snapshot.albums.get(albumId)
-    return { id, albumId, artist: name(track.artist || album?.artist), title: name(track.title), album: name(album?.title) }
+    return {
+      id,
+      albumId,
+      artist: name(track.artist || album?.artist),
+      title: name(track.title),
+      album: name(album?.title),
+    }
   })
   const excludedArtist = name(capture(text, exclusion, 1))
   const directName = direct ? name(target) : undefined
-  const knownArtists = new Set(tracks.map(track => track.artist).filter(Boolean))
+  const knownArtists = new Set(tracks.map((track) => track.artist).filter(Boolean))
   const creditText = capture(phrase, credited, 2)
-  const artists = new Set(creditText ? artistNames(creditText, knownArtists) : knownArtists.has(directName) ? [directName] : [])
-  const fromAlbum = from && ![...artists].some(artist => knownArtists.has(artist)) ? name(creditText) : undefined
+  const artists = new Set(
+    creditText ? artistNames(creditText, knownArtists) : knownArtists.has(directName) ? [directName] : [],
+  )
+  const fromAlbum = from && ![...artists].some((artist) => knownArtists.has(artist)) ? name(creditText) : undefined
   // "From" can also introduce ordinary context, such as "from my library".
-  const albumTitle = fromAlbum && tracks.some(track => track.album === fromAlbum) ? fromAlbum : undefined
+  const albumTitle = fromAlbum && tracks.some((track) => track.album === fromAlbum) ? fromAlbum : undefined
   if (fromAlbum) artists.clear()
   const version = variant?.[1] ?? suffix?.[2]
-  const exactTitle = directName && (((!artists.size || credited) && /^[“‘"']/.test(target))
-    || tracks.some(track => track.title === directName || track.album === directName))
-  const title = albumTitle ?? name(capture(target, variant, 2) ?? suffix?.[1] ?? recording?.[2]) ?? (exactTitle ? directName : undefined)
+  const exactTitle =
+    directName &&
+    (((!artists.size || credited) && /^[“‘"']/.test(target)) ||
+      tracks.some((track) => track.title === directName || track.album === directName))
+  const title =
+    albumTitle ??
+    name(capture(target, variant, 2) ?? suffix?.[1] ?? recording?.[2]) ??
+    (exactTitle ? directName : undefined)
   if (!(excludedArtist || artists.size || title)) return undefined
 
-  const matchesRecording = track => {
+  const matchesRecording = (track) => {
     if (!title) return true
     if (version) {
       return versionMatches(track.title, title, version) || versionMatches(track.album, title, version)
@@ -100,12 +135,15 @@ export async function resolveQueueConstraint(request, loadCatalog) {
     if (recording) return track.title === title
     return track.title === title || track.album === title
   }
-  const allowed = tracks.filter(track => (!artists.size || artists.has(track.artist))
-    && (!excludedArtist || (track.artist && track.artist !== excludedArtist))
-    && matchesRecording(track))
+  const allowed = tracks.filter(
+    (track) =>
+      (!artists.size || artists.has(track.artist)) &&
+      (!excludedArtist || (track.artist && track.artist !== excludedArtist)) &&
+      matchesRecording(track),
+  )
   return {
-    allowedOccurrenceIds: new Set(allowed.map(track => track.id)),
-    matchingAlbumIds: artists.size || title ? new Set(allowed.map(track => track.albumId)) : undefined,
+    allowedOccurrenceIds: new Set(allowed.map((track) => track.id)),
+    matchingAlbumIds: artists.size || title ? new Set(allowed.map((track) => track.albumId)) : undefined,
     targetLength: lengthOf(syntax),
   }
 }

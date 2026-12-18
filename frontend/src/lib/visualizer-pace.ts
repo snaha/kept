@@ -21,7 +21,11 @@ export class VisualizerPace {
   private lowered = false
 
   // A preset costs what it costs: after a heavy one, a lighter one may be sharp again.
-  presetChanged() { this.slow = 0; this.fast = 0; this.lowered = false }
+  presetChanged() {
+    this.slow = 0
+    this.fast = 0
+    this.lowered = false
+  }
 
   // cost: how long the last frame took, in ms. Returns how long to rest before the next one; scale is the one to draw it at.
   // A preset that was too slow is not sharpened again, so the picture never swings between two sizes.

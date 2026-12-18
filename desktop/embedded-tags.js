@@ -18,9 +18,13 @@ async function loadModule() {
     try {
       const tagsmith = await import(new URL(entry, import.meta.url).href)
       if (typeof tagsmith.readTags === 'function') return tagsmith
-    } catch { /* not installed here: try the next entry */ }
+    } catch {
+      /* not installed here: try the next entry */
+    }
   }
-  console.warn('[kept] Tagsmith is not available: embedded tags and MusicBrainz IDs are not read, and the ladder goes on without them.')
+  console.warn(
+    '[kept] Tagsmith is not available: embedded tags and MusicBrainz IDs are not read, and the ladder goes on without them.',
+  )
   return undefined
 }
 export function loadTagsmith() {
@@ -28,12 +32,15 @@ export function loadTagsmith() {
   return loading
 }
 
-const mbid = value => (isMbid(value) ? value : undefined)
+const mbid = (value) => (isMbid(value) ? value : undefined)
 
 // What the ladder uses of one file's tags.
-export const embeddedOf = info => ({
-  releaseId: mbid(info.tags.mb_albumid), recordingId: mbid(info.tags.mb_recordingid), releaseGroupId: mbid(info.tags.mb_releasegroupid),
-  compilation: info.tags.compilation === '1' ? true : undefined, albumArtist: info.tags.albumartist || undefined,
+export const embeddedOf = (info) => ({
+  releaseId: mbid(info.tags.mb_albumid),
+  recordingId: mbid(info.tags.mb_recordingid),
+  releaseGroupId: mbid(info.tags.mb_releasegroupid),
+  compilation: info.tags.compilation === '1' ? true : undefined,
+  albumArtist: info.tags.albumartist || undefined,
 })
 
 // Resolves to file -> embedded tags (undefined for a file that cannot be read), or to undefined
@@ -41,7 +48,11 @@ export const embeddedOf = info => ({
 export async function createEmbeddedReader() {
   const readTags = (await loadTagsmith())?.readTags
   if (!readTags) return undefined
-  return async file => {
-    try { return embeddedOf(await readTags(file)) } catch { return undefined }
+  return async (file) => {
+    try {
+      return embeddedOf(await readTags(file))
+    } catch {
+      return undefined
+    }
   }
 }

@@ -13,28 +13,31 @@ const PERCENT = 100
 // With fewer albums a percentile says nothing about the collection.
 export const MIN_ESTIMATE_ALBUMS = 5
 
-const mean = values => values.reduce((sum, value) => sum + value, 0) / values.length
+const mean = (values) => values.reduce((sum, value) => sum + value, 0) / values.length
 
 /** { albumId: { energy: { value } } } from the signal-processing vectors of the analysed albums. */
 export function estimateEnergy(vectors) {
   const ids = Object.keys(vectors).sort()
   if (ids.length < MIN_ESTIMATE_ALBUMS) return {}
-  const features = ids.map(id => dspFeatures(vectors[id]))
+  const features = ids.map((id) => dspFeatures(vectors[id]))
   const scores = ids.map(() => 0)
   for (const [name, weight] of Object.entries(ENERGY_WEIGHTS)) {
-    const values = features.map(feature => feature[name])
+    const values = features.map((feature) => feature[name])
     const centre = mean(values)
-    const spread = Math.sqrt(mean(values.map(value => (value - centre) ** 2))) || 1
-    values.forEach((value, i) => { scores[i] += weight * (value - centre) / spread })
+    const spread = Math.sqrt(mean(values.map((value) => (value - centre) ** 2))) || 1
+    values.forEach((value, i) => {
+      scores[i] += (weight * (value - centre)) / spread
+    })
   }
-  const ranked = ids.map((id, i) => ({ id, score: scores[i] }))
+  const ranked = ids
+    .map((id, i) => ({ id, score: scores[i] }))
     .filter(({ score }) => Number.isFinite(score))
     .sort((a, b) => a.score - b.score)
   const estimates = {}
   let below = 0
   ranked.forEach(({ id, score }, i) => {
     if (i > 0 && score !== ranked[i - 1].score) below = i
-    estimates[id] = { energy: { value: Math.round(PERCENT * below / (ids.length - 1)) } }
+    estimates[id] = { energy: { value: Math.round((PERCENT * below) / (ids.length - 1)) } }
   })
   return estimates
 }

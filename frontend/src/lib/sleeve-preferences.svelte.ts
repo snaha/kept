@@ -8,7 +8,7 @@ import { nextSleeve, sleeveChoice, sleeveStyles } from './sleeve-choice'
 const REMIX = 'music.remixes.v1:'
 const PRINT = 'music.sleeve.v1:'
 const MONOCHROME = 360
-type Editions = { current: number, latest: number, hue?: number, tintedFrom?: number }
+type Editions = { current: number; latest: number; hue?: number; tintedFrom?: number }
 type Index = Map<string, Editions>
 const unsaved = new Map<string, Index>()
 const initial = new Map<string, Index>()
@@ -16,7 +16,7 @@ const updates = new SvelteMap<string, Index>()
 const versions = new SvelteMap<string, string>()
 
 function owner(id: string) {
-  const provider = providers.find(item => id.startsWith(item.source + ':'))
+  const provider = providers.find((item) => id.startsWith(item.source + ':'))
   if (provider) return provider.state.account ? [provider.source, provider.state.account] : undefined
   if (!id.startsWith('local:') || !session.username) return
   return [window.desktop ? 'desktop' : session.base, session.username]
@@ -30,11 +30,18 @@ function readIndex(key: string, edits = unsaved.get(key)) {
   const index: Index = new Map()
   const saved = readJsonPreference<Record<string, Editions>>(key, {})
   for (const [name, entry] of Object.entries(saved ?? {})) {
-    if (!entry || !Number.isSafeInteger(entry.latest) || !Number.isSafeInteger(entry.current)
-      || entry.current < 0 || entry.current > entry.latest) continue
+    if (
+      !entry ||
+      !Number.isSafeInteger(entry.latest) ||
+      !Number.isSafeInteger(entry.current) ||
+      entry.current < 0 ||
+      entry.current > entry.latest
+    )
+      continue
     const { current, latest, hue, tintedFrom } = entry
     index.set(name, {
-      current, latest,
+      current,
+      latest,
       hue: hue !== undefined && Number.isFinite(hue) && hue >= 0 && hue <= MONOCHROME ? hue : undefined,
       ...(Number.isSafeInteger(tintedFrom) ? { tintedFrom } : {}),
     })

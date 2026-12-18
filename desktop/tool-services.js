@@ -21,7 +21,10 @@ export function createHistoryStats({ stats }) {
         const anchor = local && albums.has(id) ? id : providerAlbums.get(id)
         if (!anchor) continue
         const old = byAlbum[anchor]
-        byAlbum[anchor] = { plays: (old?.plays ?? 0) + entry.plays, lastPlayed: Math.max(old?.lastPlayed ?? 0, entry.lastPlayed) }
+        byAlbum[anchor] = {
+          plays: (old?.plays ?? 0) + entry.plays,
+          lastPlayed: Math.max(old?.lastPlayed ?? 0, entry.lastPlayed),
+        }
       }
       return byAlbum
     },

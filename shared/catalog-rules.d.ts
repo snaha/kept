@@ -1,6 +1,20 @@
 import type {
-  CatalogChange, CatalogChangeKind, CatalogErrorCode, CatalogSource, ChangeOperationKind, ChangeVerdict, ConsentKey, ConsentRecord,
-  EvidenceClass, LicenceId, RouteOutcome, SourceConsentState, SourceInput, SourceKind, SourceNetwork, TraitName,
+  CatalogChange,
+  CatalogChangeKind,
+  CatalogErrorCode,
+  CatalogSource,
+  ChangeOperationKind,
+  ChangeVerdict,
+  ConsentKey,
+  ConsentRecord,
+  EvidenceClass,
+  LicenceId,
+  RouteOutcome,
+  SourceConsentState,
+  SourceInput,
+  SourceKind,
+  SourceNetwork,
+  TraitName,
 } from './catalog'
 
 export const EVIDENCE_CLASSES: readonly EvidenceClass[]

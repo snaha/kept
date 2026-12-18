@@ -6,7 +6,9 @@ import type { ShareMode } from './sharing.svelte'
 const KEY = 'share.phone'
 export const shareMode = $state({ mode: 'library' as ShareMode })
 
-export function readShareMode() { shareMode.mode = readPreference(KEY) === 'control' ? 'control' : 'library' }
+export function readShareMode() {
+  shareMode.mode = readPreference(KEY) === 'control' ? 'control' : 'library'
+}
 export function rememberShareMode(mode: ShareMode) {
   writePreference(KEY, mode)
   shareMode.mode = mode

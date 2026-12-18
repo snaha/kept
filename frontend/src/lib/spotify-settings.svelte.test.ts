@@ -3,25 +3,62 @@ import { render, cleanup } from 'vitest-browser-svelte'
 import { tick } from 'svelte'
 import SpotifySettings from './provider-settings.svelte'
 import { library, mountCollections } from './library.svelte'
-import { initSpotify, disconnectSpotify, refreshSpotifyDevices, spotify, type SpotifyBridge, type SpotifyDevice, type SpotifyStatus } from './spotify.svelte'
+import {
+  initSpotify,
+  disconnectSpotify,
+  refreshSpotifyDevices,
+  spotify,
+  type SpotifyBridge,
+  type SpotifyDevice,
+  type SpotifyStatus,
+} from './spotify.svelte'
 
 const KEPT_CLIENT_ID = 'b'.repeat(32)
 const OWN_CLIENT_ID = 'c'.repeat(32)
-const SIGNED_OUT: SpotifyStatus = { connected: false, deviceId: '', account: '', deviceName: '', clientId: '', error: '' }
-const SIGNED_IN: SpotifyStatus = { ...SIGNED_OUT, connected: true, account: 'fixture-account', clientId: KEPT_CLIENT_ID }
+const SIGNED_OUT: SpotifyStatus = {
+  connected: false,
+  deviceId: '',
+  account: '',
+  deviceName: '',
+  clientId: '',
+  error: '',
+}
+const SIGNED_IN: SpotifyStatus = {
+  ...SIGNED_OUT,
+  connected: true,
+  account: 'fixture-account',
+  clientId: KEPT_CLIENT_ID,
+}
 const LAPTOP: SpotifyDevice = { id: 'fixture-laptop', name: 'Fixture laptop', type: 'Computer' }
 const SPEAKER: SpotifyDevice = { id: 'fixture-speaker', name: 'Fixture speaker', type: 'Speaker' }
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>(done => { resolve = done })
+  const promise = new Promise<T>((done) => {
+    resolve = done
+  })
   return { promise, resolve }
 }
 
 let connect: ReturnType<typeof vi.fn<SpotifyBridge['connect']>>
 beforeEach(() => {
-  Object.assign(spotify, { ...SIGNED_OUT, busy: false, connecting: false, signingOut: false, findingDevices: false, devicesError: '', libraryError: '', devices: [], results: [] })
-  connect = vi.fn(async (clientId: string) => ({ ...SIGNED_OUT, connected: true, account: 'fixture-account', clientId }))
+  Object.assign(spotify, {
+    ...SIGNED_OUT,
+    busy: false,
+    connecting: false,
+    signingOut: false,
+    findingDevices: false,
+    devicesError: '',
+    libraryError: '',
+    devices: [],
+    results: [],
+  })
+  connect = vi.fn(async (clientId: string) => ({
+    ...SIGNED_OUT,
+    connected: true,
+    account: 'fixture-account',
+    clientId,
+  }))
   vi.stubGlobal('musicSpotify', { connect, devices: async () => [] })
 })
 afterEach(() => {
@@ -29,7 +66,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const button = (name: string) => [...document.querySelectorAll('button')].find(item => item.textContent?.trim() === name)!
+const button = (name: string) =>
+  [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === name)!
 const field = () => document.querySelector<HTMLInputElement>('input[placeholder^="32 characters"]')!
 
 test('with a known client ID, signing in is one button and the client ID stays tucked away', async () => {
@@ -66,7 +104,7 @@ test('without a known client ID, the field is shown and Connect waits for it', a
 })
 
 const picker = () => document.querySelector<HTMLSelectElement>('.spotify select')!
-const pickerOptions = () => [...picker().options].map(option => option.value).filter(Boolean)
+const pickerOptions = () => [...picker().options].map((option) => option.value).filter(Boolean)
 
 test('signed in, the device picker is filled before it is opened and stays usable while devices load', async () => {
   Object.assign(spotify, SIGNED_IN)
@@ -113,7 +151,8 @@ test('Find devices picks up a device that started later, and a late answer after
 
 test('Find devices clears its own alert after a successful retry', async () => {
   Object.assign(spotify, SIGNED_IN)
-  const devices = vi.fn<SpotifyBridge['devices']>()
+  const devices = vi
+    .fn<SpotifyBridge['devices']>()
     .mockResolvedValueOnce([LAPTOP])
     .mockRejectedValueOnce(new Error('Fixture device search failed'))
     .mockResolvedValueOnce([LAPTOP, SPEAKER])
@@ -131,7 +170,11 @@ test('Find devices clears its own alert after a successful retry', async () => {
 test('Connect uses the current default after signing out of an older bundled client ID', async () => {
   const rotatedClientId = 'd'.repeat(KEPT_CLIENT_ID.length)
   Object.assign(spotify, SIGNED_IN)
-  vi.stubGlobal('musicSpotify', { connect, devices: async () => [], disconnect: async () => ({ ...SIGNED_OUT, clientId: rotatedClientId }) })
+  vi.stubGlobal('musicSpotify', {
+    connect,
+    devices: async () => [],
+    disconnect: async () => ({ ...SIGNED_OUT, clientId: rotatedClientId }),
+  })
   const settings = render(SpotifySettings)
   await settings.getByRole('button', { name: 'Sign out' }).click()
   await settings.getByRole('button', { name: 'Connect Spotify' }).click()
@@ -140,7 +183,12 @@ test('Connect uses the current default after signing out of an older bundled cli
 
 test('a library refresh failure shows the provider error and keeps retry available', async () => {
   Object.assign(spotify, SIGNED_IN)
-  vi.stubGlobal('musicSpotify', { devices: async () => [], library: async () => { throw new Error('Incomplete library page') } })
+  vi.stubGlobal('musicSpotify', {
+    devices: async () => [],
+    library: async () => {
+      throw new Error('Incomplete library page')
+    },
+  })
   render(SpotifySettings)
   await tick()
   button('Refresh library').click()
@@ -152,12 +200,30 @@ test('a library refresh failure shows the provider error and keeps retry availab
 test('a plugin toggle restores hidden albums without a request and retains its value on write failure', async () => {
   const setting = { type: 'toggle' as const, key: 'hide', label: 'Hide restricted', value: true }
   const status = {
-    ...SIGNED_OUT, connected: true, account: 'fixture', settings: [setting],
+    ...SIGNED_OUT,
+    connected: true,
+    account: 'fixture',
+    settings: [setting],
     info: { name: 'Spotify', devices: false, search: false, open: false, playlists: false },
   }
-  const album = { source: 'spotify', kind: 'album', id: 'spotify:album:a', rawId: 'a', title: 'Fixture', available: true, count: 1, cover: '', sub: '' }
-  const page = vi.fn(async () => ({ collections: [album, { ...album, id: 'spotify:album:b', rawId: 'b', hiddenBy: 'hide' }] }))
-  const setSetting = vi.fn(async (key: string, value: boolean) => ({ ...status, settings: [{ ...setting, key, value }] }))
+  const album = {
+    source: 'spotify',
+    kind: 'album',
+    id: 'spotify:album:a',
+    rawId: 'a',
+    title: 'Fixture',
+    available: true,
+    count: 1,
+    cover: '',
+    sub: '',
+  }
+  const page = vi.fn(async () => ({
+    collections: [album, { ...album, id: 'spotify:album:b', rawId: 'b', hiddenBy: 'hide' }],
+  }))
+  const setSetting = vi.fn(async (key: string, value: boolean) => ({
+    ...status,
+    settings: [{ ...setting, key, value }],
+  }))
   vi.stubGlobal('musicSpotify', { status: async () => status, onChange: () => () => {}, library: page, setSetting })
   const dispose = initSpotify(mountCollections)
   try {

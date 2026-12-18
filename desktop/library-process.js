@@ -13,7 +13,12 @@ export const IDLE_EXIT_MS = 60000
 
 export const nodeFork = (file, name) => {
   const child = forkNode(file, [], { serialization: 'json', env: { ...process.env, KEPT_JOB_PROCESS: name } })
-  return { post: message => child.send(message), onMessage: callback => child.on('message', callback), onExit: callback => child.on('exit', callback), kill: () => child.kill() }
+  return {
+    post: (message) => child.send(message),
+    onMessage: (callback) => child.on('message', callback),
+    onExit: (callback) => child.on('exit', callback),
+    kill: () => child.kill(),
+  }
 }
 
 export class ProcessExecutor {
@@ -31,7 +36,7 @@ export class ProcessExecutor {
     if (this.child) return this.child
     const child = this.fork(this.file, this.name)
     this.child = child
-    child.onMessage(message => {
+    child.onMessage((message) => {
       const request = this.pending.get(message.id)
       if (!request) return
       if (message.type === 'checkpoint') request.onCheckpoint?.(message.data)
@@ -42,7 +47,7 @@ export class ProcessExecutor {
         this.rest()
       }
     })
-    child.onExit(code => {
+    child.onExit((code) => {
       if (this.child !== child) return
       this.child = undefined
       const error = new Error(`The ${this.name} worker process stopped (${code})`)
@@ -71,8 +76,23 @@ export class ProcessExecutor {
     const id = ++this.execution
     return new Promise((resolve, reject) => {
       this.pending.set(id, { jobId: job.id, resolve, reject, onCheckpoint })
-      try { this.spawn().post({ type: 'run', id, module, job: { class: job.class, subject: job.subject, payload: job.payload, checkpoint: job.checkpoint, attempts: job.attempts } }) }
-      catch (error) { this.pending.delete(id); reject(error) }
+      try {
+        this.spawn().post({
+          type: 'run',
+          id,
+          module,
+          job: {
+            class: job.class,
+            subject: job.subject,
+            payload: job.payload,
+            checkpoint: job.checkpoint,
+            attempts: job.attempts,
+          },
+        })
+      } catch (error) {
+        this.pending.delete(id)
+        reject(error)
+      }
     })
   }
   abort(jobId) {

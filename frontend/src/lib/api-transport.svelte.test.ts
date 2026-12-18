@@ -20,14 +20,21 @@ beforeEach(() => {
   session.admin = false
   vi.stubGlobal('desktop', undefined)
   requests.length = 0
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input)
-    requests.push({ url, init })
-    if (url.endsWith('/auth/login')) return Response.json({ token: 'native-token' })
-    return Response.json({ 'subsonic-response': {
-      status: 'ok', version: '1.16.1', user: { username: 'share', adminRole: false },
-    } })
-  }))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      requests.push({ url, init })
+      if (url.endsWith('/auth/login')) return Response.json({ token: 'native-token' })
+      return Response.json({
+        'subsonic-response': {
+          status: 'ok',
+          version: '1.16.1',
+          user: { username: 'share', adminRole: false },
+        },
+      })
+    }),
+  )
 })
 afterEach(() => {
   cleanup()
@@ -45,7 +52,13 @@ function fragment(url: string, extra: Record<string, string> = {}) {
 }
 
 describe('credential destinations', () => {
-  for (const server of ['ftp://library.example', 'javascript:alert(1)', 'https://user:password@library.example', `${SERVER}?token=secret`, `${SERVER}#fragment`]) {
+  for (const server of [
+    'ftp://library.example',
+    'javascript:alert(1)',
+    'https://user:password@library.example',
+    `${SERVER}?token=secret`,
+    `${SERVER}#fragment`,
+  ]) {
     it(`rejects invalid server URL ${server} before sending credentials`, async () => {
       await expect(login({ ...CREDS, url: server })).rejects.toThrow('server URL')
       expect(requests).toHaveLength(0)
@@ -59,9 +72,9 @@ describe('credential destinations', () => {
       expect(session.base).toBe(server)
       expect(session.admin).toBe(false)
       await expect(session.api!.navidromeSession()).resolves.toEqual({ token: 'native-token' })
-      expect(requests.some(request => request.url === `${server}/auth/login`)).toBe(true)
-      expect(requests.every(request => request.url.startsWith(`${server}/`))).toBe(true)
-      expect(requests.every(request => request.init?.redirect === 'error')).toBe(true)
+      expect(requests.some((request) => request.url === `${server}/auth/login`)).toBe(true)
+      expect(requests.every((request) => request.url.startsWith(`${server}/`))).toBe(true)
+      expect(requests.every((request) => request.init?.redirect === 'error')).toBe(true)
       expect(JSON.parse(localStorage.getItem('creds')!)).toEqual({ ...CREDS, url: server })
     })
   }
@@ -101,7 +114,7 @@ describe('shared and saved credential restoration', () => {
       await tick()
       expect(container.textContent).toContain('Computer')
       expect(socket).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`/control?c=${controlSecret}`))
-      expect(requests.every(request => !request.url.includes(controlSecret))).toBe(true)
+      expect(requests.every((request) => !request.url.includes(controlSecret))).toBe(true)
 
       fragment(LAN_SERVER)
       await restore()

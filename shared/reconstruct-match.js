@@ -45,7 +45,16 @@ const PREFIX_SIMILARITY = 0.9
 
 const MARKS = /(\p{Script=Latin})[̀-ͯ]+/gu
 const NOT_WORD = /[^\p{L}\p{N}\p{M}]+/gu
-const PLACEHOLDERS = new Set(['', 'unknown', 'unknown artist', 'unknown album', '[unknown artist]', '[unknown album]', '[non-album tracks]', 'untitled'])
+const PLACEHOLDERS = new Set([
+  '',
+  'unknown',
+  'unknown artist',
+  'unknown album',
+  '[unknown artist]',
+  '[unknown album]',
+  '[non-album tracks]',
+  'untitled',
+])
 const VARIOUS = /^(va|v\.a\.|various( artists?)?)$/i
 // A site or an uploader written into the album tag is not an album.
 const JUNK_NAME = /(https?:|www\.|\.(com|net|org|ru|de)\b|@)/i
@@ -63,15 +72,19 @@ export function norm(text) {
   const key = raw.normalize('NFKD').replace(MARKS, '$1').toLowerCase().replace(NOT_WORD, ' ').trim().normalize('NFC')
   return key || raw.trim().toLowerCase()
 }
-export const squash = text => norm(text).replace(/ /g, '')
+export const squash = (text) => norm(text).replace(/ /g, '')
 // A tag value that says something: not empty, not a server's placeholder, not a web address.
-export const isPlaceholder = text => typeof text === 'string' && PLACEHOLDERS.has(text.trim().toLowerCase())
-export const known = text => typeof text === 'string' && !PLACEHOLDERS.has(text.trim().toLowerCase()) && !JUNK_NAME.test(text)
-export const isVarious = text => typeof text === 'string' && VARIOUS.test(text.trim())
+export const isPlaceholder = (text) => typeof text === 'string' && PLACEHOLDERS.has(text.trim().toLowerCase())
+export const known = (text) =>
+  typeof text === 'string' && !PLACEHOLDERS.has(text.trim().toLowerCase()) && !JUNK_NAME.test(text)
+export const isVarious = (text) => typeof text === 'string' && VARIOUS.test(text.trim())
 // The first act of a credit: 'Glass Orchard feat. Ivo Brandt' -> 'Glass Orchard'.
-export const primaryCredit = text => (typeof text === 'string' ? text.split(FEATURING)[0].trim() : '')
+export const primaryCredit = (text) => (typeof text === 'string' ? text.split(FEATURING)[0].trim() : '')
 // 'Paper Boats.mp3' -> 'Paper Boats'. Undefined when the title is clean.
-export const cleanTitle = text => (typeof text === 'string' && AUDIO_EXTENSION.test(text.trim()) ? text.trim().replace(AUDIO_EXTENSION, '').trim() || undefined : undefined)
+export const cleanTitle = (text) =>
+  typeof text === 'string' && AUDIO_EXTENSION.test(text.trim())
+    ? text.trim().replace(AUDIO_EXTENSION, '').trim() || undefined
+    : undefined
 // 'Play (Disc 2)' -> { title: 'Play', disc: 2 }. Undefined when the title names no disc.
 export function discOfTitle(text) {
   const match = typeof text === 'string' ? DISC_SUFFIX.exec(text) : undefined
@@ -85,17 +98,25 @@ export function discOfFolder(name) {
 }
 // '07 - Title.mp3' -> { track: 7, stem: 'Title' }. Without a number the track is undefined.
 export function parseFileName(file) {
-  const stem = String(file ?? '').replace(AUDIO_EXTENSION, '').replace(AUDIO_EXTENSION, '').replace(/_/g, ' ').trim()
+  const stem = String(file ?? '')
+    .replace(AUDIO_EXTENSION, '')
+    .replace(AUDIO_EXTENSION, '')
+    .replace(/_/g, ' ')
+    .trim()
   const match = TRACK_PREFIX.exec(stem)
-  return match && match[3].trim() ? { track: Number(match[1] ?? match[2]), stem: match[3].trim() } : { track: undefined, stem }
+  return match && match[3].trim()
+    ? { track: Number(match[1] ?? match[2]), stem: match[3].trim() }
+    : { track: undefined, stem }
 }
-export const versionWords = text => [...new Set([...String(text ?? '').matchAll(VERSION_WORDS)].map(match => match[1].toLowerCase()))].sort().join(' ')
+export const versionWords = (text) =>
+  [...new Set([...String(text ?? '').matchAll(VERSION_WORDS)].map((match) => match[1].toLowerCase()))].sort().join(' ')
 
 function levenshtein(a, b) {
   let previous = Array.from({ length: b.length + 1 }, (_, index) => index)
   for (let i = 1; i <= a.length; i++) {
     const row = [i]
-    for (let j = 1; j <= b.length; j++) row[j] = Math.min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+    for (let j = 1; j <= b.length; j++)
+      row[j] = Math.min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
     previous = row
   }
   return previous[b.length]
@@ -104,7 +125,8 @@ function levenshtein(a, b) {
 // 0..1 by edit distance over the comparison keys. With cut, a title that is the start of the
 // other counts as near: a name does not ('Ada Lane' is not 'Ada Lane n Mo B').
 export function similarity(a, b, cut = false) {
-  const x = squash(a), y = squash(b)
+  const x = squash(a),
+    y = squash(b)
   if (!x || !y) return 0
   const [short, long] = x.length <= y.length ? [x, y] : [y, x]
   const whole = 1 - levenshtein(x, y) / long.length
@@ -116,10 +138,16 @@ export function similarity(a, b, cut = false) {
 // Counted in UTF-16 units, as the edit distance is, so the bound holds for any string.
 function letterDistance(x, y) {
   const counts = new Map()
-  for (let index = 0; index < x.length; index++) counts.set(x.charCodeAt(index), (counts.get(x.charCodeAt(index)) ?? 0) + 1)
-  for (let index = 0; index < y.length; index++) counts.set(y.charCodeAt(index), (counts.get(y.charCodeAt(index)) ?? 0) - 1)
-  let more = 0, fewer = 0
-  for (const count of counts.values()) { if (count > 0) more += count; else fewer -= count }
+  for (let index = 0; index < x.length; index++)
+    counts.set(x.charCodeAt(index), (counts.get(x.charCodeAt(index)) ?? 0) + 1)
+  for (let index = 0; index < y.length; index++)
+    counts.set(y.charCodeAt(index), (counts.get(y.charCodeAt(index)) ?? 0) - 1)
+  let more = 0,
+    fewer = 0
+  for (const count of counts.values()) {
+    if (count > 0) more += count
+    else fewer -= count
+  }
   return Math.max(more, fewer)
 }
 const SAME_ARTIST_SIMILARITY = NAME_SIMILARITY + (1 - NAME_SIMILARITY) / 2
@@ -127,7 +155,8 @@ const SAME_ARTIST_SIMILARITY = NAME_SIMILARITY + (1 - NAME_SIMILARITY) / 2
 // Names whose letters alone set them too far apart are not compared letter by letter (the answer is the same).
 export function sameArtist(a, b) {
   if (!known(a) || !known(b)) return false
-  const x = squash(a), y = squash(b)
+  const x = squash(a),
+    y = squash(b)
   if (x === y) return true
   const near = x && y && 1 - letterDistance(x, y) / Math.max(x.length, y.length) >= SAME_ARTIST_SIMILARITY
   return (near && similarity(a, b) >= SAME_ARTIST_SIMILARITY) || squash(primaryCredit(a)) === squash(primaryCredit(b))
@@ -137,23 +166,37 @@ export function sameArtist(a, b) {
 // Returns the column of each row.
 export function hungarian(cost) {
   const size = cost.length
-  const u = new Array(size + 1).fill(0), v = new Array(size + 1).fill(0), columnRow = new Array(size + 1).fill(0), way = new Array(size + 1).fill(0)
+  const u = new Array(size + 1).fill(0),
+    v = new Array(size + 1).fill(0),
+    columnRow = new Array(size + 1).fill(0),
+    way = new Array(size + 1).fill(0)
   for (let row = 1; row <= size; row++) {
     columnRow[0] = row
     let column = 0
-    const least = new Array(size + 1).fill(Infinity), used = new Array(size + 1).fill(false)
+    const least = new Array(size + 1).fill(Infinity),
+      used = new Array(size + 1).fill(false)
     do {
       used[column] = true
       const current = columnRow[column]
-      let delta = Infinity, next = 0
+      let delta = Infinity,
+        next = 0
       for (let j = 1; j <= size; j++) {
         if (used[j]) continue
         const reduced = cost[current - 1][j - 1] - u[current] - v[j]
-        if (reduced < least[j]) { least[j] = reduced; way[j] = column }
-        if (least[j] < delta) { delta = least[j]; next = j }
+        if (reduced < least[j]) {
+          least[j] = reduced
+          way[j] = column
+        }
+        if (least[j] < delta) {
+          delta = least[j]
+          next = j
+        }
       }
       for (let j = 0; j <= size; j++) {
-        if (used[j]) { u[columnRow[j]] += delta; v[j] -= delta } else least[j] -= delta
+        if (used[j]) {
+          u[columnRow[j]] += delta
+          v[j] -= delta
+        } else least[j] -= delta
       }
       column = next
     } while (columnRow[column] !== 0)
@@ -171,7 +214,8 @@ export function hungarian(cost) {
 // The fit of one local track to one release track, 0..1. Undefined when they cannot be the same
 // take: another title, another version, or a length too far off.
 export function pairScore(local, slot) {
-  if (local.recordingId !== undefined && slot.recordingId !== undefined && local.recordingId === slot.recordingId) return IDENTIFIED
+  if (local.recordingId !== undefined && slot.recordingId !== undefined && local.recordingId === slot.recordingId)
+    return IDENTIFIED
   const title = known(local.title) ? similarity(local.title, slot.title, true) : 0
   if (title < TITLE_MIN) return undefined
   if (versionWords(local.title) !== versionWords(slot.title)) return undefined
@@ -182,7 +226,8 @@ export function pairScore(local, slot) {
     duration = off <= DURATION_SAME ? 1 : 1 - (off - DURATION_SAME) / (DURATION_VETO - DURATION_SAME)
   }
   let number = NEUTRAL
-  if (local.track !== undefined) number = local.track === slot.position && (local.disc === undefined || local.disc === slot.disc) ? 1 : 0
+  if (local.track !== undefined)
+    number = local.track === slot.position && (local.disc === undefined || local.disc === slot.disc) ? 1 : 0
   return TITLE_WEIGHT * title + DURATION_WEIGHT * duration + NUMBER_WEIGHT * number
 }
 
@@ -191,73 +236,125 @@ export function pairScore(local, slot) {
 // pairing of the same local track or the same slot scores within PAIR_MARGIN of it.
 // locals: [{ id, title, duration?, track?, disc?, recordingId? }]. slots: [{ disc, position, title, duration?, recordingId? }].
 export function assignTracks(locals, slots) {
-  const scores = locals.map(local => slots.map(slot => pairScore(local, slot)))
+  const scores = locals.map((local) => slots.map((slot) => pairScore(local, slot)))
   const size = locals.length + slots.length
   // Each local track has a private 'unmatched' column and each slot a private 'unused' row.
-  const cost = Array.from({ length: size }, (_, row) => Array.from({ length: size }, (_, column) => {
-    if (row < locals.length && column < slots.length) {
-      const score = scores[row][column]
-      return score === undefined || score < PAIR_MIN ? FORBIDDEN_COST : 1 - score
-    }
-    if (row < locals.length) return column - slots.length === row ? UNMATCHED_COST : FORBIDDEN_COST
-    return 0
-  }))
+  const cost = Array.from({ length: size }, (_, row) =>
+    Array.from({ length: size }, (_, column) => {
+      if (row < locals.length && column < slots.length) {
+        const score = scores[row][column]
+        return score === undefined || score < PAIR_MIN ? FORBIDDEN_COST : 1 - score
+      }
+      if (row < locals.length) return column - slots.length === row ? UNMATCHED_COST : FORBIDDEN_COST
+      return 0
+    }),
+  )
   const columns = size ? hungarian(cost) : []
-  const pairs = [], unmatched = []
+  const pairs = [],
+    unmatched = []
   locals.forEach((local, row) => {
     const column = columns[row]
-    if (column >= slots.length || cost[row][column] >= FORBIDDEN_COST) { unmatched.push(local.id); return }
+    if (column >= slots.length || cost[row][column] >= FORBIDDEN_COST) {
+      unmatched.push(local.id)
+      return
+    }
     const score = scores[row][column]
-    const rivals = [...scores[row].filter((_, other) => other !== column), ...scores.filter((_, other) => other !== row).map(line => line[column])].filter(value => value !== undefined)
+    const rivals = [
+      ...scores[row].filter((_, other) => other !== column),
+      ...scores.filter((_, other) => other !== row).map((line) => line[column]),
+    ].filter((value) => value !== undefined)
     const margin = score - Math.max(0, ...rivals)
     pairs.push({ id: local.id, slot: column, score, margin, ambiguous: score < IDENTIFIED && margin < PAIR_MARGIN })
   })
-  const used = new Set(pairs.map(pair => pair.slot))
-  return { policy: ASSIGNMENT_POLICY, pairs, unmatched, unused: slots.flatMap((_, index) => (used.has(index) ? [] : [index])) }
+  const used = new Set(pairs.map((pair) => pair.slot))
+  return {
+    policy: ASSIGNMENT_POLICY,
+    pairs,
+    unmatched,
+    unused: slots.flatMap((_, index) => (used.has(index) ? [] : [index])),
+  }
 }
 
-export const releaseSlots = release => release.media.flatMap(medium => medium.tracks.map(track => ({
-  disc: medium.position, position: track.position, title: track.title, recordingId: track.recordingId,
-  duration: track.length > 0 ? track.length / MS_PER_SECOND : undefined, artist: track.artist,
-})))
+export const releaseSlots = (release) =>
+  release.media.flatMap((medium) =>
+    medium.tracks.map((track) => ({
+      disc: medium.position,
+      position: track.position,
+      title: track.title,
+      recordingId: track.recordingId,
+      duration: track.length > 0 ? track.length / MS_PER_SECOND : undefined,
+      artist: track.artist,
+    })),
+  )
 
 // How well a release holds an album-sized set of local tracks, and whether the policy accepts it.
 // target: { title?, artist?, tracks: locals }. Only target.tracks count for coverage.
 export function evaluateRelease(target, release) {
   const slots = releaseSlots(release)
   const assignment = assignTracks(target.tracks, slots)
-  const firm = assignment.pairs.filter(pair => !pair.ambiguous)
-  const matched = firm.length, files = target.tracks.length
+  const firm = assignment.pairs.filter((pair) => !pair.ambiguous)
+  const matched = firm.length,
+    files = target.tracks.length
   const coverage = files ? matched / files : 0
   const completeness = slots.length ? matched / slots.length : 0
   const mean = matched ? firm.reduce((sum, pair) => sum + pair.score, 0) / matched : 0
   const titled = known(target.title)
   const titleFit = titled ? similarity(target.title, release.title, true) : 0
-  const artistFit = known(target.artist) && !isVarious(target.artist) ? (sameArtist(target.artist, release.artist) ? 1 : similarity(target.artist, release.artist)) : undefined
+  const artistFit =
+    known(target.artist) && !isVarious(target.artist)
+      ? sameArtist(target.artist, release.artist)
+        ? 1
+        : similarity(target.artist, release.artist)
+      : undefined
   const strong = matched >= STRONG_MATCHED && coverage >= STRONG_COVERAGE && completeness >= STRONG_COMPLETENESS
   const vetoes = []
   if (matched < MIN_MATCHED) vetoes.push('too-few-tracks')
   if (coverage < MIN_COVERAGE) vetoes.push('coverage')
-  if (assignment.pairs.some(pair => pair.ambiguous)) vetoes.push('ambiguous-tracks')
+  if (assignment.pairs.some((pair) => pair.ambiguous)) vetoes.push('ambiguous-tracks')
   if (artistFit !== undefined && artistFit < NAME_SIMILARITY && !isVarious(release.artist)) vetoes.push('artist')
   if (titled && titleFit < NAME_SIMILARITY && !strong) vetoes.push('title')
   if (!titled && completeness < UNTITLED_COMPLETENESS) vetoes.push('completeness')
-  return { policy: RELEASE_POLICY, release, slots, assignment, matched, files, coverage, completeness, mean, titleFit, artistFit, accepted: vetoes.length === 0, vetoes }
+  return {
+    policy: RELEASE_POLICY,
+    release,
+    slots,
+    assignment,
+    matched,
+    files,
+    coverage,
+    completeness,
+    mean,
+    titleFit,
+    artistFit,
+    accepted: vetoes.length === 0,
+    vetoes,
+  }
 }
 
 // Chooses among evaluated candidates. Editions of one release group that fit equally well are one
 // answer whose edition is unknown. Two release groups that fit equally well are no answer.
 export function chooseRelease(evaluations) {
-  const accepted = evaluations.filter(evaluation => evaluation.accepted)
+  const accepted = evaluations.filter((evaluation) => evaluation.accepted)
   if (!accepted.length) return { status: 'no-match', candidates: evaluations.length }
   // More tracks first. Between fits that close, the release the files fill best: the album itself
   // rather than a box set that also holds it.
-  const rank = (a, b) => b.matched - a.matched || (Math.abs(b.mean - a.mean) > GROUP_MARGIN ? b.mean - a.mean : b.completeness - a.completeness || b.mean - a.mean)
-    || (a.release.id < b.release.id ? -1 : 1)
+  const rank = (a, b) =>
+    b.matched - a.matched ||
+    (Math.abs(b.mean - a.mean) > GROUP_MARGIN ? b.mean - a.mean : b.completeness - a.completeness || b.mean - a.mean) ||
+    (a.release.id < b.release.id ? -1 : 1)
   const [best] = [...accepted].sort(rank)
-  const close = accepted.filter(evaluation => evaluation.matched === best.matched && Math.abs(best.mean - evaluation.mean) <= GROUP_MARGIN
-    && Math.abs(best.completeness - evaluation.completeness) <= COMPLETENESS_MARGIN)
-  const groups = new Set(close.map(evaluation => evaluation.release.releaseGroupId ?? evaluation.release.id))
-  if (groups.size > 1) return { status: 'ambiguous', candidates: evaluations.length, releases: close.map(evaluation => evaluation.release.id).sort() }
+  const close = accepted.filter(
+    (evaluation) =>
+      evaluation.matched === best.matched &&
+      Math.abs(best.mean - evaluation.mean) <= GROUP_MARGIN &&
+      Math.abs(best.completeness - evaluation.completeness) <= COMPLETENESS_MARGIN,
+  )
+  const groups = new Set(close.map((evaluation) => evaluation.release.releaseGroupId ?? evaluation.release.id))
+  if (groups.size > 1)
+    return {
+      status: 'ambiguous',
+      candidates: evaluations.length,
+      releases: close.map((evaluation) => evaluation.release.id).sort(),
+    }
   return { status: 'matched', best, editions: close.sort(rank), candidates: evaluations.length }
 }

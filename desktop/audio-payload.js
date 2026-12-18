@@ -15,8 +15,10 @@ export const HASH_ALGORITHM = 'sha256'
 const fileVersionOf = ({ dev, ino, size, mtimeNs, ctimeNs }) => [dev, ino, size, mtimeNs, ctimeNs].join(':')
 const VERSION_STAT = { bigint: true }
 const NANOSECONDS_PER_MILLISECOND = 1_000_000
-const versionDetails = info => ({
-  fileSize: Number(info.size), modifiedMs: Number(info.mtimeNs) / NANOSECONDS_PER_MILLISECOND, fileVersion: fileVersionOf(info),
+const versionDetails = (info) => ({
+  fileSize: Number(info.size),
+  modifiedMs: Number(info.mtimeNs) / NANOSECONDS_PER_MILLISECOND,
+  fileVersion: fileVersionOf(info),
 })
 export async function audioFileVersion(file) {
   return versionDetails(await stat(file, VERSION_STAT))
@@ -77,7 +79,7 @@ async function skipId3v2(read, size) {
     const head = await read(offset, ID3V2_HEADER_BYTES)
     if (head.length < ID3V2_HEADER_BYTES || ascii(head, 0, 'ID3'.length) !== 'ID3') break
     const digits = [...head.subarray(ID3V2_SIZE_OFFSET, ID3V2_HEADER_BYTES)]
-    if (digits.some(digit => digit >= SYNCSAFE_LIMIT)) break
+    if (digits.some((digit) => digit >= SYNCSAFE_LIMIT)) break
     const length = digits.reduce((total, digit) => (total << SYNCSAFE_BITS) | digit, 0)
     const footer = head[ID3V2_FLAGS_OFFSET] & ID3V2_FOOTER_FLAG ? ID3V2_HEADER_BYTES : 0
     offset += ID3V2_HEADER_BYTES + length + footer
@@ -88,11 +90,14 @@ async function skipId3v2(read, size) {
 // ID3v1 is the last 128 bytes. An APE tag sits before it, or last when there is no ID3v1.
 async function skipTrailingTags(read, start, size) {
   let end = size
-  if (end - start >= ID3V1_BYTES && ascii(await read(end - ID3V1_BYTES, 'TAG'.length), 0, 'TAG'.length) === 'TAG') end -= ID3V1_BYTES
+  if (end - start >= ID3V1_BYTES && ascii(await read(end - ID3V1_BYTES, 'TAG'.length), 0, 'TAG'.length) === 'TAG')
+    end -= ID3V1_BYTES
   if (end - start >= APE_FOOTER_BYTES) {
     const footer = await read(end - APE_FOOTER_BYTES, APE_FOOTER_BYTES)
     if (ascii(footer, 0, 'APETAGEX'.length) === 'APETAGEX') {
-      const length = footer.readUInt32LE(APE_SIZE_OFFSET) + (footer.readUInt32LE(APE_FLAGS_OFFSET) & APE_HAS_HEADER ? APE_FOOTER_BYTES : 0)
+      const length =
+        footer.readUInt32LE(APE_SIZE_OFFSET) +
+        (footer.readUInt32LE(APE_FLAGS_OFFSET) & APE_HAS_HEADER ? APE_FOOTER_BYTES : 0)
       if (length <= end - start) end -= length
     }
   }
@@ -116,7 +121,8 @@ async function mdatPayloads(read, start, end) {
   while (offset + ATOM_HEADER_BYTES <= end) {
     const header = await read(offset, ATOM_LARGE_HEADER_BYTES)
     if (header.length < ATOM_HEADER_BYTES) break
-    let length = header.readUInt32BE(0), headerBytes = ATOM_HEADER_BYTES
+    let length = header.readUInt32BE(0),
+      headerBytes = ATOM_HEADER_BYTES
     if (length === 1) {
       if (header.length < ATOM_LARGE_HEADER_BYTES) break
       length = Number(header.readBigUInt64BE(ATOM_HEADER_BYTES))
@@ -145,16 +151,18 @@ async function wavData(read, start, end) {
 // The length of a leading Xing, Info or VBRI frame: it describes the stream and holds no
 // audio, and a tagger may add or rewrite it. 0 when the first frame is audio or not MPEG.
 function mpegInfoFrameBytes(frame) {
-  if (frame.length < MPEG_PROBE_BYTES || frame[0] !== MPEG_SYNC_BYTE || (frame[1] & MPEG_SYNC_BITS) !== MPEG_SYNC_BITS) return 0
-  const version = (frame[1] >> MPEG_VERSION_SHIFT) & TWO_BITS, layer = (frame[1] >> 1) & TWO_BITS
+  if (frame.length < MPEG_PROBE_BYTES || frame[0] !== MPEG_SYNC_BYTE || (frame[1] & MPEG_SYNC_BITS) !== MPEG_SYNC_BITS)
+    return 0
+  const version = (frame[1] >> MPEG_VERSION_SHIFT) & TWO_BITS,
+    layer = (frame[1] >> 1) & TWO_BITS
   const family = version === MPEG_VERSION_1 ? 'v1' : 'v2'
   const bitrate = (family === 'v1' ? MPEG_BITRATES_V1 : MPEG_BITRATES_V2)[frame[2] >> MPEG_BITRATE_SHIFT]
   const sampleRate = MPEG_SAMPLE_RATES[version]?.[(frame[2] >> 2) & TWO_BITS]
   if (layer !== MPEG_LAYER_3 || !bitrate || !sampleRate) return 0
-  const channels = (frame[MPEG_HEADER_BYTES - 1] >> MPEG_CHANNEL_SHIFT) === MPEG_MONO ? 'mono' : 'stereo'
+  const channels = frame[MPEG_HEADER_BYTES - 1] >> MPEG_CHANNEL_SHIFT === MPEG_MONO ? 'mono' : 'stereo'
   const marker = ascii(frame, MPEG_HEADER_BYTES + SIDE_INFO_BYTES[family][channels], MAGIC_BYTES)
   if (marker !== 'Xing' && marker !== 'Info' && ascii(frame, VBRI_OFFSET, MAGIC_BYTES) !== 'VBRI') return 0
-  return Math.floor(FRAME_COEFFICIENT[family] * bitrate * KILO / sampleRate) + ((frame[2] >> 1) & 1)
+  return Math.floor((FRAME_COEFFICIENT[family] * bitrate * KILO) / sampleRate) + ((frame[2] >> 1) & 1)
 }
 
 async function locate(read, size, name) {
@@ -166,8 +174,10 @@ async function locate(read, size, name) {
     return kept.length ? { format, ranges: kept } : undefined
   }
   if (ascii(head, 0, MAGIC_BYTES) === 'fLaC') return found(PAYLOAD_FORMATS.flac, flacFrames(read, start, end))
-  if (ascii(head, ATOM_TYPE_OFFSET, MAGIC_BYTES) === 'ftyp') return found(PAYLOAD_FORMATS.mp4, mdatPayloads(read, start, end))
-  if (ascii(head, 0, MAGIC_BYTES) === 'RIFF' && ascii(head, RIFF_FORM_OFFSET, MAGIC_BYTES) === 'WAVE') return found(PAYLOAD_FORMATS.wav, wavData(read, start, end))
+  if (ascii(head, ATOM_TYPE_OFFSET, MAGIC_BYTES) === 'ftyp')
+    return found(PAYLOAD_FORMATS.mp4, mdatPayloads(read, start, end))
+  if (ascii(head, 0, MAGIC_BYTES) === 'RIFF' && ascii(head, RIFF_FORM_OFFSET, MAGIC_BYTES) === 'WAVE')
+    return found(PAYLOAD_FORMATS.wav, wavData(read, start, end))
   const infoFrame = mpegInfoFrameBytes(await read(start, MPEG_PROBE_BYTES))
   const mpeg = infoFrame > 0 || (/\.mp3$/i.test(name) && head[0] === MPEG_SYNC_BYTE)
   return found(mpeg ? PAYLOAD_FORMATS.mp3 : PAYLOAD_FORMATS.file, [[Math.min(start + infoFrame, end), end]])
@@ -193,9 +203,10 @@ export async function hashAudioPayload(file, { fileVersion, rest, restEveryBytes
       }
       return buffer.subarray(0, filled)
     }
-    const located = await locate(read, size, file) ?? { format: PAYLOAD_FORMATS.file, ranges: [[0, size]] }
+    const located = (await locate(read, size, file)) ?? { format: PAYLOAD_FORMATS.file, ranges: [[0, size]] }
     const hash = createHash(HASH_ALGORITHM)
-    let total = 0, sinceRest = 0
+    let total = 0,
+      sinceRest = 0
     for (const [from, to] of located.ranges) {
       for (let position = from; position < to;) {
         const slice = await read(position, Math.min(READ_SLICE_BYTES, to - position))
@@ -204,7 +215,10 @@ export async function hashAudioPayload(file, { fileVersion, rest, restEveryBytes
         position += slice.length
         total += slice.length
         sinceRest += slice.length
-        if (rest && sinceRest >= restEveryBytes) { sinceRest = 0; await rest() }
+        if (rest && sinceRest >= restEveryBytes) {
+          sinceRest = 0
+          await rest()
+        }
       }
     }
     if (fileVersion !== undefined && fileVersionOf(await handle.stat(VERSION_STAT)) !== fileVersion) return
@@ -213,5 +227,7 @@ export async function hashAudioPayload(file, { fileVersion, rest, restEveryBytes
   } catch (error) {
     if (fileVersion !== undefined && fileVersionOf(await handle.stat(VERSION_STAT)) !== fileVersion) return
     throw error
-  } finally { await handle.close() }
+  } finally {
+    await handle.close()
+  }
 }

@@ -5,10 +5,23 @@ import { forgetCollections, providerCache, purgeExpired } from './provider-cache
 import type { Collection } from './music'
 
 const interval = 60_000
-const info = { name: 'Spotify', devices: true, search: true, open: true, cache: { collectionsMs: interval, tracksMs: interval } }
+const info = {
+  name: 'Spotify',
+  devices: true,
+  search: true,
+  open: true,
+  cache: { collectionsMs: interval, tracksMs: interval },
+}
 const album: Collection = {
-  source: 'spotify', kind: 'album', id: 'spotify:album:a', rawId: 'a', title: 'Fixture',
-  count: 2, sub: '', cover: '', available: true,
+  source: 'spotify',
+  kind: 'album',
+  id: 'spotify:album:a',
+  rawId: 'a',
+  title: 'Fixture',
+  count: 2,
+  sub: '',
+  cover: '',
+  available: true,
 }
 const song = { id: 'a', title: 'Fixture', album: '', artist: '', duration: 1 }
 
@@ -17,18 +30,23 @@ test('a mounted library pages tracks, retains a failed refresh and drops late re
   let change!: (next: SpotifyStatus) => void
   const page = vi.fn(async ({ kind, offset }: { kind: string; offset: number }) => {
     if (kind === 'album') return { tracks: [song], next: offset ? undefined : 1 }
-    if (kind === 'playlists') return { collections: [{ ...album, id: 'spotify:playlist:liked', kind: 'playlist', title: 'Liked Songs' }] }
+    if (kind === 'playlists')
+      return { collections: [{ ...album, id: 'spotify:playlist:liked', kind: 'playlist', title: 'Liked Songs' }] }
     return { collections: kind === 'albums' ? [album] : [] }
   })
   vi.stubGlobal('musicSpotify', {
-    status: async () => status, library: page,
-    onChange: (listener: typeof change) => { change = listener; return () => {} },
+    status: async () => status,
+    library: page,
+    onChange: (listener: typeof change) => {
+      change = listener
+      return () => {}
+    },
   })
   const dispose = initSpotify(mountCollections)
   try {
     await vi.waitFor(() => expect(spotify.collectionCount).toBe(2))
     expect(library.tiles).toEqual([album])
-    expect((await songsOf(album)).map(track => track.albumId)).toEqual([album.id, album.id])
+    expect((await songsOf(album)).map((track) => track.albumId)).toEqual([album.id, album.id])
     page.mockClear()
     expect(await songsOf(album)).toHaveLength(2)
     expect(page).not.toHaveBeenCalled()
@@ -57,9 +75,24 @@ test('a mounted library pages tracks, retains a failed refresh and drops late re
 })
 
 test('retry the exact provider page after cooldown unless the queue changed', async () => {
-  const status = { info: { ...info, cache: undefined }, connected: true, account: 'fixture', deviceId: '', deviceName: '', clientId: '', error: '' }
+  const status = {
+    info: { ...info, cache: undefined },
+    connected: true,
+    account: 'fixture',
+    deviceId: '',
+    deviceName: '',
+    clientId: '',
+    error: '',
+  }
   const delay = 1500
-  const page = vi.fn(async ({ kind }: { kind: string }): Promise<{ tracks?: typeof song[], collections?: Collection[], retryAfterMs?: number }> => kind === 'album' ? { tracks: [song] } : { collections: [] })
+  const page = vi.fn(
+    async ({
+      kind,
+    }: {
+      kind: string
+    }): Promise<{ tracks?: (typeof song)[]; collections?: Collection[]; retryAfterMs?: number }> =>
+      kind === 'album' ? { tracks: [song] } : { collections: [] },
+  )
   vi.stubGlobal('musicSpotify', { status: async () => status, library: page, onChange: () => () => {} })
   const dispose = initSpotify()
   try {
@@ -91,14 +124,28 @@ test('retry the exact provider page after cooldown unless the queue changed', as
 })
 
 test('restores only connected account collections, replaces equal counts and purges on logout', async () => {
-  const status = { info, connected: true, account: 'cache-owner', deviceId: '', deviceName: '', clientId: '', error: '' }
+  const status = {
+    info,
+    connected: true,
+    account: 'cache-owner',
+    deviceId: '',
+    deviceName: '',
+    clientId: '',
+    error: '',
+  }
   let change!: (next: SpotifyStatus) => void
   let release!: () => void
-  const blocked = new Promise<void>(resolve => { release = resolve })
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve
+  })
   const page = vi.fn(async ({ kind }: { kind: string }) => ({ collections: kind === 'albums' ? [album] : [] }))
   vi.stubGlobal('musicSpotify', {
-    status: async () => status, library: page,
-    onChange: (listener: typeof change) => { change = listener; return () => {} },
+    status: async () => status,
+    library: page,
+    onChange: (listener: typeof change) => {
+      change = listener
+      return () => {}
+    },
   })
   let dispose = initSpotify(mountCollections)
   try {
@@ -156,8 +203,18 @@ test('provider policies isolate accounts, expire metadata and require opt-in', a
 })
 
 test('background sync reuses unchanged pages across restarts and invalidates only changed lists', async () => {
-  const status = { info: { ...info, cache: { collectionsMs: 'persistent', tracksMs: 'persistent', syncIntervalMs: interval, maxSyncPages: 1 } },
-    connected: true, account: 'sync-owner', deviceId: '', deviceName: '', clientId: '', error: '' }
+  const status = {
+    info: {
+      ...info,
+      cache: { collectionsMs: 'persistent', tracksMs: 'persistent', syncIntervalMs: interval, maxSyncPages: 1 },
+    },
+    connected: true,
+    account: 'sync-owner',
+    deviceId: '',
+    deviceName: '',
+    clientId: '',
+    error: '',
+  }
   const first = { ...album, revision: 'r1' }
   const second = { ...first, rawId: 'b', id: 'spotify:album:b' }
   let changed = false
@@ -251,7 +308,10 @@ test('cached listings retain visibility flags and ignore validators from before 
   const tile: Collection = { ...album, source }
   const cache = providerCache(source, 'owner', info.cache, ['hide'])
   try {
-    await providerCache(source, 'owner', info.cache).commit({ albums: { collections: [tile], validator: 'old' } }, new Map())
+    await providerCache(source, 'owner', info.cache).commit(
+      { albums: { collections: [tile], validator: 'old' } },
+      new Map(),
+    )
     expect(await cache.restore()).toBeUndefined()
     const pages = { albums: { collections: [{ ...tile, hiddenBy: 'hide' }], validator: 'new' } }
     await cache.commit(pages, new Map())
@@ -263,12 +323,24 @@ test('cached listings retain visibility flags and ignore validators from before 
 
 test('new visibility keys retire stale validators without clearing the last successful view', async () => {
   const account = 'visibility-change'
-  const status = { info: { ...info, playlists: false }, connected: true, account, deviceId: '', deviceName: '', clientId: '', error: '' }
+  const status = {
+    info: { ...info, playlists: false },
+    connected: true,
+    account,
+    deviceId: '',
+    deviceName: '',
+    clientId: '',
+    error: '',
+  }
   let change!: (next: SpotifyStatus) => void
   const page = vi.fn(async () => ({ collections: [album], validator: 'previous' }))
   vi.stubGlobal('musicSpotify', {
-    status: async () => status, library: page,
-    onChange: (listener: typeof change) => { change = listener; return () => {} },
+    status: async () => status,
+    library: page,
+    onChange: (listener: typeof change) => {
+      change = listener
+      return () => {}
+    },
   })
   const dispose = initSpotify(mountCollections)
   try {

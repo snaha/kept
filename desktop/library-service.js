@@ -14,15 +14,39 @@ const PLAYBACK_KINDS = ['state', 'track-start', 'stall']
 // sound: () => the tools for recognising songs by their sound, or undefined (sound-settings.js).
 // idleMs: how long a worker process with nothing to do is kept (library-process.js).
 export function createLibraryService({
-  store, fork, onProgress, onError, onCatalogChange, onSuggestionsChange, appVersion, sound, now = Date.now,
-  policy = new ResourcePolicy({ now }), claims = createClaims(), classes = createLibraryJobClasses({ onCatalogChange, onSuggestionsChange, appVersion, sound, claims }), analysis, idleMs,
+  store,
+  fork,
+  onProgress,
+  onError,
+  onCatalogChange,
+  onSuggestionsChange,
+  appVersion,
+  sound,
+  now = Date.now,
+  policy = new ResourcePolicy({ now }),
+  claims = createClaims(),
+  classes = createLibraryJobClasses({ onCatalogChange, onSuggestionsChange, appVersion, sound, claims }),
+  analysis,
+  idleMs,
 }) {
-  const worker = new LibraryWorker({ store, classes: analysis ? [...classes, analysis.jobClass] : classes, policy, now, onProgress, onError, executorFor: name => new ProcessExecutor({ fork, name, idleMs }) })
-  let analysisPaused = false, restarting
+  const worker = new LibraryWorker({
+    store,
+    classes: analysis ? [...classes, analysis.jobClass] : classes,
+    policy,
+    now,
+    onProgress,
+    onError,
+    executorFor: (name) => new ProcessExecutor({ fork, name, idleMs }),
+  })
+  let analysisPaused = false,
+    restarting
   let decision = ''
-  const key = snapshot => `${snapshot.mode}:${snapshot.dutyCycle}:${snapshot.concurrency}`
+  const key = (snapshot) => `${snapshot.mode}:${snapshot.dutyCycle}:${snapshot.concurrency}`
   return {
-    worker, policy, hashJobs: createHashJobs(worker), reconstruct: createReconstructJobs({ worker, store, claims }),
+    worker,
+    policy,
+    hashJobs: createHashJobs(worker),
+    reconstruct: createReconstructJobs({ worker, store, claims }),
     // The track review's suggestions: running jobs are dropped when the user withdraws online lookups.
     suggest: { interrupt: () => worker.interruptClass(SUGGEST_CLASS) },
     start: () => worker.start(),
@@ -40,7 +64,8 @@ export function createLibraryService({
     },
     analysisCoverage: () => (analysis ? analysis.coverage() : Promise.resolve(undefined)),
     async restartAnalysis() {
-      if (!analysis?.ready) throw new Error(`Sound analysis is unavailable${analysis?.missing ? `: ${analysis.missing}` : '.'}`)
+      if (!analysis?.ready)
+        throw new Error(`Sound analysis is unavailable${analysis?.missing ? `: ${analysis.missing}` : '.'}`)
       if (restarting) return restarting
       const name = analysis.jobClass.name
       restarting = (async () => {
@@ -60,9 +85,14 @@ export function createLibraryService({
       if (!event || !PLAYBACK_KINDS.includes(event.kind)) return
       policy.report(event)
       const next = key(policy.snapshot())
-      if (next !== decision) { decision = next; worker.wake() }
+      if (next !== decision) {
+        decision = next
+        worker.wake()
+      }
     },
     // The window went away: nothing is playing any more.
-    playbackEnded() { this.reportPlayback({ kind: 'state', playing: false, waiting: false }) },
+    playbackEnded() {
+      this.reportPlayback({ kind: 'state', playing: false, waiting: false })
+    },
   }
 }

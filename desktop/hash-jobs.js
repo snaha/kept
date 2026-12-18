@@ -8,7 +8,11 @@ const ENQUEUE_CHUNK = 500
 // worker: a LibraryWorker with the `hash` class registered.
 export function createHashJobs(worker) {
   const ids = new Map()
-  const jobOf = payload => ({ class: HASH_CLASS, subject: JSON.stringify([payload.sourceId, payload.path, payload.fileVersion]), payload })
+  const jobOf = (payload) => ({
+    class: HASH_CLASS,
+    subject: JSON.stringify([payload.sourceId, payload.path, payload.fileVersion]),
+    payload,
+  })
   return {
     // files: [{ sourceId, path, file, fileVersion }]
     async prefetch(files, signal) {

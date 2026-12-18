@@ -1,35 +1,40 @@
 // Credentials and startup state are read after the selected profile is ready.
-import { contextBridge, ipcRenderer } from 'electron';
-import { featuresFromArgv } from './feature-argument.js';
+import { contextBridge, ipcRenderer } from 'electron'
+import { featuresFromArgv } from './feature-argument.js'
 const desktopCall = async (name, ...args) => {
-  const reply = await ipcRenderer.invoke(`desktop:${name}`, ...args);
-  if (reply.error) throw new Error(reply.error);
-  return reply.value;
-};
+  const reply = await ipcRenderer.invoke(`desktop:${name}`, ...args)
+  if (reply.error) throw new Error(reply.error)
+  return reply.value
+}
 contextBridge.exposeInMainWorld('desktop', {
   cancelDiscovery: () => desktopCall('cancel-discovery'),
-  discoverAlbums: albumId => desktopCall('discover-albums', albumId),
-  status: () => desktopCall('status'), start: options => desktopCall('start', options),
-  chooseFolder: () => desktopCall('choose-folder'), finishSetup: () => desktopCall('finish-setup'),
-  profiles: () => desktopCall('profiles'), switchProfile: (mode, name) => desktopCall('switch-profile', mode, name),
-  showData: () => desktopCall('show-data'), changeFolder: (mode, folder) => desktopCall('change-folder', mode, folder),
+  discoverAlbums: (albumId) => desktopCall('discover-albums', albumId),
+  status: () => desktopCall('status'),
+  start: (options) => desktopCall('start', options),
+  chooseFolder: () => desktopCall('choose-folder'),
+  finishSetup: () => desktopCall('finish-setup'),
+  profiles: () => desktopCall('profiles'),
+  switchProfile: (mode, name) => desktopCall('switch-profile', mode, name),
+  showData: () => desktopCall('show-data'),
+  changeFolder: (mode, folder) => desktopCall('change-folder', mode, folder),
   restart: () => desktopCall('restart'),
   plugin: (action, value) => desktopCall('plugin', action, value),
-  lanIp: () => desktopCall('lan-ip'), setFrame: on => desktopCall('set-frame', on),
+  lanIp: () => desktopCall('lan-ip'),
+  setFrame: (on) => desktopCall('set-frame', on),
   lanShare: () => desktopCall('lan-share'),
-  onChange: callback => {
-    const listener = (_event, value) => callback(value);
-    ipcRenderer.on('desktop:changed', listener);
-    return () => ipcRenderer.removeListener('desktop:changed', listener);
+  onChange: (callback) => {
+    const listener = (_event, value) => callback(value)
+    ipcRenderer.on('desktop:changed', listener)
+    return () => ipcRenderer.removeListener('desktop:changed', listener)
   },
-});
+})
 
 contextBridge.exposeInMainWorld('musicHistory', {
   stats: (query) => ipcRenderer.invoke('music-history:stats', query),
   write: (batch) => ipcRenderer.invoke('music-history:write', batch),
   list: (query) => ipcRenderer.invoke('music-history:list', query),
   clear: (scope) => ipcRenderer.invoke('music-history:clear', { scope }),
-});
+})
 
 // The identity spine: decisions and consent, the catalog the window browses, and the review of its fields.
 const catalogCall = async (operation, ...args) => {
@@ -39,48 +44,50 @@ const catalogCall = async (operation, ...args) => {
 }
 contextBridge.exposeInMainWorld('musicCatalog', {
   albums: () => catalogCall('albums'),
-  setTrait: request => catalogCall('set-trait', request),
-  setFavorite: request => catalogCall('set-favorite', request),
-  migrate: request => catalogCall('migrate', request),
+  setTrait: (request) => catalogCall('set-trait', request),
+  setFavorite: (request) => catalogCall('set-favorite', request),
+  migrate: (request) => catalogCall('migrate', request),
   consent: () => catalogCall('consent'),
-  setConsent: request => catalogCall('set-consent', request),
-  activity: request => catalogCall('activity', ...(request === undefined ? [] : [request])),
-  undo: request => catalogCall('undo', request),
-  tool: request => catalogCall('tool', request),
+  setConsent: (request) => catalogCall('set-consent', request),
+  activity: (request) => catalogCall('activity', ...(request === undefined ? [] : [request])),
+  undo: (request) => catalogCall('undo', request),
+  tool: (request) => catalogCall('tool', request),
   estimatedTraits: () => catalogCall('estimated-traits'),
-  similarAlbums: request => catalogCall('similar-albums', request),
-  catalogAlbums: request => catalogCall('catalog-albums', ...(request === undefined ? [] : [request])),
-  catalogAlbum: request => catalogCall('catalog-album', request),
-  catalogSearch: request => catalogCall('catalog-search', request),
-  playbackLinks: request => catalogCall('playback-links', request),
-  albumReview: request => catalogCall('album-review', request),
-  setField: request => catalogCall('set-field', request),
-  lockField: request => catalogCall('lock-field', request),
-  undoField: request => catalogCall('undo-field', request),
-  trackReview: request => catalogCall('track-review', request),
-  applyTrackReview: request => catalogCall('apply-track-review', request),
-  albumSuggestions: request => catalogCall('album-suggestions', request),
-  applyAlbumSuggestions: request => catalogCall('apply-album-suggestions', request),
-  openSongs: request => catalogCall('open-songs', request),
-  songCounts: request => catalogCall('song-counts', request),
-  songWindow: request => catalogCall('song-window', request),
-  songSelection: request => catalogCall('song-selection', request),
-  editSongs: request => catalogCall('edit-songs', request),
-  continueSongEdit: request => catalogCall('continue-song-edit', request),
-  undoSongEdit: request => catalogCall('undo-song-edit', request),
-  saveCover: async bytes => {
+  similarAlbums: (request) => catalogCall('similar-albums', request),
+  catalogAlbums: (request) => catalogCall('catalog-albums', ...(request === undefined ? [] : [request])),
+  catalogAlbum: (request) => catalogCall('catalog-album', request),
+  catalogSearch: (request) => catalogCall('catalog-search', request),
+  playbackLinks: (request) => catalogCall('playback-links', request),
+  albumReview: (request) => catalogCall('album-review', request),
+  setField: (request) => catalogCall('set-field', request),
+  lockField: (request) => catalogCall('lock-field', request),
+  undoField: (request) => catalogCall('undo-field', request),
+  trackReview: (request) => catalogCall('track-review', request),
+  applyTrackReview: (request) => catalogCall('apply-track-review', request),
+  albumSuggestions: (request) => catalogCall('album-suggestions', request),
+  applyAlbumSuggestions: (request) => catalogCall('apply-album-suggestions', request),
+  openSongs: (request) => catalogCall('open-songs', request),
+  songCounts: (request) => catalogCall('song-counts', request),
+  songWindow: (request) => catalogCall('song-window', request),
+  songSelection: (request) => catalogCall('song-selection', request),
+  editSongs: (request) => catalogCall('edit-songs', request),
+  continueSongEdit: (request) => catalogCall('continue-song-edit', request),
+  undoSongEdit: (request) => catalogCall('undo-song-edit', request),
+  saveCover: async (bytes) => {
     const reply = await ipcRenderer.invoke('covers:save', bytes)
     if (reply.error) throw new Error(reply.error)
     return reply.value
   },
-  onChange: callback => {
+  onChange: (callback) => {
     const listener = () => callback()
     ipcRenderer.on('catalog:changed', listener)
     return () => ipcRenderer.removeListener('catalog:changed', listener)
   },
   // A kept suggestion for one track changed. Nothing else did: only an open review of it needs to look again.
-  onSuggestionsChange: callback => {
-    const listener = (_event, change) => { if (typeof change?.assetId === 'string') callback(change.assetId) }
+  onSuggestionsChange: (callback) => {
+    const listener = (_event, change) => {
+      if (typeof change?.assetId === 'string') callback(change.assetId)
+    }
     ipcRenderer.on('catalog:suggestions-changed', listener)
     return () => ipcRenderer.removeListener('catalog:suggestions-changed', listener)
   },
@@ -94,20 +101,20 @@ const analysisCall = async (operation, request) => {
 // Background jobs: the window tells the library worker what the audio element is doing, so playback
 // is never starved, and shows how far the work has got.
 contextBridge.exposeInMainWorld('musicJobs', {
-  reportPlayback: report => ipcRenderer.send('jobs:playback', report),
+  reportPlayback: (report) => ipcRenderer.send('jobs:playback', report),
   status: async () => {
     const reply = await ipcRenderer.invoke('jobs:status')
     if (reply.error) throw new Error(reply.error)
     return reply.value
   },
-  onChange: callback => {
+  onChange: (callback) => {
     const listener = (_event, status) => callback(status)
     ipcRenderer.on('jobs:changed', listener)
     return () => ipcRenderer.removeListener('jobs:changed', listener)
   },
   // Sound analysis: how much of the collection has been heard, pause or resume it, or start it over.
   analysisCoverage: () => analysisCall('coverage'),
-  pauseAnalysis: paused => analysisCall('pause', paused),
+  pauseAnalysis: (paused) => analysisCall('pause', paused),
   restartAnalysis: () => analysisCall('restart'),
 })
 
@@ -119,9 +126,9 @@ const assistantCall = async (operation, request) => {
 }
 contextBridge.exposeInMainWorld('musicAssistant', {
   status: () => assistantCall('status'),
-  save: change => assistantCall('save', change),
-  ask: request => assistantCall('ask', request),
-  cancel: id => assistantCall('cancel', id),
+  save: (change) => assistantCall('save', change),
+  ask: (request) => assistantCall('ask', request),
+  cancel: (id) => assistantCall('cancel', id),
 })
 
 // "Tidy up library", the run and what it found (desktop/tidy-up.js).
@@ -132,12 +139,12 @@ const tidyCall = async (operation, request) => {
 }
 contextBridge.exposeInMainWorld('musicTidy', {
   status: () => tidyCall('status'),
-  start: request => tidyCall('start', request),
+  start: (request) => tidyCall('start', request),
   stop: () => tidyCall('stop'),
   resume: () => tidyCall('resume'),
   close: () => tidyCall('close'),
   closeGrouping: () => tidyCall('close-grouping'),
-  onChange: callback => {
+  onChange: (callback) => {
     const listener = (_event, status) => callback(status)
     ipcRenderer.on('tidy:changed', listener)
     return () => ipcRenderer.removeListener('tidy:changed', listener)
@@ -152,7 +159,7 @@ const soundCall = async (operation, request) => {
 }
 contextBridge.exposeInMainWorld('musicSound', {
   status: () => soundCall('status'),
-  save: key => soundCall('save', key),
+  save: (key) => soundCall('save', key),
   clear: () => soundCall('clear'),
 })
 
@@ -164,17 +171,17 @@ function providerBridge(channel) {
   }
   return {
     status: () => call('status'),
-    connect: clientId => call('connect', clientId),
+    connect: (clientId) => call('connect', clientId),
     disconnect: () => call('disconnect'),
     devices: () => call('devices'),
     setSetting: (key, value) => call('set-setting', { key, value }),
-    selectDevice: id => call('select-device', id),
-    open: ref => call('open', ref),
-    library: page => call('library', page),
-    search: query => call('search', query),
+    selectDevice: (id) => call('select-device', id),
+    open: (ref) => call('open', ref),
+    library: (page) => call('library', page),
+    search: (query) => call('search', query),
     command: (action, value) => call('command', { action, value }),
     playback: () => call('playback'),
-    onChange: callback => {
+    onChange: (callback) => {
       const listener = (_event, status) => callback(status)
       ipcRenderer.on(`${channel}:changed`, listener)
       return () => ipcRenderer.removeListener(`${channel}:changed`, listener)
@@ -184,6 +191,9 @@ function providerBridge(channel) {
 
 const features = featuresFromArgv(process.argv)
 if (features.has('spotify')) contextBridge.exposeInMainWorld('musicSpotify', providerBridge('spotify'))
-const channels = [...features].filter(key => key.startsWith('provider-'))
-if (channels.length) contextBridge.exposeInMainWorld('musicProviders',
-  Object.fromEntries(channels.map(channel => [channel.slice('provider-'.length), providerBridge(channel)])))
+const channels = [...features].filter((key) => key.startsWith('provider-'))
+if (channels.length)
+  contextBridge.exposeInMainWorld(
+    'musicProviders',
+    Object.fromEntries(channels.map((channel) => [channel.slice('provider-'.length), providerBridge(channel)])),
+  )

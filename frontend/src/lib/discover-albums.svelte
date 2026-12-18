@@ -35,22 +35,49 @@
   {#if titles}
     {#if titles.length}
       <p>From MusicBrainz · Similar titles may be different editions</p>
-      <ul>{#each titles as title (title)}<li>{title}</li>{/each}</ul>
+      <ul>
+        {#each titles as title (title)}<li>{title}</li>{/each}
+      </ul>
     {:else}
       <p role="status">No other albums found on MusicBrainz.</p>
     {/if}
   {:else}
     <p>This search sends the artist name to MusicBrainz.</p>
     {#if failed}<p role="alert">{failed}</p>{/if}
-    <button disabled={loading} onclick={discover}>{loading ? 'Looking up albums…' : failed ? 'Try again' : 'Explore more albums'}</button>
+    <button disabled={loading} onclick={discover}>
+      {loading ? 'Looking up albums…' : failed ? 'Try again' : 'Explore more albums'}
+    </button>
   {/if}
 </section>
 
 <style>
-  section { margin-block: 20px; overflow-wrap: anywhere; }
-  h3 { margin: 0; font-size: 18px; font-weight: 600; }
-  p { color: var(--play-muted); margin: 6px 0; }
-  ul { padding: 0; list-style: none; }
-  li { border-top: 1px solid var(--play-line); padding-block: 10px; }
-  button { padding: 10px 14px; color: inherit; background: var(--play-line); border: 0; border-radius: 10px; cursor: pointer; }
+  section {
+    margin-block: 20px;
+    overflow-wrap: anywhere;
+  }
+  h3 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+  }
+  p {
+    color: var(--play-muted);
+    margin: 6px 0;
+  }
+  ul {
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    border-top: 1px solid var(--play-line);
+    padding-block: 10px;
+  }
+  button {
+    padding: 10px 14px;
+    color: inherit;
+    background: var(--play-line);
+    border: 0;
+    border-radius: 10px;
+    cursor: pointer;
+  }
 </style>

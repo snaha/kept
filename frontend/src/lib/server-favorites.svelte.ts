@@ -68,9 +68,9 @@ export async function refreshFavorites() {
   try {
     const { starred2 } = ok(await api.getStarred2())
     if (!starred2 || mine !== favorites.revision || session.api !== api) return
-    const snapshot = new Set(starred2.album?.map(album => album.id))
+    const snapshot = new Set(starred2.album?.map((album) => album.id))
     const previous = favorites.snapshot
-    if (!previous || previous.size !== snapshot.size || [...snapshot].some(id => !previous.has(id))) {
+    if (!previous || previous.size !== snapshot.size || [...snapshot].some((id) => !previous.has(id))) {
       favorites.snapshot = snapshot
     }
     favorites.values.clear()

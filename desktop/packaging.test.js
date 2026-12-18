@@ -16,15 +16,22 @@ const OPTIONAL = new Set(['tagsmith-read.js', '../tagsmith/dist/read.js', '../ta
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*|new URL\(\s*)(['"])(\.{1,2}\/[^'"]+)\1/g
 const SHIPPED_EXTENSIONS = /\.(?:js|mjs|json)$/
 
-const globToRegExp = glob => new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\/?/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\u0000/g, '(?:.*/)?')}$`)
+const globToRegExp = (glob) =>
+  new RegExp(
+    `^${glob
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replace(/\*\*\/?/g, '\u0000')
+      .replace(/\*/g, '[^/]*')
+      .replace(/\u0000/g, '(?:.*/)?')}$`,
+  )
 
-const appPatterns = pkg.build.files.filter(entry => !entry.startsWith('!')).map(globToRegExp)
-const shared = pkg.build.extraResources.find(entry => entry.from === '../shared')
+const appPatterns = pkg.build.files.filter((entry) => !entry.startsWith('!')).map(globToRegExp)
+const shared = pkg.build.extraResources.find((entry) => entry.from === '../shared')
 const sharedFiles = new Set(shared?.filter ?? [])
 
-const shipped = file => {
+const shipped = (file) => {
   const relative = path.relative(here, file).split(path.sep).join('/')
-  if (!relative.startsWith('../')) return appPatterns.some(pattern => pattern.test(relative))
+  if (!relative.startsWith('../')) return appPatterns.some((pattern) => pattern.test(relative))
   const parts = path.relative(repo, file).split(path.sep)
   return parts[0] === 'shared' && parts.length === 2 && sharedFiles.has(parts[1])
 }
@@ -32,7 +39,7 @@ const shipped = file => {
 const reachable = () => {
   const seen = new Set()
   const missing = []
-  const queue = ENTRIES.map(entry => path.join(here, entry))
+  const queue = ENTRIES.map((entry) => path.join(here, entry))
   while (queue.length) {
     const file = queue.pop()
     if (seen.has(file)) continue
@@ -63,7 +70,7 @@ test('the preload bundle and frontend build are packaged', () => {
 })
 
 test('release builds ship the bundled ffmpeg and models, and never the system ffmpeg', () => {
-  const resources = pkg.build.extraResources.map(entry => entry.to)
+  const resources = pkg.build.extraResources.map((entry) => entry.to)
   for (const name of ['navidrome', 'ffmpeg', 'models', 'shared']) assert.ok(resources.includes(name), name)
   const source = readFileSync(path.join(here, 'analysis', 'ffmpeg.js'), 'utf8')
   assert.match(source, /packaged/)
