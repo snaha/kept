@@ -60,8 +60,10 @@ This does not establish physical-device or full cross-browser certification.
 
 ## PR review fixes
 
-- Recording a play refreshes all loaded history pages. Filtered history does not
-  optimistically insert a nonmatching play; failed refreshes retain visible rows.
+- A routine play writes once and updates durable counts after acknowledgement.
+  Opening History, searching and paging refresh the requested window. A play
+  that overtakes an active read preserves that request. Filtered history waits
+  for the next read to include matching plays.
 - Cover-color fingerprints use stable local artwork IDs, independent of auth salt
   and profile ports. External artwork URLs still invalidate when their URL changes.
 - The Dig map previews pointer motion locally and publishes a filter on release.

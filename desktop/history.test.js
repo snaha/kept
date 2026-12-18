@@ -93,6 +93,30 @@ async function assertDurableOrder(harness, query) {
 
 for (const query of ['', 'night']) {
   const view = query ? 'filtered' : 'unfiltered';
+  test(`[history.play-cost] a play only writes with three loaded pages of ${view} history`, async t => {
+    const harness = await pagedHistory(t, query)
+    const { module: m, controls, settle } = harness
+    const albumId = 'local:album:evening'
+    const context = { ...night, id: 'evening', queue: [{ ...night.queue[0], id: 'local:track:evening', rawId: 'evening', albumId }] }
+    await settle()
+    const loaded = m.listeningHistory.entries.length
+    controls.requests.length = 0
+    m.recordHistory(context, 0, 0)
+    await settle()
+    const counts = await m.historyStats()
+    assert.deepEqual(controls.requests.map(request => request.method), ['write'])
+    assert.equal(counts[albumId].plays, 1)
+    assert.deepEqual(counts, await harness.database.call('stats', { scope: 'desktop:history-test' }))
+    assert.equal(m.listeningHistory.entries.length, query ? loaded : loaded + 1)
+    await m.searchHistory(query, true)
+    assert.equal(m.listeningHistory.total, 401)
+    assert.ok(m.listeningHistory.entries.length >= 200)
+    await assertDurableOrder(harness, query)
+    m.clearHistory()
+    await settle()
+    assert.deepEqual(await m.historyStats(), {})
+  })
+
   test(`[history.retry-pagination] Retry completes a failed Load older request in ${view} history`, { timeout: 5000 }, async t => {
     const harness = await pagedHistory(t, query);
     const { module: m, controls, settle } = harness;
@@ -141,6 +165,19 @@ for (const query of ['', 'night']) {
   });
 }
 
+test('[history.stats] a reassigned track refreshes counts without a background error banner', async t => {
+  const { module: m, database, controls, settle } = await pagedHistory(t, '')
+  await settle()
+  const albumId = 'local:album:moved'
+  m.recordHistory({ ...night, id: 'moved', queue: [{ ...night.queue[0], albumId }] }, 0, 0)
+  controls.failNext('stats', new Error('stats unavailable'))
+  await assert.rejects(m.historyStats(), /stats unavailable/)
+  assert.equal(m.listeningHistory.error, '')
+  const counts = await m.historyStats()
+  assert.deepEqual(counts, await database.call('stats', { scope: 'desktop:history-test' }))
+  assert.equal(counts[albumId].plays, m.listeningHistory.total)
+})
+
 test('[history.invalid-write] a rejected random context cannot strand valid plays or block later history reads', async t => {
   const harness = await pagedHistory(t, '')
   const { module: m, controls, settle } = harness
@@ -184,8 +221,10 @@ test('[history.invalid-write] restore a missing context after an Electron valida
 test('[history.write-retry] A lost write acknowledgement retains the play and retries without duplication', { timeout: 5000 }, async t => {
   const harness = await pagedHistory(t, '');
   const { module: m, controls, settle } = harness;
-  const write = controls.holdNext('write');
-  m.recordHistory(night, 0, 0);
+  await settle()
+  const albumId = 'local:album:retry'
+  const write = controls.holdNext('write')
+  m.recordHistory({ ...night, id: 'retry', queue: [{ ...night.queue[0], albumId }] }, 0, 0)
   const id = m.listeningHistory.entries[0].id;
   const committed = await write.started;
   assert.equal(committed.error, undefined);
@@ -197,7 +236,10 @@ test('[history.write-retry] A lost write acknowledgement retains the play and re
   m.retryHistory();
   await settle();
   assert.equal(m.listeningHistory.total, 401);
-  assert.equal(m.listeningHistory.entries.filter(entry => entry.id === id).length, 1);
+  assert.equal(m.listeningHistory.entries.filter(entry => entry.id === id).length, 1)
+  const counts = await m.historyStats()
+  assert.equal(counts[albumId].plays, m.listeningHistory.total)
+  assert.deepEqual(counts, await harness.database.call('stats', { scope: 'desktop:history-test' }))
   assert.equal(m.listeningHistory.error, '');
   await assertDurableOrder(harness, '');
 });

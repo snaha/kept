@@ -5,7 +5,7 @@ type ProfileEntry = import('../../shared/contracts').ProfileEntry;
 interface Window {
   musicHistory?: {
     stats?(query: { scope: string }): Promise<Record<string, { plays: number; lastPlayed: number }>>;
-    write(batch: import('../../shared/contracts').HistoryBatch): Promise<void>;
+    write(batch: import('../../shared/contracts').HistoryBatch): Promise<void | { refreshStats: true }>
     list(query: { scope: string; query?: string; offset?: number; limit?: number }): Promise<import('../../shared/contracts').HistoryPage>;
     clear(scope: string): Promise<void>;
   };

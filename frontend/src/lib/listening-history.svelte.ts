@@ -16,7 +16,12 @@ let browserPriming: { api: typeof session.api; pending: Promise<boolean> } | und
 let persistenceTimer: ReturnType<typeof setTimeout> | undefined;
 let operations: Promise<unknown> = Promise.resolve();
 let queryRevision = 0;
-let requestedWindow = 50;
+const PAGE_SIZE = 50
+let requestedWindow = PAGE_SIZE
+let filteredDirty = false
+// One durable snapshot per account. Only an acknowledged new play increments
+// it. Retries keep the same pending write, even after a lost acknowledgement.
+const durable = $state<{ stats?: ListeningStats }>({})
 const pendingClears = new Set<string>();
 const queuedContexts = new Map<string, Set<string>>();
 const unsaved = new Map<string, ReturnType<typeof snapshot>[]>();
@@ -45,9 +50,11 @@ export function loadHistory() {
   if (account && !window.musicHistory) void persist();
   browserStats.values = {};
   listeningHistory.skipped = false
+  durable.stats = undefined
+  filteredDirty = false
   account = next; listeningHistory.entries = []; listeningHistory.query = ''; listeningHistory.total = 0; listeningHistory.hasMore = false; listeningHistory.error = '';
   queryRevision++;
-  requestedWindow = 50;
+  requestedWindow = PAGE_SIZE;
   try {
     const data = readJsonPreference<{ contexts?: unknown; entries?: unknown; stats?: unknown } | null>(account, null);
     if (!data || !Array.isArray(data.contexts) || !Array.isArray(data.entries)) throw new Error('No legacy history');
@@ -85,11 +92,11 @@ function snapshot(entries = listeningHistory.entries, changedContext?: Listening
   if (changedContext) contexts.set(changedContext.id, changedContext);
   return $state.snapshot({ version: HISTORY_SCHEMA_VERSION, scope: scope(), contexts: [...contexts.values()].map(c => ({ ...c, origin: c.origin ? { ...c.origin, cover: c.origin.source === 'local' ? '' : c.origin.cover } : undefined, queue: c.queue.map(storedTrack) })), entries: entries.map(({ context, ...e }) => ({ ...e, contextId: context.id })) });
 }
-function enqueue(task: () => Promise<unknown>) {
+function enqueue<T>(task: () => Promise<T>, reportFailure = true) {
   const activeAccount = account;
   const result = operations.then(task);
   operations = result.catch(() => {});
-  void result.catch(() => { if (activeAccount === account) listeningHistory.error = 'History could not be saved or loaded. Your current session is still available. Try again.'; });
+  if (reportFailure) void result.catch(() => { if (activeAccount === account) listeningHistory.error = 'History could not be saved or loaded. Your current session is still available. Try again.'; });
   return result;
 }
 type PendingWrite = ReturnType<typeof snapshot>
@@ -116,8 +123,9 @@ async function writePending(bridge: HistoryBridge, pending: PendingWrite[], impo
   const entries = new Map(pending.flatMap(item => item.entries).map(entry => [entry.id, entry]))
   const rows = [...entries.values()]
   try {
-    await bridge.write({ version: HISTORY_SCHEMA_VERSION, scope: batch.scope, contexts: [...contexts.values()],
+    const receipt = await bridge.write({ version: HISTORY_SCHEMA_VERSION, scope: batch.scope, contexts: [...contexts.values()],
       entries: importKey ? rows.reverse() : rows, importKey })
+    if (receipt?.refreshStats && batch.scope === scope()) durable.stats = undefined
   } catch (error) {
     if (!invalidWrite(error)) throw error
     // A rejected transaction wrote nothing. Isolate the bad play without
@@ -145,7 +153,15 @@ async function writePending(bridge: HistoryBridge, pending: PendingWrite[], impo
     return
   }
   forgetWrites(batch.scope, pending)
-  if (batch.scope === scope()) listeningHistory.persistedRevision++
+  if (batch.scope === scope()) {
+    if (durable.stats) {
+      for (const item of pending) {
+        const play = newPlays.get(item)
+        if (play) countEntry(play, durable.stats)
+      }
+    }
+    listeningHistory.persistedRevision++
+  }
 }
 
 function persist(entries = listeningHistory.entries, changedContext?: ListeningContext, onlyNew = false) {
@@ -167,9 +183,11 @@ export async function searchHistory(query = listeningHistory.query, more = false
   const revision = ++queryRevision;
   const activeAccount = account;
   const sameQuery = query === listeningHistory.query;
-  const offset = more && sameQuery ? listeningHistory.entries.length : 0;
-  if (!sameQuery || (!more && !retainLoaded)) requestedWindow = 50;
-  else requestedWindow = Math.max(requestedWindow, listeningHistory.entries.length) + (more ? 50 : 0);
+  // A filtered play may have shifted every older page. Reconcile that window
+  // on demand using SQLite's search semantics rather than guessing in the UI.
+  const offset = more && sameQuery && !filteredDirty ? listeningHistory.entries.length : 0;
+  if (!sameQuery || (!more && !retainLoaded)) requestedWindow = PAGE_SIZE;
+  else requestedWindow = Math.max(requestedWindow, listeningHistory.entries.length) + (more ? PAGE_SIZE : 0);
   const target = requestedWindow;
   listeningHistory.query = query;
   const bridge = window.musicHistory;
@@ -183,7 +201,7 @@ export async function searchHistory(query = listeningHistory.query, more = false
       const entries: HistoryEntry[] = [];
       let total = 0, hasMore = false;
       do {
-        const page = await bridge.list({ scope: activeScope, query, offset: offset + entries.length, limit: Math.min(50, target - offset - entries.length) });
+        const page = await bridge.list({ scope: activeScope, query, offset: offset + entries.length, limit: Math.min(PAGE_SIZE, target - offset - entries.length) });
         if (revision !== queryRevision || activeAccount !== account) return;
         if (!Array.isArray(page.entries) || !page.entries.every(entry => isListeningContext(entry.context) && Number.isInteger(entry.index) && !!entry.context.queue[entry.index]) || !Number.isInteger(page.total) || page.total < 0) throw new Error('Invalid history response');
         entries.push(...page.entries);
@@ -201,6 +219,7 @@ export async function searchHistory(query = listeningHistory.query, more = false
     const contexts = new Map(listeningHistory.entries.map(entry => [entry.context.id, entry.context]));
     const entries = result.entries.map(entry => ({ ...entry, context: contexts.get(entry.context.id) || entry.context }));
     const existingIds = new Set(listeningHistory.entries.map(entry => entry.id));
+    filteredDirty = false
     listeningHistory.entries = offset ? [...listeningHistory.entries, ...entries.filter(entry => !existingIds.has(entry.id))] : entries;
     listeningHistory.total = result.total;
     listeningHistory.hasMore = result.hasMore;
@@ -217,8 +236,11 @@ export function recordHistory(context: ListeningContext, index: number, cursor: 
     listeningHistory.total++;
   }
   if (window.musicHistory) {
-    void persist([entry], undefined, true);
-    void searchHistory(listeningHistory.query, false, true);
+    void persist([entry], undefined, true)
+    if (listeningHistory.query.trim()) filteredDirty = true
+    // Preserve an explicitly requested read if this play overtook it. With
+    // no read in flight the play does no paging or stream resolution.
+    if (listeningHistory.loading) void searchHistory(listeningHistory.query, false, true)
   } else {
     countEntry(entry, browserStats.values);
     saveHistory();
@@ -241,7 +263,7 @@ export function retryHistory() {
   void searchHistory(listeningHistory.query, false, true)
 }
 export function clearHistory() {
-  loadHistory(); clearTimeout(persistenceTimer); queryRevision++; requestedWindow = 50;
+  loadHistory(); clearTimeout(persistenceTimer); queryRevision++; requestedWindow = PAGE_SIZE;
   browserStats.values = {};
   listeningHistory.skipped = false
   listeningHistory.entries = []; listeningHistory.total = 0; listeningHistory.hasMore = false; listeningHistory.loading = false;
@@ -253,7 +275,8 @@ export function clearHistory() {
     void enqueue(async () => {
       await bridge.clear(activeScope);
       unsaved.set(activeScope, (unsaved.get(activeScope) || []).filter(item => !discarded.includes(item)));
-      pendingClears.delete(activeScope);
+      pendingClears.delete(activeScope)
+      if (account === activeAccount) durable.stats = {}
       if (account === activeAccount) { listeningHistory.error = ''; listeningHistory.persistedRevision++; }
     });
   }
@@ -266,6 +289,7 @@ function countEntry(entry: HistoryEntry, stats: ListeningStats) {
     const old = stats[id]; stats[id] = { plays: (old?.plays || 0) + 1, lastPlayed: Math.max(old?.lastPlayed || 0, entry.playedAt) };
   }
 }
+// Desktop consumers share these reactive counts. Treat the result as read-only.
 export async function historyStats(): Promise<ListeningStats | undefined> {
   loadHistory();
   const activeAccount = account, activeScope = scope();
@@ -275,7 +299,20 @@ export async function historyStats(): Promise<ListeningStats | undefined> {
   const bridge = window.musicHistory;
   if (!bridge) return $state.snapshot(browserStats.values);
   if (pendingClears.has(activeScope) || unsaved.get(activeScope)?.length) throw new Error('Unsaved listening events');
-  if (bridge.stats) return bridge.stats({ scope: activeScope });
+  if (durable.stats) return durable.stats
+  if (bridge.stats) {
+    // Serialize the initial snapshot with writes so a play cannot be counted
+    // both by SQLite and the incremental update, or missed between the two.
+    return enqueue(async () => {
+      if (activeAccount !== account) return
+      if (!durable.stats) {
+        const stats = await bridge.stats!({ scope: activeScope })
+        if (activeAccount !== account) return
+        durable.stats = stats
+      }
+      return durable.stats
+    }, false)
+  }
   // Older desktop bridges still expose the complete durable history through pages.
   const stats: ListeningStats = {};
   for (let offset = 0; ;) {
