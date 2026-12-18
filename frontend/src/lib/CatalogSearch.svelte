@@ -6,6 +6,7 @@
   import type { Collection, Track } from './music';
   import { playDisplayed } from './library.svelte'
   import type { BrowseItem } from './browse-source'
+  import ArtistPortrait from './artist-portrait.svelte'
   import Icon from './ui/icon.svelte';
   let { searchResults = $bindable([]), kind = $bindable('all'), top, card, onartist, onclear }: {
     searchResults?: BrowseItem[]
@@ -160,7 +161,7 @@
 {#snippet artistResults()}
   {#if (kind === 'all' || kind === 'artist') && artists.length}
     <section aria-label="Artist results"><h2>Artists <span>{catalogSearch.artists.length}</span>{@render browse('artist', 'artists')}</h2><div class="artists">
-      {#each artists as artist (artist.id)}<button class="artist" onclick={() => onartist(artist)}>{#if artist.cover}<img src={artist.cover} alt="" loading="lazy" />{/if}<span>{artist.title}<small>Local · {artist.count} {artist.count === 1 ? 'album' : 'albums'}</small></span><Icon name="back" /></button>{/each}
+      {#each artists as artist (artist.id)}<ArtistPortrait {artist} {onartist} />{/each}
     </div></section>
   {/if}{/snippet}
 
@@ -199,7 +200,6 @@
   .covers { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(144px, 100%), 1fr)); }
   .overview .covers { grid-auto-flow: column; grid-auto-columns: clamp(108px, 12vw, 128px); grid-template-columns: none; overflow-x: auto; margin: -8px; padding: 8px; scrollbar-width: thin; scrollbar-color: var(--ui-border) transparent; }
   .artists { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 8px; }
-  .artist { display: flex; align-items: center; gap: 12px; padding: 10px; min-height: 60px; text-align: left; } .artist span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .artist :global(svg) { transform: rotate(180deg); }
   .notice { color: var(--ui-text-muted); line-height: 1.6; max-width: 72ch; overflow-wrap: anywhere; } .more { margin-top: 20px; }
   @media (max-width: 700px) { .browse-all { min-height: 44px; } h2 { font-size: 18px; flex-wrap: wrap; } .clear, .more, .notice button { min-height: 44px; } .song { padding: 10px 4px; gap: 8px; } small { display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } .song-source { display: none; } .song-state { opacity: 1; } }
   @keyframes reveal { from { opacity: .7; transform: translateY(4px); } }
