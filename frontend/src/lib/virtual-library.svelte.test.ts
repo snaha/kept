@@ -145,6 +145,26 @@ describe('which catalog the window browses', () => {
     stop(); forget()
   })
 
+  it('waits for an artist filter to clear before adopting the newly ready catalog', async () => {
+    session.api = api({ getArtist: async () => ok({ artist: { album: [serverAlbums[0]] } }) })
+    install()
+    jobs(2)
+    await setMode('albums')
+    const stop = watchCatalog()
+    try {
+      await pick({ id: 'local:artist:band', rawId: 'band', source: 'local', kind: 'artist', title: 'Band', sub: 'Artist', cover: '', count: 1, available: true })
+      jobs(0)
+      changed()
+      await new Promise(resolve => setTimeout(resolve, ADOPT_SETTLE))
+      expect(library.artistFilter).toBe('Band')
+      expect(catalogSource.active).toBe('navidrome')
+      library.artistFilter = ''
+      await vi.waitFor(() => expect(catalogSource.active).toBe('virtual'), REFRESH_WAIT)
+    } finally {
+      stop()
+    }
+  })
+
   it('falls back to the music server without the bridge, with the setting off, while empty, while files are read and when the bridge fails', async () => {
     const served = () => library.tiles.map(tile => tile.id)
     const fromServer = ['local:album:nd-record', 'local:album:nd-other']
@@ -236,7 +256,8 @@ describe('browse, search and details on the same anchor', () => {
     startCatalogSearch('band', 'all'); await settled()
     expect(catalogSearch.artists.map(item => item.title)).toEqual(['Band'])
     await pick(catalogSearch.artists[0])
-    expect(library.tiles).toEqual([tile])
+    expect(library.artistAlbums).toEqual(new Set([tile.id]))
+    expect(library.tiles).toHaveLength(2)
     // The details view lists the same tracks under the same title.
     render(CollectionDetails, { tile, onclose: () => {} })
     await vi.waitFor(() => expect([...document.querySelectorAll('.track-name')].map(row => row.textContent)).toEqual(['First', 'Second']))
@@ -479,6 +500,40 @@ describe('a change in the library while the wall is open', () => {
     stop()
   })
 
+  it('includes guest credits and ignores a late artist lookup after reset', async () => {
+    const guest = 'Guest'
+    await scan([...LIBRARY,
+      song('solo', 'nd-solo', 1, { album: 'Solo', albumArtist: guest, artist: guest, title: 'Single' }),
+      song('guest', 'nd-credit', 1, { album: 'Credit', albumArtist: 'Band', artist: guest, title: 'Duet' })], T2)
+    const gate = deferred<void>()
+    let held = false
+    install({ catalogAlbums: async request => {
+      if (held) await gate.promise
+      return bridge.catalogAlbums(request)
+    } })
+    jobs(0)
+    await setMode('albums')
+    startCatalogSearch(guest, 'all')
+    await settled()
+    const artist = catalogSearch.artists[0]
+    const view = render(Grid, { tiles: library.tiles, onpick: pick, hidden: false })
+    const selected = pick(artist)
+    await tick()
+    await selected
+    await tick()
+    expect(tileOf('Credit').sub).toBe('Band')
+    expect([...document.querySelectorAll<HTMLElement>('.tile')].map(button => button.dataset.collectionId)).toEqual([tileOf('Credit').id, tileOf('Solo').id])
+    held = true
+    const lookup = pick(artist)
+    library.artistFilter = ''
+    gate.resolve()
+    await lookup
+    await tick()
+    expect(library.artistAlbums).toBeUndefined()
+    expect(document.querySelectorAll('.tile')).toHaveLength(library.tiles.length)
+    view.unmount()
+  })
+
   it('lets an artist the user opened finish loading when the library changes meanwhile', async () => {
     const gate = deferred<void>()
     let held = false
@@ -491,7 +546,14 @@ describe('a change in the library while the wall is open', () => {
     await new Promise(resolve => setTimeout(resolve, SEARCH_SETTLE))
     gate.resolve(); await opened
     await new Promise(resolve => setTimeout(resolve, REFRESH_WAIT.timeout / 2))
-    expect(library.tiles.map(tile => tile.title)).toEqual(['Another'])
+    const view = render(Grid, { tiles: library.tiles, onpick: pick, hidden: false })
+    await tick()
+    const shown = () => [...document.querySelectorAll<HTMLElement>('.tile')].map(button => button.dataset.collectionId)
+    expect(shown()).toEqual([tileOf('Another').id])
+    library.artistFilter = ''
+    await tick()
+    expect(shown()).toEqual(library.tiles.map(tile => tile.id))
+    view.unmount()
     stop()
   })
 

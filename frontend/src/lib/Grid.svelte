@@ -150,7 +150,6 @@
     session.api; searchAccount; catalogRevision; for (const { state } of providers) { state.connected; state.account }
     return untrack(() => startCatalogSearch(term, source));
   });
-  let artistFilter = $state('');
   const DEFAULT_SORT = 'artist';
   const nextDirection = { ascending: 'descending', descending: 'random', random: 'ascending' } as const
   let sort = $state(DEFAULT_SORT)
@@ -183,7 +182,7 @@
     if (selectedSource) return
     // A disconnected source cannot keep the remaining library hidden.
     library.source = 'all'
-    artistFilter = ''
+    library.artistFilter = ''
   })
   let colorOrder = $state.raw<Record<string, number>>({});
   $effect(() => { const tiles = sourceTiles; if (activeSort === 'color') untrack(() => warmColors(tiles)); });
@@ -209,7 +208,7 @@
   const currentDetails = $derived.by(() => { const selected = library.details; return selected ? library.tiles.find(tile => tile.id === selected.id) || selected : null; });
   const filtersOpen = $derived(toolbar.mode === 'filters');
   let discoveryId = $state('');
-  const activeFilters = $derived(Number(!!artistFilter) + Number(showFilter !== 'all') + Number(digActive()));
+  const activeFilters = $derived(Number(!!library.artistFilter) + Number(showFilter !== 'all') + Number(digActive()));
   function discover() {
     const candidates = shown.filter(t => t.id !== discoveryId);
     if (!candidates.length) return;
@@ -220,7 +219,7 @@
     scroller?.scrollTo({ top: Math.floor(index / effectiveCols) * rowStep, behavior: 'instant' });
   }
   let filterHeight = $state(110);
-  $effect(() => { const mode = library.mode; untrack(() => { artistFilter = ''; if (mode === 'playlists' && sort === 'recent') sort = 'library'; }); });
+  $effect(() => { const mode = library.mode; untrack(() => { if (mode === 'playlists' && sort === 'recent') sort = 'library'; }); });
   const modeLabels: Record<Mode, string> = { albums: 'Albums', playlists: 'Playlists' };
   const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
   const sourceTiles = $derived(tiles.filter((t) => library.source === 'all' || t.source === library.source));
@@ -250,13 +249,20 @@
   const tagged = $derived(sourceTiles.filter(tile => hasSource(traitReadings(tile.id), 'hand')).length);
   const estimated = $derived(sourceTiles.filter(tile => hasSource(traitReadings(tile.id), 'estimated')).length);
   const colorsReady = $derived(sourceTiles.filter(tile => tile.cover && catalog.colors[tile.id]?.colorReady && catalog.colors[tile.id]?.colorRevision === coverRevision(tile)).length);
-  const artists = $derived([...new Set(sourceTiles.filter((t) => t.kind === 'album').map((t) => t.sub).filter(Boolean))].sort(collator.compare));
+  const artists = $derived.by(() => {
+    const names = new Set(sourceTiles.filter(tile => tile.kind === 'album').map(tile => tile.sub).filter(Boolean))
+    if (library.selectedArtist && (library.source === 'all' || library.source === library.selectedArtist.source)) {
+      names.add(library.selectedArtist.title)
+    }
+    return [...names].sort(collator.compare)
+  })
   const view = createBrowseView(() => ({
-    tiles, source: library.source, query, artist: artistFilter, show: showFilter, favoritesOnly, coversOnly,
+    artistAlbums: library.artistAlbums,
+    tiles, source: library.source, query, artist: library.artistFilter, show: showFilter, favoritesOnly, coversOnly,
     sort: activeSort, direction: sortDirection === 'descending' ? -1 : 1, randomSeed, colorOrder, digActive: digActive(),
     metadata, score: digScore, tagged: tile => hasTraitReadings(tile.id),
     plays: albumPlays,
-    key: JSON.stringify([library.mode, library.source, query, artistFilter, sort, sortDirection, sortRevision,
+    key: JSON.stringify([library.mode, library.source, query, library.artistFilter, !!library.artistAlbums, sort, sortDirection, sortRevision,
       randomSeed, showFilter, favoritesOnly, coversOnly, dig.moodOn, dig.mood, dig.energy, dig.familiarity, dig.acoustic, dig.vocal]),
   }));
   const shown = $derived(view.collections);
@@ -265,13 +271,13 @@
   onMount(() => registerBrowseSource(() => extended ? searchResults : view.collections))
   onMount(followJobs);
   function filterChanged() { cancelReveal(); previousBrowse = undefined; revealMessage = ''; scrollTop = 0; library.details = undefined; player.view = ''; scroller?.scrollTo({ top: 0 }); }
-  function changeMode(mode: Mode) { artistFilter = ''; favoritesOnly = false; filterChanged(); void setMode(mode); }
+  function changeMode(mode: Mode) { library.artistFilter = ''; favoritesOnly = false; filterChanged(); void setMode(mode); }
   function changeSource() {
-    if (!artists.includes(artistFilter)) artistFilter = ''
+    if (!artists.includes(library.artistFilter)) library.artistFilter = ''
     if (showFilter.startsWith('genre:') && !genres.includes(showFilter.slice('genre:'.length))) showFilter = 'all'
     filterChanged()
   }
-  function resetFilters() { extended = false; query = ''; artistFilter = ''; library.source = 'all'; sort = DEFAULT_SORT; sortDirection = 'ascending'; showFilter = 'all'; favoritesOnly = false; coversOnly = false; resetDig(); filterChanged(); }
+  function resetFilters() { extended = false; query = ''; library.artistFilter = ''; library.source = 'all'; sort = DEFAULT_SORT; sortDirection = 'ascending'; showFilter = 'all'; favoritesOnly = false; coversOnly = false; resetDig(); filterChanged(); }
 
   let viewportWidth = $state(innerWidth), viewportHeight = $state(innerHeight), scrollTop = $state(0)
   // Search changes the scrollbar gutters without resizing the outer box.
@@ -337,6 +343,8 @@
     source: typeof library.source
     query: string
     artist: string
+    selectedArtist?: Tile
+    artistAlbums?: ReadonlySet<string>
     show: string
     favorites: boolean
     covers: boolean
@@ -383,13 +391,13 @@
     player.shortcutsOpen = false
     if (searching || !shown.some(tile => tile.id === activeId)) {
       previousBrowse ??= {
-        mode: library.mode, source: library.source, query, artist: artistFilter,
+        mode: library.mode, source: library.source, query, artist: library.artistFilter, selectedArtist: library.selectedArtist, artistAlbums: library.artistAlbums,
         show: showFilter, favorites: favoritesOnly, covers: coversOnly, sort,
         top: scroller.scrollTop, dig: { ...dig }, search: captureCatalogSearch(), extended, searchKind, flowId,
       }
       query = ''
       extended = false
-      artistFilter = ''
+      library.artistFilter = ''
       showFilter = 'all'
       favoritesOnly = false
       coversOnly = false
@@ -415,7 +423,11 @@
     searchKind = saved.searchKind
     flowId = saved.flowId
     restoreCatalogSearch(saved.search)
-    artistFilter = saved.artist
+    if (saved.selectedArtist) {
+      onpick(saved.selectedArtist)
+      library.artistAlbums = saved.artistAlbums
+    }
+    else library.artistFilter = saved.artist
     showFilter = saved.show
     favoritesOnly = saved.favorites
     coversOnly = saved.covers
@@ -441,7 +453,7 @@
     }
     const index = shown.findIndex(tile => tile.id === wantedAlbum)
     if (index >= 0) untrack(() => finishReveal(index))
-    else if (!library.loading && !library.artistLoading) {
+    else if (!library.loading) {
       wantedAlbum = ''
       revealMessage = 'The playing album is not available in this library.'
     }
@@ -605,7 +617,7 @@
               <LibrarySelect {covered} label="Source" bind:value={library.source} onchange={changeSource} options={sourceOptions} />
             </div>
           {/if}
-          {#if !extended && library.mode === 'albums'}<LibrarySelect {covered} label="Filter by artist" bind:value={artistFilter} onchange={filterChanged} options={[{ value: '', label: 'All artists' }, ...artists.map(name => ({ value: name, label: name }))]} />{/if}
+          {#if !extended && library.mode === 'albums'}<LibrarySelect {covered} label="Filter by artist" bind:value={library.artistFilter} onchange={filterChanged} options={[{ value: '', label: 'All artists' }, ...artists.map(name => ({ value: name, label: name }))]} />{/if}
           <Button variant="ghost" size="sm" onclick={resetFilters}><Icon name="reset" /> Reset filters</Button>
           <span class="library-count">{`${shown.length} of ${sourceTiles.length} ${library.mode}`}</span>
         </div>
@@ -693,8 +705,13 @@
   {#if extended}
     <CatalogSearch bind:searchResults bind:kind={searchKind} top={filterHeight} card={collectionCard}
       onclear={() => { updateQuery(''); searchInput.focus({ preventScroll: true }) }}
-      onartist={artist => { updateQuery(''); onpick(artist); }} />
-  {:else if searching && !shown.length && !library.loading && !library.artistLoading}
+      onartist={artist => {
+        wallTop = 0
+        updateQuery('')
+        onpick(artist)
+        showMode('filters')
+      }} />
+  {:else if searching && !shown.length && !library.loading}
     <div class="no-filter-results" style:padding-top="{filterHeight}px">
       <p role="status">No {library.mode === 'albums' ? 'albums' : 'playlists'} match in this view.</p>
       <button onclick={() => { updateQuery(''); searchInput.focus({ preventScroll: true }) }}>Clear filter</button>
@@ -747,7 +764,7 @@
 
 
 {#if library.scan.scanning}<div class="scan">Indexing… {library.scan.count} songs</div>{:else}<JobsStatus covered={covered || player.view === 'settings'} onhide={() => searchInput.focus({ preventScroll: true })} />{/if}
-{#if library.loading || library.artistLoading}<div class="library-status" role="status">Loading music…</div>{/if}
+{#if library.loading || (library.artistLoading && !library.artistAlbums)}<div class="library-status" role="status">Loading music…</div>{/if}
 {#if currentDetails}{#key currentDetails.id}<CollectionDetails startTagging={tagId === currentDetails.id} tile={currentDetails} onclose={closeDetails} />{/key}{/if}
 {#if library.error || library.scan.error}<div class="library-status" role="alert">{library.error || library.scan.error}</div>{/if}
 
