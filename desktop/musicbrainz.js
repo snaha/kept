@@ -1,3 +1,4 @@
+import { known, isVarious } from '../shared/reconstruct-match.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import desktopPackage from './package.json' with { type: 'json' }
 
@@ -114,6 +115,13 @@ export function createMusicBrainz({
   }
 
   return {
+    artistAlbums(artist) {
+      const query = encodeURIComponent(`artist:"${exact(artist)}" AND primarytype:album`)
+      return lookup(`albums:${artist}`, `${MUSICBRAINZ_API}/release-group?query=${query}&fmt=json&limit=${DISCOVERY_PAGE}`, body =>
+        (body['release-groups'] ?? []).map(group => ({
+          artist: creditOf(group['artist-credit']), title: text(group.title),
+        }))).then(records => records ?? [])
+    },
     // A release with its tracklist, or undefined when MusicBrainz has none under this ID.
     release(id) {
       if (!isMbid(id)) return Promise.resolve(undefined)
@@ -142,3 +150,74 @@ export function createMusicBrainz({
 
 // A cache as createMusicBrainz reads it, from stored entries [{ key, value? }].
 export const cacheOf = entries => new Map((entries ?? []).map(entry => [entry.key, { value: entry.value }]))
+
+const DISCOVERY_LIMIT = 6
+const DISCOVERY_PAGE = 100
+const MAX_ARTIST_PAGES = 5
+const DISCOVERY_TIMEOUT_MS = 15000
+const MAX_ARTIST = 200
+const normalized = value => value.trim().normalize('NFKC').toLowerCase().replace(/\s+/g, ' ')
+
+const titleKey = title => normalized(title).replace(/\s*[(\[](?:(?:\d{4} )?remaster(?:ed)?|deluxe(?: edition)?)[)\]]$/, '')
+
+// Resolve the artist here. The renderer can only request a catalog album, never
+// supply arbitrary text to send online. A new request replaces the previous one.
+export function albumDiscovery(bridge, client = createMusicBrainz) {
+  let active
+  const cancel = () => active?.abort()
+  async function discover(albumId) {
+    cancel()
+    const controller = new AbortController()
+    active = controller
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(DISCOVERY_TIMEOUT_MS)])
+    let stop
+    const aborted = new Promise((_, reject) => {
+      stop = () => reject(signal.reason)
+      signal.addEventListener('abort', stop, { once: true })
+    })
+    try {
+      return await Promise.race([lookup(albumId, signal), aborted])
+    } finally {
+      signal.removeEventListener('abort', stop)
+      if (active === controller) active = undefined
+    }
+  }
+
+  async function lookup(albumId, signal) {
+    const { album } = await bridge.catalogAlbum({ albumId })
+    const artist = album?.artist?.trim()
+    if (!known(artist) || isVarious(artist) || artist.length > MAX_ARTIST || !exact(artist)) throw new Error('Missing artist.')
+    if (/^(?:[a-z]:|[~.]?)\//i.test(artist) || artist.includes('\\')) throw new Error('Missing artist.')
+    if ((await bridge.consent())['online-lookups'] !== 'granted') throw new Error('Online lookups are off.')
+    signal.throwIfAborted()
+    const records = await client({ signal }).artistAlbums(artist)
+    signal.throwIfAborted()
+    const seen = new Set([titleKey(album.title ?? '')])
+    // One fuzzy page catches spelling and case variants. If the prefix is
+    // broad, only page the indexed artist credit, never the entire library.
+    const matches = await bridge.catalogSearch({ query: artist, albums: { offset: 0, limit: DISCOVERY_PAGE } })
+    signal.throwIfAborted()
+    for (const item of matches.albums) {
+      if (normalized(item.artist ?? '') === normalized(artist)) seen.add(titleKey(item.title ?? ''))
+    }
+    if (matches.albums.length === DISCOVERY_PAGE) {
+      for (let index = 0; index < MAX_ARTIST_PAGES; index++) {
+        const offset = index * DISCOVERY_PAGE
+        const page = await bridge.catalogAlbums({ artist: album.artist, offset, limit: DISCOVERY_PAGE })
+        signal.throwIfAborted()
+        for (const item of page.albums) seen.add(titleKey(item.title ?? ''))
+        if (!page.albums.length || offset + page.albums.length >= page.total) break
+      }
+    }
+    const results = []
+    for (const record of records) {
+      const key = titleKey(record.title)
+      if (!key || seen.has(key) || normalized(record.artist) !== normalized(artist)) continue
+      seen.add(key)
+      results.push(record.title)
+      if (results.length === DISCOVERY_LIMIT) break
+    }
+    return results
+  }
+  return { discover, cancel }
+}

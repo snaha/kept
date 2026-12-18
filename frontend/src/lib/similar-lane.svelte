@@ -2,6 +2,8 @@
   import { canGenerate, hasRemix, generatedCover } from './sleeves.svelte'
   import { addCollection, pick } from './library.svelte'
   import { similar } from './similar-albums.svelte'
+  import { consent } from './consent.svelte'
+  import DiscoverAlbums from './discover-albums.svelte'
   import Icon from './ui/icon.svelte'
 </script>
 <section class="similar" aria-label="Albums that sound like this one" aria-busy={similar.status === 'loading'}>
@@ -24,6 +26,9 @@
     </ul>
   {/if}
 </section>
+{#if window.desktop?.discoverAlbums && consent.lookup === 'online'}
+  {#key similar.albumId}<DiscoverAlbums albumId={similar.albumId} />{/key}
+{/if}
 <style>
   .similar { margin: 24px 0 0; }
   h2 { margin: 0; font-size: 18px; line-height: 28px; font-weight: 600; }

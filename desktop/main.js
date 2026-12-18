@@ -1,3 +1,4 @@
+import { albumDiscovery } from './musicbrainz.js'
 import { validateDesktopRequest, validateHistoryEnvelope } from '../shared/contracts.js';
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, session as electronSession, shell, utilityProcess } from 'electron';
 import { MusicDatabase } from './music-database.js';
@@ -193,6 +194,7 @@ async function waitFor(url, child) {
 let navidrome;
 let musicDatabase;
 // library.sqlite belongs to the profile, not to the music server: it stays open across server restarts.
+const discoveries = new Map()
 let catalogDatabase, catalogBridge, catalogSync, library, lanCatalog
 const CATALOG_CHANGE_DELAY_MS = 200
 let catalogChangeTimer
@@ -317,6 +319,9 @@ app.whenReady().then(async () => {
       // An undo, a correction or a lock changes what every window shows: titles, provenance and the Activity list.
       if (CATALOG_CHANGING_OPERATIONS.includes(operation) && (value.status === 'undone' || value.applied)) for (const win of BrowserWindow.getAllWindows()) win.webContents.send('catalog:changed')
       if (operation === 'set-consent') {
+        if (request.consent === 'online-lookups' && request.value === 'denied') {
+          for (const discovery of discoveries.values()) discovery.cancel()
+        }
         // Running jobs must drop their saved permission and reread the cluster.
         if (LOOKUP_CONSENTS.includes(request.consent) && request.value === 'denied') await Promise.all([library.reconstruct.interrupt(), library.suggest.interrupt()])
         void queueReconstruction()
@@ -521,6 +526,21 @@ app.whenReady().then(async () => {
     })
     return result.response === 1
   }, url => shell.openExternal(url)))
+  handleDesktop('cancel-discovery', event => discoveries.get(event.sender)?.cancel())
+  handleDesktop('discover-albums', async (event, albumId) => {
+    validateCatalogBridgeRequest('catalog-album', [{ albumId }])
+    const sender = event.sender
+    discoveries.get(sender)?.cancel()
+    const discovery = albumDiscovery(catalogBridge)
+    discoveries.set(sender, discovery)
+    sender.once('destroyed', discovery.cancel)
+    try {
+      return await discovery.discover(albumId)
+    } finally {
+      sender.removeListener('destroyed', discovery.cancel)
+      if (discoveries.get(sender) === discovery) discoveries.delete(sender)
+    }
+  })
   handleDesktop('status', () => desktopStatus());
   handleDesktop('lan-ip', () => lanIp());
   handleDesktop('lan-share', () => createLanShare(st?.sharePassword, shareAddresses()))
@@ -743,6 +763,7 @@ app.on('before-quit', event => {
   if (shuttingDown) return;
   shuttingDown = true; app.isQuitting = true;
   clearTimeout(catalogChangeTimer)
+  for (const discovery of discoveries.values()) discovery.cancel()
   roots.stop()
   void (async () => {
     if (providers.length) {
