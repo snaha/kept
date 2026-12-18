@@ -145,6 +145,58 @@ export function runCatalogContractSuite(label, createService) {
     })
   })
 
+  run('field protection requires a boolean and cannot amend a change', async service => {
+    const { blueAlbum } = await library(service)
+    const operations = [setTitle(blueAlbum, 'Revised')]
+    await assert.rejects(commit(service, 'invalid-guard', operations, { protectUserFields: 'true' }), /^Error: invalid-request:/)
+    await assert.rejects(commit(service, 'invalid-amend', operations, { protectUserFields: true, amends: 'original' }), /^Error: invalid-request:/)
+  })
+
+  run('album acceptance preserves a hand edit even when only ownership changes', async service => {
+    const { blueId, assetIds: [first, second] } = await library(service)
+    const subject = { kind: 'asset', id: first }
+    const title = 'Reviewed title'
+    const held = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const editor = createCatalogBridge({
+      ...service,
+      async commitChangeSet(input) {
+        held.resolve()
+        await release.promise
+        return service.commitChangeSet(input)
+      },
+    })
+    const edit = editor.applyTrackReview({ assetId: first, values: { title } })
+    await held.promise
+    await applied(service, 'repair', [setTitle(subject, title)], {
+      author: route, evidence: [{ supports: true, sourceId: folder.id }],
+      baseVersion: (await service.listCatalogAlbums({})).version,
+    })
+    const accept = createCatalogBridge({
+      ...service,
+      async getAsset(request) {
+        if (request.assetId === second) {
+          release.resolve()
+          assert.equal((await edit).applied, true)
+        }
+        return service.getAsset(request)
+      },
+    })
+    const changeId = 'change:accept'
+    const items = [
+      { assetId: first, field: 'title', from: title, value: 'Replacement' },
+      { assetId: second, field: 'title', from: 'Blue in Green', value: 'Updated' },
+    ]
+    const request = { albumId: blueId, changeId, items }
+    const receipt = await accept.applyAlbumSuggestions(request)
+    assert.deepEqual(receipt, { applied: true, changeId, changes: 1, tracks: 1, skipped: 1 })
+    assert.deepEqual(await accept.applyAlbumSuggestions(request), receipt)
+    const titles = async () => (await service.getCatalogAlbum({ albumId: blueId })).album.tracks.map(track => track.title)
+    assert.deepEqual(await titles(), [title, 'Updated', 'All Blues'])
+    await service.undoChangeSet({ id: changeId, undoneAt: Date.now() })
+    assert.deepEqual(await titles(), [title, 'Blue in Green', 'All Blues'])
+  })
+
   run('a provider re-ID keeps the anchor, its traits and its favourite', async service => {
     const { result, albumId, album } = await seed(service)
     await service.recordUserDecision({ kind: 'trait', subject: album, trait: 'energy', value: ENERGY, decidedAt: T1 })

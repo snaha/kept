@@ -133,6 +133,7 @@ const normalInput = input => {
   if (!Array.isArray(input.operations) || !input.operations.length || input.operations.length > MAX_OPERATIONS) throw invalid('operations')
   if (!optional(input.evidence, Array.isArray) || !optional(input.dependsOn, value => Array.isArray(value) && value.every(isCatalogId))) throw invalid('change set')
   if (!optional(input.baseVersion, isCount) || !optional(input.summary, value => isText(value) && value.length <= MAX_SUMMARY_LENGTH)) throw invalid('change set')
+  if (input.protectUserFields !== undefined && (typeof input.protectUserFields !== 'boolean' || input.amends !== undefined)) throw invalid('protectUserFields')
   const author = normalAuthor(input.author)
   const operations = input.operations.map(normalOperation)
   const automated = author.kind !== 'user'
@@ -147,7 +148,7 @@ const normalInput = input => {
   }
   return {
     id: input.id, author, operations, evidence: (input.evidence ?? []).map(normalEvidence), dependsOn: unique(input.dependsOn ?? []),
-    baseVersion: input.baseVersion, committedAt: input.committedAt, summary: input.summary, amends: input.amends, batch: input.batch,
+    protectUserFields: input.protectUserFields, baseVersion: input.baseVersion, committedAt: input.committedAt, summary: input.summary, amends: input.amends, batch: input.batch,
   }
 }
 // What a route is held to after the user undoes its work. A job answers for the route it ran.
@@ -457,6 +458,17 @@ export function createLedger(store) {
       // Stale only where it matters: a subject the change touches moved on after it was computed.
       const subjects = input.operations.flatMap(subjectsOf).filter(subject => store.subjectVersion(subject) > input.baseVersion)
       if (subjects.length) return rejected('stale', { subjects: unique(subjects.map(fingerprint)).map(text => JSON.parse(text)) })
+    }
+    // A hand edit can take ownership without changing the projected value or version.
+    // Check inside the same transaction as the write, after idempotent replay.
+    if (input.protectUserFields) {
+      for (const operation of input.operations) {
+        if (operation.kind !== 'set-field') continue
+        const owner = store.override(operation.subject, operation.field)?.changeSetId
+        if (owner && session.find(owner)?.author.kind === 'user') {
+          return rejected('stale', { subjects: [operation.subject] })
+        }
+      }
     }
     const missing = input.dependsOn.filter(id => {
       const dependency = session.find(id)

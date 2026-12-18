@@ -210,6 +210,7 @@ export type ChangeSetInput = {
   dependsOn?: string[] // earlier change sets this one builds on
   // The catalog version the change was computed against. Required unless the author is the user.
   baseVersion?: number
+  protectUserFields?: boolean // For new commits only (no amends). Reject user-owned set-field targets as stale.
   committedAt: number
   summary?: string
   // A user change set this one continues: a single set-field on the same subject and field,

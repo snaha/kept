@@ -303,7 +303,7 @@ export function createCatalogBridge(service, { now = Date.now, providerSourceId 
             operations.push({ kind: 'set-field', subject: { kind: 'asset', id: assetId }, field, value: text })
           }
           if (!operations.length) return { applied: false, reason: 'unchanged' }
-          const result = await commit({ id: changeId ?? newId(), author: USER_AUTHOR, operations, baseVersion: version, committedAt: now(), summary: summaryOf('Accepted suggested details for', album.title ?? 'an album') })
+          const result = await commit({ id: changeId ?? newId(), author: USER_AUTHOR, operations, baseVersion: version, protectUserFields: true, committedAt: now(), summary: summaryOf('Accepted suggested details for', album.title ?? 'an album') })
           if (result.status === 'applied') return albumReceipt(result.changeSet, items.length - operations.length)
           if (result.reason !== 'stale') return { applied: false, reason: result.reason }
         }
