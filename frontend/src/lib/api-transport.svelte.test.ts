@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render } from 'vitest-browser-svelte'
 import { tick } from 'svelte'
-import { login, logout, restore, session } from './api.svelte'
+import { connectLocalServer, login, logout, restore, session } from './api.svelte'
 import { setShareMode, startControlClient } from './control-client.svelte'
 import ControlSwitch from './ControlSwitch.svelte'
 import Login from './Login.svelte'
@@ -135,5 +135,48 @@ describe('shared and saved credential restoration', () => {
     expect(session.api).toBeFalsy()
     const view = render(Login)
     await expect.element(view.getByRole('alert')).toHaveTextContent('Use a server URL')
+  })
+})
+
+describe('local startup', () => {
+  it('recovers a dropped ping and releases the startup signal before browsing', async () => {
+    const owner = new AbortController()
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError('offline'))
+    await connectLocalServer(CREDS, owner.signal)
+    owner.abort()
+    expect(session.api).toBeTruthy()
+    await session.api!.ping()
+    expect(requests.at(-1)?.init?.signal).toBeFalsy()
+  })
+
+  it('bounds retries and lets a manual attempt succeed', async () => {
+    const owner = new AbortController()
+    const network = vi.mocked(fetch)
+    const transport = network.getMockImplementation()!
+    network.mockRejectedValue(new TypeError('offline'))
+    await expect(connectLocalServer(CREDS, owner.signal)).rejects.toThrow()
+    expect(network).toHaveBeenCalledTimes(3)
+    expect(session.api).toBeFalsy()
+    network.mockImplementation(transport)
+    await connectLocalServer(CREDS, owner.signal)
+    expect(session.api).toBeTruthy()
+  })
+
+  it('clears a previous connection on timeout', async () => {
+    await login(CREDS)
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort())
+    await expect(connectLocalServer(CREDS, new AbortController().signal)).rejects.toThrow('took too long')
+    expect(session.api).toBeFalsy()
+  })
+
+  it('cancels backoff when the profile changes', async () => {
+    const owner = new AbortController()
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError('offline'))
+    const attempt = connectLocalServer(CREDS, owner.signal)
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    owner.abort()
+    await expect(attempt).rejects.toThrow()
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(session.api).toBeFalsy()
   })
 })
