@@ -52,7 +52,7 @@ export const player = $state({
   visOpen: false,
   loadingCollectionId: '',
   volume: 100,
-  view: '' as '' | 'share' | 'settings' | 'songs',
+  view: '' as '' | 'now-playing' | 'share' | 'settings' | 'songs',
   viewFrom: 'bottom' as 'bottom' | 'right',
   get fillingQueue() {
     return !!continuation

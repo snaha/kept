@@ -2,6 +2,7 @@
   import { canAdoptFavorite, favoriteStatus, setFavorite, useServerFavorite } from './server-favorites.svelte'
   import { canGenerate, generatedCover } from './sleeves.svelte'
   import { coverEditions, regenerateCover, selectEdition, canSaveCover } from './sleeve-preferences.svelte'
+  import { phone } from './mobile.svelte'
   import { onMount, tick, untrack } from 'svelte'
   import { fly } from 'svelte/transition'
   import { prefersReducedMotion } from 'svelte/motion'
@@ -50,6 +51,13 @@
     `${tile.id}:${tile.available}:${tile.indexing}:${tile.count}:${tile.incomplete}:${library.revision}`,
   )
   let retryRevision = $state(0)
+  let searchOpen = $state(false)
+  async function toggleTrackSearch() {
+    searchOpen = !searchOpen
+    if (!searchOpen) query = ''
+    await tick()
+    if (searchOpen) trackSearch?.focus({ preventScroll: true })
+  }
   let trackSearch = $state<HTMLInputElement>()
   let loadedId = ''
   let tracks = $state.raw<Track[]>([]),
@@ -189,6 +197,11 @@
       player.view = 'share'
     } else player.visOpen = true
   }
+  function playOnly() {
+    actions = false
+    menuTrigger?.focus({ preventScroll: true })
+    void pick(tile)
+  }
   function keys(event: KeyboardEvent) {
     if (player.visOpen || player.view) return
     if (event.key !== 'Escape' || event.defaultPrevented) return
@@ -258,9 +271,51 @@
   }
 </script>
 
+{#snippet editionControls()}
+  {#if tile.kind !== 'artist' && canGenerate() && canSaveCover(tile.id)}
+    <div class="editions" role="group" aria-label="Cover editions">
+      {#if coverUrl || latest}
+        {#if latest}
+          <button aria-label="Original cover" aria-pressed={current === 0} onclick={() => selectEdition(tile.id, 0)}>
+            {#if tile.cover && !coverImage.failed}<img src={coverImage.url} alt="" />{/if}Original
+          </button>
+          <button
+            class="step"
+            aria-label="Previous cover"
+            disabled={!current}
+            onclick={() => selectEdition(tile.id, current - 1)}
+          >
+            <Icon name="back" size={16} />
+          </button>
+          <span aria-live="polite">{current ? `№ ${current}` : '—'}</span>
+          <button
+            class="step next"
+            aria-label="Next cover"
+            disabled={current === latest}
+            onclick={() => selectEdition(tile.id, current + 1)}
+          >
+            <Icon name="back" size={16} />
+          </button>
+        {/if}
+        <button class="remix" title="Create a new cover in Kept" onclick={remix}>
+          <Icon name="shuffle" size={16} />Remix{latest ? '' : ' cover'}
+        </button>
+      {:else}
+        <button
+          class="regenerate"
+          aria-label={playlist ? 'Regenerate playlist cover' : 'Regenerate album cover'}
+          title="Regenerate cover"
+          onclick={() => regenerateCover(tile.id)}
+        >
+          <Icon name="reset" size={18} />Regenerate cover
+        </button>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
 <AlbumView
   inert={player.visOpen || !!player.view}
-  className="album-view"
+  className={preferences || reviewing || reviewedAsset ? '' : 'compact'}
   {palette}
   label={`${tile.title} details`}
   onkeydown={keys}
@@ -299,6 +354,9 @@
               aria-label={playlist ? 'Playlist actions' : 'Album actions'}
               use:keyboardScope={actionKeys}
             >
+              {#if phone.current && tile.available}
+                <button role="menuitem" onclick={playOnly}>Play only this {tile.kind}</button>
+              {/if}
               <button
                 role="menuitem"
                 disabled={!tracks.some((track) => track.available)}
@@ -375,50 +433,7 @@
       {:else}<div class="no-art detail-cover" role="img" aria-label="Artwork unavailable for {tile.title}">
           {tile.title}
         </div>{/if}
-      {#if tile.kind !== 'artist' && canGenerate() && canSaveCover(tile.id)}
-        <div class="editions" role="group" aria-label="Cover editions">
-          {#if coverUrl || latest}
-            {#if latest}
-              <button
-                aria-label="Original cover"
-                aria-pressed={current === 0}
-                onclick={() => selectEdition(tile.id, 0)}
-              >
-                {#if tile.cover && !coverImage.failed}<img src={coverImage.url} alt="" />{/if}Original
-              </button>
-              <button
-                class="step"
-                aria-label="Previous cover"
-                disabled={!current}
-                onclick={() => selectEdition(tile.id, current - 1)}
-              >
-                <Icon name="back" size={16} />
-              </button>
-              <span aria-live="polite">{current ? `№ ${current}` : '—'}</span>
-              <button
-                class="step next"
-                aria-label="Next cover"
-                disabled={current === latest}
-                onclick={() => selectEdition(tile.id, current + 1)}
-              >
-                <Icon name="back" size={16} />
-              </button>
-            {/if}
-            <button class="remix" title="Create a new cover in Kept" onclick={remix}>
-              <Icon name="shuffle" size={16} />Remix{latest ? '' : ' cover'}
-            </button>
-          {:else}
-            <button
-              class="regenerate"
-              aria-label={playlist ? 'Regenerate playlist cover' : 'Regenerate album cover'}
-              title="Regenerate cover"
-              onclick={() => regenerateCover(tile.id)}
-            >
-              <Icon name="reset" size={18} />Regenerate cover
-            </button>
-          {/if}
-        </div>
-      {/if}
+      {#if !phone.current}{@render editionControls()}{/if}
       {#if preferences}
         <div class="tag-panel" bind:this={tagPanel}>
           <AlbumTraits {tile} />
@@ -496,14 +511,26 @@
     >
       <Icon name="shuffle" size={16} />
     </button>
-    <label class="track-search">
-      <Icon name="search" size={16} /><input
-        bind:this={trackSearch}
-        aria-label="Search tracks"
-        placeholder={tile.kind === 'playlist' ? 'Search playlist' : 'Search album'}
-        bind:value={query}
-      />
-    </label>
+    {#if phone.current}
+      <button
+        class="toggle search-tracks"
+        aria-expanded={searchOpen}
+        aria-label={searchOpen ? 'Close track search' : 'Find a track'}
+        onclick={toggleTrackSearch}
+      >
+        <Icon name={searchOpen ? 'close' : 'search'} />
+      </button>
+    {/if}
+    {#if !phone.current || searchOpen || query}
+      <label class="track-search">
+        <Icon name="search" size={16} /><input
+          bind:this={trackSearch}
+          aria-label="Search tracks"
+          placeholder={tile.kind === 'playlist' ? 'Search playlist' : 'Search album'}
+          bind:value={query}
+        />
+      </label>
+    {/if}
   </div>
   {#if starStatus === 'failed' || starStatus === 'local'}
     <p role="status" class="notice">
@@ -518,6 +545,7 @@
       {/if}
     </p>
   {/if}
+  {#if phone.current && !preferences && !reviewing && !reviewedAsset}{@render editionControls()}{/if}
   {#if similarShown}<SimilarLane />{/if}
   <div class="track-list">
     {#if error}<p class="notice" role="alert">
@@ -1038,12 +1066,38 @@
   }
   @media (max-width: 700px) {
     .album-header {
-      padding: 16px 16px 0;
+      padding: calc(8px + env(safe-area-inset-top)) 16px 8px;
     }
     .heading {
-      padding-top: 24px;
+      padding-top: 8px;
+      justify-content: center;
+    }
+    .heading-meta {
+      flex-wrap: wrap;
+      gap: 2px;
+    }
+    .genre-year,
+    .artist {
+      flex-basis: 100%;
+      text-align: left;
+    }
+    .track-list {
+      margin-top: 12px;
+    }
+    .track {
+      min-height: 44px;
+    }
+    .track-search input {
+      font-size: 16px;
+    }
+    .search-tracks {
+      margin-left: auto;
+    }
+    .actions :global(button.collection-play) {
+      min-height: 44px;
     }
     h1 {
+      text-wrap: balance;
       font-size: 18px;
       line-height: 24px;
     }
@@ -1053,8 +1107,8 @@
     }
     .actions {
       flex-wrap: wrap;
-      row-gap: 12px;
-      padding-top: 24px;
+      gap: 8px;
+      padding-top: 16px;
     }
     .track-search {
       order: 5;
@@ -1076,11 +1130,19 @@
     .editing .detail-cover {
       width: 64px;
     }
-    .art-stack:not(.editing) {
-      padding-top: 32px;
-    }
     .detail-cover {
-      width: clamp(112px, 20dvh, 176px);
+      width: 96px;
+      height: 96px;
+    }
+    .editions {
+      margin-top: 12px;
+      justify-content: space-between;
+    }
+    .editions button:only-child {
+      margin-inline: auto;
+    }
+    .art-stack:not(.editing) {
+      padding-top: 8px;
     }
     .track-row {
       padding: 8px 4px;

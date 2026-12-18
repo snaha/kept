@@ -10,15 +10,25 @@ await mkdir(output, { recursive: true })
 const cli = process.env.MUSIC_AGENT_BROWSER || 'agent-browser'
 const args = ['--session', process.env.MUSIC_AUDIT_SESSION || 'music-regressions']
 let started = false
+let mobile = false
+const PHONE_WIDTH = 390
+const PHONE_TOOLBAR_MAX_HEIGHT = 56
+const PHONE_TOUCH_TARGET = 44
+const PHONE_INPUT_FONT = 16
 const run = (...command) => {
   const env = { ...process.env }
   if (started) delete env.AGENT_BROWSER_EXECUTABLE_PATH
   started = true
   if (
     ['click', 'focus'].includes(command[0]) &&
-    ['Library', 'Library filters', 'Layout', 'Background', 'Theme'].some(
-      (label) => command[1] === `button[aria-label="${label}"]`,
-    )
+    [
+      'Library',
+      'Library filters',
+      'Layout',
+      'Background',
+      'Theme',
+      ...(mobile ? ['Settings', 'Dig into your music'] : []),
+    ].some((label) => command[1] === `button[aria-label="${label}"]`)
   ) {
     const expanded = execFileSync(
       cli,
@@ -109,6 +119,7 @@ const checkSearchLayout = () => {
       && rect('.browse .bar-content').width === Math.min(innerWidth, ${SEARCH_MAX_WIDTH}) && field.height === ${SEARCH_FIELD_HEIGHT}
       && field.height === type.height && field.height === close.height
       && field.top === close.top && (field.top === type.top || type.top > field.bottom)
+      && rect('.close-search svg').left > field.right && close.right <= innerWidth
       && field.left === header.left && close.right === header.right && header.top >= bar.bottom
       && getComputedStyle(document.querySelector('.browse-search')).borderRadius === getComputedStyle(document.querySelector('.collection-filter .library-select-field')).borderRadius
   })()`,
@@ -128,6 +139,7 @@ try {
   if (!viewports.length) throw new Error('Unknown MUSIC_AUDIT_VIEWPORT')
   for (const [width, height] of viewports) {
     const size = `${width}x${height}`
+    mobile = width === PHONE_WIDTH
     console.log(`${size}: starting`)
     run('set', 'viewport', String(width), String(height))
     run('open', process.env.MUSIC_AUDIT_URL || `http://127.0.0.1:${process.env.MUSIC_AUDIT_PORT || 4178}`)
@@ -144,6 +156,26 @@ try {
       'Sort direction must be visible without horizontal scrolling',
     )
     checkBarWidths(width)
+    if (mobile) {
+      assert(
+        `document.querySelector('.browse').offsetHeight <= ${PHONE_TOOLBAR_MAX_HEIGHT} && !document.querySelector('.tile-play .only')`,
+        'The phone wall needs one row and one play target per cover',
+      )
+      evaluate('document.querySelector(".browse").scrollTop = innerHeight')
+      assert(
+        'document.querySelector(".browse").scrollTop === 0',
+        'The closed phone menu must not let a swipe scroll away the toolbar',
+      )
+      openCover('.tile-wrap:nth-child(2) .tile')
+      run('click', '.bar .primary')
+      run('wait', '.tile-wrap:nth-child(2).listening')
+      assert(
+        `document.querySelector('.tile-wrap:nth-child(2)').classList.contains('listening')`,
+        'Empty transport plays the visible second album',
+      )
+      run('reload')
+      run('wait', '.tile-wrap')
+    }
     capture(size, 'library')
     const openField = (label) => {
       const field = `input[aria-label="${label}"]`
@@ -159,9 +191,12 @@ try {
       )
     }
     for (const label of ['Show music', 'Collection type', 'Sort library']) {
+      const options = label === 'Show music' ? 'Filter options' : label === 'Sort library' ? 'Sort options' : undefined
+      if (mobile && options) run('click', button(options))
       openField(label)
       run('press', 'Escape')
       run('wait', '--fn', `!document.querySelector('.library-select-menu')`)
+      if (mobile && options) run('click', button(options))
     }
     assert(
       `getComputedStyle(document.querySelector('.tile-info')).opacity === '1' && getComputedStyle(document.querySelector('.tile-title small')).display !== 'none'`,
@@ -201,6 +236,7 @@ try {
       'Cover must open album details without starting playback',
     )
     capture(size, 'album-details')
+    if (mobile) run('click', button('Find a track'))
     run('fill', '[aria-label="Search tracks"]', 'no-such-song')
     run('click', '.album-view .notice button')
     assert(
@@ -230,7 +266,7 @@ try {
       'Details to Queue to Escape must restore playback focus after the details opener disappears',
     )
     run('mouse', 'move', String(width / 2), String(height / 2))
-    run('wait', '--fn', `document.querySelector('.browse').classList.contains('hidden')`)
+    if (!mobile) run('wait', '--fn', `document.querySelector('.browse').classList.contains('hidden')`)
     run('hover', '.tile-wrap:first-child')
     run('click', '.tile-wrap:first-child .tile-play .collection-play')
     run('wait', '--fn', '!!document.querySelector(".tile-wrap.listening")')
@@ -243,7 +279,12 @@ try {
       '--fn',
       'window.__auditAudio[0].readyState>=3 && window.__auditAudio[0].currentTime>.2 && window.__auditAudio[0].duration===180',
     )
-    run('click', '.tile-wrap:first-child .tile-play .only')
+    if (mobile) {
+      openCover()
+      run('click', button('Album menu'))
+      run('click', 'button:text-is("Play only this album")')
+      run('click', button('Back to music'))
+    } else run('click', '.tile-wrap:first-child .tile-play .only')
     run(
       'wait',
       '--fn',
@@ -260,6 +301,20 @@ try {
     capture(size, 'transport')
     run('focus', '.bar-toggle')
     clickBarBackground()
+    if (mobile) {
+      run('wait', '#mobile-song')
+      assert(
+        `document.querySelector('.scroll').inert && document.querySelector('#mobile-song h1').textContent === document.querySelector('.bar .meta b').textContent && document.querySelector('#mobile-song img').width > innerWidth / 2`,
+        'Now Playing must identify the song with large artwork',
+      )
+      capture(size, 'mobile-song')
+      run('click', button('Next track'))
+      run('wait', '--fn', 'document.querySelector("#mobile-song h1").textContent.includes("song 2")')
+      run('click', button('Previous track'))
+      run('wait', '--fn', 'document.querySelector("#mobile-song h1").textContent.includes("song 1")')
+      run('click', '.bar .primary[aria-label="Pause"]')
+      run('click', '#mobile-song .album')
+    }
     run('wait', '.album-view')
     assert(
       `document.querySelector('.album-view h1').textContent===document.querySelector('.tile-wrap.current .tile').getAttribute('aria-label').replace(/^Open /, '').split(' — ')[0]`,
@@ -295,8 +350,35 @@ try {
     )
     assert(`document.documentElement.scrollWidth<=innerWidth`, 'The album view must fit the viewport')
     capture(size, 'album-from-bar')
+    if (mobile) {
+      run('click', '.album-view .remix')
+      run(
+        'wait',
+        '--fn',
+        'document.querySelector(".album-view .generated img")?.naturalWidth > 0 && document.querySelector(".bar .left img")?.src.startsWith("blob:")',
+      )
+      capture(size, 'album-remix')
+      run('press', 'Escape')
+      run(
+        'wait',
+        '--fn',
+        'document.querySelector("#mobile-song img")?.src.startsWith("blob:") && document.querySelector("#mobile-song img").naturalWidth > 0',
+      )
+      capture(size, 'mobile-song-remix')
+      run('click', '#mobile-song .album')
+      run('click', button('Original cover'))
+      run(
+        'wait',
+        '--fn',
+        'document.querySelector(".album-view img.detail-cover")?.naturalWidth > 0 && !document.querySelector(".bar .left img").src.startsWith("blob:")',
+      )
+    }
     run('press', 'Escape')
     run('wait', '--fn', '!document.querySelector(".album-view")')
+    if (mobile) {
+      run('wait', '#mobile-song')
+      run('press', 'Escape')
+    }
     assert(
       `document.activeElement.classList.contains('bar-toggle')`,
       'Escape must close the album and restore its opening bar control',
@@ -488,14 +570,21 @@ try {
       `document.querySelector('.playlist .tile-title').innerText.includes('Quiet evenings')`,
       'Playlist names must use the album caption on focus',
     )
-    assert(
-      `['.playlist .tile-title','.playlist .collection-play','.playlist .only'].every(selector => document.querySelector(selector).getBoundingClientRect().top >= document.querySelector('.browse').clientHeight)`,
-      'The toolbar must clear playlist titles and both playback actions',
-    )
-    assert(
-      `document.querySelector('.playlist .only').getBoundingClientRect().bottom <= document.querySelector('.playlist .tile-title').getBoundingClientRect().top`,
-      'Play only must clear the title',
-    )
+    if (mobile)
+      assert(
+        `!document.querySelector('.playlist .only') && document.querySelector('.playlist .collection-play').getBoundingClientRect().top >= document.querySelector('.browse').clientHeight`,
+        'Mobile playlists have one unobscured action',
+      )
+    else
+      assert(
+        `['.playlist .tile-title','.playlist .collection-play','.playlist .only'].every(selector => document.querySelector(selector).getBoundingClientRect().top >= document.querySelector('.browse').clientHeight)`,
+        'The toolbar must clear playlist titles and both playback actions',
+      )
+    if (!mobile)
+      assert(
+        `document.querySelector('.playlist .only').getBoundingClientRect().bottom <= document.querySelector('.playlist .tile-title').getBoundingClientRect().top`,
+        'Play only must clear the title',
+      )
     capture(size, 'playlists')
     run('fill', '[aria-label="Collection type"]', 'Albums')
     run('wait', '--fn', 'document.querySelectorAll("[role=option]").length === 1')
@@ -524,6 +613,13 @@ try {
     run('click', button('Choose toolbar mode'))
     assert(`!document.querySelector('[aria-label="Filter by artist"]')`, 'Secondary filters must be hidden initially')
     run('click', button('Library filters'))
+    if (mobile) {
+      const artist = `document.querySelector('[aria-label="Filter by artist"]')`
+      assert(
+        `${artist}.offsetHeight >= ${PHONE_TOUCH_TARGET} && parseFloat(getComputedStyle(${artist}).fontSize) >= ${PHONE_INPUT_FONT}`,
+        'The phone artist input needs a full touch target and readable text',
+      )
+    }
     openField('Filter by artist')
     run('fill', '[aria-label="Filter by artist"]', 'zzzz-no-artist')
     run('wait', '100')
@@ -544,10 +640,12 @@ try {
       `document.querySelector('[aria-label="Filter by artist"]').value==='David Bowie'`,
       'Artist selection must apply',
     )
+    if (mobile) run('click', button('Sort options'))
     run('fill', '[aria-label="Sort library"]', 'Album title')
     run('wait', '--fn', 'document.querySelectorAll("[role=option]").length === 1')
     run('click', '[role="option"]')
     assert(`document.querySelector('[aria-label="Sort library"]').value==='Album title'`, 'Sort selection must apply')
+    if (mobile) run('click', button('Filter options'))
     run('click', '.filter-tray [data-slot="button"]')
     assert(
       `document.querySelector('[aria-label="Sort library"]').value==='Artist name' && document.querySelector('[aria-label="Filter by artist"]').value==='All artists'`,
@@ -652,7 +750,7 @@ try {
     assert(`!document.querySelector('.now-playing')`, 'Settings keys must not open the player behind the modal')
     run('click', button('Close settings'))
     assert(
-      `!document.querySelector('.settings-dialog[open]') && document.activeElement.getAttribute('aria-label')==='Settings'`,
+      `!document.querySelector('.settings-dialog[open]') && document.activeElement.getAttribute('aria-label')===${JSON.stringify(mobile ? 'Choose toolbar mode' : 'Settings')}`,
       'X must close Settings and restore its visible trigger',
     )
     run('click', button('Layout'))
@@ -747,6 +845,7 @@ try {
       'Reset must restore all artists',
     )
     run('click', button('Back to library'))
+    if (mobile) run('click', button('Search music'))
     run('fill', librarySearch, 'Album 010')
     run('wait', '--fn', `document.querySelector('.matches strong')?.textContent==='1 album matching'`)
     assert(
@@ -849,7 +948,10 @@ try {
     )
     run('mouse', 'move', String(width / 2), String(height / 2))
     run('wait', '3200')
-    assert(`getComputedStyle(document.querySelector('.browse')).opacity==='0'`, 'Top chrome must hide after inactivity')
+    assert(
+      `getComputedStyle(document.querySelector('.browse')).opacity==='${mobile ? '1' : '0'}'`,
+      'Sticky phone navigation stays visible while desktop chrome hides',
+    )
     assert(
       `getComputedStyle(document.querySelector('.scroll')).paddingTop==='0px'`,
       'Wall must not reserve space for chrome',
@@ -936,9 +1038,10 @@ try {
     )
     run('wait', '2100')
     assert(
-      `document.querySelector('.browse').classList.contains('hidden')`,
-      'Scroll reveal must settle back to the unobstructed wall',
+      `document.querySelector('.browse').classList.contains('hidden') === ${!mobile}`,
+      'Only the desktop header hides after idle',
     )
+    if (mobile) run('click', button('Close search'))
     const firstInset = `document.querySelector('.tile-wrap').getBoundingClientRect().top-document.querySelector('.scroll').getBoundingClientRect().top-new DOMMatrix(getComputedStyle(document.querySelector('.grid')).transform).m42`
     assert(
       `Math.abs((${firstInset})-parseFloat(getComputedStyle(document.querySelector('.grid')).rowGap)-document.querySelector('.browse').clientHeight)<1`,
@@ -1018,6 +1121,7 @@ try {
     run('click', button('Queue and history'))
     run('wait', '.now-playing')
     clickBarBackground()
+    if (mobile) run('click', '#mobile-song .playlist')
     run('wait', '.album-view .track-row:nth-child(3).current')
     assert(
       `document.querySelector('.album-view h1').textContent.includes('Quiet evenings') && !document.querySelector('.now-playing') && window.__auditAudio[0].paused`,
@@ -1071,7 +1175,9 @@ try {
       // Check touch-event ownership as well as narrow geometry. The physical Safari gesture remains a device check.
       run('open', process.env.MUSIC_AUDIT_URL || `http://127.0.0.1:${process.env.MUSIC_AUDIT_PORT || 4178}`)
       run('wait', '.tile-wrap')
-      run('click', '[aria-label="Search library"]')
+      run('click', button('Search music'))
+      assert(`document.activeElement.ariaLabel === 'Search library'`, 'Opening mobile search focuses the field')
+      run('click', button('Close search'))
       run('mouse', 'move', String(width / 2), String(height / 2))
       evaluate(`(() => {
         document.activeElement?.blur()
@@ -1079,12 +1185,12 @@ try {
         window.__touchPlay.focus()
         window.__touchPlay.dispatchEvent(new TouchEvent('touchstart', { bubbles: true }))
         const target = window.__touchPlay.getBoundingClientRect()
-        document.querySelector('.scroll').scrollTop += target.top + target.height / 2 - document.querySelector('.browse').offsetHeight / 2
+        document.querySelector('.scroll').scrollTop += target.top - document.querySelector('.browse').offsetHeight - 1
       })()`)
       run('wait', '3200')
       assert(
-        `document.querySelector('.browse').classList.contains('hidden')`,
-        'Touch playback regression starts with hidden chrome',
+        `!document.querySelector('.browse').classList.contains('hidden')`,
+        'Touch playback starts below the sticky header',
       )
       evaluate(`(() => {
         const r = window.__touchPlay.getBoundingClientRect()
@@ -1095,7 +1201,7 @@ try {
       })()`)
       run('wait', '250')
       assert(
-        `document.querySelector('.browse').classList.contains('hidden') && window.__touchPlay.contains(document.elementFromPoint(window.__touchPoint.clientX, window.__touchPoint.clientY))`,
+        `!document.querySelector('.browse').classList.contains('hidden') && window.__touchPlay.contains(document.elementFromPoint(window.__touchPoint.clientX, window.__touchPoint.clientY))`,
         'Waking chrome must not cover Play before the finger is lifted',
       )
       evaluate(
@@ -1104,7 +1210,7 @@ try {
       run('wait', '--fn', 'window.__auditAudio.some(audio => !audio.paused && audio.currentTime > 0)')
       assert(
         `window.__auditCommands.filter(command => command[0] === 'play').length === 1 && !document.querySelector('.browse').classList.contains('hidden')`,
-        'One completed touch must start playback once, then reveal chrome',
+        'One completed touch must start playback once, with the header still visible',
       )
       capture(size, 'touch-first-play')
     }

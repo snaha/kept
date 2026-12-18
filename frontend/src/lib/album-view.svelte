@@ -120,6 +120,32 @@
       scrollbar-color: var(--play-line) transparent;
       overscroll-behavior: contain;
     }
+    header::after {
+      display: none;
+    }
+    .album-view.compact {
+      display: grid;
+      grid-template-columns: 96px minmax(0, 1fr);
+      grid-template-rows: auto;
+      grid-template-areas: none;
+      align-content: start;
+      column-gap: 16px;
+      padding-inline: 16px;
+    }
+    .album-view.compact header {
+      grid-area: auto / 1 / auto / -1;
+      margin-inline: -16px;
+    }
+    .album-view.compact .album-art {
+      grid-area: auto;
+      padding: 0;
+    }
+    .album-view.compact .album-content {
+      display: contents;
+    }
+    .album-content > :global(:not(.heading)) {
+      grid-column: 1 / -1;
+    }
     header {
       flex-shrink: 0;
       position: sticky;

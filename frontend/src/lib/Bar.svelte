@@ -1,5 +1,9 @@
 <script lang="ts">
   import { hasRemix, generatedCover, trackSleeve } from './sleeves.svelte'
+  import { phone } from './mobile.svelte'
+  import { control } from './control-client.svelte'
+  import MobileOutput from './mobile-output.svelte'
+  import MobileSong from './mobile-song.svelte'
   import Icon from './ui/icon.svelte'
   import Slider from './ui/slider.svelte'
   import { tick } from 'svelte'
@@ -16,7 +20,7 @@
     toggle,
     type Order,
   } from './player.svelte'
-  import { canDiscoverMusic, playDisplayed, grid, library, tileIdOf } from './library.svelte'
+  import { pick, canDiscoverMusic, playDisplayed, grid, library, tileIdOf } from './library.svelte'
   import Queue from './Queue.svelte'
   import { artworkPalette, fallbackPalette } from './artwork-palette'
   let palette = $state(fallbackPalette)
@@ -34,6 +38,8 @@
   const playingCover = $derived(
     player.song?.cover || player.song?.playbackOrigin?.cover || player.song?.albumInfo?.cover || '',
   )
+  const sleeve = $derived(player.song && trackSleeve(player.song))
+  const print = $derived(sleeve && (!playingCover || hasRemix(sleeve.id)) ? sleeve : undefined)
   let thumbnail = $derived(playingCover)
   function coverFailed(event: Event & { currentTarget: Element }) {
     if (event.currentTarget.getAttribute('src') !== thumbnail) return
@@ -111,11 +117,11 @@
   function revealPlayer() {
     player.queueOpen = !player.queueOpen
   }
-  // the bar itself opens the album view of what is playing: the collection it was played from, or its album on the wall
-  const playingAlbum = $derived.by(() => {
+  // Desktop opens the playback origin. A phone also links to the track's own album.
+  function resolveCollection(useOrigin: boolean) {
     const song = player.song
     if (!song) return undefined
-    const origin = song.playbackOrigin ?? song.albumInfo
+    const origin = useOrigin ? (song.playbackOrigin ?? song.albumInfo) : song.albumInfo
     const shown = tileIdOf(origin?.id ?? song.albumId)
     const existing = library.tiles.find((tile) => tile.id === shown)
     if (existing) return existing
@@ -133,14 +139,30 @@
       count: 0,
       available: song.available,
     }
+  }
+  const playingAlbum = $derived(resolveCollection(true))
+  const songAlbum = $derived(playingAlbum?.kind === 'album' ? playingAlbum : resolveCollection(false))
+  const songOpen = $derived(player.view === 'now-playing')
+  $effect(() => {
+    if (songOpen && (!phone.current || !player.song || player.queueOpen)) player.view = ''
   })
+  function toggleArtwork() {
+    if (!phone.current) return showAlbum()
+    if (!player.song) return
+    player.queueOpen = false
+    player.viewFrom = 'bottom'
+    player.view = songOpen ? '' : 'now-playing'
+  }
+  const artworkAvailable = $derived(phone.current ? !!player.song : !!playingAlbum)
   const showingCollection = $derived(!!playingAlbum && library.details?.id === playingAlbum.id)
   const barLabel = $derived(
-    playingAlbum
-      ? `${showingCollection ? 'Close' : 'Show'} ${playingAlbum.kind} · ${playingAlbum.title}`
-      : player.song
-        ? 'Collection unavailable'
-        : 'Nothing playing',
+    phone.current && player.song
+      ? `${songOpen ? 'Close' : 'Open'} now playing · ${player.song.title}`
+      : playingAlbum
+        ? `${showingCollection ? 'Close' : 'Show'} ${playingAlbum.kind} · ${playingAlbum.title}`
+        : player.song
+          ? 'Collection unavailable'
+          : 'Nothing playing',
   )
   function showAlbum() {
     // Only the queue key toggles the sidebar, even while metadata is loading.
@@ -167,13 +189,17 @@
     menu = false
   }
   const discover = $derived(!player.song && !player.queue.length)
-  const canDiscover = $derived(canDiscoverMusic())
+  const selected = $derived(phone.current && discover ? library.details : undefined)
+  const discoverLabel = $derived(selected ? `Play ${selected.kind}` : 'Play current view')
+  const canDiscover = $derived(selected ? selected.available : canDiscoverMusic())
   function playOrDiscover() {
     if (!discover) void toggle()
+    else if (selected) void pick(selected)
     else if (player.order === 'random') jumpRandom(grid, { replaceScope: true })
     else void playDisplayed()
   }
   const volume = $derived(player.volume)
+  let output = $state<MobileOutput>()
   const volumeSupported = true
   let rememberedLocal = 100
   function mute() {
@@ -182,14 +208,28 @@
       setVolume(0)
     } else setVolume(rememberedLocal)
   }
-  let scrub = $state<{ pointer: number; entry: string | undefined; fraction: number }>()
+  let scrub = $state<{
+    pointer: number
+    entry: string | undefined
+    fraction: number
+    expanded: boolean
+  }>()
   const seekable = $derived(canSeek())
   $effect(() => {
-    if (scrub && (!seekable || scrub.entry !== player.song?.queueEntryId)) scrub = undefined
+    if (scrub && (!seekable || scrub.expanded !== songOpen || scrub.entry !== player.song?.queueEntryId))
+      scrub = undefined
   })
   const displayedTime = $derived(
     scrub && scrub.entry === player.song?.queueEntryId ? scrub.fraction * player.duration : player.time,
   )
+  const SEEK_STEP_SECONDS = 10
+  function seekKeys(event: KeyboardEvent) {
+    if (!seekable || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    event.stopPropagation()
+    const step = event.key === 'ArrowLeft' ? -SEEK_STEP_SECONDS : SEEK_STEP_SECONDS
+    seek(event.key === 'Home' ? 0 : event.key === 'End' ? 1 : (player.time + step) / player.duration)
+  }
   function fractionAt(event: PointerEvent & { currentTarget: HTMLElement }) {
     const bounds = event.currentTarget.getBoundingClientRect()
     return Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width))
@@ -205,6 +245,55 @@
 
 {#if session.api}
   <div class="playback-world" style={palette}>
+    {#snippet timeline()}
+      <div
+        class="progress"
+        role="slider"
+        aria-disabled={!seekable}
+        tabindex={seekable ? 0 : -1}
+        aria-label="Seek"
+        aria-valuemin={0}
+        aria-valuemax={player.duration || 0}
+        aria-valuenow={Math.min(displayedTime, player.duration || 0)}
+        aria-valuetext={`${fmt(displayedTime)} of ${fmt(player.duration)}`}
+        onpointerdown={(event) => {
+          if (!event.isPrimary || event.button !== 0 || !seekable) return
+          event.currentTarget.setPointerCapture(event.pointerId)
+          scrub = {
+            expanded: songOpen,
+            pointer: event.pointerId,
+            entry: player.song?.queueEntryId,
+            fraction: fractionAt(event),
+          }
+        }}
+        onpointermove={(event) => {
+          if (scrub?.pointer === event.pointerId) scrub.fraction = fractionAt(event)
+        }}
+        onpointercancel={(event) => {
+          if (scrub?.pointer === event.pointerId) scrub = undefined
+        }}
+        onlostpointercapture={(event) => {
+          if (scrub?.pointer === event.pointerId) scrub = undefined
+        }}
+        onpointerup={(event) => {
+          if (scrub?.pointer !== event.pointerId) return
+          const entry = scrub.entry
+          scrub = undefined
+          if (entry === player.song?.queueEntryId) void seek(fractionAt(event))
+        }}
+        onkeydown={seekKeys}
+      >
+        <span class="seek-times">
+          <span>{fmt(displayedTime)}</span><span>−{fmt(Math.max(0, player.duration - displayedTime))}</span>
+        </span>
+        <i style:width="{player.duration ? (displayedTime / player.duration) * 100 : 0}%"></i>
+      </div>
+    {/snippet}
+    {#if songOpen}
+      <MobileSong album={songAlbum} origin={playingAlbum} cover={thumbnail} {print} onerror={coverFailed}>
+        <div class="song-seek">{@render timeline()}</div>
+      </MobileSong>
+    {/if}
     {#if player.queueOpen}<Queue onclose={() => (player.queueOpen = false)}>
         {#snippet options()}
           <button
@@ -345,14 +434,18 @@
     {#if player.error}
       <div class="playback-status" role="alert">
         {player.error}
-        <button
-          onclick={() => {
-            player.viewFrom = 'right'
-            player.view = 'settings'
-          }}
-        >
-          Settings
-        </button>
+        {#if phone.current && control.active && !control.host}
+          <button onclick={() => output?.open()}>Audio output</button>
+        {:else}
+          <button
+            onclick={() => {
+              player.viewFrom = 'right'
+              player.view = 'settings'
+            }}
+          >
+            Settings
+          </button>
+        {/if}
         <button onclick={() => (player.error = '')} aria-label="Dismiss playback message">×</button>
       </div>
     {:else if player.requesting || player.randomRequesting}
@@ -360,8 +453,10 @@
     {/if}
     <div
       class="bar library-bar"
+      class:phone={phone.current}
       class:discover
-      class:hidden={hidden &&
+      class:hidden={!phone.current &&
+        hidden &&
         discover &&
         !canDiscover &&
         !player.queueOpen &&
@@ -377,19 +472,18 @@
       <div class="bar-content">
         <button
           class="bar-toggle"
-          onclick={showAlbum}
+          onclick={toggleArtwork}
           aria-label={barLabel}
-          title={player.song ? barLabel : undefined}
-          aria-disabled={!playingAlbum}
-          tabindex={playingAlbum ? 0 : -1}
-          aria-expanded={showingCollection}
-          aria-controls="album-view"
+          title={!phone.current && player.song ? barLabel : undefined}
+          aria-disabled={!artworkAvailable}
+          tabindex={artworkAvailable ? 0 : -1}
+          aria-expanded={phone.current ? songOpen : showingCollection}
+          aria-controls={phone.current ? 'mobile-song' : 'album-view'}
         ></button>
         {#if player.song}
-          {@const sleeve = trackSleeve(player.song)}
           <span class="left">
-            {#if sleeve && (!playingCover || hasRemix(sleeve.id))}
-              <img alt="" decoding="async" {@attach generatedCover(sleeve.id, sleeve.title, 'bar', playingCover)} />
+            {#if print}
+              <img alt="" decoding="async" {@attach generatedCover(print.id, print.title, 'bar', playingCover)} />
             {:else if thumbnail}<img src={thumbnail} alt="" onerror={coverFailed} />
             {:else}<span class="cover-fallback" aria-hidden="true"></span>{/if}
             <span class="meta">
@@ -417,7 +511,7 @@
               aria-busy={player.pending}
               onclick={playOrDiscover}
               disabled={discover && !canDiscover}
-              aria-label={discover ? 'Play current view' : player.playing || player.pending ? 'Pause' : 'Play'}
+              aria-label={discover ? discoverLabel : player.playing || player.pending ? 'Pause' : 'Play'}
             >
               <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
                 {#if player.pending}<circle
@@ -432,7 +526,7 @@
                     d="m8 4 13 8-13 8z"
                   />{/if}
               </svg>
-              {#if discover}<span class="dig-caption">Play current view</span>{/if}
+              {#if discover}<span class="dig-caption">{discoverLabel}</span>{/if}
             </button>
             <button onclick={next} disabled={!player.song} aria-label="Next track" aria-keyshortcuts="ArrowRight">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
@@ -441,21 +535,25 @@
             </button>
           </span>
         </span>
-        <div class="volume" title={`Volume ${volume}%`}>
-          <button onclick={mute} disabled={!volumeSupported} aria-label={volume === 0 ? 'Unmute' : 'Mute'}>
-            <Icon name={volume === 0 ? 'mute' : 'volume'} />
-          </button>
-          <Slider
-            type="single"
-            min={0}
-            max={100}
-            step={1}
-            value={volume}
-            onValueChange={setVolume}
-            disabled={!volumeSupported}
-            aria-label="Local playback volume"
-          />
-        </div>
+        {#if phone.current}
+          <MobileOutput bind:this={output} {mute} />
+        {:else}
+          <div class="volume" title={`Volume ${volume}%`}>
+            <button onclick={mute} disabled={!volumeSupported} aria-label={volume === 0 ? 'Unmute' : 'Mute'}>
+              <Icon name={volume === 0 ? 'mute' : 'volume'} />
+            </button>
+            <Slider
+              type="single"
+              min={0}
+              max={100}
+              step={1}
+              value={volume}
+              onValueChange={setVolume}
+              disabled={!volumeSupported}
+              aria-label="Local playback volume"
+            />
+          </div>
+        {/if}
         <button
           class="key"
           class:down={player.queueOpen}
@@ -476,59 +574,10 @@
               stroke-linecap="round"
               aria-hidden="true"
             >
-              <path d="M4 7h16M4 12h16M4 17h16" />
+              <path d={phone.current ? 'M3 5h18M3 11h10M3 17h8M16 11l6 4-6 4z' : 'M4 7h16M4 12h16M4 17h16'} />
             </svg>{/if}
         </button>
-        {#if player.song}
-          <div
-            class="progress"
-            role="slider"
-            aria-disabled={!seekable}
-            tabindex={seekable ? 0 : -1}
-            aria-label="Seek"
-            aria-valuemin={0}
-            aria-valuemax={player.duration || 0}
-            aria-valuenow={Math.min(displayedTime, player.duration || 0)}
-            aria-valuetext={`${fmt(displayedTime)} of ${fmt(player.duration)}`}
-            onpointerdown={(event) => {
-              if (!event.isPrimary || event.button !== 0 || !seekable) return
-              event.currentTarget.setPointerCapture(event.pointerId)
-              scrub = { pointer: event.pointerId, entry: player.song?.queueEntryId, fraction: fractionAt(event) }
-            }}
-            onpointermove={(event) => {
-              if (scrub?.pointer === event.pointerId) scrub.fraction = fractionAt(event)
-            }}
-            onpointercancel={(event) => {
-              if (scrub?.pointer === event.pointerId) scrub = undefined
-            }}
-            onlostpointercapture={(event) => {
-              if (scrub?.pointer === event.pointerId) scrub = undefined
-            }}
-            onpointerup={(event) => {
-              if (scrub?.pointer !== event.pointerId) return
-              const entry = scrub.entry
-              scrub = undefined
-              if (entry === player.song?.queueEntryId) void seek(fractionAt(event))
-            }}
-            onkeydown={(e) => {
-              if (!seekable || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
-              e.preventDefault()
-              e.stopPropagation()
-              seek(
-                e.key === 'Home'
-                  ? 0
-                  : e.key === 'End'
-                    ? 1
-                    : (player.time + (e.key === 'ArrowLeft' ? -10 : 10)) / player.duration,
-              )
-            }}
-          >
-            <span class="seek-times">
-              <span>{fmt(displayedTime)}</span><span>−{fmt(Math.max(0, player.duration - displayedTime))}</span>
-            </span>
-            <i style:width="{player.duration ? (displayedTime / player.duration) * 100 : 0}%"></i>
-          </div>
-        {/if}
+        {#if player.song && !songOpen}{@render timeline()}{/if}
       </div>
     </div>
   </div>
@@ -999,7 +1048,7 @@
   :global(:root:has(.now-playing.docked)) .volume {
     width: 100px;
   }
-  @media (max-width: 700px) {
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) and (max-width: 999px) {
     .bar-content {
       height: calc(68px + env(safe-area-inset-bottom, 0px));
       padding: 0 8px env(safe-area-inset-bottom, 0px);
@@ -1011,17 +1060,6 @@
       margin: 0;
       font-size: 12px;
       gap: 8px;
-    }
-    .bar img,
-    .cover-fallback {
-      width: 40px;
-      height: 40px;
-    }
-    .meta {
-      font-size: 13px;
-    }
-    .meta span {
-      font-size: 12px;
     }
     .ctl {
       position: static;
@@ -1055,26 +1093,101 @@
       width: 44px;
       height: 44px;
     }
-    .bar .btns button:first-child {
-      display: none;
-    }
-    .bar .volume {
-      width: 44px;
-      margin: 0;
-    }
-    .volume button {
-      width: 44px;
-      height: 44px;
-    }
-    .volume :global([data-slot='slider']) {
-      display: none;
-    }
     .bar .key {
       margin: 0;
     }
     .menu-panel {
       width: min(280px, calc(100vw - 24px));
     }
+  }
+  @media (max-width: 700px) {
+    .playback-status {
+      box-sizing: border-box;
+      width: calc(100vw - 24px);
+    }
+    .playback-status button {
+      min-height: 44px;
+    }
+  }
+  .phone .bar-content {
+    padding-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right));
+    gap: 0;
+    justify-content: space-between;
+  }
+  .phone .left {
+    flex: 0 0 44px;
+    margin-right: clamp(0px, 100vw - 328px, 48px);
+  }
+  .phone img,
+  .phone .cover-fallback {
+    width: 44px;
+    height: 44px;
+    border-radius: 4px;
+  }
+  .phone .meta {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .phone .btns {
+    gap: clamp(0px, 4vw - 12px, 14px);
+  }
+  .phone .btns .primary {
+    width: 50px;
+    height: 50px;
+    border-radius: 50%;
+  }
+  .phone.discover .left {
+    flex: 1;
+    margin: 0;
+  }
+  .phone .progress {
+    inset: -9px 0 auto;
+    width: auto;
+    height: 18px;
+  }
+  .phone .seek-times {
+    opacity: 0;
+  }
+  .song-seek {
+    padding: 6px 0 22px;
+  }
+  .song-seek .progress {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    height: 48px;
+    --h: 4px;
+  }
+  .song-seek .progress::before,
+  .song-seek .progress i {
+    top: 18px;
+    border-radius: 4px;
+  }
+  .song-seek .progress i {
+    background: var(--play-text);
+  }
+  .song-seek .progress i::after {
+    content: '';
+    position: absolute;
+    right: -5px;
+    top: -4px;
+    width: 12px;
+    height: 12px;
+    background: inherit;
+    border-radius: 50%;
+  }
+  .song-seek .seek-times {
+    inset: 30px 0 auto;
+    opacity: 1;
+    color: var(--play-muted);
+    font-size: 13px;
+  }
+  .song-seek .seek-times span {
+    background: transparent;
+    padding: 0;
   }
   @media (prefers-reduced-motion: reduce) {
     .bar,

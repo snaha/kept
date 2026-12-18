@@ -4,6 +4,7 @@
   import { mountCollections, library, MODES, pick, setMode, tileIdOf } from './lib/library.svelte'
   import { next, player, prev, toggle } from './lib/player.svelte'
   import { initProviders } from './lib/providers.svelte'
+  import { phone, mobileLibrary } from './lib/mobile.svelte'
   import { wideQueue } from './lib/queue-layout'
   import Bar from './lib/Bar.svelte'
   import Login from './lib/Login.svelte'
@@ -95,6 +96,7 @@
     wake()
     toolbar.mode = 'library'
     toolbar.selecting = false
+    mobileLibrary.searching = phone.current
     await tick()
     // closing details has restored focus to its opener by now
     searchReturn = document.activeElement as HTMLElement
@@ -149,6 +151,7 @@
         player.queueOpen = false
         player.topHidden = true
       } else if (target.matches('[aria-label="Search library"]')) {
+        mobileLibrary.searching = false
         target.blur()
         if (searchReturn?.isConnected) searchReturn.focus({ preventScroll: true })
       } else return

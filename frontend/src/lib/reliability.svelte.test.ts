@@ -1,3 +1,4 @@
+import { useViewport } from './test-viewport'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, cleanup } from 'vitest-browser-svelte'
 import { createRawSnippet, tick } from 'svelte'
@@ -1621,7 +1622,84 @@ describe('review regressions', () => {
       library.details = undefined
     },
   )
+  it('syncs a phone favorite once and retains it locally on failure', async () => {
+    await useViewport('phone')
+    const request = deferred<ReturnType<typeof ok>>()
+    const star = vi.fn(() => request.promise)
+    const unstar = vi.fn()
+    session.api = api({ star, unstar })
+    render(Bar, { hidden: false })
+    play([{ ...track, playbackOrigin: tile }])
+    await tick()
+    document.querySelector<HTMLButtonElement>('.bar-toggle')!.click()
+    await tick()
+    const button = document.querySelector<HTMLButtonElement>('#mobile-song [aria-label="Add to favorites"]')!
+    button.click()
+    await tick()
+    expect(button.getAttribute('aria-busy')).toBe('true')
+    button.click()
+    expect(star).toHaveBeenCalledExactlyOnceWith({ albumId: tile.rawId })
+    expect(unstar).not.toHaveBeenCalled()
+    request.reject(new Error('offline'))
+    await vi.waitFor(() =>
+      expect(document.querySelector('#mobile-song [role="status"]')?.textContent).toContain('retry syncing'),
+    )
+    expect(button.getAttribute('aria-pressed')).toBe('true')
+    expect(button.getAttribute('aria-busy')).toBe('false')
+    document.querySelector<HTMLButtonElement>('.bar-toggle')!.click()
+    await tick()
+  })
+  it('shows the selected remix and restores the original in phone Now Playing', async () => {
+    await useViewport('phone')
+    const cover = document.createElement('canvas').toDataURL()
+    const album = { ...tile, cover }
+    const image = (selector: string) => document.querySelector<HTMLImageElement>(selector)?.src
+    const key = 'music.remixes.v1:' + JSON.stringify([session.base, session.username])
+    try {
+      render(Bar, { hidden: false })
+      play([{ ...track, cover, playbackOrigin: album }])
+      await tick()
+      document.querySelector<HTMLButtonElement>('.bar-toggle')!.click()
+      await tick()
+      expect(image('#mobile-song img')).toBe(cover)
+      selectEdition(album.id, 'new')
+      await vi.waitFor(() => expect(image('#mobile-song img')).toMatch(/^blob:/))
+      await vi.waitFor(() => expect(image('.bar .left img')).toMatch(/^blob:/))
+      selectEdition(album.id, 0)
+      await tick()
+      expect(image('#mobile-song img')).toBe(cover)
+      expect(image('.bar .left img')).toBe(cover)
+    } finally {
+      cleanup()
+      disposeSleeves()
+      localStorage.removeItem(key)
+    }
+  })
+  it('keeps phone transport usable without album metadata and follows the current queue entry', async () => {
+    await useViewport('phone')
+    render(Grid, { tiles: [], onpick: () => {}, hidden: true })
+    render(Bar, { hidden: true })
+    play([track, { ...track, title: 'Second song', id: 'local:track:second' }])
+    await tick()
+    document.querySelector<HTMLButtonElement>('.bar-toggle')!.click()
+    await tick()
+    expect(document.querySelector('#mobile-song h1')?.textContent).toBe(track.title)
+    expect(document.querySelector('#mobile-song .album')).toBeNull()
+    expect(document.querySelector<HTMLElement>('.scroll')!.inert).toBe(true)
+    document.querySelector<HTMLButtonElement>('.bar [aria-label="Next track"]')!.click()
+    await vi.waitFor(() => expect(document.querySelector('#mobile-song h1')?.textContent).toBe('Second song'))
+    const previous = document.querySelector<HTMLButtonElement>('.bar [aria-label="Previous track"]')!
+    expect(previous.offsetWidth).toBeGreaterThan(0)
+    previous.click()
+    await vi.waitFor(() => expect(document.querySelector('#mobile-song h1')?.textContent).toBe(track.title))
+    document.querySelector<HTMLButtonElement>('.bar .key')!.click()
+    await tick()
+    expect(document.querySelector('#mobile-song')).toBeNull()
+    expect(document.querySelector('.now-playing')).toBeTruthy()
+  })
+
   it('opens the playing collection from the bar body and the expanded player from the Menu key', async () => {
+    await useViewport('desktop')
     const origin = { ...tile, id: 'local:album:bar', rawId: 'bar', title: 'Bar Album' }
     render(Grid, { tiles: [origin], onpick: () => {}, hidden: false })
     render(Bar, { hidden: false })
@@ -1702,6 +1780,7 @@ describe('review regressions', () => {
     session.admin = false
   })
   it('opens a searched track album outside the current library mode and keeps direct favorite and Add actions', async () => {
+    await useViewport('desktop')
     library.mode = 'playlists'
     const playlist = { ...tile, id: 'local:playlist:list', rawId: 'list', kind: 'playlist' as const }
     library.tiles = [playlist]
@@ -2032,77 +2111,82 @@ describe('review regressions', () => {
       bar.remove()
     }
   })
-  for (const finish of ['tap', 'cancel'] as const) {
-    it(`keeps an idle album Play target uncovered through a touch ${finish}`, async () => {
-      const IDLE_TIMEOUT_MS = 2500
-      const ALBUM_COUNT = 40
-      session.api = api({
-        getAlbumList2: vi.fn(async () =>
-          ok({
-            albumList2: {
-              album: Array.from({ length: ALBUM_COUNT }, (_, index) => ({
-                id: String(index),
-                name: `Album ${index}`,
-                artist: 'Artist',
-                songCount: 1,
-              })),
-            },
-          }),
-        ),
-      })
-      toolbar.mode = 'library'
-      toolbar.selecting = false
-      player.view = ''
-      render(App)
-      await vi.waitFor(() => expect(document.querySelector('.tile-play button')).toBeTruthy())
-      const button = document.querySelector<HTMLButtonElement>('.tile-play button')!
-      const browse = document.querySelector<HTMLElement>('.browse')!
-      const scroller = document.querySelector<HTMLElement>('.scroll')!
-      button.focus()
-      button.dispatchEvent(new TouchEvent('touchstart', { bubbles: true }))
-      await tick()
-      const targetY = browse.getBoundingClientRect().height / 2
-      scroller.scrollTop += button.getBoundingClientRect().top + button.offsetHeight / 2 - targetY
-      await new Promise(requestAnimationFrame)
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-      try {
-        window.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse' }))
-        await vi.advanceTimersByTimeAsync(IDLE_TIMEOUT_MS + 1)
+  for (const viewport of ['desktop', 'phone'] as const)
+    for (const finish of ['tap', 'cancel'] as const) {
+      it(`keeps an idle album Play target uncovered through a touch ${finish} on ${viewport}`, async () => {
+        await useViewport(viewport)
+        const IDLE_TIMEOUT_MS = 2500
+        const ALBUM_COUNT = 40
+        session.api = api({
+          getAlbumList2: vi.fn(async () =>
+            ok({
+              albumList2: {
+                album: Array.from({ length: ALBUM_COUNT }, (_, index) => ({
+                  id: String(index),
+                  name: `Album ${index}`,
+                  artist: 'Artist',
+                  songCount: 1,
+                })),
+              },
+            }),
+          ),
+        })
+        toolbar.mode = 'library'
+        toolbar.selecting = false
+        player.view = ''
+        render(App)
+        await vi.waitFor(() => expect(document.querySelector('.tile-play button')).toBeTruthy())
+        const button = document.querySelector<HTMLButtonElement>('.tile-play button')!
+        const browse = document.querySelector<HTMLElement>('.browse')!
+        const scroller = document.querySelector<HTMLElement>('.scroll')!
+        button.focus()
+        button.dispatchEvent(new TouchEvent('touchstart', { bubbles: true }))
         await tick()
-        expect(browse.classList.contains('hidden')).toBe(true)
-        const bounds = button.getBoundingClientRect()
-        const point = { clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2 }
-        expect(button.contains(document.elementFromPoint(point.clientX, point.clientY))).toBe(true)
-        const pointer = (type: string) =>
-          new PointerEvent(type, { ...point, bubbles: true, pointerType: 'touch', pointerId: 1, isPrimary: true })
-        button.dispatchEvent(pointer('pointerdown'))
-        button.dispatchEvent(pointer('pointermove'))
-        await tick()
-        expect(browse.classList.contains('hidden')).toBe(true)
-        expect(button.contains(document.elementFromPoint(point.clientX, point.clientY))).toBe(true)
-        expect(player.queue).toHaveLength(0)
-        button.dispatchEvent(pointer(finish === 'tap' ? 'pointerup' : 'pointercancel'))
-        if (finish === 'tap') {
-          button.click()
-          await vi.waitFor(() => expect(player.playing).toBe(true))
-          expect(player.index).toBe(0)
-          expect(player.queue.slice(0, 2).map((track) => track.playbackOrigin?.id)).toEqual(
-            [...document.querySelectorAll('.tile[data-collection-id]')]
-              .slice(0, 2)
-              .map((tile) => tile.getAttribute('data-collection-id')),
-          )
-          expect(browse.classList.contains('hidden')).toBe(false)
-        } else {
+        const targetY =
+          viewport === 'phone'
+            ? browse.getBoundingClientRect().bottom + button.offsetHeight / 2 + 1
+            : browse.getBoundingClientRect().height / 2
+        scroller.scrollTop += button.getBoundingClientRect().top + button.offsetHeight / 2 - targetY
+        await new Promise(requestAnimationFrame)
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        try {
+          window.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse' }))
+          await vi.advanceTimersByTimeAsync(IDLE_TIMEOUT_MS + 1)
           await tick()
+          expect(browse.classList.contains('hidden')).toBe(viewport === 'desktop')
+          const bounds = button.getBoundingClientRect()
+          const point = { clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2 }
+          expect(button.contains(document.elementFromPoint(point.clientX, point.clientY))).toBe(true)
+          const pointer = (type: string) =>
+            new PointerEvent(type, { ...point, bubbles: true, pointerType: 'touch', pointerId: 1, isPrimary: true })
+          button.dispatchEvent(pointer('pointerdown'))
+          button.dispatchEvent(pointer('pointermove'))
+          await tick()
+          expect(browse.classList.contains('hidden')).toBe(viewport === 'desktop')
+          expect(button.contains(document.elementFromPoint(point.clientX, point.clientY))).toBe(true)
           expect(player.queue).toHaveLength(0)
-          expect(browse.classList.contains('hidden')).toBe(true)
+          button.dispatchEvent(pointer(finish === 'tap' ? 'pointerup' : 'pointercancel'))
+          if (finish === 'tap') {
+            button.click()
+            await vi.waitFor(() => expect(player.playing).toBe(true))
+            expect(player.index).toBe(0)
+            expect(player.queue.slice(0, 2).map((track) => track.playbackOrigin?.id)).toEqual(
+              [...document.querySelectorAll('.tile[data-collection-id]')]
+                .slice(0, 2)
+                .map((tile) => tile.getAttribute('data-collection-id')),
+            )
+            expect(browse.classList.contains('hidden')).toBe(false)
+          } else {
+            await tick()
+            expect(player.queue).toHaveLength(0)
+            expect(browse.classList.contains('hidden')).toBe(viewport === 'desktop')
+          }
+        } finally {
+          cleanup()
+          vi.useRealTimers()
         }
-      } finally {
-        cleanup()
-        vi.useRealTimers()
-      }
-    })
-  }
+      })
+    }
   for (const [shortcut, init] of [
     ['/', {}],
     ['k', { ctrlKey: true }],

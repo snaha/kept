@@ -1,5 +1,6 @@
 <script lang="ts">
   import { canGenerate, hasRemix, generatedCover, noteCoverScroll } from './sleeves.svelte'
+  import { phone, mobileLibrary } from './mobile.svelte'
   import { wideQueue } from './queue-layout'
   import { keyboardScope } from './keyboard'
   import { onDestroy, onMount, untrack, tick } from 'svelte'
@@ -101,14 +102,70 @@
   let motion = $state(readPreference('motion') === '1') // off by default
   type BarMode = 'library' | 'filters' | 'layout' | 'look' | 'theme'
   function closeModes() {
-    if (document.activeElement?.matches(':focus-visible'))
+    if ((phone.current && toolbar.selecting) || document.activeElement?.matches(':focus-visible'))
       document.querySelector<HTMLButtonElement>('[aria-label="Choose toolbar mode"]')?.focus()
     toolbar.selecting = false
   }
+  let sorting = $state(false)
+  let searchButton = $state<HTMLButtonElement>()
+
   function showMode(mode: BarMode) {
+    if (phone.current) {
+      sorting = false
+      dig.open = false
+    }
     toolbar.mode = mode
     player.view = ''
     closeModes()
+  }
+  async function toggleSearch() {
+    if (phoneSearch) {
+      if (query) updateQuery('')
+      mobileLibrary.searching = false
+      await tick()
+      searchButton?.focus({ preventScroll: true })
+    } else {
+      showMode('library')
+      mobileLibrary.searching = true
+      await tick()
+      searchInput.focus({ preventScroll: true })
+    }
+  }
+  function toggleSort() {
+    const next = !sorting
+    showMode('library')
+    sorting = next
+  }
+  function toggleDig() {
+    if (!phone.current) {
+      dig.open = !dig.open
+      toolbar.mode = 'library'
+      toolbar.selecting = false
+      return
+    }
+    const next = !dig.open
+    showMode('library')
+    dig.open = next
+  }
+  $effect(() => {
+    if (!phone.current) {
+      sorting = false
+      mobileLibrary.searching = false
+      mobileLibrary.returnToSong = false
+    }
+  })
+  function askForMusic() {
+    closeModes()
+    openAssistant(document.querySelector('.bar-modes > button'))
+  }
+  function focusLibrarySearch() {
+    if (phone.current && !phoneSearch) void toggleSearch()
+    else searchInput.focus({ preventScroll: true })
+  }
+  function dismissModes(event: PointerEvent) {
+    if (phone.current && toolbar.selecting && event.target instanceof Element && !event.target.closest('.bar-modes')) {
+      toolbar.selecting = false
+    }
   }
   function backToSelector() {
     player.view = ''
@@ -128,6 +185,7 @@
   let searchKind = $state('all')
   const searching = $derived(!!query.trim())
   let extended = $state(false)
+  const phoneSearch = $derived(phone.current && (mobileLibrary.searching || searching || extended))
   let wallTop = 0
   let filteredTop = 0
   const otherMatches = $derived.by(() => {
@@ -279,7 +337,9 @@
     if (player.queueOpen) library.details = undefined
   }) // share and the visualizer open over the album, it stays underneath
   const docked = $derived(player.queueOpen && wideQueue.current)
-  const covered = $derived(!!library.details || player.view === 'songs' || (player.queueOpen && !docked))
+  const covered = $derived(
+    player.view === 'now-playing' || !!library.details || player.view === 'songs' || (player.queueOpen && !docked),
+  )
   const currentDetails = $derived.by(() => {
     const selected = library.details
     return selected ? library.tiles.find((tile) => tile.id === selected.id) || selected : null
@@ -324,6 +384,11 @@
   async function closeDetails() {
     const returnToDig = library.details?.id === tagId
     library.details = undefined
+    if (mobileLibrary.returnToSong && phone.current && player.song) {
+      mobileLibrary.returnToSong = false
+      player.view = 'now-playing'
+      return
+    }
     if (!returnToDig) return
     await tick()
     if (!covered && dig.open && !player.view && !player.visOpen) {
@@ -331,7 +396,10 @@
     }
   }
   $effect(() => {
-    if (!library.details) tagId = ''
+    if (!library.details) {
+      tagId = ''
+      mobileLibrary.returnToSong = false
+    }
   })
   const genres = $derived([...new Set(sourceTiles.flatMap((tile) => metadata(tile).genres))].sort(collator.compare))
   const tagged = $derived(sourceTiles.filter((tile) => hasSource(traitReadings(tile.id), 'hand')).length)
@@ -739,7 +807,8 @@
   // The Share drawer owns the screen: the pointer at the top does not pull the header over it.
   const nearTop = $derived(pointerNearTop && player.view !== 'share')
   const barShown = $derived(
-    searching ||
+    phone.current ||
+      searching ||
       dig.open ||
       toolbar.selecting ||
       toolbar.mode !== 'library' ||
@@ -822,6 +891,8 @@
   onDestroy(() => {
     clearTimeout(leaveTimer)
     clearTimeout(scrollRevealTimer)
+    mobileLibrary.searching = false
+    mobileLibrary.returnToSong = false
   })
   function onscroll(e: Event) {
     if (disposed) return
@@ -846,8 +917,43 @@
   aria-label="Library toolbar"
 >
   <div class="bar-content">
-    <div class="compact-bar">
-      {#if !extended}<button
+    <div class="compact-bar" class:mobile={phone.current} class:phoneSearch class:sorting class:filtering={filtersOpen}>
+      {#if phone.current && !extended}
+        <button
+          class="icon-button"
+          bind:this={searchButton}
+          aria-label={phoneSearch ? 'Close search' : 'Search music'}
+          aria-expanded={phoneSearch}
+          onclick={toggleSearch}
+        >
+          <Icon name={phoneSearch ? 'close' : 'search'} />
+        </button>
+        {#if !phoneSearch}
+          <button
+            class="icon-button"
+            aria-label="Sort options"
+            aria-expanded={sorting}
+            class:selected={sorting}
+            onclick={toggleSort}
+          >
+            <Icon name={sortDirection === 'random' ? 'shuffle' : sortDirection} />
+          </button>
+          <button
+            class="icon-button"
+            aria-label="Filter options"
+            aria-expanded={filtersOpen}
+            class:selected={filtersOpen}
+            class:source-active={showFilter !== 'all' ||
+              !!library.artistFilter ||
+              library.source !== 'all' ||
+              digActive()}
+            onclick={() => showMode(filtersOpen ? 'library' : 'filters')}
+          >
+            <Icon name="filter" />
+          </button>
+        {/if}
+      {:else if !extended}
+        <button
           class="dig-trigger"
           disabled={searching}
           title={searching ? 'Clear search to use Dig' : undefined}
@@ -855,19 +961,22 @@
           aria-expanded={dig.open}
           aria-controls="dig-controls"
           class:selected={dig.open || digActive()}
-          onclick={() => {
-            dig.open = !dig.open
-            toolbar.mode = 'library'
-            toolbar.selecting = false
-          }}
+          onclick={toggleDig}
         >
           <Icon name="dig" /><span>Dig{digActive() ? ` · ${shown.length}` : ''}</span>
-        </button>{/if}
+        </button>
+      {/if}
       <label class="browse-search">
         <Icon name="search" /><input
           type="search"
           aria-label="Search library"
-          placeholder={extended ? searchLabel : library.mode === 'albums' ? 'Filter albums' : 'Filter playlists'}
+          placeholder={phone.current
+            ? 'Search music'
+            : extended
+              ? searchLabel
+              : library.mode === 'albums'
+                ? 'Filter albums'
+                : 'Filter playlists'}
           maxlength="500"
           bind:this={searchInput}
           value={query}
@@ -896,6 +1005,7 @@
             />
           </div>
         {:else}
+          {#if phone.current && (sorting || filtersOpen)}<div class="line-break"></div>{/if}
           <div class="show-filter">
             <LibrarySelect
               {covered}
@@ -973,7 +1083,7 @@
             title={library.source === 'all' ? 'Display options' : `Source · ${selectedSource?.label}`}
             onclick={() => (toolbar.selecting = !toolbar.selecting)}
           >
-            <Icon name="filter" />
+            <Icon name={phone.current ? 'more' : 'filter'} />
           </button>
           <div
             class="mode-options"
@@ -987,6 +1097,14 @@
             }}
             inert={!toolbar.selecting}
           >
+            {#if phone.current}
+              <button aria-label="Dig into your music" aria-expanded={dig.open} onclick={toggleDig}>
+                <Icon name="dig" /> Dig{digActive() ? ` · ${shown.length}` : ''}
+              </button>
+              {#if assistantAvailable()}<button aria-label="Ask for music" onclick={askForMusic}>
+                  <Icon name="assistant" /> Ask for music
+                </button>{/if}
+            {/if}
             {#each [['library', 'Library'], ['filters', 'Filters'], ['layout', 'Layout'], ['look', 'Background'], ['theme', 'Theme']] as [mode, label] (mode)}
               <button
                 aria-label={label === 'Filters' ? 'Library filters' : label}
@@ -996,27 +1114,34 @@
                 {label}
               </button>
             {/each}
+            {#if phone.current}
+              <button aria-label="Settings" aria-pressed={player.view === 'settings'} onclick={() => open('settings')}>
+                <Icon name="settings" /> Settings
+              </button>
+            {/if}
           </div>
         </div>
-        {#if assistantAvailable()}<button
-            class="icon-button assistant-trigger"
-            aria-label="Ask for music"
-            title="Ask for music (⌘ or Ctrl J)"
-            aria-keyshortcuts="Control+j Meta+j"
-            onclick={(event) => openAssistant(event.currentTarget)}
+        {#if !phone.current}
+          {#if assistantAvailable()}<button
+              class="icon-button assistant-trigger"
+              aria-label="Ask for music"
+              title="Ask for music (⌘ or Ctrl J)"
+              aria-keyshortcuts="Control+j Meta+j"
+              onclick={(event) => openAssistant(event.currentTarget)}
+            >
+              <Icon name="assistant" />
+            </button>{/if}
+          <ControlSwitch />
+          <button
+            class="icon-button settings-trigger"
+            aria-label="Settings"
+            aria-pressed={player.view === 'settings'}
+            title="Settings"
+            onclick={() => open('settings')}
           >
-            <Icon name="assistant" />
-          </button>{/if}
-        <ControlSwitch />
-        <button
-          class="icon-button settings-trigger"
-          aria-label="Settings"
-          aria-pressed={player.view === 'settings'}
-          title="Settings"
-          onclick={() => open('settings')}
-        >
-          <Icon name="settings" />
-        </button>
+            <Icon name="settings" />
+          </button>
+        {/if}
       {/if}
     </div>
     {#if searching && !extended}
@@ -1120,7 +1245,7 @@
                     value={cols}
                     onValueChange={(value) => (cols = value)}
                     aria-label="Album columns"
-                  /><output>{cols}</output>
+                  /><output>{phone.current ? effectiveCols : cols}</output>
                 </label><label class="slider-control">
                   <span>Gap</span><Slider
                     type="single"
@@ -1260,7 +1385,7 @@
       <CollectionPlayback
         collection={t}
         compact
-        ononly={() => onpick(t)}
+        ononly={phone.current ? undefined : () => onpick(t)}
         onplay={() => {
           if (!t.available) library.details = t
           else pick(t)
@@ -1273,6 +1398,7 @@
 
 <!-- an image dropped anywhere becomes the custom background -->
 <svelte:window
+  onpointerdown={dismissModes}
   bind:innerWidth={windowWidth}
   onkeydown={(e) => {
     const target = e.target
@@ -1312,10 +1438,14 @@
       return
     }
     if (e.key !== 'Escape' || e.defaultPrevented || player.view || player.queueOpen || player.visOpen) return
-    if (library.details) library.details = undefined
+    if (library.details) void closeDetails()
+    else if (phone.current && toolbar.selecting) closeModes()
+    else if (phone.current && sorting) sorting = false
     else if (dig.open) {
       dig.open = false
-      document.querySelector<HTMLButtonElement>('[aria-label="Dig into your music"]')?.focus()
+      document
+        .querySelector<HTMLButtonElement>(phone.current ? '.bar-modes > button' : '[aria-label="Dig into your music"]')
+        ?.focus()
     } else if (toolbar.mode !== 'library') {
       backToSelector()
       document.querySelector<HTMLButtonElement>('[aria-label="Choose toolbar mode"]')?.focus()
@@ -1368,6 +1498,7 @@
       }}
       onartist={(artist) => {
         wallTop = 0
+        mobileLibrary.searching = false
         updateQuery('')
         onpick(artist)
         showMode('filters')
@@ -1474,7 +1605,7 @@
 
 {#if library.scan.scanning}<div class="scan">Indexing… {library.scan.count} songs</div>{:else}<JobsStatus
     covered={covered || player.view === 'settings'}
-    onhide={() => searchInput.focus({ preventScroll: true })}
+    onhide={focusLibrarySearch}
   />{/if}
 {#if library.loading || (library.artistLoading && !library.artistAlbums)}<div class="library-status" role="status">
     Loading music…
@@ -2282,6 +2413,126 @@
     }
     .tile-info {
       font-size: 11px;
+    }
+  }
+  .mobile.compact-bar {
+    --field-height: 44px;
+    padding: calc(4px + env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 4px
+      max(8px, env(safe-area-inset-left));
+    gap: 0 4px;
+    flex-wrap: wrap;
+    font-size: 16px;
+  }
+  .extended .mobile {
+    padding-inline: var(--search-gutter);
+    row-gap: 6px;
+  }
+  .mobile:not(.phoneSearch) .library-controls {
+    display: contents;
+  }
+  .mobile:not(.phoneSearch) .collection-filter {
+    order: -1;
+    flex: 1;
+  }
+  .mobile:not(.phoneSearch) .collection-filter :global(.library-select-field) {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  .mobile:not(.phoneSearch) .collection-filter :global(input) {
+    font-size: 18px;
+    font-weight: 700;
+    padding-left: 4px;
+  }
+  .mobile .line-break {
+    order: 1;
+    flex-basis: 100%;
+    height: 4px;
+  }
+  .mobile .show-filter,
+  .mobile .sort-filter,
+  .mobile .sort-direction {
+    order: 2;
+  }
+  .mobile:not(.sorting) .sort-filter,
+  .mobile:not(.sorting) .sort-direction,
+  .mobile:not(.filtering) .show-filter,
+  .mobile:not(.phoneSearch) .browse-search,
+  .mobile.phoneSearch .bar-modes,
+  .mobile.phoneSearch .library-controls:has(.show-filter),
+  .mobile .inline-size {
+    display: none;
+  }
+  .mobile.phoneSearch .browse-search {
+    order: -1;
+  }
+  .mobile .icon-button:not(.close-search) {
+    flex-basis: 44px;
+    width: 44px;
+    min-height: 44px;
+  }
+  .mobile .selected,
+  .mobile .expanded > button {
+    background: var(--ui-muted);
+  }
+  /* A hidden menu still extends the scrollable toolbar on phones. */
+  .mobile .bar-modes:not(.expanded) .mode-options {
+    display: none;
+  }
+  .mobile .mode-options {
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 2;
+    max-height: calc(100dvh - var(--botbar) - 82px);
+    overflow-y: auto;
+  }
+  .mobile .mode-options button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    font-size: 15px;
+  }
+  @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) and (max-width: 999px) {
+    .scroll {
+      scrollbar-gutter: auto;
+      scroll-padding-block: var(--topbar) var(--botbar);
+    }
+    .tile-play {
+      opacity: 1;
+      pointer-events: auto;
+      top: auto;
+      bottom: 6px;
+      right: 6px;
+    }
+    .extended .tile-play {
+      top: 4px;
+      bottom: auto;
+    }
+    .tile-play :global(button.compact) {
+      border-radius: 50%;
+      width: 44px;
+      height: 44px;
+      min-height: 44px;
+      background: #101010cc;
+    }
+    .grid:not(.captions) .tile-play {
+      top: 6px;
+      bottom: auto;
+    }
+    .filter-tray :global(.library-select-field input) {
+      height: 44px;
+      font-size: 16px;
+    }
+    .filter-tray :global(.library-select-field button) {
+      flex-basis: 44px;
+    }
+    .filter-tray :global([data-slot='button']) {
+      min-height: 44px;
+    }
+    .browse:not(.selecting) {
+      max-height: calc(100dvh - var(--botbar, 68px));
+      overflow-y: auto;
     }
   }
   @media (max-width: 460px) {
