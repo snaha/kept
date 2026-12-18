@@ -2,8 +2,7 @@ import { validateDesktopRequest, validateHistoryEnvelope } from '../shared/contr
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, session as electronSession, shell, utilityProcess } from 'electron';
 import { MusicDatabase } from './music-database.js';
 import { attachControl } from './control-relay.js';
-import { closeFrontend, isMusicDocument, listenFrontend, stopMusicServer } from './service-lifecycle.js';
-import { spawn } from 'node:child_process';
+import { closeFrontend, isMusicDocument, listenFrontend, startMusicServer, stopMusicServer } from './service-lifecycle.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
@@ -594,7 +593,7 @@ app.whenReady().then(async () => {
         await followFolders()
         const music = prepareMusicRoot(profile.directory, folders);
         st = await state(dataDir); local = `http://127.0.0.1:${st.port}`;
-        const child = spawn(navidromeBin, [], {
+        const child = startMusicServer(navidromeBin, {
           stdio: 'inherit', env: { ...process.env, ND_ADDRESS: '0.0.0.0', ND_PORT: String(st.port), ND_DATAFOLDER: dataDir, ND_CACHEFOLDER: path.join(dataDir, 'cache'), ND_MUSICFOLDER: music,
             ND_DEVAUTOCREATEADMINPASSWORD: st.password, ND_ENABLEINSIGHTSCOLLECTOR: 'false', ...OFFLINE_ENV, ND_SCANNER_SCHEDULE: '1h', ND_SCANNER_FOLLOWSYMLINKS: 'true', ND_SUBSONIC_DEFAULTREPORTREALPATH: 'true', ND_LOGLEVEL: 'warn' },
         });

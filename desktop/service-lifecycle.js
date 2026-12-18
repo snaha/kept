@@ -1,3 +1,33 @@
+import { spawn } from 'node:child_process'
+import { accessSync, constants } from 'node:fs'
+import { getPriority } from 'node:os'
+
+const NICE = '/usr/bin/nice'
+const SERVER_PRIORITY = 5
+
+// Apply the priority before Go starts its worker threads. nice execs the server
+// in place, so the child we stop on retry still owns the listening socket.
+// Leave headroom above idle priority because Navidrome also streams the audio.
+export function musicServerCommand(binary, platform = process.platform, priority = getPriority, access = accessSync) {
+  if (platform === 'linux') {
+    try {
+      // A broken package should still produce spawn's original binary error.
+      access(binary, constants.X_OK)
+      access(NICE, constants.X_OK)
+      const adjustment = SERVER_PRIORITY - priority()
+      if (adjustment > 0) return [NICE, ['-n', String(adjustment), binary]]
+    } catch {
+      console.warn('Could not lower the music server priority. Starting it directly.')
+    }
+  }
+  return [binary, []]
+}
+
+export function startMusicServer(binary, options) {
+  const [command, args] = musicServerCommand(binary)
+  return spawn(command, args, options)
+}
+
 // Startup retries must release their own ports and worker before probing saved ports.
 export async function closeFrontend(server) {
   if (!server) return;

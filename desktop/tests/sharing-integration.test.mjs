@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { spawn } from 'node:child_process'
+import { startMusicServer } from '../service-lifecycle.js'
 import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
 import http from 'node:http'
 import os from 'node:os'
@@ -10,6 +10,7 @@ import { build, transform } from 'esbuild'
 import { compileModule } from '../../frontend/tests/runes-compiler.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '../..')
+const MINIMUM_SERVER_NICE = 5
 const READY_TIMEOUT_MS = 30_000
 const REQUEST_TIMEOUT_MS = 5_000
 const TEST_TIMEOUT_MS = 60_000
@@ -44,7 +45,7 @@ test('real Navidrome: HTTP sharing stays restricted, retains credentials and ref
   const backend = `http://127.0.0.1:${port}`
   const adminPassword = crypto.randomUUID()
   await mkdir(path.join(directory, 'music'))
-  const child = spawn(path.join(ROOT, 'desktop/bin/navidrome'), [], {
+  const child = startMusicServer(path.join(ROOT, 'desktop/bin/navidrome'), {
     cwd: directory,
     env: {
       ...process.env, ND_ADDRESS: '127.0.0.1', ND_PORT: String(port),
@@ -103,6 +104,10 @@ test('real Navidrome: HTTP sharing stays restricted, retains credentials and ref
       if ((await fetch(`${backend}/rest/ping`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })).ok) break
     } catch {}
     await new Promise(resolve => setTimeout(resolve, POLL_MS))
+  }
+
+  if (process.platform === 'linux') {
+    assert.ok(os.getPriority(child.pid) >= MINIMUM_SERVER_NICE, 'the running server must yield CPU to playback')
   }
 
   const previous = Object.fromEntries(['window', 'location', 'localStorage', 'crypto'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))

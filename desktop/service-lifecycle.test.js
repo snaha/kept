@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { build } from 'esbuild';
-import { closeFrontend, isMusicDocument, listenFrontend } from './service-lifecycle.js';
+import { closeFrontend, isMusicDocument, listenFrontend, musicServerCommand } from './service-lifecycle.js';
 import { MusicDatabase } from './music-database.js';
 
 test('trusted music document permits in-document navigation and rejects other origins and paths', () => {
@@ -87,3 +87,20 @@ test('storage migration is bounded, cleans up failures, and retries without mark
     assert.equal(state.windows.length, windows, 'completed imports are not repeated');
   } finally { delete globalThis.__musicMigrationTest; await rm(directory, { recursive: true, force: true }); }
 });
+
+test('Linux server launch offsets inherited priority and keeps a direct fallback', () => {
+  const binary = '/Kept Preview/navidrome'
+  const elevated = -8
+  const alreadyLow = 15
+  const executable = () => {}
+  const missing = () => { throw new Error('unavailable') }
+  const command = (priority, access = executable) => musicServerCommand(binary, 'linux', () => priority, access)
+  assert.deepEqual(command(elevated), ['/usr/bin/nice', ['-n', '13', binary]])
+  assert.deepEqual(command(0), ['/usr/bin/nice', ['-n', '5', binary]])
+  assert.deepEqual(command(alreadyLow), [binary, []])
+  assert.deepEqual(command(elevated, missing), [binary, []])
+  assert.deepEqual(musicServerCommand(binary, 'linux', missing, executable), [binary, []])
+  const access = test.mock.fn()
+  assert.deepEqual(musicServerCommand(binary, 'darwin', () => 0, access), [binary, []])
+  assert.equal(access.mock.callCount(), 0)
+})
