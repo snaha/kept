@@ -36,6 +36,16 @@ This includes Navidrome's database and `credentials.json`, `music.sqlite` listen
 and Chromium storage. `profile.json` records the selected music folder and completed setup.
 Create a new fresh profile from Settings instead of deleting an existing database. `Ctrl+Q` (`Cmd+Q` on macOS) quits.
 
+## Playback on Raspberry Pi
+
+On Linux, Kept uses /usr/bin/nice when available to start Navidrome at nice 5
+or keep a lower existing priority. This covers initial artwork processing as
+well as scans. The server also streams audio, so it still needs CPU during playback.
+If Bluetooth skips during a cold import, compare PipeWire errors in pw-top
+before and after the import and check the server's nice value with ps.
+Check PipeWire realtime scheduling on the device as well. Installing rtkit
+alone did not resolve the reported Debian 13 case.
+
 ## Preview profiles and portable folders
 
 Preview builds use the **Kept Preview** application identity and an independent profile by default:
