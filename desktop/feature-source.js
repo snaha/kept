@@ -8,21 +8,27 @@ export function createFeatureSource({ features, method }) {
   const read = async (call, request) => new Map(Object.entries((await call({ ...key, ...request })).vectors))
   return {
     method: { id: method.id, version: String(method.version) },
-    albumVectors: albumIds => read(features.albumEmbeddings, { albumIds: [...albumIds] }),
-    trackVectors: assetIds => read(features.trackEmbeddings, { assetIds: [...assetIds] }),
+    albumVectors: (albumIds) => read(features.albumEmbeddings, { albumIds: [...albumIds] }),
+    trackVectors: (assetIds) => read(features.trackEmbeddings, { assetIds: [...assetIds] }),
   }
 }
 
 export function createSoundSimilarity({ catalog, features, method }) {
   const snapshot = createCatalogSnapshot(catalog)
   const key = { method: method.id, version: method.version }
-  return async albumId => {
+  return async (albumId) => {
     const { albums } = await snapshot.load()
     const seed = albums.get(albumId)
     if (!seed) return { analysed: false, albumIds: [] }
     const artist = normalName(seed.artist)
-    const candidateIds = [...albums.values()].filter(album => album.id !== albumId && album.availability !== 'unavailable'
-      && !(artist && normalName(album.artist) === artist)).map(album => album.id)
+    const candidateIds = [...albums.values()]
+      .filter(
+        (album) =>
+          album.id !== albumId &&
+          album.availability !== 'unavailable' &&
+          !(artist && normalName(album.artist) === artist),
+      )
+      .map((album) => album.id)
     return features.similarAlbums({ ...key, albumId, candidateIds })
   }
 }

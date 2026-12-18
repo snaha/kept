@@ -26,18 +26,24 @@ Rules:
 - Never reveal or guess file locations. You do not have them.
 - Reply in one or two short sentences.`
 
-export const TOOLS = toolDefinitions(TOOL_NAMES.map(name => TOOL_CONTRACTS[name]))
+export const TOOLS = toolDefinitions(TOOL_NAMES.map((name) => TOOL_CONTRACTS[name]))
 
-const text = value => (typeof value === 'string' && value ? value : undefined)
+const text = (value) => (typeof value === 'string' && value ? value : undefined)
 
 export function createAssistant({ runner }) {
   async function describeTracks(ids, snapshot) {
     const { albums } = snapshot
     const tracks = await snapshot.tracks()
-    return ids.map(id => {
+    return ids.map((id) => {
       const found = tracks.get(id)
       const album = found && albums.get(found.albumId)
-      return { occurrenceId: id, albumId: found?.albumId, title: text(found?.track.title), artist: text(found?.track.artist) ?? text(album?.artist), album: text(album?.title) }
+      return {
+        occurrenceId: id,
+        albumId: found?.albumId,
+        title: text(found?.track.title),
+        artist: text(found?.track.artist) ?? text(album?.artist),
+        album: text(album?.title),
+      }
     })
   }
   const describeRef = async (ref, snapshot) => {
@@ -53,41 +59,71 @@ export function createAssistant({ runner }) {
   async function present(name, output, snapshot) {
     if (name === 'search_catalog' || name === 'find_similar') {
       const shown = output.results.slice(0, MAX_LABELLED)
-      return { results: await Promise.all(shown.map(async item => ({ ...item, ...await describeRef(item.ref, snapshot) }))), omitted: output.results.length - shown.length }
+      return {
+        results: await Promise.all(
+          shown.map(async (item) => ({ ...item, ...(await describeRef(item.ref, snapshot)) })),
+        ),
+        omitted: output.results.length - shown.length,
+      }
     }
     if (name === 'rank_tracks') {
       const shown = output.ranked.slice(0, MAX_LABELLED)
-      const labels = await describeTracks(shown.map(item => item.occurrenceId), snapshot)
-      return { ranked: shown.map((item, index) => ({ occurrenceId: item.occurrenceId, score: item.score, title: labels[index].title, artist: labels[index].artist, album: labels[index].album })), omitted: output.ranked.length - shown.length }
+      const labels = await describeTracks(
+        shown.map((item) => item.occurrenceId),
+        snapshot,
+      )
+      return {
+        ranked: shown.map((item, index) => ({
+          occurrenceId: item.occurrenceId,
+          score: item.score,
+          title: labels[index].title,
+          artist: labels[index].artist,
+          album: labels[index].album,
+        })),
+        omitted: output.ranked.length - shown.length,
+      }
     }
     const shown = output.occurrenceIds.slice(0, MAX_LABELLED)
     const labels = await describeTracks(shown, snapshot)
-    return { count: output.occurrenceIds.length, tracks: labels.map(({ albumId, ...rest }) => rest), omitted: output.occurrenceIds.length - shown.length }
+    return {
+      count: output.occurrenceIds.length,
+      tracks: labels.map(({ albumId, ...rest }) => rest),
+      omitted: output.occurrenceIds.length - shown.length,
+    }
   }
 
   // A search or similarity result supplies candidates. Build or rank calls supply the queue.
   function selectedQueue(calls) {
-    return calls.findLast(call => call.name === 'build_queue' && call.output)
-      ?? calls.findLast(call => call.name === 'rank_tracks' && call.output)
+    return (
+      calls.findLast((call) => call.name === 'build_queue' && call.output) ??
+      calls.findLast((call) => call.name === 'rank_tracks' && call.output)
+    )
   }
 
   function summary(name, output) {
-    const count = name === 'build_queue' ? output.occurrenceIds.length : name === 'rank_tracks' ? output.ranked.length : output.results.length
-    return `${count} ${name === 'build_queue' || name === 'rank_tracks' ? (count === 1 ? 'track' : 'tracks') : (count === 1 ? 'result' : 'results')}`
+    const count =
+      name === 'build_queue'
+        ? output.occurrenceIds.length
+        : name === 'rank_tracks'
+          ? output.ranked.length
+          : output.results.length
+    return `${count} ${name === 'build_queue' || name === 'rank_tracks' ? (count === 1 ? 'track' : 'tracks') : count === 1 ? 'result' : 'results'}`
   }
 
   return {
     // Runs one request to the end. Rejects when the provider fails; tool errors do not reject, they are
     // shown to the model, which may correct itself, and kept in `steps` for the listener.
     async ask({ request, provider, signal, onStep }) {
-      const asked = String(request ?? '').trim().slice(0, MAX_REQUEST_LENGTH)
+      const asked = String(request ?? '')
+        .trim()
+        .slice(0, MAX_REQUEST_LENGTH)
       if (!asked) throw new Error('Type what you would like to hear.')
       const messages = [{ role: 'user', content: [{ type: 'text', text: asked }] }]
       const calls = []
       const steps = []
       let constrainedSnapshot
       let constraint
-      const constraintFor = async snapshot => {
+      const constraintFor = async (snapshot) => {
         if (constrainedSnapshot !== snapshot) {
           constraint = await resolveQueueConstraint(asked, () => snapshot)
           constrainedSnapshot = snapshot
@@ -100,19 +136,34 @@ export function createAssistant({ runner }) {
         signal?.throwIfAborted()
         const { content, stop } = await provider.complete({ system: SYSTEM_PROMPT, messages, tools: TOOLS, signal })
         messages.push({ role: 'assistant', content })
-        reply = content.filter(block => block.type === 'text').map(block => block.text).join(' ').trim() || reply
+        reply =
+          content
+            .filter((block) => block.type === 'text')
+            .map((block) => block.text)
+            .join(' ')
+            .trim() || reply
         if (stop !== 'tool_use') break
         const results = []
-        for (const block of content.filter(item => item.type === 'tool_use')) {
+        for (const block of content.filter((item) => item.type === 'tool_use')) {
           signal?.throwIfAborted()
           const call = { name: block.name, input: block.input }
           calls.push(call)
           try {
             if (!TOOL_NAMES.includes(block.name)) throw new Error(`Unknown tool ${block.name}`)
             const choosingQueue = block.name === 'build_queue' || block.name === 'rank_tracks'
-            const { result: { output, dropped }, snapshot } = await runner.runWithSnapshot(block.name, block.input, choosingQueue ? constraintFor : undefined)
+            const {
+              result: { output, dropped },
+              snapshot,
+            } = await runner.runWithSnapshot(block.name, block.input, choosingQueue ? constraintFor : undefined)
             call.output = output
-            results.push({ type: 'tool_result', tool_use_id: block.id, content: JSON.stringify({ ...await present(block.name, output, snapshot), ...(dropped ? { dropped } : {}) }) })
+            results.push({
+              type: 'tool_result',
+              tool_use_id: block.id,
+              content: JSON.stringify({
+                ...(await present(block.name, output, snapshot)),
+                ...(dropped ? { dropped } : {}),
+              }),
+            })
             steps.push({ tool: block.name, ok: true, detail: summary(block.name, output) })
           } catch (error) {
             signal?.throwIfAborted()
@@ -126,19 +177,27 @@ export function createAssistant({ runner }) {
       }
       signal?.throwIfAborted()
       const selected = selectedQueue(calls)
-      const ids = selected?.output.occurrenceIds ?? selected?.output.ranked?.map(item => item.occurrenceId) ?? []
+      const ids = selected?.output.occurrenceIds ?? selected?.output.ranked?.map((item) => item.occurrenceId) ?? []
       const snapshot = selected ? await runner.loadCatalog() : undefined
-      const finalConstraint = snapshot && await constraintFor(snapshot)
+      const finalConstraint = snapshot && (await constraintFor(snapshot))
       const wanted = finalConstraint
-        ? finalConstraint.targetLength ?? selected.input.length ?? selected.input.limit ?? selected.input.occurrenceIds?.length
+        ? (finalConstraint.targetLength ??
+          selected.input.length ??
+          selected.input.limit ??
+          selected.input.occurrenceIds?.length)
         : undefined
-      const matching = finalConstraint ? ids.filter(id => finalConstraint.allowedOccurrenceIds.has(id)) : ids
-      const queue = matching.length ? (await describeTracks(matching.slice(0, wanted), snapshot)).filter(item => item.albumId) : []
+      const matching = finalConstraint ? ids.filter((id) => finalConstraint.allowedOccurrenceIds.has(id)) : ids
+      const queue = matching.length
+        ? (await describeTracks(matching.slice(0, wanted), snapshot)).filter((item) => item.albumId)
+        : []
       signal?.throwIfAborted()
       if (wanted !== undefined && queue.length < wanted) {
         if (!queue.length) reply = 'No tracks fit your request.'
-        else if (finalConstraint.targetLength !== undefined) reply = `Only ${queue.length} of ${wanted} requested tracks fit your request.`
-        else reply = queue.length === 1 ? 'Only one track fits your request.' : `Only ${queue.length} tracks fit your request.`
+        else if (finalConstraint.targetLength !== undefined)
+          reply = `Only ${queue.length} of ${wanted} requested tracks fit your request.`
+        else
+          reply =
+            queue.length === 1 ? 'Only one track fits your request.' : `Only ${queue.length} tracks fit your request.`
       }
       return { message: reply, queue, steps, calls: calls.map(({ name, input, error }) => ({ name, input, error })) }
     },

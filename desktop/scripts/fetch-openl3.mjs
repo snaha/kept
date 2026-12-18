@@ -22,12 +22,16 @@ const REFERENCES = JSON.parse(readFileSync(path.join(here, 'openl3-reference.jso
 const models = path.join(here, '..', 'models')
 const work = path.join(here, '..', '.models-build')
 const run = (command, args, options = {}) => execFileSync(command, args, { stdio: 'inherit', ...options })
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
-const filesOf = model => [`${model}.onnx`, `${model.replace('-music-512', '')}-basis.f32`]
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
+const filesOf = (model) => [`${model}.onnx`, `${model.replace('-music-512', '')}-basis.f32`]
 
 const strict = process.argv.includes('--strict')
 mkdirSync(models, { recursive: true })
-const wanted = new Set(process.argv.includes('--all') ? Object.values(ANALYSIS_METHODS).map(method => method.model) : [ANALYSIS_METHODS[DEFAULT_METHOD_ID].model])
+const wanted = new Set(
+  process.argv.includes('--all')
+    ? Object.values(ANALYSIS_METHODS).map((method) => method.model)
+    : [ANALYSIS_METHODS[DEFAULT_METHOD_ID].model],
+)
 if (strict) {
   // The packager includes every ONNX already in models/, including exports left by --all.
   for (const file of readdirSync(models)) {
@@ -44,7 +48,17 @@ function exporter() {
   python = path.join(venv, 'bin', 'python')
   if (!existsSync(python)) {
     run(process.env.KEPT_PYTHON || 'python3', ['-m', 'venv', venv])
-    run(python, ['-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', ...(process.platform === 'linux' ? ['--index-url', 'https://download.pytorch.org/whl/cpu', '--extra-index-url', 'https://pypi.org/simple'] : []), ...PYTHON_PACKAGES])
+    run(python, [
+      '-m',
+      'pip',
+      'install',
+      '--quiet',
+      '--disable-pip-version-check',
+      ...(process.platform === 'linux'
+        ? ['--index-url', 'https://download.pytorch.org/whl/cpu', '--extra-index-url', 'https://pypi.org/simple']
+        : []),
+      ...PYTHON_PACKAGES,
+    ])
   }
   return python
 }
@@ -55,7 +69,7 @@ function mismatch(message) {
 }
 
 async function installModel(model, source, { fromVerifiedWeights = false } = {}) {
-  const files = filesOf(model).map(name => {
+  const files = filesOf(model).map((name) => {
     const bytes = readFileSync(path.join(source, name))
     return { name, bytes, digest: sha256(bytes) }
   })
@@ -67,7 +81,7 @@ async function installModel(model, source, { fromVerifiedWeights = false } = {})
   }
   // Torch may serialize equivalent graphs differently on different build platforms.
   try {
-    const { mels } = Object.values(ANALYSIS_METHODS).find(method => method.model === model)
+    const { mels } = Object.values(ANALYSIS_METHODS).find((method) => method.model === model)
     await verifyOpenl3Fingerprint(onnx.bytes, mels, embeddings)
   } catch (error) {
     mismatch(`${onnx.name} failed the OpenL3 fingerprint check: ${error.message}`)
@@ -82,15 +96,18 @@ async function installModel(model, source, { fromVerifiedWeights = false } = {})
     for (const { name, bytes } of files) writeFileSync(path.join(models, name), bytes)
   }
   const hashes = Object.fromEntries(files.map(({ name, digest }) => [name, digest]))
-  writeFileSync(path.join(models, `${model}.json`), `${JSON.stringify({ model, weights, files: hashes }, undefined, 2)}\n`)
+  writeFileSync(
+    path.join(models, `${model}.json`),
+    `${JSON.stringify({ model, weights, files: hashes }, undefined, 2)}\n`,
+  )
   return true
 }
 
 install: for (const model of wanted) {
   const files = filesOf(model)
   for (const source of [models, process.env.KEPT_OPENL3_DIR]) {
-    if (!source || !files.every(file => existsSync(path.join(source, file)))) continue
-    if (!await installModel(model, path.resolve(source))) continue
+    if (!source || !files.every((file) => existsSync(path.join(source, file)))) continue
+    if (!(await installModel(model, path.resolve(source)))) continue
     console.log(model, source === models ? 'already present' : `copied from ${source}`)
     continue install
   }

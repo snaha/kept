@@ -11,14 +11,14 @@ const MAX_LISTS = 40
 const MAX_TRACKS = 5000
 const SESSION_MS = 600_000
 const NEVER = Number.MAX_SAFE_INTEGER
-const deadline = (saved: number, limit?: Retention) => limit === 'persistent' ? NEVER : saved + (limit ?? 0)
+const deadline = (saved: number, limit?: Retention) => (limit === 'persistent' ? NEVER : saved + (limit ?? 0))
 const keys = (source: ProviderSource) => IDBKeyRange.bound([source], [source, []])
 
 // Queue all operations on one store, including sign-out and account changes.
 // Version one contained snapshots without provider permission or page validators.
 let database: Promise<IDBDatabase> | undefined
 function open() {
-  return database ??= new Promise<IDBDatabase>((resolve, reject) => {
+  return (database ??= new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open('kept-plugin-library', 2)
     // Keep deferred writes (especially logout deletes) ordered if another
     // window blocks the upgrade. The caller bounds every foreground read.
@@ -39,10 +39,12 @@ function open() {
         db.close()
         database = undefined
       }
-      db.onclose = () => { database = undefined }
+      db.onclose = () => {
+        database = undefined
+      }
       resolve(db)
     }
-  })
+  }))
 }
 
 async function access<T>(action: (store: IDBObjectStore) => () => T) {
@@ -61,14 +63,14 @@ async function access<T>(action: (store: IDBObjectStore) => () => T) {
 }
 
 export function forgetCollections(source: ProviderSource) {
-  return access(store => {
+  return access((store) => {
     store.delete(keys(source))
     return () => undefined
   })
 }
 
 export function purgeExpired() {
-  return access(store => {
+  return access((store) => {
     const request = store.index('expires').openKeyCursor(IDBKeyRange.upperBound(Date.now()))
     request.onsuccess = () => {
       const cursor = request.result
@@ -80,21 +82,26 @@ export function purgeExpired() {
   })
 }
 
-export function providerCache(source: ProviderSource, account: string, policy: CachePolicy, settingKeys: string[] = []) {
+export function providerCache(
+  source: ProviderSource,
+  account: string,
+  policy: CachePolicy,
+  settingKeys: string[] = [],
+) {
   const visibility = settingKeys.length ? JSON.stringify([...settingKeys].sort()) : undefined
-  const readable = (entry: Entry, limit?: Retention) => entry.account === account && !!account &&
-    Date.now() < Math.min(entry.expires, deadline(entry.saved, limit))
+  const readable = (entry: Entry, limit?: Retention) =>
+    entry.account === account && !!account && Date.now() < Math.min(entry.expires, deadline(entry.saved, limit))
 
   function write(store: IDBObjectStore, id: string, payload: Payload, limit: Retention) {
     const saved = Date.now()
     const count = 'songs' in payload ? payload.songs.length : 0
-    const version = 'songs' in payload ? payload.revision ?? '' : ''
+    const version = 'songs' in payload ? (payload.revision ?? '') : ''
     store.put({ source, account, saved, count, version, expires: deadline(saved, limit), ...payload }, [source, id])
   }
 
   // Apply a tighter policy even to lists the user never opens again.
   function restore() {
-    return access(store => {
+    return access((store) => {
       const request = store.index('recent').openKeyCursor(keys(source))
       request.onsuccess = () => {
         const cursor = request.result
@@ -111,8 +118,14 @@ export function providerCache(source: ProviderSource, account: string, policy: C
       const snapshot = store.get([source, ''])
       snapshot.onsuccess = () => {
         const entry: Entry | undefined = snapshot.result
-        if (entry && 'pages' in entry && entry.visibility === visibility && readable(entry, policy.collectionsMs) &&
-            entry.expires <= deadline(entry.saved, policy.collectionsMs)) pages = entry.pages
+        if (
+          entry &&
+          'pages' in entry &&
+          entry.visibility === visibility &&
+          readable(entry, policy.collectionsMs) &&
+          entry.expires <= deadline(entry.saved, policy.collectionsMs)
+        )
+          pages = entry.pages
       }
       return () => pages
     })
@@ -124,7 +137,7 @@ export function providerCache(source: ProviderSource, account: string, policy: C
   function commit(pages: Listing, items: Map<string, Collection>) {
     recent = undefined
     if (!account) return
-    return access(store => {
+    return access((store) => {
       const changed: Collection[] = []
       const request = store.index('recent').openKeyCursor(keys(source), 'prev')
       request.onsuccess = () => {
@@ -135,7 +148,8 @@ export function providerCache(source: ProviderSource, account: string, policy: C
         const tile = items.get(id)
         if (id && (!version || tile?.revision !== version || owner !== account || expires <= Date.now())) {
           store.delete(cursor.primaryKey)
-          if (version && tile?.revision && tile.available && owner === account && expires > Date.now()) changed.push(tile)
+          if (version && tile?.revision && tile.available && owner === account && expires > Date.now())
+            changed.push(tile)
         }
         cursor.continue()
       }
@@ -146,8 +160,9 @@ export function providerCache(source: ProviderSource, account: string, policy: C
 
   function read(tile: Collection) {
     if (!account || !policy.tracksMs) return
-    if (!tile.revision) return Promise.resolve(recent?.id === tile.id && recent.expires > Date.now() ? recent.songs : undefined)
-    return access(store => {
+    if (!tile.revision)
+      return Promise.resolve(recent?.id === tile.id && recent.expires > Date.now() ? recent.songs : undefined)
+    return access((store) => {
       const request = store.get([source, tile.id])
       let songs: Song[] | undefined
       request.onsuccess = () => {
@@ -168,7 +183,7 @@ export function providerCache(source: ProviderSource, account: string, policy: C
       recent = { id: tile.id, songs, expires: Math.min(now + SESSION_MS, deadline(now, limit)) }
       return
     }
-    return access(store => {
+    return access((store) => {
       write(store, tile.id, { songs, revision: tile.revision }, limit)
       const request = store.index('recent').openKeyCursor(keys(source), 'prev')
       let count = 0

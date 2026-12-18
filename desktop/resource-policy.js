@@ -27,7 +27,8 @@ export class ResourcePolicy {
   report(event) {
     const at = this.now()
     if (event.kind === 'state') {
-      const resumed = event.playing && !this.playing, recovered = this.waiting && !event.waiting
+      const resumed = event.playing && !this.playing,
+        recovered = this.waiting && !event.waiting
       this.playing = event.playing
       this.waiting = event.waiting
       // A short hold after playback resumes or recovers lets the buffer settle before work starts again.
@@ -38,7 +39,8 @@ export class ResourcePolicy {
   // enabled false is only for measuring the policy against its absence.
   snapshot() {
     if (!this.enabled) return { mode: 'idle', concurrency: this.idleConcurrency, dutyCycle: 1, holdMs: 0 }
-    const at = this.now(), holdMs = Math.max(0, this.holdUntil - at)
+    const at = this.now(),
+      holdMs = Math.max(0, this.holdUntil - at)
     if (this.waiting || (this.playing && holdMs > 0)) return { mode: 'hold', concurrency: 0, dutyCycle: 0, holdMs }
     if (this.playing) return { mode: 'playing', concurrency: PLAYING_CONCURRENCY, dutyCycle: PLAYING_DUTY, holdMs: 0 }
     return { mode: 'idle', concurrency: this.idleConcurrency, dutyCycle: 1, holdMs: 0 }
@@ -63,8 +65,13 @@ export class PlaybackGate {
   // Time spent since the previous rest counts as work.
   async rest(signal) {
     const worked = this.now() - this.markedAt
-    if (this.snapshot.mode === 'hold') await new Promise(resolve => { this.waiters.push(resolve); signal?.addEventListener('abort', resolve, { once: true }) })
-    else if (this.snapshot.dutyCycle < 1 && this.snapshot.dutyCycle > 0) await this.sleep(Math.min(MAX_REST_MS, worked * (1 - this.snapshot.dutyCycle) / this.snapshot.dutyCycle))
+    if (this.snapshot.mode === 'hold')
+      await new Promise((resolve) => {
+        this.waiters.push(resolve)
+        signal?.addEventListener('abort', resolve, { once: true })
+      })
+    else if (this.snapshot.dutyCycle < 1 && this.snapshot.dutyCycle > 0)
+      await this.sleep(Math.min(MAX_REST_MS, (worked * (1 - this.snapshot.dutyCycle)) / this.snapshot.dutyCycle))
     this.markedAt = this.now()
   }
 }

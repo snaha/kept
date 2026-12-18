@@ -8,7 +8,10 @@ import type { Track } from './music'
 const REFRESH_DELAY = 300
 const ALBUM_PREFIX = 'local:album:'
 
-const albumOf = (track: Track) => (track.catalogRef?.kind === 'asset' && track.albumId?.startsWith(ALBUM_PREFIX) ? track.albumId.slice(ALBUM_PREFIX.length) : undefined)
+const albumOf = (track: Track) =>
+  track.catalogRef?.kind === 'asset' && track.albumId?.startsWith(ALBUM_PREFIX)
+    ? track.albumId.slice(ALBUM_PREFIX.length)
+    : undefined
 
 // Every catalog change starts a new generation: a read begun before it may hold the old text, so it
 // writes nothing.
@@ -29,20 +32,25 @@ export async function refreshQueueMetadata(bridge = window.musicCatalog, only?: 
     if (group) group.push(entry)
     else byAlbum.set(albumId, [entry])
   }
-  const albumIds = only ? [...new Set(only)].filter(albumId => byAlbum.has(albumId)) : [...byAlbum.keys()]
+  const albumIds = only ? [...new Set(only)].filter((albumId) => byAlbum.has(albumId)) : [...byAlbum.keys()]
   for (const albumId of albumIds) {
     if (mine !== generation) return
     let listed
-    try { listed = (await bridge.catalogAlbum({ albumId })).album } catch { continue }
+    try {
+      listed = (await bridge.catalogAlbum({ albumId })).album
+    } catch {
+      continue
+    }
     if (mine !== generation) return
     if (!listed) continue
-    const byAsset = new Map(listed.tracks.map(item => [item.assetId, item]))
+    const byAsset = new Map(listed.tracks.map((item) => [item.assetId, item]))
     // Entries removed while the album was read are no longer shown, so writing to them changes nothing on screen.
     for (const entry of byAlbum.get(albumId) ?? []) {
       if (entry.catalogRef?.kind !== 'asset') continue
       const item = byAsset.get(entry.catalogRef.id)
       if (!item) continue
-      const title = item.title ?? 'Unknown track', artist = item.artist ?? listed.artist
+      const title = item.title ?? 'Unknown track',
+        artist = item.artist ?? listed.artist
       if (entry.title !== title) entry.title = title
       if (entry.artist !== artist) entry.artist = artist
     }
@@ -55,20 +63,32 @@ export async function refreshQueueMetadata(bridge = window.musicCatalog, only?: 
 export function watchQueueMetadata() {
   // Only the desktop app has the library's own catalog: a browser or a phone has nothing to refresh from.
   if (!window.musicCatalog) return () => {}
-  let timer: ReturnType<typeof setTimeout> | undefined, everything = false
-  const joined = new Set<string>(), checked = new Set<string>()
+  let timer: ReturnType<typeof setTimeout> | undefined,
+    everything = false
+  const joined = new Set<string>(),
+    checked = new Set<string>()
   const run = () => {
     timer = undefined
     const only = everything ? undefined : [...joined]
-    everything = false; joined.clear()
+    everything = false
+    joined.clear()
     void refreshQueueMetadata(window.musicCatalog, only)
   }
-  const schedule = () => { if (timer === undefined) timer = setTimeout(run, REFRESH_DELAY) }
-  const unwatch = window.musicCatalog?.onChange(() => { generation++; everything = true; schedule() })
+  const schedule = () => {
+    if (timer === undefined) timer = setTimeout(run, REFRESH_DELAY)
+  }
+  const unwatch = window.musicCatalog?.onChange(() => {
+    generation++
+    everything = true
+    schedule()
+  })
   const stopJoins = $effect.root(() => {
     $effect(() => {
       // Only which entries are queued is read here, never their text, so a refresh does not start another.
-      const entries = player.queue.flatMap(entry => { const albumId = albumOf(entry); return albumId && entry.queueEntryId ? [[entry.queueEntryId, albumId] as const] : [] })
+      const entries = player.queue.flatMap((entry) => {
+        const albumId = albumOf(entry)
+        return albumId && entry.queueEntryId ? [[entry.queueEntryId, albumId] as const] : []
+      })
       const now = new Set<string>()
       for (const [entryId, albumId] of entries) {
         now.add(entryId)
@@ -79,5 +99,11 @@ export function watchQueueMetadata() {
       if (joined.size) schedule()
     })
   })
-  return () => { unwatch?.(); stopJoins(); clearTimeout(timer); timer = undefined; generation++ }
+  return () => {
+    unwatch?.()
+    stopJoins()
+    clearTimeout(timer)
+    timer = undefined
+    generation++
+  }
 }

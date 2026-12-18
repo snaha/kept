@@ -18,7 +18,7 @@ export function previewPage(release, { run, commit, mac, linux, notarized }) {
     throw new Error('Expected a published preview with desktop downloads')
   }
   const link = (label, pattern) => {
-    const matches = release.assets.filter(asset => asset.state === 'uploaded' && pattern.test(asset.name))
+    const matches = release.assets.filter((asset) => asset.state === 'uploaded' && pattern.test(asset.name))
     if (matches.length !== 1) throw new Error(`Expected one uploaded ${label} download matching ${pattern}`)
     return `[${label}](${matches[0].url})`
   }
@@ -31,8 +31,12 @@ export function previewPage(release, { run, commit, mac, linux, notarized }) {
   if (linux) {
     const intel = link('AppImage', /^(?!.*-arm64\.).*\.AppImage$/)
     const arm = link('AppImage', /-arm64\.AppImage$/)
-    rows.push(`| Linux · x64 | ${intel} · ${link('Debian', /_amd64\.deb$/)} | ${link('Portable archive', /-portable-linux-x64\.tar\.gz$/)} |`)
-    rows.push(`| Linux · ARM64 | ${arm} · ${link('Debian', /_arm64\.deb$/)} | ${link('Portable archive', /-portable-linux-arm64\.tar\.gz$/)} |`)
+    rows.push(
+      `| Linux · x64 | ${intel} · ${link('Debian', /_amd64\.deb$/)} | ${link('Portable archive', /-portable-linux-x64\.tar\.gz$/)} |`,
+    )
+    rows.push(
+      `| Linux · ARM64 | ${arm} · ${link('Debian', /_arm64\.deb$/)} | ${link('Portable archive', /-portable-linux-arm64\.tar\.gz$/)} |`,
+    )
   }
   const stable = new URL('../latest', release.url).href
   const details = `[Build ${run} · ${commit.slice(0, 7)}](${release.url})`

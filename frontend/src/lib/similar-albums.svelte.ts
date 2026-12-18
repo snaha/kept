@@ -7,7 +7,12 @@ export const similar = $state({ albumId: '', status: 'idle' as SimilarStatus, al
 let generation = 0
 
 export const similarAvailable = () => typeof window.musicCatalog?.similarAlbums === 'function'
-export function closeSimilar() { generation++; similar.albumId = ''; similar.status = 'idle'; similar.albums = [] }
+export function closeSimilar() {
+  generation++
+  similar.albumId = ''
+  similar.status = 'idle'
+  similar.albums = []
+}
 
 /**
  * Show sound matches and whether the seed has sound features.

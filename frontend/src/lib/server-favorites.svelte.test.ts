@@ -1,26 +1,51 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { login, logout } from './api.svelte'
 import { metadata } from './discovery.svelte'
-import { favoriteStatus, serverFavorite, refreshFavorites, setFavorite, useServerFavorite } from './server-favorites.svelte'
+import {
+  favoriteStatus,
+  serverFavorite,
+  refreshFavorites,
+  setFavorite,
+  useServerFavorite,
+} from './server-favorites.svelte'
 import type { Collection } from './music'
 
 const tile: Collection = {
-  source: 'local', kind: 'album', id: 'local:album:album:test', rawId: 'album:test',
-  aliases: ['local:album:linked'], title: 'Test', sub: '', count: 1, available: true, cover: '',
+  source: 'local',
+  kind: 'album',
+  id: 'local:album:album:test',
+  rawId: 'album:test',
+  aliases: ['local:album:linked'],
+  title: 'Test',
+  sub: '',
+  count: 1,
+  available: true,
+  cover: '',
 }
-const reply = (payload: object = {}) => Response.json({ 'subsonic-response': {
-  status: 'ok', version: '1.16.1', user: { adminRole: false }, ...payload,
-} })
+const reply = (payload: object = {}) =>
+  Response.json({
+    'subsonic-response': {
+      status: 'ok',
+      version: '1.16.1',
+      user: { adminRole: false },
+      ...payload,
+    },
+  })
 const connect = () => login({ url: 'https://server.example', username: 'test', password: 'fixture' })
 
 function deferredResponse() {
   let resolve!: (response: Response) => void
-  const promise = new Promise<Response>(done => { resolve = done })
+  const promise = new Promise<Response>((done) => {
+    resolve = done
+  })
   return { promise, resolve }
 }
 
 beforeEach(async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => reply()))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => reply()),
+  )
   await connect()
 })
 afterEach(() => {
@@ -34,9 +59,13 @@ it('uses the linked server album and lets a later snapshot supersede local edits
   const old = deferredResponse()
   vi.mocked(fetch).mockReturnValueOnce(old.promise)
   const read = refreshFavorites()
-  vi.mocked(fetch).mockResolvedValueOnce(reply()).mockResolvedValueOnce(reply({
-    starred2: { album: [{ id: 'linked' }, { id: 'other' }] },
-  }))
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(reply())
+    .mockResolvedValueOnce(
+      reply({
+        starred2: { album: [{ id: 'linked' }, { id: 'other' }] },
+      }),
+    )
   await setFavorite(tile, true, save)
   expect(String(vi.mocked(fetch).mock.calls.at(-2)?.[0])).toMatch(/star.*albumId=linked/)
   await vi.waitFor(() => expect(serverFavorite({ ...tile, rawId: 'other' })).toBe(true))
@@ -110,7 +139,10 @@ it('prefers fresh server tiles to synced device metadata before the snapshot arr
 
 it('restarts a refresh deferred by a pending save', async () => {
   const pending = deferredResponse()
-  vi.mocked(fetch).mockClear().mockReturnValueOnce(pending.promise).mockResolvedValueOnce(reply({ starred2: {} }))
+  vi.mocked(fetch)
+    .mockClear()
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(reply({ starred2: {} }))
   const save = setFavorite(tile, true, vi.fn())
   await refreshFavorites()
   expect(fetch).toHaveBeenCalledOnce()

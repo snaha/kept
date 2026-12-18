@@ -23,14 +23,15 @@ const word = /[\p{L}\p{N}\p{Extended_Pictographic}]/u
 const glue = /^(a|an|the|and|of|in|to|for|with|on|at|or)$/i
 
 function initials(text: string) {
-  const words = text.split(/[\s\p{Pd}/:.,;|&()+]+/u).filter(part => word.test(part))
-  const significant = words.filter(part => !glue.test(part))
+  const words = text.split(/[\s\p{Pd}/:.,;|&()+]+/u).filter((part) => word.test(part))
+  const significant = words.filter((part) => !glue.test(part))
   const terms = significant.length >= 2 ? significant : words
-  if (terms.length > 1) return terms.map(term => {
-    for (const segment of graphemes(term)) if (word.test(segment)) return segment
-    return ''
-  })
-  const letters = Array.from(graphemes(text)).filter(char => word.test(char))
+  if (terms.length > 1)
+    return terms.map((term) => {
+      for (const segment of graphemes(term)) if (word.test(segment)) return segment
+      return ''
+    })
+  const letters = Array.from(graphemes(text)).filter((char) => word.test(char))
   if (wide.test(text)) return letters.slice(0, MARK_LENGTH)
   return letters.length ? letters : ['L', 'P']
 }
@@ -43,9 +44,8 @@ export function sleeveTitle(title: string) {
     columns += wide.test(segment) ? 2 : 1
     if (columns <= limit) continue
     const letters = initials(text.toUpperCase())
-    const mark = letters.length > MARK_LENGTH
-      ? [...letters.slice(0, MARK_LENGTH - 1), letters[letters.length - 1]]
-      : letters
+    const mark =
+      letters.length > MARK_LENGTH ? [...letters.slice(0, MARK_LENGTH - 1), letters[letters.length - 1]] : letters
     const spine = letters.length > SPINE_LENGTH ? mark : letters
     return { text: mark.join(''), mark, spine: spine.join(' ') }
   }

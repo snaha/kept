@@ -31,9 +31,21 @@ const LEASE_RENEWALS_PER_LEASE = 3
 const PRUNE_EVERY = 200
 
 export class LibraryWorker {
-  constructor({ store, classes, executorFor, policy, now = Date.now, owner = `worker:${randomUUID()}`, leaseMs = LEASE_MS, setTimer = setTimeout, clearTimer = clearTimeout, onProgress, onError }) {
+  constructor({
+    store,
+    classes,
+    executorFor,
+    policy,
+    now = Date.now,
+    owner = `worker:${randomUUID()}`,
+    leaseMs = LEASE_MS,
+    setTimer = setTimeout,
+    clearTimer = clearTimeout,
+    onProgress,
+    onError,
+  }) {
     this.store = store
-    this.classes = new Map(classes.map(definition => [definition.name, definition]))
+    this.classes = new Map(classes.map((definition) => [definition.name, definition]))
     this.executorFor = executorFor
     this.policy = policy
     this.now = now
@@ -67,7 +79,7 @@ export class LibraryWorker {
   async enqueue(jobs) {
     for (const job of jobs) if (!this.classes.has(job.class)) throw new Error(`Unknown job class: ${job.class}`)
     for (const job of jobs) await this.checkPolicy(job)
-    const defaults = jobs.map(job => ({ maxAttempts: this.classes.get(job.class).maxAttempts, ...job }))
+    const defaults = jobs.map((job) => ({ maxAttempts: this.classes.get(job.class).maxAttempts, ...job }))
     const { ids } = await this.store.enqueueJobs({ jobs: defaults, now: this.now() })
     this.wake()
     return ids
@@ -77,15 +89,24 @@ export class LibraryWorker {
   async checkPolicy(job) {
     if (!this.classes.get(job.class)?.analysis) return
     const { sources } = await this.store.listSources()
-    assertAnalysable(sources.find(source => source.id === job.payload?.sourceId), job.class)
+    assertAnalysable(
+      sources.find((source) => source.id === job.payload?.sourceId),
+      job.class,
+    )
   }
 
   // Resolves with the result of the job, rejects if it fails for good or the signal aborts.
   waitFor(id, signal) {
     return new Promise((resolve, reject) => {
-      if (signal?.aborted) { reject(new Error('Aborted')); return }
+      if (signal?.aborted) {
+        reject(new Error('Aborted'))
+        return
+      }
       const onAbort = () => {
-        this.waiters.set(id, (this.waiters.get(id) ?? []).filter(item => item !== waiter))
+        this.waiters.set(
+          id,
+          (this.waiters.get(id) ?? []).filter((item) => item !== waiter),
+        )
         reject(new Error('Aborted'))
       }
       // The signal outlives the wait: the listener goes when the wait ends either way.
@@ -94,23 +115,32 @@ export class LibraryWorker {
       this.waiters.set(id, [...list, waiter])
       signal?.addEventListener('abort', onAbort, { once: true })
       // It may have ended before anyone listened.
-      void this.store.getJobs({ ids: [id] }).then(({ jobs: [job] }) => {
-        if (job?.state === 'done') this.settle(id, 'resolve', job.result)
-        else if (job?.state === 'failed') this.settle(id, 'reject', new Error(job.lastError ?? 'The job failed'))
-      }).catch(() => {})
+      void this.store
+        .getJobs({ ids: [id] })
+        .then(({ jobs: [job] }) => {
+          if (job?.state === 'done') this.settle(id, 'resolve', job.result)
+          else if (job?.state === 'failed') this.settle(id, 'reject', new Error(job.lastError ?? 'The job failed'))
+        })
+        .catch(() => {})
     })
   }
   settle(id, how, value) {
     const list = this.waiters.get(id)
     if (!list) return
     this.waiters.delete(id)
-    for (const waiter of list) { waiter.detach?.(); waiter[how](value) }
+    for (const waiter of list) {
+      waiter.detach?.()
+      waiter[how](value)
+    }
   }
 
   // Call after the policy changed, or when the queue may hold something new.
   wake() {
     if (this.stopped) return
-    if (this.pumping) { this.again = true; return }
+    if (this.pumping) {
+      this.again = true
+      return
+    }
     this.clearTimer(this.timer)
     this.timer = undefined
     void this.pump()
@@ -130,7 +160,8 @@ export class LibraryWorker {
         const claimed = await this.claim(Math.max(0, room))
         const releases = []
         for (const job of claimed.jobs) {
-          if (this.stopped || this.paused.has(job.class)) releases.push(this.store.releaseJob({ id: job.id, owner: this.owner, now: this.now() }))
+          if (this.stopped || this.paused.has(job.class))
+            releases.push(this.store.releaseJob({ id: job.id, owner: this.owner, now: this.now() }))
           else this.execute(job)
         }
         if (releases.length) await Promise.all(releases)
@@ -138,13 +169,20 @@ export class LibraryWorker {
         if (claimed.waitMs !== undefined) waitMs = Math.min(waitMs ?? Infinity, claimed.waitMs)
         this.nextWake = waitMs
       } while (this.again && !this.stopped)
-    } catch (error) { this.onError?.(error) }
-    finally { this.pumping = false }
+    } catch (error) {
+      this.onError?.(error)
+    } finally {
+      this.pumping = false
+    }
     if (this.stopped) return
     const live = this.running.size > 0 || (await this.liveJobs().catch(() => 0)) > 0
     this.clearTimer(this.timer)
     // A hold or a backoff ends by the clock; otherwise the poll only catches leases that expired.
-    if (live || this.nextWake !== undefined) this.timer = this.setTimer(() => this.wake(), Math.max(MIN_POLL_MS, Math.min(this.nextWake ?? IDLE_POLL_MS, IDLE_POLL_MS)))
+    if (live || this.nextWake !== undefined)
+      this.timer = this.setTimer(
+        () => this.wake(),
+        Math.max(MIN_POLL_MS, Math.min(this.nextWake ?? IDLE_POLL_MS, IDLE_POLL_MS)),
+      )
     this.progress()
   }
 
@@ -166,8 +204,8 @@ export class LibraryWorker {
   }
 
   async interruptClass(name) {
-    const jobs = [...this.running.values()].filter(entry => entry.job.class === name)
-    await Promise.all(jobs.map(entry => this.releaseRunning(entry)))
+    const jobs = [...this.running.values()].filter((entry) => entry.job.class === name)
+    await Promise.all(jobs.map((entry) => this.releaseRunning(entry)))
     this.wake()
   }
 
@@ -192,12 +230,17 @@ export class LibraryWorker {
   async claim(room) {
     const busy = new Map()
     for (const { job } of this.running.values()) busy.set(job.class, (busy.get(job.class) ?? 0) + 1)
-    const open = [], capped = []
+    const open = [],
+      capped = []
     for (const definition of this.classes.values()) {
       if (!this.paused.has(definition.name)) (definition.concurrency === undefined ? open : capped).push(definition)
     }
     const request = { owner: this.owner, leaseMs: this.leaseMs, now: this.now() }
-    const claimed = await this.store.claimJobs({ ...request, classes: open.map(definition => definition.name), limit: room })
+    const claimed = await this.store.claimJobs({
+      ...request,
+      classes: open.map((definition) => definition.name),
+      limit: room,
+    })
     const jobs = [...claimed.jobs]
     let waitMs = claimed.waitMs
     for (const definition of capped) {
@@ -213,7 +256,9 @@ export class LibraryWorker {
   async liveJobs() {
     const { counts } = await this.store.jobCounts()
     // A paused class's queue waits for the user, not the clock.
-    return Object.entries(counts).filter(([name]) => !this.paused.has(name)).reduce((sum, [, state]) => sum + (state.queued ?? 0) + (state.leased ?? 0), 0)
+    return Object.entries(counts)
+      .filter(([name]) => !this.paused.has(name))
+      .reduce((sum, [, state]) => sum + (state.queued ?? 0) + (state.leased ?? 0), 0)
   }
 
   pushGate(snapshot) {
@@ -247,10 +292,15 @@ export class LibraryWorker {
         if (entry.lost || this.stopped) return
         const prepared = definition.prepare ? { ...job, payload: await definition.prepare(job, this.store) } : job
         if (entry.lost || this.stopped) return
-        const result = skipped !== undefined ? skipped : await executor.run(prepared, {
-          module: definition.module,
-          onCheckpoint: checkpoint => { entry.checkpoints = entry.checkpoints.then(() => this.renewWith(entry, checkpoint)).catch(() => {}) },
-        })
+        const result =
+          skipped !== undefined
+            ? skipped
+            : await executor.run(prepared, {
+                module: definition.module,
+                onCheckpoint: (checkpoint) => {
+                  entry.checkpoints = entry.checkpoints.then(() => this.renewWith(entry, checkpoint)).catch(() => {})
+                },
+              })
         await entry.checkpoints
         if (entry.lost || this.stopped) return
         entry.writing = Promise.resolve(definition.commit?.(job, result, this.store))
@@ -266,13 +316,19 @@ export class LibraryWorker {
         await entry.checkpoints
         if (entry.lost || this.stopped) return
         const message = error?.message ?? String(error)
-        entry.writing = this.store.failJob({ id: job.id, owner: this.owner, error: message, now: this.now() }).catch(() => ({ ok: false }))
+        entry.writing = this.store
+          .failJob({ id: job.id, owner: this.owner, error: message, now: this.now() })
+          .catch(() => ({ ok: false }))
         const failure = await entry.writing
         if (failure.ok && failure.state === 'failed') {
           this.count(job.class, 'failed')
           this.settle(job.id, 'reject', new Error(message))
         }
-        if (failure.ok) this.onError?.(new Error(`${job.class} ${job.subject}: ${message}`), { job, retry: failure.state === 'queued' })
+        if (failure.ok)
+          this.onError?.(new Error(`${job.class} ${job.subject}: ${message}`), {
+            job,
+            retry: failure.state === 'queued',
+          })
       } finally {
         clearInterval(entry.lease)
         if (!entry.releasing && this.running.get(job.id) === entry) this.running.delete(job.id)
@@ -282,11 +338,21 @@ export class LibraryWorker {
   }
 
   async renewWith(entry, checkpoint) {
-    const { ok } = await this.store.renewLease({ id: entry.job.id, owner: this.owner, leaseMs: this.leaseMs, now: this.now(), checkpoint })
+    const { ok } = await this.store.renewLease({
+      id: entry.job.id,
+      owner: this.owner,
+      leaseMs: this.leaseMs,
+      now: this.now(),
+      checkpoint,
+    })
     if (!ok) this.lose(entry)
   }
   async renew(entry) {
-    try { await this.renewWith(entry) } catch (error) { this.onError?.(error) }
+    try {
+      await this.renewWith(entry)
+    } catch (error) {
+      this.onError?.(error)
+    }
   }
   // Another worker owns the job now: stop it and drop whatever it produces.
   lose(entry) {
@@ -296,9 +362,10 @@ export class LibraryWorker {
   }
 
   count(jobClass, outcome) {
-    const finished = this.finished[jobClass] ??= { done: 0, failed: 0 }
+    const finished = (this.finished[jobClass] ??= { done: 0, failed: 0 })
     finished[outcome]++
-    if (++this.settled % PRUNE_EVERY === 0) void this.store.pruneJobs({ before: this.now() - DONE_RETENTION_MS }).catch(() => {})
+    if (++this.settled % PRUNE_EVERY === 0)
+      void this.store.pruneJobs({ before: this.now() - DONE_RETENTION_MS }).catch(() => {})
     this.progress()
   }
 
@@ -308,10 +375,12 @@ export class LibraryWorker {
     const classes = {}
     for (const [name, states] of Object.entries(counts)) {
       const finished = this.finished[name] ?? { done: 0, failed: 0 }
-      const queued = states.queued ?? 0, running = states.leased ?? 0
-      if (queued + running + finished.done + finished.failed) classes[name] = { queued, running, done: finished.done, failed: finished.failed }
+      const queued = states.queued ?? 0,
+        running = states.leased ?? 0
+      if (queued + running + finished.done + finished.failed)
+        classes[name] = { queued, running, done: finished.done, failed: finished.failed }
     }
-    const live = Object.values(classes).some(entry => entry.queued + entry.running > 0)
+    const live = Object.values(classes).some((entry) => entry.queued + entry.running > 0)
     if (!live) this.finished = {}
     return { mode: this.policy.snapshot().mode, classes, paused: [...this.paused] }
   }
@@ -319,11 +388,17 @@ export class LibraryWorker {
     if (!this.onProgress) return
     const at = this.now()
     if (at - this.notified < PROGRESS_INTERVAL_MS) {
-      if (!this.progressTimer) this.progressTimer = this.setTimer(() => { this.progressTimer = undefined; this.progress() }, PROGRESS_INTERVAL_MS)
+      if (!this.progressTimer)
+        this.progressTimer = this.setTimer(() => {
+          this.progressTimer = undefined
+          this.progress()
+        }, PROGRESS_INTERVAL_MS)
       return
     }
     this.notified = at
-    void this.status().then(status => this.onProgress(status)).catch(() => {})
+    void this.status()
+      .then((status) => this.onProgress(status))
+      .catch(() => {})
   }
 
   // Running jobs are interrupted and go back to the queue without losing an attempt.

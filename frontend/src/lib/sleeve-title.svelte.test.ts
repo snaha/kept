@@ -4,7 +4,9 @@ import { arcLetters, sleeveTitle, titleLines } from './sleeve-title'
 it('uses a compact mark and a separate spine inscription for long titles', () => {
   const title = 'A very long album title with multiple editions and a complete collection of recordings'
   expect(sleeveTitle(title)).toEqual({
-    text: 'VLAR', mark: ['V', 'L', 'A', 'R'], spine: 'V L A T M E C C R',
+    text: 'VLAR',
+    mark: ['V', 'L', 'A', 'R'],
+    spine: 'V L A T M E C C R',
   })
   expect(sleeveTitle('Evening set').text).toBe('Evening set')
   expect(sleeveTitle('Hinterlandtransmissionsarchive').text).toBe('HINE')

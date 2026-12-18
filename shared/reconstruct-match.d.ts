@@ -8,8 +8,22 @@ export const MIN_COVERAGE: number
 export const NAME_SIMILARITY: number
 export const GROUP_MARGIN: number
 
-export type LocalTrack = { id: string; title?: string; duration?: number; track?: number; disc?: number; recordingId?: string }
-export type ReleaseSlot = { disc: number; position: number; title: string; artist?: string; duration?: number; recordingId?: string }
+export type LocalTrack = {
+  id: string
+  title?: string
+  duration?: number
+  track?: number
+  disc?: number
+  recordingId?: string
+}
+export type ReleaseSlot = {
+  disc: number
+  position: number
+  title: string
+  artist?: string
+  duration?: number
+  recordingId?: string
+}
 // What Kept keeps of a MusicBrainz release: core data only.
 export type ProviderRelease = {
   id: string
@@ -19,7 +33,10 @@ export type ProviderRelease = {
   status?: string
   releaseGroupId?: string
   firstReleaseDate?: string
-  media: { position: number; tracks: { position: number; title: string; length: number; artist?: string; recordingId?: string }[] }[]
+  media: {
+    position: number
+    tracks: { position: number; title: string; length: number; artist?: string; recordingId?: string }[]
+  }[]
 }
 export type TrackPair = { id: string; slot: number; score: number; margin: number; ambiguous: boolean }
 export type Assignment = { policy: string; pairs: TrackPair[]; unmatched: string[]; unused: number[] }
@@ -61,5 +78,8 @@ export function hungarian(cost: number[][]): number[]
 export function pairScore(local: LocalTrack, slot: ReleaseSlot): number | undefined
 export function assignTracks(locals: LocalTrack[], slots: ReleaseSlot[]): Assignment
 export function releaseSlots(release: ProviderRelease): ReleaseSlot[]
-export function evaluateRelease(target: { title?: string; artist?: string; tracks: LocalTrack[] }, release: ProviderRelease): ReleaseEvaluation
+export function evaluateRelease(
+  target: { title?: string; artist?: string; tracks: LocalTrack[] },
+  release: ProviderRelease,
+): ReleaseEvaluation
 export function chooseRelease(evaluations: ReleaseEvaluation[]): ReleaseChoice

@@ -1,55 +1,87 @@
-import { session } from './api.svelte';
-import { library, mountedCollections } from './library.svelte';
-import { metadata } from './discovery.svelte';
-import { localCatalog } from './local-catalog';
+import { session } from './api.svelte'
+import { library, mountedCollections } from './library.svelte'
+import { metadata } from './discovery.svelte'
+import { localCatalog } from './local-catalog'
 import { catalogSearchFor, type SearchCatalog } from './catalog-source.svelte'
-import { player } from './player.svelte';
+import { player } from './player.svelte'
 import { providers, type Provider } from './providers.svelte'
 import { SPOTIFY_SEARCH_MAX_QUERY } from '../../../shared/spotify-source.js'
-import { type Collection, type Track, type Source } from './music';
+import { type Collection, type Track, type Source } from './music'
 
-export const normalizeSearch = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
-export const searchWords = (query: string) => normalizeSearch(query).trim().split(/\s+/).filter(Boolean);
+export const normalizeSearch = (value: string) =>
+  value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase()
+export const searchWords = (query: string) => normalizeSearch(query).trim().split(/\s+/).filter(Boolean)
 export function collectionMatches(tile: Collection, words: string[]) {
-  const info = metadata(tile);
-  const text = normalizeSearch([tile.title, tile.sub, tile.source, tile.kind, info.year, ...info.genres].join(' '));
-  return words.every(word => text.includes(word));
+  const info = metadata(tile)
+  const text = normalizeSearch([tile.title, tile.sub, tile.source, tile.kind, info.year, ...info.genres].join(' '))
+  return words.every((word) => text.includes(word))
 }
 const merge = <T extends { id: string }>(previous: T[], incoming: T[]) => {
-  const next = new Map(previous.map(item => [item.id, item]));
-  for (const item of incoming) next.set(item.id, item);
-  return [...next.values()];
-};
-class CatalogSearchState {
-  query = $state(''); source = $state<Source | 'all'>('all');
-  collections = $state.raw<Collection[]>([]); artists = $state.raw<Collection[]>([]); tracks = $state.raw<Track[]>([]);
-  loading = $state(false); errors = $state<Record<string, string>>({}); moreLocal = $state(false);
-  get providerResults() {
-    return searches.filter(search => this.source === 'all' || this.source === search.provider.source)
-  }
-  get providerCount() { return this.providerResults.reduce((total, result) => total + result.tracks.length, 0) }
-  get providerLoading() { return this.providerResults.some(result => result.loading) }
+  const next = new Map(previous.map((item) => [item.id, item]))
+  for (const item of incoming) next.set(item.id, item)
+  return [...next.values()]
 }
-export const catalogSearch = new CatalogSearchState();
-type Snapshot = { collections: Collection[]; artists: Collection[]; tracks: Track[]; playlists: Collection[] };
-let localReady = false, playlistsReady = false;
-let incoming: Snapshot = { collections: [], artists: [], tracks: [], playlists: [] };
+class CatalogSearchState {
+  query = $state('')
+  source = $state<Source | 'all'>('all')
+  collections = $state.raw<Collection[]>([])
+  artists = $state.raw<Collection[]>([])
+  tracks = $state.raw<Track[]>([])
+  loading = $state(false)
+  errors = $state<Record<string, string>>({})
+  moreLocal = $state(false)
+  get providerResults() {
+    return searches.filter((search) => this.source === 'all' || this.source === search.provider.source)
+  }
+  get providerCount() {
+    return this.providerResults.reduce((total, result) => total + result.tracks.length, 0)
+  }
+  get providerLoading() {
+    return this.providerResults.some((result) => result.loading)
+  }
+}
+export const catalogSearch = new CatalogSearchState()
+type Snapshot = { collections: Collection[]; artists: Collection[]; tracks: Track[]; playlists: Collection[] }
+let localReady = false,
+  playlistsReady = false
+let incoming: Snapshot = { collections: [], artists: [], tracks: [], playlists: [] }
 // Keep surviving rows in place, remove absent rows, append newly discovered ones.
 const reconcile = <T extends { id: string }>(previous: T[], next: T[]) => {
-  const fresh = new Map(next.map(item => [item.id, item]));
-  const retained = previous.filter(item => fresh.has(item.id)).map(item => fresh.get(item.id)!);
-  const known = new Set(retained.map(item => item.id));
-  return [...retained, ...next.filter(item => !known.has(item.id))];
-};
-function publish() {
-  const collections = localReady ? incoming.collections : catalogSearch.collections.filter(item => item.kind !== 'playlist');
-  const playlists = playlistsReady ? incoming.playlists : catalogSearch.collections.filter(item => item.kind === 'playlist');
-  catalogSearch.collections = reconcile(catalogSearch.collections, merge(merge(collections, playlists),
-    catalogSearch.collections.filter(item => item.source !== 'local')));
-  if (localReady) { catalogSearch.artists = reconcile(catalogSearch.artists, incoming.artists); catalogSearch.tracks = reconcile(catalogSearch.tracks, incoming.tracks); }
+  const fresh = new Map(next.map((item) => [item.id, item]))
+  const retained = previous.filter((item) => fresh.has(item.id)).map((item) => fresh.get(item.id)!)
+  const known = new Set(retained.map((item) => item.id))
+  return [...retained, ...next.filter((item) => !known.has(item.id))]
 }
-let generation = 0, timer: ReturnType<typeof setTimeout> | undefined;
-const trackMatches = (track: Track, words: string[]) => words.every(word => normalizeSearch([track.title, track.artist, track.album, ...(track.origins ?? []).map(origin => origin.title)].join(' ')).includes(word))
+function publish() {
+  const collections = localReady
+    ? incoming.collections
+    : catalogSearch.collections.filter((item) => item.kind !== 'playlist')
+  const playlists = playlistsReady
+    ? incoming.playlists
+    : catalogSearch.collections.filter((item) => item.kind === 'playlist')
+  catalogSearch.collections = reconcile(
+    catalogSearch.collections,
+    merge(
+      merge(collections, playlists),
+      catalogSearch.collections.filter((item) => item.source !== 'local'),
+    ),
+  )
+  if (localReady) {
+    catalogSearch.artists = reconcile(catalogSearch.artists, incoming.artists)
+    catalogSearch.tracks = reconcile(catalogSearch.tracks, incoming.tracks)
+  }
+}
+let generation = 0,
+  timer: ReturnType<typeof setTimeout> | undefined
+const trackMatches = (track: Track, words: string[]) =>
+  words.every((word) =>
+    normalizeSearch(
+      [track.title, track.artist, track.album, ...(track.origins ?? []).map((origin) => origin.title)].join(' '),
+    ).includes(word),
+  )
 
 // Query, retry and cancellation belong to one provider. A local scan or another
 // provider's response must never spend this provider's quota again.
@@ -62,7 +94,9 @@ class ProviderSearch {
   private owner = 0
   private timer?: ReturnType<typeof setTimeout>
   readonly provider: Provider
-  constructor(provider: Provider) { this.provider = provider }
+  constructor(provider: Provider) {
+    this.provider = provider
+  }
 
   stop() {
     this.owner++
@@ -76,8 +110,15 @@ class ProviderSearch {
   run(query: string, words: string[], retry = false) {
     const { state, source, bridge, toTrack } = this.provider
     const api = bridge()
-    if (!api || !words.length || !state.info.search || !state.connected || state.signingOut ||
-      (source === 'spotify' && query.length > SPOTIFY_SEARCH_MAX_QUERY)) return this.stop()
+    if (
+      !api ||
+      !words.length ||
+      !state.info.search ||
+      !state.connected ||
+      state.signingOut ||
+      (source === 'spotify' && query.length > SPOTIFY_SEARCH_MAX_QUERY)
+    )
+      return this.stop()
     const key = JSON.stringify([state.account, query])
     if (!includes(source) && this.loading) return this.stop()
     if (key === this.key && !retry) return
@@ -86,7 +127,7 @@ class ProviderSearch {
       return
     }
     const account = state.account
-    const previous = this.tracks.filter(track => trackMatches(track, words))
+    const previous = this.tracks.filter((track) => trackMatches(track, words))
     const sameAccount = this.account === account
     this.stop()
     if (sameAccount) this.tracks = previous
@@ -108,127 +149,215 @@ class ProviderSearch {
     }, SEARCH_DELAY_MS)
   }
   account = ''
-  retry() { this.run(catalogSearch.query, searchWords(catalogSearch.query), true) }
-}
-const searches = providers.map(provider => new ProviderSearch(provider))
-function stopProviderSearch() { for (const search of searches) search.stop() }
-let localSearch: { api: NonNullable<typeof session.api>; search: SearchCatalog } | undefined
-let localOffsets = { album: 0, artist: 0, song: 0 }, localMore = { album: true, artist: true, song: true };
-let playlistApi: NonNullable<typeof session.api> | undefined
-let playlistCount = -1, playlistRequest: Promise<Collection[]> | undefined, knownPlaylists: Collection[] = []
-let accountScope = '';
-const pageSize = 50;
-let refreshTargets = { album: pageSize, artist: pageSize, song: pageSize };
-const includes = (source: Source) => catalogSearch.source === 'all' || catalogSearch.source === source;
-function localPlaylists() {
-  const api = session.api!;
-  if (playlistApi !== api || playlistCount !== library.revision) {
-    playlistApi = api; playlistCount = library.revision; playlistRequest = undefined; knownPlaylists = [];
+  retry() {
+    this.run(catalogSearch.query, searchWords(catalogSearch.query), true)
   }
-  const scanCount = playlistCount;
-  if (!playlistRequest) playlistRequest = localCatalog.playlists(api).then(tiles => {
-    if (playlistApi === api && playlistCount === scanCount) knownPlaylists = tiles;
-    return tiles;
-  }).catch(error => { if (playlistApi === api && playlistCount === scanCount) playlistRequest = undefined; throw error; });
-  return playlistRequest;
+}
+const searches = providers.map((provider) => new ProviderSearch(provider))
+function stopProviderSearch() {
+  for (const search of searches) search.stop()
+}
+let localSearch: { api: NonNullable<typeof session.api>; search: SearchCatalog } | undefined
+let localOffsets = { album: 0, artist: 0, song: 0 },
+  localMore = { album: true, artist: true, song: true }
+let playlistApi: NonNullable<typeof session.api> | undefined
+let playlistCount = -1,
+  playlistRequest: Promise<Collection[]> | undefined,
+  knownPlaylists: Collection[] = []
+let accountScope = ''
+const pageSize = 50
+let refreshTargets = { album: pageSize, artist: pageSize, song: pageSize }
+const includes = (source: Source) => catalogSearch.source === 'all' || catalogSearch.source === source
+function localPlaylists() {
+  const api = session.api!
+  if (playlistApi !== api || playlistCount !== library.revision) {
+    playlistApi = api
+    playlistCount = library.revision
+    playlistRequest = undefined
+    knownPlaylists = []
+  }
+  const scanCount = playlistCount
+  if (!playlistRequest)
+    playlistRequest = localCatalog
+      .playlists(api)
+      .then((tiles) => {
+        if (playlistApi === api && playlistCount === scanCount) knownPlaylists = tiles
+        return tiles
+      })
+      .catch((error) => {
+        if (playlistApi === api && playlistCount === scanCount) playlistRequest = undefined
+        throw error
+      })
+  return playlistRequest
 }
 function songAlbum(track: Track, collections: Collection[]): Collection | undefined {
-  if (!track.albumId || !track.album) return undefined;
-  return collections.find(tile => tile.id === track.albumId) ?? library.tiles.find(tile => tile.id === track.albumId) ?? {
-    id: track.albumId, rawId: track.albumId.slice('local:album:'.length), source: 'local', kind: 'album', title: track.album,
-    sub: track.artist ?? '', cover: track.cover, count: 1, available: true,
-  };
+  if (!track.albumId || !track.album) return undefined
+  return (
+    collections.find((tile) => tile.id === track.albumId) ??
+    library.tiles.find((tile) => tile.id === track.albumId) ?? {
+      id: track.albumId,
+      rawId: track.albumId.slice('local:album:'.length),
+      source: 'local',
+      kind: 'album',
+      title: track.album,
+      sub: track.artist ?? '',
+      cover: track.cover,
+      count: 1,
+      available: true,
+    }
+  )
 }
 async function localPage(search: SearchCatalog, query: string, isCurrent: () => boolean) {
-  const offsets = { ...localOffsets }, more = { ...localMore };
-  const result = await search({ query, albumCount: more.album ? pageSize : 0, albumOffset: offsets.album,
-    artistCount: more.artist ? pageSize : 0, artistOffset: offsets.artist, songCount: more.song ? pageSize : 0, songOffset: offsets.song })
+  const offsets = { ...localOffsets },
+    more = { ...localMore }
+  const result = await search({
+    query,
+    albumCount: more.album ? pageSize : 0,
+    albumOffset: offsets.album,
+    artistCount: more.artist ? pageSize : 0,
+    artistOffset: offsets.artist,
+    songCount: more.song ? pageSize : 0,
+    songOffset: offsets.song,
+  })
   if (!isCurrent()) return
-  const albums = result.collections, tracks = result.tracks, owners = [...albums, ...(result.related ?? [])];
-  const associated = tracks.map(track => songAlbum(track, owners)).filter((tile): tile is Collection => !!tile);
-  incoming.collections = merge(incoming.collections, [...albums, ...associated]);
-  incoming.tracks = merge(incoming.tracks, tracks.map(track => ({ ...track, playbackOrigin: songAlbum(track, owners) })));
-  incoming.artists = merge(incoming.artists, result.artists);
+  const albums = result.collections,
+    tracks = result.tracks,
+    owners = [...albums, ...(result.related ?? [])]
+  const associated = tracks.map((track) => songAlbum(track, owners)).filter((tile): tile is Collection => !!tile)
+  incoming.collections = merge(incoming.collections, [...albums, ...associated])
+  incoming.tracks = merge(
+    incoming.tracks,
+    tracks.map((track) => ({ ...track, playbackOrigin: songAlbum(track, owners) })),
+  )
+  incoming.artists = merge(incoming.artists, result.artists)
   for (const key of ['album', 'artist', 'song'] as const) {
-    if (more[key]) { const count = (key === 'album' ? result.collections : key === 'artist' ? result.artists : result.tracks).length; localOffsets[key] += count; localMore[key] = count === pageSize; }
+    if (more[key]) {
+      const count = (key === 'album' ? result.collections : key === 'artist' ? result.artists : result.tracks).length
+      localOffsets[key] += count
+      localMore[key] = count === pageSize
+    }
   }
-  localReady = true;
-  catalogSearch.moreLocal = Object.values(localMore).some(Boolean);
+  localReady = true
+  catalogSearch.moreLocal = Object.values(localMore).some(Boolean)
 }
 async function load(mine: number, playlists = false) {
-  const api = session.api, query = catalogSearch.query;
+  const api = session.api,
+    query = catalogSearch.query
   const isCurrent = () => mine === generation && api === session.api
-  const jobs: [string, Promise<void>][] = [];
-  if (includes('local') && api && (playlists || catalogSearch.moreLocal)) jobs.push(['Local music', (async () => {
-    const ready = localReady;
-    try {
-      const search = localSearch?.api === api ? localSearch.search : await catalogSearchFor(api)
-      if (!isCurrent()) return
-      localSearch = { api, search }
-      do {
-        await localPage(search, query, isCurrent)
+  const jobs: [string, Promise<void>][] = []
+  if (includes('local') && api && (playlists || catalogSearch.moreLocal))
+    jobs.push([
+      'Local music',
+      (async () => {
+        const ready = localReady
+        try {
+          const search = localSearch?.api === api ? localSearch.search : await catalogSearchFor(api)
+          if (!isCurrent()) return
+          localSearch = { api, search }
+          do {
+            await localPage(search, query, isCurrent)
+            if (!isCurrent()) return
+          } while (
+            playlists &&
+            (['album', 'artist', 'song'] as const).some(
+              (key) => localMore[key] && localOffsets[key] < refreshTargets[key],
+            )
+          )
+        } catch (error) {
+          if (isCurrent()) localReady = ready
+          throw error
+        }
+      })(),
+    ])
+  if (playlists && includes('local') && api)
+    jobs.push([
+      'Local playlists',
+      localPlaylists().then((tiles) => {
         if (!isCurrent()) return
-      } while (playlists && (['album', 'artist', 'song'] as const).some(key => localMore[key] && localOffsets[key] < refreshTargets[key]));
-    } catch (error) {
-      if (isCurrent()) localReady = ready
-      throw error
-    }
-  })()]);
-  if (playlists && includes('local') && api) jobs.push(['Local playlists', localPlaylists().then(tiles => {
-    if (!isCurrent()) return
-    incoming.playlists = tiles.filter(tile => collectionMatches(tile, searchWords(query)))
-    playlistsReady = true
-  })]);
-  await Promise.all(jobs.map(async ([name, job]) => {
-    try {
-      await job
-      if (isCurrent()) delete catalogSearch.errors[name]
-    } catch (error) {
-      if (isCurrent()) catalogSearch.errors[name] = (error as Error).message
-    }
-  }));
+        incoming.playlists = tiles.filter((tile) => collectionMatches(tile, searchWords(query)))
+        playlistsReady = true
+      }),
+    ])
+  await Promise.all(
+    jobs.map(async ([name, job]) => {
+      try {
+        await job
+        if (isCurrent()) delete catalogSearch.errors[name]
+      } catch (error) {
+        if (isCurrent()) catalogSearch.errors[name] = (error as Error).message
+      }
+    }),
+  )
   if (!isCurrent()) return
   if (localReady || playlistsReady) publish()
   catalogSearch.loading = false
 }
 export function startCatalogSearch(query: string, source: Source | 'all') {
-  const mine = ++generation;
-  clearTimeout(timer);
+  const mine = ++generation
+  clearTimeout(timer)
   localSearch = undefined
-  const words = searchWords(query);
-  const scope = JSON.stringify([session.base, session.username]);
-  const accountChanged = scope !== accountScope;
-  accountScope = scope;
-  const changed = accountChanged || query !== catalogSearch.query || source !== catalogSearch.source;
-  const previous = changed && !accountChanged ? catalogSearch.tracks : [];
-  if (playlistApi !== session.api) knownPlaylists = [];
-  catalogSearch.query = query; catalogSearch.source = source; catalogSearch.errors = {};
-  refreshTargets = changed ? { album: pageSize, artist: pageSize, song: pageSize } : { album: Math.max(pageSize, refreshTargets.album, localOffsets.album), artist: Math.max(pageSize, refreshTargets.artist, localOffsets.artist), song: Math.max(pageSize, refreshTargets.song, localOffsets.song) };
-  localOffsets = { album: 0, artist: 0, song: 0 }; localMore = { album: true, artist: true, song: true };
-  catalogSearch.moreLocal = false;
+  const words = searchWords(query)
+  const scope = JSON.stringify([session.base, session.username])
+  const accountChanged = scope !== accountScope
+  accountScope = scope
+  const changed = accountChanged || query !== catalogSearch.query || source !== catalogSearch.source
+  const previous = changed && !accountChanged ? catalogSearch.tracks : []
+  if (playlistApi !== session.api) knownPlaylists = []
+  catalogSearch.query = query
+  catalogSearch.source = source
+  catalogSearch.errors = {}
+  refreshTargets = changed
+    ? { album: pageSize, artist: pageSize, song: pageSize }
+    : {
+        album: Math.max(pageSize, refreshTargets.album, localOffsets.album),
+        artist: Math.max(pageSize, refreshTargets.artist, localOffsets.artist),
+        song: Math.max(pageSize, refreshTargets.song, localOffsets.song),
+      }
+  localOffsets = { album: 0, artist: 0, song: 0 }
+  localMore = { album: true, artist: true, song: true }
+  catalogSearch.moreLocal = false
   if (accountChanged) stopProviderSearch()
   for (const search of searches) search.run(query, words)
-  if (!words.length) { catalogSearch.collections = []; catalogSearch.artists = []; catalogSearch.tracks = []; catalogSearch.loading = false; return; }
-  const allowed = (item: { source: Source }) => source === 'all' || item.source === source;
-  const mounted = mountedCollections().filter(tile => allowed(tile) && collectionMatches(tile, words))
-  const immediate = library.tiles.filter(tile => tile.source === 'local' && tile.kind !== 'playlist' && allowed(tile) && collectionMatches(tile, words));
-  localReady = false; playlistsReady = false;
-  incoming = { collections: immediate, playlists: [], tracks: [], artists: [] };
-  catalogSearch.collections = reconcile(catalogSearch.collections, merge(
-    changed ? immediate : catalogSearch.collections.filter(item => item.source === 'local'), mounted,
-  ))
+  if (!words.length) {
+    catalogSearch.collections = []
+    catalogSearch.artists = []
+    catalogSearch.tracks = []
+    catalogSearch.loading = false
+    return
+  }
+  const allowed = (item: { source: Source }) => source === 'all' || item.source === source
+  const mounted = mountedCollections().filter((tile) => allowed(tile) && collectionMatches(tile, words))
+  const immediate = library.tiles.filter(
+    (tile) => tile.source === 'local' && tile.kind !== 'playlist' && allowed(tile) && collectionMatches(tile, words),
+  )
+  localReady = false
+  playlistsReady = false
+  incoming = { collections: immediate, playlists: [], tracks: [], artists: [] }
+  catalogSearch.collections = reconcile(
+    catalogSearch.collections,
+    merge(changed ? immediate : catalogSearch.collections.filter((item) => item.source === 'local'), mounted),
+  )
   if (changed) {
-    catalogSearch.artists = [];
-    catalogSearch.tracks = merge(previous, player.queue).filter(track => track.source === 'local' && allowed(track) && trackMatches(track, words));
+    catalogSearch.artists = []
+    catalogSearch.tracks = merge(previous, player.queue).filter(
+      (track) => track.source === 'local' && allowed(track) && trackMatches(track, words),
+    )
   } // Retain the visible snapshot until this refresh successfully responds.
-  catalogSearch.loading = true;
-  timer = setTimeout(() => { void load(mine, true); }, 150);
-  return () => { if (mine === generation) { generation++; clearTimeout(timer); } };
+  catalogSearch.loading = true
+  timer = setTimeout(() => {
+    void load(mine, true)
+  }, 150)
+  return () => {
+    if (mine === generation) {
+      generation++
+      clearTimeout(timer)
+    }
+  }
 }
 export function moreCatalogSearch() {
-  if (catalogSearch.loading) return;
-  catalogSearch.loading = true;
-  void load(generation);
+  if (catalogSearch.loading) return
+  catalogSearch.loading = true
+  void load(generation)
 }
 
 export function disposeCatalogSearch() {
@@ -244,12 +373,21 @@ export function disposeCatalogSearch() {
 // A deliberate detour can restore its loaded pages immediately, then refresh in place.
 export function captureCatalogSearch() {
   return {
-    scope: accountScope, api: session.api, query: catalogSearch.query, source: catalogSearch.source,
-    collections: catalogSearch.collections, artists: catalogSearch.artists, tracks: catalogSearch.tracks,
-    providers: searches.map(result => ({
-      account: result.provider.state.account, tracks: result.tracks, key: result.loading ? '' : result.key, error: result.error,
+    scope: accountScope,
+    api: session.api,
+    query: catalogSearch.query,
+    source: catalogSearch.source,
+    collections: catalogSearch.collections,
+    artists: catalogSearch.artists,
+    tracks: catalogSearch.tracks,
+    providers: searches.map((result) => ({
+      account: result.provider.state.account,
+      tracks: result.tracks,
+      key: result.loading ? '' : result.key,
+      error: result.error,
     })),
-    offsets: { ...localOffsets }, targets: { ...refreshTargets },
+    offsets: { ...localOffsets },
+    targets: { ...refreshTargets },
     localSearch,
   }
 }
@@ -259,8 +397,9 @@ export function restoreCatalogSearch(saved: ReturnType<typeof captureCatalogSear
   clearTimeout(timer)
   catalogSearch.query = saved.query
   catalogSearch.source = saved.source
-  catalogSearch.collections = saved.collections.filter(tile => tile.source === 'local' ||
-    mountedCollections().some(current => current.id === tile.id))
+  catalogSearch.collections = saved.collections.filter(
+    (tile) => tile.source === 'local' || mountedCollections().some((current) => current.id === tile.id),
+  )
   catalogSearch.artists = saved.artists
   catalogSearch.tracks = saved.tracks
   stopProviderSearch()

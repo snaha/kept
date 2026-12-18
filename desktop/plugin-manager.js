@@ -12,13 +12,15 @@ const MAX_RESPONSE = 2 * 1024 * 1024
 const MAX_MODULE = 1024 * 1024
 const MAX_NAME = 64
 const REVISION = /^[0-9a-f]{40}$/
-const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-const metadata = item => JSON.stringify({ repo: item.repo, name: item.name, sha: item.sha })
+const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
+const metadata = (item) => JSON.stringify({ repo: item.repo, name: item.name, sha: item.sha })
 const files = ['.DS_Store', 'previous.json', 'adapter.mjs', 'github.json', 'enabled.sha256', 'disabled.sha256']
-const missing = error => error.code === 'ENOENT'
+const missing = (error) => error.code === 'ENOENT'
 
 export function repository(value) {
-  const match = typeof value === 'string' && /^(?:(?:https:\/\/)?github\.com\/)?([a-z0-9][a-z0-9-]*\/[a-z0-9_.-]+)\/?$/i.exec(value.trim())
+  const match =
+    typeof value === 'string' &&
+    /^(?:(?:https:\/\/)?github\.com\/)?([a-z0-9][a-z0-9-]*\/[a-z0-9_.-]+)\/?$/i.exec(value.trim())
   const repo = match && match[1].replace(/\.git$/i, '').toLowerCase()
   if (!repo || /\/(?:\.*)$/.test(repo)) throw new Error('Enter a GitHub repository URL or owner/repository.')
   return repo
@@ -27,10 +29,12 @@ export function repository(value) {
 // Use an existing GitHub login without asking the renderer for credentials. Finder
 // launches usually omit the Homebrew directories from PATH.
 async function github(endpoint) {
-  const cli = ['/opt/homebrew/bin/gh', '/usr/local/bin/gh', '/usr/bin/gh'].find(file => existsSync(file)) ?? 'gh'
+  const cli = ['/opt/homebrew/bin/gh', '/usr/local/bin/gh', '/usr/bin/gh'].find((file) => existsSync(file)) ?? 'gh'
   try {
     const { stdout } = await run(cli, ['api', '--hostname', 'github.com', '--method', 'GET', endpoint], {
-      timeout: TIMEOUT_MS, maxBuffer: MAX_RESPONSE, windowsHide: true,
+      timeout: TIMEOUT_MS,
+      maxBuffer: MAX_RESPONSE,
+      windowsHide: true,
       env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' },
     })
     return JSON.parse(stdout)
@@ -38,11 +42,16 @@ async function github(endpoint) {
     // Public repositories also work without gh. Never forward login material.
     try {
       const response = await fetch(`https://api.github.com/${endpoint}`, {
-        signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'error',
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        redirect: 'error',
       })
       if (response.ok) return await response.json()
-    } catch { /* Show a stable, credential-free error below. */ }
-    throw new Error('Could not read the repository or plugin files. Check the URL, your connection and GitHub CLI access for private repositories.')
+    } catch {
+      /* Show a stable, credential-free error below. */
+    }
+    throw new Error(
+      'Could not read the repository or plugin files. Check the URL, your connection and GitHub CLI access for private repositories.',
+    )
   }
 }
 
@@ -52,7 +61,13 @@ async function download(repo, request) {
   if (typeof sha !== 'string' || !REVISION.test(sha)) throw new Error('GitHub returned an invalid revision.')
   async function contents(file) {
     const data = await request(`${base}/contents/${file}?ref=${sha}`)
-    if (data.type !== 'file' || data.encoding !== 'base64' || typeof data.content !== 'string' || !data.content || data.size > MAX_MODULE) {
+    if (
+      data.type !== 'file' ||
+      data.encoding !== 'base64' ||
+      typeof data.content !== 'string' ||
+      !data.content ||
+      data.size > MAX_MODULE
+    ) {
       throw new Error(`Missing or oversized ${file}. The limit is 1 MiB.`)
     }
     const bytes = Buffer.from(data.content, 'base64')
@@ -61,9 +76,20 @@ async function download(repo, request) {
   }
   const metadata = await contents('kept-plugin.json')
   let manifest
-  try { manifest = JSON.parse(metadata.toString()) } catch { throw new Error('Invalid kept-plugin.json.') }
+  try {
+    manifest = JSON.parse(metadata.toString())
+  } catch {
+    throw new Error('Invalid kept-plugin.json.')
+  }
   const { id, name, apiVersion } = manifest ?? {}
-  if (apiVersion !== 1 || !validAdapterId(id) || typeof name !== 'string' || !name.trim() || name.length > MAX_NAME || /[\p{Cc}\p{Cf}]/u.test(name)) {
+  if (
+    apiVersion !== 1 ||
+    !validAdapterId(id) ||
+    typeof name !== 'string' ||
+    !name.trim() ||
+    name.length > MAX_NAME ||
+    /[\p{Cc}\p{Cf}]/u.test(name)
+  ) {
     throw new Error('Invalid or unsupported plugin manifest.')
   }
   const bytes = await contents('adapter.mjs')
@@ -71,16 +97,15 @@ async function download(repo, request) {
 }
 
 async function directory(folder) {
-  const info = await lstat(folder).catch(error => {
+  const info = await lstat(folder).catch((error) => {
     if (!missing(error)) throw error
   })
   if (info && !info.isDirectory()) throw new Error('Unexpected plugin path.')
   return !!info
 }
 
-export const providerDirectory = (profile, id) => id === 'spotify'
-  ? path.join(profile, id)
-  : path.join(profile, 'provider-data', id)
+export const providerDirectory = (profile, id) =>
+  id === 'spotify' ? path.join(profile, id) : path.join(profile, 'provider-data', id)
 
 export function pluginManager(profile, loaded, request = github) {
   const root = path.join(profile, 'adapters')
@@ -98,13 +123,15 @@ export function pluginManager(profile, loaded, request = github) {
   async function read(id) {
     if (!validAdapterId(id)) throw new Error('Invalid plugin ID.')
     const folder = path.join(root, id)
-    if (!await directory(root) || !await directory(folder)) return
+    if (!(await directory(root)) || !(await directory(folder))) return
     const entries = await readdir(folder, { withFileTypes: true })
-    const extras = entries.some(entry => !files.includes(entry.name) || !entry.isFile())
-    if (entries.some(entry => files.includes(entry.name) && !entry.isFile())) throw new Error('Unexpected files in the plugin folder. No changes made.')
-    const has = name => entries.some(entry => entry.name === name)
+    const extras = entries.some((entry) => !files.includes(entry.name) || !entry.isFile())
+    if (entries.some((entry) => files.includes(entry.name) && !entry.isFile()))
+      throw new Error('Unexpected files in the plugin folder. No changes made.')
+    const has = (name) => entries.some((entry) => entry.name === name)
     if (!entries.length) return
-    if (!has('adapter.mjs') || (has('enabled.sha256') && has('disabled.sha256'))) throw new Error('Incomplete plugin installation.')
+    if (!has('adapter.mjs') || (has('enabled.sha256') && has('disabled.sha256')))
+      throw new Error('Incomplete plugin installation.')
     const bytes = await readFile(path.join(folder, 'adapter.mjs'))
     const hash = digest(bytes)
     const enabled = has('enabled.sha256')
@@ -115,21 +142,38 @@ export function pluginManager(profile, loaded, request = github) {
     if (has('previous.json')) {
       const saved = JSON.parse(await readFile(path.join(folder, 'previous.json'), 'utf8'))
       const bytes = Buffer.from(saved.content, 'base64')
-      if (saved.repo !== meta.repo || !REVISION.test(saved.sha) || bytes.length > MAX_MODULE || digest(bytes) !== saved.hash) {
+      if (
+        saved.repo !== meta.repo ||
+        !REVISION.test(saved.sha) ||
+        bytes.length > MAX_MODULE ||
+        digest(bytes) !== saved.hash
+      ) {
         throw new Error('Invalid backup.')
       }
       previous = { name: saved.name, repo: saved.repo, sha: saved.sha, hash: saved.hash, bytes }
     }
     const runtime = loaded.get(id)
     const failed = runtime?.hash === hash && runtime.failed === true
-    return { id, extras, failed, previous, wantsEnabled: enabled, name: meta.name ?? (id === 'spotify' ? 'Spotify' : id), repo: meta.repo && repository(meta.repo),
-      sha: meta.sha, enabled: verified && enabled, verified, hash, bytes }
+    return {
+      id,
+      extras,
+      failed,
+      previous,
+      wantsEnabled: enabled,
+      name: meta.name ?? (id === 'spotify' ? 'Spotify' : id),
+      repo: meta.repo && repository(meta.repo),
+      sha: meta.sha,
+      enabled: verified && enabled,
+      verified,
+      hash,
+      bytes,
+    }
   }
 
   async function list() {
     const plugins = []
     const active = new Map()
-    for (const id of await directory(root) ? await readdir(root) : []) {
+    for (const id of (await directory(root)) ? await readdir(root) : []) {
       if (!validAdapterId(id)) continue
       try {
         const item = await read(id)
@@ -137,9 +181,17 @@ export function pluginManager(profile, loaded, request = github) {
         const { bytes, hash, previous, wantsEnabled, ...summary } = item
         if (item.enabled) active.set(id, hash)
         plugins.push({ ...summary, previousSha: previous?.sha })
-      } catch { plugins.push({ id, name: id, error: 'Cannot manage this folder. Check the files and permissions.' }) }
+      } catch {
+        plugins.push({ id, name: id, error: 'Cannot manage this folder. Check the files and permissions.' })
+      }
     }
-    return { plugins, restart: removedRunningPlugin || active.size !== initial.size || [...active].some(([id, hash]) => initial.get(id) !== hash) }
+    return {
+      plugins,
+      restart:
+        removedRunningPlugin ||
+        active.size !== initial.size ||
+        [...active].some(([id, hash]) => initial.get(id) !== hash),
+    }
   }
 
   // Stage the complete replacement outside discovery. A failed rename restores the old installation.
@@ -167,8 +219,9 @@ export function pluginManager(profile, loaded, request = github) {
         await rename(target, old)
         recover = true
       }
-      try { if (item) await rename(next, target) }
-      catch (error) {
+      try {
+        if (item) await rename(next, target)
+      } catch (error) {
         if (recover) await rename(old, target)
         recover = false
         throw error
@@ -179,7 +232,19 @@ export function pluginManager(profile, loaded, request = github) {
     }
   }
 
-  const fingerprint = item => JSON.stringify(item && [item.hash, item.repo, item.sha, item.wantsEnabled, item.verified, item.previous?.sha, item.previous?.hash, item.extras])
+  const fingerprint = (item) =>
+    JSON.stringify(
+      item && [
+        item.hash,
+        item.repo,
+        item.sha,
+        item.wantsEnabled,
+        item.verified,
+        item.previous?.sha,
+        item.previous?.hash,
+        item.extras,
+      ],
+    )
   function checkFolder(item) {
     if (item?.extras) throw new Error('Unexpected files in the plugin folder. No changes made.')
   }
@@ -194,7 +259,13 @@ export function pluginManager(profile, loaded, request = github) {
       if (before && (before.repo ? before.repo !== item.repo : !before.verified || before.hash !== item.hash)) {
         throw new Error('Another plugin already uses this ID. Remove it first if you want to replace it.')
       }
-      const mode = !before ? 'Install' : !before.repo ? 'Link' : before.sha === item.sha && before.hash === item.hash && before.verified ? 'Current' : 'Update'
+      const mode = !before
+        ? 'Install'
+        : !before.repo
+          ? 'Link'
+          : before.sha === item.sha && before.hash === item.hash && before.verified
+            ? 'Current'
+            : 'Update'
       const { bytes, ...summary } = item
       const review = { ...summary, mode, token: randomUUID() }
       if (mode !== 'Current') pending = { review, item, snapshot: fingerprint(before) }
@@ -209,10 +280,13 @@ export function pluginManager(profile, loaded, request = github) {
       if (!pending || pending.review.token !== value) throw new Error('Review the repository again.')
       const { review, item, snapshot } = pending
       pending = undefined
-      if (!await confirm(review)) return list()
+      if (!(await confirm(review))) return list()
       // An ID can outlive its installation. Never silently hand its data to a new repository.
-      if (review.mode === 'Install' && (initial.has(item.id) || await directory(providerDirectory(profile, item.id)))) {
-        if (!await confirm({ ...review, mode: 'Reuse' })) return list()
+      if (
+        review.mode === 'Install' &&
+        (initial.has(item.id) || (await directory(providerDirectory(profile, item.id))))
+      ) {
+        if (!(await confirm({ ...review, mode: 'Reuse' }))) return list()
       }
       const before = await read(item.id)
       if (fingerprint(before) !== snapshot) throw new Error('The installation changed. Review it again.')
@@ -222,8 +296,10 @@ export function pluginManager(profile, loaded, request = github) {
         // Never overwrite a working backup with an untried or failed revision.
         const active = loaded.get(item.id)
         const started = active?.started && active.hash === before?.hash
-        const previous = before?.verified && !before.failed && before.hash !== item.hash && (started || !before.previous)
-          ? before : before?.previous
+        const previous =
+          before?.verified && !before.failed && before.hash !== item.hash && (started || !before.previous)
+            ? before
+            : before?.previous
         await replace(item.id, { ...item, enabled: before?.wantsEnabled ?? true, previous })
       }
     } else {
@@ -234,13 +310,15 @@ export function pluginManager(profile, loaded, request = github) {
         if (!item.previous) throw new Error('No previous version is available.')
         const { name, sha, repo } = item.previous
         if (await confirm({ mode: 'Restore', name, sha, repo })) {
-          if (fingerprint(await read(value)) !== fingerprint(item)) throw new Error('The installation changed. Review it again.')
+          if (fingerprint(await read(value)) !== fingerprint(item))
+            throw new Error('The installation changed. Review it again.')
           await replace(value, { ...item.previous, enabled: item.wantsEnabled })
         }
       } else if (action === 'remove') {
         checkFolder(item)
         if (await confirm({ name: item.name, mode: 'Remove' })) {
-          if (fingerprint(await read(value)) !== fingerprint(item)) throw new Error('The installation changed. Review it again.')
+          if (fingerprint(await read(value)) !== fingerprint(item))
+            throw new Error('The installation changed. Review it again.')
           await replace(value, undefined)
           // The renderer retired this provider. Reinstalling identical bytes
           // cannot reactivate its old session until the desktop restarts.
@@ -250,7 +328,7 @@ export function pluginManager(profile, loaded, request = github) {
         if (!item.verified) throw new Error('The installed files changed. Reinstall from a trusted repository.')
         const enabled = action === 'enable'
         if (item.enabled !== enabled) {
-          const marker = active => path.join(root, value, active ? 'enabled.sha256' : 'disabled.sha256')
+          const marker = (active) => path.join(root, value, active ? 'enabled.sha256' : 'disabled.sha256')
           await rename(marker(item.enabled), marker(enabled))
         }
       } else throw new Error('Unknown plugin action.')
@@ -261,7 +339,7 @@ export function pluginManager(profile, loaded, request = github) {
   return (action, ...args) => {
     if (action === 'list') return serializeDisk(list)
     const run = () => manage(action, ...args)
-    const task = tail.then(() => action === 'review' || action === 'update' ? run() : serializeDisk(run))
+    const task = tail.then(() => (action === 'review' || action === 'update' ? run() : serializeDisk(run)))
     tail = task.catch(() => {})
     return task
   }

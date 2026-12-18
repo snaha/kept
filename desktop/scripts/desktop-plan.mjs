@@ -1,13 +1,17 @@
 import { appendFileSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-const requests = new Map([['build:mac', 'mac'], ['build:linux', 'linux'], ['build:all', 'both']])
+const requests = new Map([
+  ['build:mac', 'mac'],
+  ['build:linux', 'linux'],
+  ['build:all', 'both'],
+])
 
 function requestedPlatforms(payload) {
   if (payload.action === 'labeled') return requests.get(payload.label.name.toLowerCase())
   // GitHub can deliver opened after labeled when a PR starts with labels.
   if (payload.action !== 'opened') return
-  const labels = new Set(payload.pull_request.labels.map(label => requests.get(label.name.toLowerCase())))
+  const labels = new Set(payload.pull_request.labels.map((label) => requests.get(label.name.toLowerCase())))
   if (labels.has('both') || (labels.has('mac') && labels.has('linux'))) return 'both'
   if (labels.has('mac')) return 'mac'
   if (labels.has('linux')) return 'linux'
@@ -17,8 +21,11 @@ export function desktopPlan(event, payload, ref) {
   const tagged = event === 'push' && ref.startsWith('refs/tags/v')
   const manual = event === 'workflow_dispatch'
   const channel = tagged ? 'stable' : manual ? payload.inputs.channel : 'preview'
-  const platforms = tagged ? 'both' : manual ? payload.inputs.platforms :
-    event === 'pull_request' && requestedPlatforms(payload)
+  const platforms = tagged
+    ? 'both'
+    : manual
+      ? payload.inputs.platforms
+      : event === 'pull_request' && requestedPlatforms(payload)
   return {
     channel,
     mac: platforms === 'both' || platforms === 'mac',

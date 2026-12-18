@@ -23,13 +23,28 @@ const source = path.join(work, `ffmpeg-${FFMPEG_VERSION}`)
 const run = (command, args, options = {}) => execFileSync(command, args, { stdio: 'inherit', ...options })
 
 // The minimum macOS version is a property of the build machine, not of what is built, so it stays out of the declared line.
-const platformFlags = process.platform === 'darwin'
-  ? [`--extra-cflags=-mmacosx-version-min=${MAC_MINIMUM_VERSION}`, `--extra-ldflags=-mmacosx-version-min=${MAC_MINIMUM_VERSION}`]
-  : []
+const platformFlags =
+  process.platform === 'darwin'
+    ? [
+        `--extra-cflags=-mmacosx-version-min=${MAC_MINIMUM_VERSION}`,
+        `--extra-ldflags=-mmacosx-version-min=${MAC_MINIMUM_VERSION}`,
+      ]
+    : []
 const configure = [...FFMPEG_CONFIGURE, ...platformFlags]
-const wanted = JSON.stringify({ version: FFMPEG_VERSION, sha256: FFMPEG_SOURCE_SHA256, configure, platform: process.platform, arch: process.arch })
+const wanted = JSON.stringify({
+  version: FFMPEG_VERSION,
+  sha256: FFMPEG_SOURCE_SHA256,
+  configure,
+  platform: process.platform,
+  arch: process.arch,
+})
 
-if (existsSync(out) && existsSync(receipt) && !process.argv.includes('--force') && JSON.stringify(JSON.parse(readFileSync(receipt, 'utf8')).build) === wanted) {
+if (
+  existsSync(out) &&
+  existsSync(receipt) &&
+  !process.argv.includes('--force') &&
+  JSON.stringify(JSON.parse(readFileSync(receipt, 'utf8')).build) === wanted
+) {
   console.log('ffmpeg already built')
   process.exit(0)
 }
@@ -51,7 +66,10 @@ run('make', [`-j${os.availableParallelism()}`, 'ffmpeg'], { cwd: source })
 copyFileSync(path.join(source, 'ffmpeg'), out)
 run('strip', process.platform === 'darwin' ? ['-x', out] : [out])
 const licence = execFileSync(out, ['-hide_banner', '-L'], { encoding: 'utf8' }).replace(/\s+/g, ' ')
-if (!/GNU Lesser General Public License/.test(licence) || /--enable-gpl|--enable-nonfree/.test(execFileSync(out, ['-hide_banner', '-buildconf'], { encoding: 'utf8' }))) {
+if (
+  !/GNU Lesser General Public License/.test(licence) ||
+  /--enable-gpl|--enable-nonfree/.test(execFileSync(out, ['-hide_banner', '-buildconf'], { encoding: 'utf8' }))
+) {
   rmSync(out)
   throw new Error('The ffmpeg that was built is not under the LGPL')
 }

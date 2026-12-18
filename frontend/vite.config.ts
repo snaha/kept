@@ -3,8 +3,10 @@ import os from 'node:os'
 import { defineConfig } from 'vite'
 
 // this machine's LAN address, so a share link made on localhost still opens on a phone
-const lanIp = Object.values(os.networkInterfaces()).flat()
-  .find((i) => i?.family === 'IPv4' && !i.internal)?.address ?? 'localhost'
+const lanIp =
+  Object.values(os.networkInterfaces())
+    .flat()
+    .find((i) => i?.family === 'IPv4' && !i.internal)?.address ?? 'localhost'
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -12,6 +14,8 @@ export default defineConfig({
   // Syntax baseline; DOM APIs also need capability checks (see frontend/README.md).
   build: { target: ['chrome111', 'firefox114', 'safari16.4'] },
   // the desktop window loads this server through app://music/, so the HMR socket needs a real address
-  server: process.env.MUSIC_HMR_PORT ? { hmr: { protocol: 'ws', host: '127.0.0.1', clientPort: Number(process.env.MUSIC_HMR_PORT) } } : undefined,
+  server: process.env.MUSIC_HMR_PORT
+    ? { hmr: { protocol: 'ws', host: '127.0.0.1', clientPort: Number(process.env.MUSIC_HMR_PORT) } }
+    : undefined,
   define: { __LAN_IP__: JSON.stringify(lanIp) },
 })

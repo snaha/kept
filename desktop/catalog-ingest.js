@@ -12,35 +12,72 @@ import { audioFileVersion } from './audio-payload.js'
 // are ingested as they finish.
 
 export const NAVIDROME_SOURCE = Object.freeze({
-  id: NAVIDROME_SOURCE_ID, kind: 'navidrome', label: 'Navidrome', evidenceClass: 'deterministic', licence: 'user',
+  id: NAVIDROME_SOURCE_ID,
+  kind: 'navidrome',
+  label: 'Navidrome',
+  evidenceClass: 'deterministic',
+  licence: 'user',
   policy: { analysisAllowed: true, network: 'lan' },
 })
-export const folderSourceId = folder => musicFolderLinkName(folder)
-export const folderSource = folder => ({
-  id: folderSourceId(folder), kind: 'local-folder', label: path.basename(folder) || 'Music', evidenceClass: 'deterministic', licence: 'user',
+export const folderSourceId = (folder) => musicFolderLinkName(folder)
+export const folderSource = (folder) => ({
+  id: folderSourceId(folder),
+  kind: 'local-folder',
+  label: path.basename(folder) || 'Music',
+  evidenceClass: 'deterministic',
+  licence: 'user',
   policy: { analysisAllowed: true, network: 'none' },
 })
 
 export const INGEST_BATCH_ALBUMS = 25
 export const SYNC_POLL_MS = 5000
-const SONG_PAGE = 500, ALBUM_PAGE = 500
+const SONG_PAGE = 500,
+  ALBUM_PAGE = 500
 const SALT_BYTES = 8
 const SUBSONIC_VERSION = '1.16.1'
 const SUBSONIC_CLIENT = 'kept'
 
-const isDirectory = async folder => { try { return (await stat(folder)).isDirectory() } catch { return false } }
-const isEmptyDirectory = async folder => { try { return !(await readdir(folder)).length } catch { return true } }
-const realOf = async folder => { try { return await realpath(folder) } catch { return folder } }
+const isDirectory = async (folder) => {
+  try {
+    return (await stat(folder)).isDirectory()
+  } catch {
+    return false
+  }
+}
+const isEmptyDirectory = async (folder) => {
+  try {
+    return !(await readdir(folder)).length
+  } catch {
+    return true
+  }
+}
+const realOf = async (folder) => {
+  try {
+    return await realpath(folder)
+  } catch {
+    return folder
+  }
+}
 const onlineOf = async (folders, isOnline) => {
-  const answers = await Promise.all(folders.map(folder => isOnline(folder)))
+  const answers = await Promise.all(folders.map((folder) => isOnline(folder)))
   return folders.filter((_folder, index) => answers[index])
 }
-const isCount = value => Number.isSafeInteger(value) && value >= 0
+const isCount = (value) => Number.isSafeInteger(value) && value >= 0
 
 async function subsonic({ base, username, password, fetch = globalThis.fetch }, endpoint, parameters, signal) {
   const salt = randomBytes(SALT_BYTES).toString('hex')
-  const token = createHash('md5').update(password + salt).digest('hex')
-  const query = new URLSearchParams({ u: username, t: token, s: salt, v: SUBSONIC_VERSION, c: SUBSONIC_CLIENT, f: 'json', ...parameters })
+  const token = createHash('md5')
+    .update(password + salt)
+    .digest('hex')
+  const query = new URLSearchParams({
+    u: username,
+    t: token,
+    s: salt,
+    v: SUBSONIC_VERSION,
+    c: SUBSONIC_CLIENT,
+    f: 'json',
+    ...parameters,
+  })
   const response = await fetch(`${base}/rest/${endpoint}?${query}`, { signal })
   if (!response.ok) throw new Error(`The music server answered ${response.status}`)
   const body = (await response.json())['subsonic-response']
@@ -48,16 +85,25 @@ async function subsonic({ base, username, password, fetch = globalThis.fetch }, 
   return body
 }
 
-export const fetchScanStatus = async (connection, signal) => (await subsonic(connection, 'getScanStatus', {}, signal)).scanStatus ?? {}
+export const fetchScanStatus = async (connection, signal) =>
+  (await subsonic(connection, 'getScanStatus', {}, signal)).scanStatus ?? {}
 // Before its first scan Navidrome reports the year 1 and no songs. Ingesting that would mark a known library as missing.
-export const hasScanned = status => !status.scanning && Date.parse(status.lastScan) > 0
+export const hasScanned = (status) => !status.scanning && Date.parse(status.lastScan) > 0
 
 // The tags Navidrome read from the file. They become observations of the folder the file is in.
-const tagText = value => (typeof value === 'string' && value.length > 0 && value.length <= MAX_TAG_LENGTH ? value : undefined)
-export const songTags = song => ({
-  title: tagText(song.title), artist: tagText(song.artist), album: tagText(song.album), albumArtist: tagText(song.displayAlbumArtist),
-  year: Number.isSafeInteger(song.year) && song.year > 0 ? song.year : undefined, genre: tagText(song.genre),
-  bpm: Number.isSafeInteger(song.bpm) && song.bpm > 0 ? song.bpm : undefined, composer: tagText(song.displayComposer), comment: tagText(song.comment), cover: tagText(song.coverArt),
+const tagText = (value) =>
+  typeof value === 'string' && value.length > 0 && value.length <= MAX_TAG_LENGTH ? value : undefined
+export const songTags = (song) => ({
+  title: tagText(song.title),
+  artist: tagText(song.artist),
+  album: tagText(song.album),
+  albumArtist: tagText(song.displayAlbumArtist),
+  year: Number.isSafeInteger(song.year) && song.year > 0 ? song.year : undefined,
+  genre: tagText(song.genre),
+  bpm: Number.isSafeInteger(song.bpm) && song.bpm > 0 ? song.bpm : undefined,
+  composer: tagText(song.displayComposer),
+  comment: tagText(song.comment),
+  cover: tagText(song.coverArt),
 })
 
 // What only the album list says: whether an album is a compilation, and whether it has artwork of its own. Navidrome
@@ -65,20 +111,41 @@ export const songTags = song => ({
 async function fetchAlbumFacts(connection, signal) {
   const facts = new Map()
   for (let offset = 0; ; offset += ALBUM_PAGE) {
-    const body = await subsonic(connection, 'getAlbumList2', { type: 'alphabeticalByName', size: ALBUM_PAGE, offset }, signal)
+    const body = await subsonic(
+      connection,
+      'getAlbumList2',
+      { type: 'alphabeticalByName', size: ALBUM_PAGE, offset },
+      signal,
+    )
     const page = body.albumList2?.album ?? []
-    for (const album of page) facts.set(album.id, { compilation: album.isCompilation === true, artwork: Boolean(album.coverArt) })
+    for (const album of page)
+      facts.set(album.id, { compilation: album.isCompilation === true, artwork: Boolean(album.coverArt) })
     if (page.length < ALBUM_PAGE) return facts
   }
 }
 
 // Every song Navidrome knows, with the album it files it under and its reported path.
 export async function fetchLibrarySongs(connection, signal) {
-  const songs = [], facts = await fetchAlbumFacts(connection, signal)
+  const songs = [],
+    facts = await fetchAlbumFacts(connection, signal)
   for (let offset = 0; ; offset += SONG_PAGE) {
-    const body = await subsonic(connection, 'search3', { query: '""', songCount: SONG_PAGE, songOffset: offset, albumCount: 0, artistCount: 0 }, signal)
+    const body = await subsonic(
+      connection,
+      'search3',
+      { query: '""', songCount: SONG_PAGE, songOffset: offset, albumCount: 0, artistCount: 0 },
+      signal,
+    )
     const page = body.searchResult3?.song ?? []
-    for (const song of page) songs.push({ id: song.id, albumId: song.albumId, path: song.path, duration: song.duration, track: song.track, disc: song.discNumber, tags: { ...songTags(song), ...facts.get(song.albumId) } })
+    for (const song of page)
+      songs.push({
+        id: song.id,
+        albumId: song.albumId,
+        path: song.path,
+        duration: song.duration,
+        track: song.track,
+        disc: song.discNumber,
+        tags: { ...songTags(song), ...facts.get(song.albumId) },
+      })
     if (page.length < SONG_PAGE) return songs
   }
 }
@@ -88,9 +155,16 @@ export async function fetchLibrarySongs(connection, signal) {
 export async function markUnavailableSources({ catalog, folders, isOnline = isDirectory, now = Date.now }) {
   const online = new Set((await onlineOf(folders, isOnline)).map(folderSourceId))
   const { sources } = await catalog.listSources()
-  const offline = sources.filter(source => source.kind === 'local-folder' && !online.has(source.id))
-  for (const source of offline) await catalog.ingestScan({ sourceId: source.id, observedAt: now(), rootAvailable: false, complete: false, files: [] })
-  return offline.map(source => source.id)
+  const offline = sources.filter((source) => source.kind === 'local-folder' && !online.has(source.id))
+  for (const source of offline)
+    await catalog.ingestScan({
+      sourceId: source.id,
+      observedAt: now(),
+      rootAvailable: false,
+      complete: false,
+      files: [],
+    })
+  return offline.map((source) => source.id)
 }
 
 // How long one look at a file may take. A sleeping drive needs some seconds to spin up; a dead network share never answers.
@@ -104,7 +178,10 @@ async function answered(promise, signal, ms) {
     signal?.addEventListener('abort', stop, { once: true })
     timer = setTimeout(() => reject(Object.assign(new Error('A music folder does not answer'), { code: STUCK })), ms)
   })
-  try { if (signal?.aborted) stop(); return await Promise.race([promise, given]) } finally {
+  try {
+    if (signal?.aborted) stop()
+    return await Promise.race([promise, given])
+  } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', stop)
   }
@@ -116,20 +193,56 @@ async function answered(promise, signal, ms) {
 // hashFile: (file, signal, versioned location) -> { contentHash, size }, or undefined if that version changed.
 // prefetchHashes, when given, is told every file that must be hashed before the first one is asked for,
 // as { sourceId, path, file, fileVersion }, so the job queue can work on them ahead of the loop below.
-export async function ingestLibrary({ catalog, folders, songs, resolveFile, hashFile, prefetchHashes, now = Date.now, signal, onBatch, batchAlbums = INGEST_BATCH_ALBUMS, isOnline = isDirectory, answerMs = FILE_ANSWER_MS }) {
+export async function ingestLibrary({
+  catalog,
+  folders,
+  songs,
+  resolveFile,
+  hashFile,
+  prefetchHashes,
+  now = Date.now,
+  signal,
+  onBatch,
+  batchAlbums = INGEST_BATCH_ALBUMS,
+  isOnline = isDirectory,
+  answerMs = FILE_ANSWER_MS,
+}) {
   const startedAt = now()
-  const ask = promise => answered(promise, signal, answerMs)
-  const stats = { songs: songs.length, unresolved: 0, hashed: 0, reused: 0, failed: 0, assets: 0, albums: 0, conflicts: [], unavailable: [], aborted: false, hashMs: 0 }
-  const registered = new Set((await catalog.listSources()).sources.map(source => source.id))
+  const ask = (promise) => answered(promise, signal, answerMs)
+  const stats = {
+    songs: songs.length,
+    unresolved: 0,
+    hashed: 0,
+    reused: 0,
+    failed: 0,
+    assets: 0,
+    albums: 0,
+    conflicts: [],
+    unavailable: [],
+    aborted: false,
+    hashMs: 0,
+  }
+  const registered = new Set((await catalog.listSources()).sources.map((source) => source.id))
   // Registered once: a later phase may change a source's policy, and a rescan must not reset it.
-  const register = async source => { if (!registered.has(source.id)) await catalog.registerSource(source) }
+  const register = async (source) => {
+    if (!registered.has(source.id)) await catalog.registerSource(source)
+  }
   await register(NAVIDROME_SOURCE)
   const roots = []
   for (const folder of await onlineOf(folders, isOnline)) {
     const source = folderSource(folder)
     await register(source)
     const { entries } = await catalog.fileHashes({ sourceId: source.id })
-    roots.push({ folder, real: await ask(realOf(folder)), sourceId: source.id, known: new Map(entries.map(entry => [entry.path, entry])), files: [], hashes: [], fresh: [], pending: [] })
+    roots.push({
+      folder,
+      real: await ask(realOf(folder)),
+      sourceId: source.id,
+      known: new Map(entries.map((entry) => [entry.path, entry])),
+      files: [],
+      hashes: [],
+      fresh: [],
+      pending: [],
+    })
   }
   stats.unavailable = await markUnavailableSources({ catalog, folders, isOnline, now })
 
@@ -137,11 +250,14 @@ export async function ingestLibrary({ catalog, folders, songs, resolveFile, hash
   for (const song of songs) {
     if (signal?.aborted) break
     const file = await ask(resolveFile(song))
-    const root = file && roots.find(candidate => file.startsWith(candidate.real + path.sep))
-    if (!root) { stats.unresolved++; continue }
+    const root = file && roots.find((candidate) => file.startsWith(candidate.real + path.sep))
+    if (!root) {
+      stats.unresolved++
+      continue
+    }
     const relative = path.relative(root.real, file).split(path.sep).join('/')
     const albumKey = song.albumId ?? ''
-    albums.set(albumKey, [...albums.get(albumKey) ?? [], { song, file, root, relative }])
+    albums.set(albumKey, [...(albums.get(albumKey) ?? []), { song, file, root, relative }])
   }
 
   if (prefetchHashes) {
@@ -150,16 +266,27 @@ export async function ingestLibrary({ catalog, folders, songs, resolveFile, hash
       for (const { file, root, relative } of members) {
         try {
           const { fileVersion } = await ask(audioFileVersion(file))
-          if (root.known.get(relative)?.fileVersion !== fileVersion) wanted.push({ sourceId: root.sourceId, path: relative, file, fileVersion })
-        } catch (error) { if (error.code === STUCK) throw error /* else reported as failed by the loop below */ }
+          if (root.known.get(relative)?.fileVersion !== fileVersion)
+            wanted.push({ sourceId: root.sourceId, path: relative, file, fileVersion })
+        } catch (error) {
+          if (error.code === STUCK) throw error /* else reported as failed by the loop below */
+        }
       }
     }
     if (!signal?.aborted) await prefetchHashes(wanted, signal)
   }
 
-  const assetIds = new Set(), albumIds = new Set()
+  const assetIds = new Set(),
+    albumIds = new Set()
   const ingest = async (root, files, complete) => {
-    const result = await catalog.ingestScan({ sourceId: root.sourceId, providerSourceId: NAVIDROME_SOURCE.id, observedAt: startedAt, rootAvailable: true, complete, files })
+    const result = await catalog.ingestScan({
+      sourceId: root.sourceId,
+      providerSourceId: NAVIDROME_SOURCE.id,
+      observedAt: startedAt,
+      rootAvailable: true,
+      complete,
+      files,
+    })
     for (const id of result.assetIds) assetIds.add(id)
     for (const id of result.albumIds) albumIds.add(id)
     return result
@@ -174,7 +301,8 @@ export async function ingestLibrary({ catalog, folders, songs, resolveFile, hash
     }
   }
 
-  let albumsSinceFlush = 0, hashedSinceFlush = 0
+  let albumsSinceFlush = 0,
+    hashedSinceFlush = 0
   for (const members of albums.values()) {
     for (const { song, file, root, relative } of members) {
       if (signal?.aborted) break
@@ -190,7 +318,11 @@ export async function ingestLibrary({ catalog, folders, songs, resolveFile, hash
           // A replacement can land while waiting for a prefetched job. Try the new version
           // once, leaving the scan incomplete if the file keeps changing.
           for (let attempt = 0; attempt < 2 && !signal?.aborted; attempt++) {
-            const result = await hashFile(file, signal, { sourceId: root.sourceId, path: relative, fileVersion: version.fileVersion })
+            const result = await hashFile(file, signal, {
+              sourceId: root.sourceId,
+              path: relative,
+              fileVersion: version.fileVersion,
+            })
             const current = await ask(audioFileVersion(file))
             if (result && current.fileVersion === version.fileVersion) {
               entry = { path: relative, ...version, contentHash: result.contentHash, size: result.size }
@@ -212,9 +344,15 @@ export async function ingestLibrary({ catalog, folders, songs, resolveFile, hash
         continue
       }
       const scanned = {
-        path: relative, contentHash: entry.contentHash, size: entry.size, providerTrackId: song.id, providerAlbumId: song.albumId,
+        path: relative,
+        contentHash: entry.contentHash,
+        size: entry.size,
+        providerTrackId: song.id,
+        providerAlbumId: song.albumId,
         duration: Number.isFinite(song.duration) && song.duration >= 0 ? song.duration : undefined,
-        disc: isCount(song.disc) ? song.disc : undefined, track: isCount(song.track) ? song.track : undefined, tags: song.tags,
+        disc: isCount(song.disc) ? song.disc : undefined,
+        track: isCount(song.track) ? song.track : undefined,
+        tags: song.tags,
       }
       root.hashes.push(entry)
       root.files.push(scanned)
@@ -231,13 +369,23 @@ export async function ingestLibrary({ catalog, folders, songs, resolveFile, hash
   }
   if (signal?.aborted) {
     // Keep what was hashed. The half-read album is ingested by the next run.
-    for (const root of roots) if (root.fresh.length) await catalog.storeFileHashes({ sourceId: root.sourceId, entries: root.fresh })
+    for (const root of roots)
+      if (root.fresh.length) await catalog.storeFileHashes({ sourceId: root.sourceId, entries: root.fresh })
     return { ...stats, aborted: true, assets: assetIds.size, albums: albumIds.size, ms: now() - startedAt }
   }
   for (const root of roots) {
     // A mount point that is present but empty is an unplugged drive, not a deleted library.
-    if (!(await isOnline(root.folder)) || (!root.files.length && root.known.size && await ask(isEmptyDirectory(root.folder)))) {
-      await catalog.ingestScan({ sourceId: root.sourceId, observedAt: startedAt, rootAvailable: false, complete: false, files: [] })
+    if (
+      !(await isOnline(root.folder)) ||
+      (!root.files.length && root.known.size && (await ask(isEmptyDirectory(root.folder))))
+    ) {
+      await catalog.ingestScan({
+        sourceId: root.sourceId,
+        observedAt: startedAt,
+        rootAvailable: false,
+        complete: false,
+        files: [],
+      })
       stats.unavailable.push(root.sourceId)
       continue
     }
@@ -252,10 +400,25 @@ export async function ingestLibrary({ catalog, folders, songs, resolveFile, hash
 
 // Watches Navidrome's scan status and ingests after every finished scan. stop() aborts the
 // run in flight and resolves once nothing more will touch the catalog.
-export function startCatalogSync({ connection, catalog, folders, resolveFile, hashFile, prefetchHashes, isOnline, onChange, onError, pollMs = SYNC_POLL_MS }) {
+export function startCatalogSync({
+  connection,
+  catalog,
+  folders,
+  resolveFile,
+  hashFile,
+  prefetchHashes,
+  isOnline,
+  onChange,
+  onError,
+  pollMs = SYNC_POLL_MS,
+}) {
   const controller = new AbortController()
   const { signal } = controller
-  let timer, ingested, lastError = '', rescan = false, running = Promise.resolve()
+  let timer,
+    ingested,
+    lastError = '',
+    rescan = false,
+    running = Promise.resolve()
   const tick = async () => {
     timer = undefined
     try {
@@ -268,7 +431,17 @@ export function startCatalogSync({ connection, catalog, folders, resolveFile, ha
       const key = `${status.lastScan ?? ''}:${status.count ?? 0}`
       if (hasScanned(status) && key !== ingested) {
         const songs = await fetchLibrarySongs(connection, signal)
-        const result = await ingestLibrary({ catalog, folders, songs, resolveFile, hashFile, prefetchHashes, isOnline, signal, onBatch: () => onChange?.() })
+        const result = await ingestLibrary({
+          catalog,
+          folders,
+          songs,
+          resolveFile,
+          hashFile,
+          prefetchHashes,
+          isOnline,
+          signal,
+          onBatch: () => onChange?.(),
+        })
         if (!result.aborted) {
           ingested = key
           onChange?.(result)
@@ -279,7 +452,10 @@ export function startCatalogSync({ connection, catalog, folders, resolveFile, ha
       if (!signal.aborted && error.message !== lastError) onError?.(error)
       lastError = error.message
     }
-    if (!signal.aborted) timer = setTimeout(() => { running = tick() }, pollMs)
+    if (!signal.aborted)
+      timer = setTimeout(() => {
+        running = tick()
+      }, pollMs)
   }
   running = tick()
   return {

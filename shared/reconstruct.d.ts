@@ -1,5 +1,15 @@
 import type {
-  ChangeOperation, ConsentKey, EntityRef, JsonValue, ReconstructionNeed, ReconstructionStatus, RouteAttempt, RouteId, RouteOutcome, RouteStatus, SourceInput,
+  ChangeOperation,
+  ConsentKey,
+  EntityRef,
+  JsonValue,
+  ReconstructionNeed,
+  ReconstructionStatus,
+  RouteAttempt,
+  RouteId,
+  RouteOutcome,
+  RouteStatus,
+  SourceInput,
 } from './catalog'
 import type { ProviderRelease } from './reconstruct-match'
 import type { SoundMatch } from './sound-match'
@@ -53,7 +63,13 @@ export type ReconstructionCluster = {
   previous?: { inputHash: string; policy: string; status: ReconstructionStatus; online: boolean; retry: boolean }
   cache?: { key: string; value?: JsonValue }[]
 }
-export type EmbeddedTags = { releaseId?: string; recordingId?: string; releaseGroupId?: string; compilation?: boolean; albumArtist?: string }
+export type EmbeddedTags = {
+  releaseId?: string
+  recordingId?: string
+  releaseGroupId?: string
+  compilation?: boolean
+  albumArtist?: string
+}
 // Throws an Error with code 'cache-miss', 'budget' or 'network' when it cannot answer.
 export type ReconstructionProvider = {
   release(id: string): Promise<ProviderRelease | undefined>
@@ -70,7 +86,14 @@ export type LadderTools = {
 }
 // Evidence names a stored observation, a registered source, or an observation of this result by its key.
 export type ProposedEvidence = { observationId?: string; sourceId?: string; observation?: string }
-export type ProposedChangeSet = { key: string; route: RouteId; operations: ChangeOperation[]; evidence: ProposedEvidence[]; dependsOn: string[]; summary: string }
+export type ProposedChangeSet = {
+  key: string
+  route: RouteId
+  operations: ChangeOperation[]
+  evidence: ProposedEvidence[]
+  dependsOn: string[]
+  summary: string
+}
 export type ProposedObservation = { key: string; sourceId: string; subject: EntityRef; field: string; value: JsonValue }
 export type LadderResult = {
   seed: string

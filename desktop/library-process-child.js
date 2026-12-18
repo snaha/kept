@@ -14,20 +14,27 @@ import { PlaybackGate } from './resource-policy.js'
 
 const LOW_PRIORITY = 10
 const parent = process.parentPort
-  ? { on: callback => process.parentPort.on('message', event => callback(event.data)), post: message => process.parentPort.postMessage(message) }
-  : { on: callback => process.on('message', callback), post: message => process.send(message) }
+  ? {
+      on: (callback) => process.parentPort.on('message', (event) => callback(event.data)),
+      post: (message) => process.parentPort.postMessage(message),
+    }
+  : { on: (callback) => process.on('message', callback), post: (message) => process.send(message) }
 
 // Background work yields to playback, which runs in the window's own processes.
-try { os.setPriority(0, LOW_PRIORITY) } catch { /* the priority stays as it was */ }
+try {
+  os.setPriority(0, LOW_PRIORITY)
+} catch {
+  /* the priority stays as it was */
+}
 
-const gate = new PlaybackGate({ sleep: ms => sleep(ms) })
+const gate = new PlaybackGate({ sleep: (ms) => sleep(ms) })
 const running = new Map()
 const handlers = new Map()
 
 // Deliberate lazy loading: a handler's heavy dependencies load only in the process that runs its class.
-const handlerOf = async module => {
+const handlerOf = async (module) => {
   let handler = handlers.get(module)
-  if (!handler) handlers.set(module, handler = (await import(module)).default)
+  if (!handler) handlers.set(module, (handler = (await import(module)).default))
   return handler
 }
 
@@ -37,8 +44,13 @@ async function run({ id, module, job }) {
   try {
     const handler = await handlerOf(module)
     const result = await handler({
-      payload: job.payload, checkpoint: job.checkpoint, attempts: job.attempts, signal: controller.signal,
-      save: data => { if (!controller.signal.aborted) parent.post({ type: 'checkpoint', id, data }) },
+      payload: job.payload,
+      checkpoint: job.checkpoint,
+      attempts: job.attempts,
+      signal: controller.signal,
+      save: (data) => {
+        if (!controller.signal.aborted) parent.post({ type: 'checkpoint', id, data })
+      },
       rest: () => gate.rest(controller.signal),
     })
     if (!controller.signal.aborted) parent.post({ type: 'done', id, result: result ?? {} })
@@ -49,7 +61,7 @@ async function run({ id, module, job }) {
   }
 }
 
-parent.on(message => {
+parent.on((message) => {
   if (message.type === 'run') void run(message)
   else if (message.type === 'abort') running.get(message.id)?.abort()
   else if (message.type === 'gate') gate.apply(message.snapshot)

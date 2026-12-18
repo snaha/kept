@@ -5,7 +5,11 @@ import { WorkerClient } from './worker-client.js'
 export class FeatureDatabase {
   constructor(file) {
     this.client = new WorkerClient(new URL('./feature-store-worker.js', import.meta.url), { file }, 'Feature database')
-    this.store = Object.freeze(Object.fromEntries(FEATURE_METHODS.map(method => [method, request => this.client.call(method, request)])))
+    this.store = Object.freeze(
+      Object.fromEntries(FEATURE_METHODS.map((method) => [method, (request) => this.client.call(method, request)])),
+    )
   }
-  close() { return this.client.close() }
+  close() {
+    return this.client.close()
+  }
 }

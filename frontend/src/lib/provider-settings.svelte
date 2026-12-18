@@ -7,31 +7,75 @@
   import { play, enqueue } from './player.svelte'
 
   let { provider = spotifyProvider }: { provider?: Provider } = $props()
-  const { state: session, bridge, connect, disconnect, cancel, findDevices, select, refresh, search } = untrack(() => provider)
+  const {
+    state: session,
+    bridge,
+    connect,
+    disconnect,
+    cancel,
+    findDevices,
+    select,
+    refresh,
+    search,
+  } = untrack(() => provider)
   const name = $derived(session.info.name)
   const legacy = $derived(provider.source === 'spotify')
-  let clientIdOverride = $state<string>(), query = $state('')
+  let clientIdOverride = $state<string>(),
+    query = $state('')
   const clientId = $derived(clientIdOverride ?? session.clientId)
-  $effect(() => { if (session.connected) clientIdOverride = undefined })
+  $effect(() => {
+    if (session.connected) clientIdOverride = undefined
+  })
   // The device list is ready before the picker opens: a native dropdown does not update while it is open.
-  $effect(() => { if (session.connected && session.info.devices) untrack(() => void findDevices()) })
+  $effect(() => {
+    if (session.connected && session.info.devices) untrack(() => void findDevices())
+  })
 </script>
 
 {#snippet ownClientId()}
-  <label class="setting-field"><span>Spotify client ID</span>
-    <input class="setting-input" type="text" value={clientId} oninput={event => { clientIdOverride = event.currentTarget.value }} spellcheck="false" autocomplete="off" placeholder="32 characters from your Spotify app" /></label>
-  <p class="setting-help">Create an app in the Spotify developer dashboard with the redirect URI http://127.0.0.1:8888/callback, then paste its client ID. Never the client secret.</p>
+  <label class="setting-field">
+    <span>Spotify client ID</span>
+    <input
+      class="setting-input"
+      type="text"
+      value={clientId}
+      oninput={(event) => {
+        clientIdOverride = event.currentTarget.value
+      }}
+      spellcheck="false"
+      autocomplete="off"
+      placeholder="32 characters from your Spotify app"
+    />
+  </label>
+  <p class="setting-help">
+    Create an app in the Spotify developer dashboard with the redirect URI http://127.0.0.1:8888/callback, then paste
+    its client ID. Never the client secret.
+  </p>
 {/snippet}
 
 {#if bridge()}
   <SettingGroup title={name} name={legacy ? 'spotify' : 'provider'}>
-    <SettingRow label="Play from {name}" state={session.connected ? (session.account ? `Signed in as ${session.account}.` : 'Connected') : undefined}
-      help={legacy ? 'Off until you sign in. Playback happens on your Spotify device and requires Spotify Premium. Kept retains track details in your queue and listening history after sign-out. Spotify tracks never feed Dig, similar albums or the assistant.' : 'The plugin handles playback. Signing out hides its library and keeps queue and history references.'}>
+    <SettingRow
+      label="Play from {name}"
+      state={session.connected ? (session.account ? `Signed in as ${session.account}.` : 'Connected') : undefined}
+      help={legacy
+        ? 'Off until you sign in. Playback happens on your Spotify device and requires Spotify Premium. Kept retains track details in your queue and listening history after sign-out. Spotify tracks never feed Dig, similar albums or the assistant.'
+        : 'The plugin handles playback. Signing out hides its library and keeps queue and history references.'}
+    >
       {#snippet control()}
-        {#if session.connected}<Button variant="outline" size="sm" disabled={session.busy} onclick={disconnect}>Sign out</Button>
+        {#if session.connected}<Button variant="outline" size="sm" disabled={session.busy} onclick={disconnect}>
+            Sign out
+          </Button>
         {:else}
           {#if session.connecting}<Button variant="ghost" size="sm" onclick={cancel}>Cancel</Button>{/if}
-          <Button variant="outline" size="sm" disabled={session.busy || (legacy && !clientId.trim())} onclick={() => connect(clientId)}>{session.connecting ? `Waiting for ${name}…` : `Connect ${name}`}</Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={session.busy || (legacy && !clientId.trim())}
+            onclick={() => connect(clientId)}
+          >
+            {session.connecting ? `Waiting for ${name}…` : `Connect ${name}`}
+          </Button>
         {/if}
       {/snippet}
       {#if legacy && !session.connected}
@@ -47,46 +91,100 @@
       {/if}
     </SettingRow>
     {#each session.settings as setting (setting.key)}
-      <SettingRow label={setting.label} help={setting.help} checked={setting.value} disabled={session.busy}
-        onchange={checked => provider.setSetting(setting.key, checked)} />
+      <SettingRow
+        label={setting.label}
+        help={setting.help}
+        checked={setting.value}
+        disabled={session.busy}
+        onchange={(checked) => provider.setSetting(setting.key, checked)}
+      />
     {/each}
     {#if session.connected}
-      <SettingRow label="{name} library" state={session.collectionCount === 1 ? '1 collection' : `${session.collectionCount} collections`} help="Collections appear in your library until you sign out.">
+      <SettingRow
+        label="{name} library"
+        state={session.collectionCount === 1 ? '1 collection' : `${session.collectionCount} collections`}
+        help="Collections appear in your library until you sign out."
+      >
         {#snippet control()}
-          <Button variant="outline" size="sm" disabled={session.refreshing || session.signingOut} onclick={refresh}>{session.refreshing ? 'Refreshing…' : 'Refresh library'}</Button>
+          <Button variant="outline" size="sm" disabled={session.refreshing || session.signingOut} onclick={refresh}>
+            {session.refreshing ? 'Refreshing…' : 'Refresh library'}
+          </Button>
         {/snippet}
         {#if session.libraryError}<p class="setting-error" role="alert">{session.libraryError}</p>{/if}
       </SettingRow>
       {#if session.info.devices}
-        <SettingRow label="Play on" help={session.deviceId ? undefined : 'Choose a playback device. If it is missing, start playback on it and choose Find devices.'}>
+        <SettingRow
+          label="Play on"
+          help={session.deviceId
+            ? undefined
+            : 'Choose a playback device. If it is missing, start playback on it and choose Find devices.'}
+        >
           {#snippet control()}
-            <select class="setting-input device" aria-label="Play on" value={session.deviceId} onchange={event => select(event.currentTarget.value)} disabled={session.busy}>
+            <select
+              class="setting-input device"
+              aria-label="Play on"
+              value={session.deviceId}
+              onchange={(event) => select(event.currentTarget.value)}
+              disabled={session.busy}
+            >
               <option value="" disabled>{session.deviceName || 'Choose a device'}</option>
-              {#each session.devices as device (device.id)}<option value={device.id}>{device.name} ({device.type})</option>{/each}
-              {#if session.deviceId && !session.devices.some(device => device.id === session.deviceId)}<option value={session.deviceId}>{session.deviceName}</option>{/if}
+              {#each session.devices as device (device.id)}<option value={device.id}>
+                  {device.name} ({device.type})
+                </option>{/each}
+              {#if session.deviceId && !session.devices.some((device) => device.id === session.deviceId)}<option
+                  value={session.deviceId}
+                >
+                  {session.deviceName}
+                </option>{/if}
             </select>
-            <Button variant="ghost" size="sm" disabled={session.findingDevices} onclick={findDevices}>{session.findingDevices ? 'Finding devices…' : 'Find devices'}</Button>
+            <Button variant="ghost" size="sm" disabled={session.findingDevices} onclick={findDevices}>
+              {session.findingDevices ? 'Finding devices…' : 'Find devices'}
+            </Button>
           {/snippet}
           {#if session.devicesError}<p class="setting-error" role="alert">{session.devicesError}</p>{/if}
         </SettingRow>
       {/if}
       <details class="setting">
         <summary>Playback diagnostics</summary>
-        <label><input type="checkbox" checked={session.tracing} onchange={event => provider.setTracing(event.currentTarget.checked)} /> Record recent playback events</label>
-        <p class="setting-help">Only timing, command numbers and playback events are kept in memory. Turn off to clear.</p>
+        <label>
+          <input
+            type="checkbox"
+            checked={session.tracing}
+            onchange={(event) => provider.setTracing(event.currentTarget.checked)}
+          /> Record recent playback events
+        </label>
+        <p class="setting-help">
+          Only timing, command numbers and playback events are kept in memory. Turn off to clear.
+        </p>
         {#if session.tracing}<pre>{session.timeline.join('\n')}</pre>{/if}
       </details>
       {#if session.info.search}
         <div class="setting">
-          <form class="search" onsubmit={event => { event.preventDefault(); if (query.trim()) void search(query) }}>
-            <input class="setting-input" type="search" aria-label="Search {name} tracks" placeholder="Search {name} tracks" bind:value={query} spellcheck="false" autocomplete="off" />
+          <form
+            class="search"
+            onsubmit={(event) => {
+              event.preventDefault()
+              if (query.trim()) void search(query)
+            }}
+          >
+            <input
+              class="setting-input"
+              type="search"
+              aria-label="Search {name} tracks"
+              placeholder="Search {name} tracks"
+              bind:value={query}
+              spellcheck="false"
+              autocomplete="off"
+            />
             <Button variant="outline" size="sm" type="submit" disabled={session.busy || !query.trim()}>Search</Button>
           </form>
           <ul class="results">
             {#each session.results as track (track.id)}
-              <li><span class="t">{track.title}<small>{track.artist}</small></span>
+              <li>
+                <span class="t">{track.title}<small>{track.artist}</small></span>
                 <Button variant="outline" size="sm" onclick={() => play([track])}>Play</Button>
-                <Button variant="outline" size="sm" onclick={() => enqueue([track])}>Queue</Button></li>
+                <Button variant="outline" size="sm" onclick={() => enqueue([track])}>Queue</Button>
+              </li>
             {/each}
           </ul>
         </div>
@@ -97,15 +195,63 @@
 {/if}
 
 <style>
-  pre { max-height: 12rem; overflow: auto; font-size: 12px; }
-  .device { width: 220px; }
-  .search { display: flex; align-items: center; gap: 8px; }
-  .results { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow: auto; }
-  .results:not(:empty) { margin-top: 8px; }
-  .results li { display: flex; align-items: center; gap: 8px; min-height: 44px; }
-  .t { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  small { color: var(--ui-text-muted); }
-  summary { width: fit-content; color: var(--ui-text-muted); font-size: 13px; cursor: pointer; }
-  summary:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 3px; }
-  @media (max-width: 600px) { .device { width: 100%; } }
+  pre {
+    max-height: 12rem;
+    overflow: auto;
+    font-size: 12px;
+  }
+  .device {
+    width: 220px;
+  }
+  .search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .results {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 240px;
+    overflow: auto;
+  }
+  .results:not(:empty) {
+    margin-top: 8px;
+  }
+  .results li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+  }
+  .t {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  small {
+    color: var(--ui-text-muted);
+  }
+  summary {
+    width: fit-content;
+    color: var(--ui-text-muted);
+    font-size: 13px;
+    cursor: pointer;
+  }
+  summary:focus-visible {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: 3px;
+  }
+  @media (max-width: 600px) {
+    .device {
+      width: 100%;
+    }
+  }
 </style>

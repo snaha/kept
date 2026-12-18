@@ -38,7 +38,10 @@ export async function loadActivity(older = false) {
     const target = Math.max(shown.length + added, ACTIVITY_PAGE) + (activity.loadingOlder ? ACTIVITY_PAGE : 0)
     const entries = append ? [...shown, ...page.entries] : [...page.entries]
     while (entries.length < Math.min(target, total)) {
-      const next = await bridge.activity({ offset: entries.length, limit: Math.min(ACTIVITY_PAGE, target - entries.length) })
+      const next = await bridge.activity({
+        offset: entries.length,
+        limit: Math.min(ACTIVITY_PAGE, target - entries.length),
+      })
       if (mine !== turn) return
       // A changing total invalidates offsets across these reads. Keep the last complete view.
       if (next.total !== total || !next.entries.length) throw new Error(LOAD_ERROR)
@@ -63,15 +66,17 @@ export function loadOlderActivity() {
  * With `operation`, only that part of the change is undone.
  */
 export async function undoActivity(id: string, operation?: number) {
-  const bridge = window.musicCatalog, entry = activity.entries.find(item => item.id === id)
-  const part = operation === undefined ? undefined : entry?.operations?.find(item => item.index === operation)
+  const bridge = window.musicCatalog,
+    entry = activity.entries.find((item) => item.id === id)
+  const part = operation === undefined ? undefined : entry?.operations?.find((item) => item.index === operation)
   if (!bridge || !entry || entry.undone || pendingUndo || (operation !== undefined && (!part || part.undone))) return
   const undo = Symbol()
   pendingUndo = undo
   turn++
   activity.error = ''
   const mark = (undone: boolean) => {
-    const shown = activity.entries.find(item => item.id === id), shownPart = shown?.operations?.find(item => item.index === operation)
+    const shown = activity.entries.find((item) => item.id === id),
+      shownPart = shown?.operations?.find((item) => item.index === operation)
     if (shownPart) shownPart.undone = undone
     else if (shown && operation === undefined) shown.undone = undone
   }
@@ -80,7 +85,9 @@ export async function undoActivity(id: string, operation?: number) {
   try {
     const result = await bridge.undo(operation === undefined ? { id } : { id, operations: [operation] })
     if (result.status === 'blocked') error = BLOCKED[result.reason]
-  } catch { error = UNDO_ERROR }
+  } catch {
+    error = UNDO_ERROR
+  }
   if (pendingUndo !== undo) return
   pendingUndo = undefined
   if (error) mark(false)

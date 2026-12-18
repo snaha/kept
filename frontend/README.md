@@ -95,3 +95,10 @@ installed executable. Application journeys continue to use `tests/agent/README.m
 The syntax baseline is Chromium 111, Firefox 114 and Safari 16.4. Queue popovers
 and Settings focus checks have capability fallbacks; Vite does not polyfill DOM
 APIs. See `../docs/core-reliability.md` for state ownership and provider contracts.
+
+## Formatting
+
+Run `pnpm --dir frontend format` from the repository root to format JavaScript,
+TypeScript and Svelte files in frontend, desktop, shared and scripts. The frontend
+check runs `format:check` on the same paths. Keep significant spaces between
+adjacent Svelte expressions explicit with `{' '}` so wrapping preserves the text.

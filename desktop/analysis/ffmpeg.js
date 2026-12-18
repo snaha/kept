@@ -7,7 +7,14 @@ import path from 'node:path'
 
 const EXECUTABLE = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
 const SYSTEM_FOLDERS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']
-const isExecutable = file => { try { accessSync(file, constants.X_OK); return true } catch { return false } }
+const isExecutable = (file) => {
+  try {
+    accessSync(file, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
 
 // packaged: app.isPackaged. resources: process.resourcesPath. desktop: the folder of main.js.
 // Returns { file, bundled } or undefined when there is no decoder.
@@ -16,9 +23,12 @@ export function resolveFfmpeg({ packaged, resources, desktop, env = process.env,
   if (exists(bundled)) return { file: bundled, bundled: true }
   if (packaged) return undefined
   const folders = [...(env.PATH ?? '').split(path.delimiter).filter(Boolean), ...SYSTEM_FOLDERS]
-  const system = [env.KEPT_FFMPEG, ...folders.map(folder => path.join(folder, EXECUTABLE))].find(file => file && exists(file))
+  const system = [env.KEPT_FFMPEG, ...folders.map((folder) => path.join(folder, EXECUTABLE))].find(
+    (file) => file && exists(file),
+  )
   return system ? { file: system, bundled: false } : undefined
 }
 
 // The models folder: next to the app when packaged, desktop/models in a checkout (scripts/fetch-openl3.mjs).
-export const resolveModelDir = ({ packaged, resources, desktop }) => (packaged ? path.join(resources, 'models') : path.join(desktop, 'models'))
+export const resolveModelDir = ({ packaged, resources, desktop }) =>
+  packaged ? path.join(resources, 'models') : path.join(desktop, 'models')

@@ -1,39 +1,52 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from 'svelte';
-  import { keyboardScope } from './keyboard';
-  import { isElementVisible } from './dom';
-  import Button from './ui/button.svelte';
-  import ProfileSettings from './ProfileSettings.svelte';
-  import LibraryFolders from './library-folders.svelte';
-  import { MediaQuery } from 'svelte/reactivity';
-  import SettingGroup from './setting-group.svelte';
-  import SettingRow from './setting-row.svelte';
-  import LookupToggle from './lookup-toggle.svelte';
-  import AssistantSettings from './assistant-settings.svelte';
+  import { onMount, tick, untrack } from 'svelte'
+  import { keyboardScope } from './keyboard'
+  import { isElementVisible } from './dom'
+  import Button from './ui/button.svelte'
+  import ProfileSettings from './ProfileSettings.svelte'
+  import LibraryFolders from './library-folders.svelte'
+  import { MediaQuery } from 'svelte/reactivity'
+  import SettingGroup from './setting-group.svelte'
+  import SettingRow from './setting-row.svelte'
+  import LookupToggle from './lookup-toggle.svelte'
+  import AssistantSettings from './assistant-settings.svelte'
   import PluginManager from './plugin-manager.svelte'
   import ProviderSettings from './provider-settings.svelte'
   import { installedProviders } from './providers.svelte'
-  import AnalysisSettings from './analysis-settings.svelte';
-  import { assistantAvailable } from './assistant.svelte';
-  import { consent, setLookupConsent } from './consent.svelte';
-  import ActivityPanel from './activity-panel.svelte';
-  import { activity, loadActivity, loadOlderActivity, undoActivity } from './activity.svelte';
-  import ThirdPartyNotices from './third-party-notices.svelte';
-  import { THIRD_PARTY_NOTICES } from './third-party';
-  import { desktop } from './desktop.svelte';
-  import { session } from './api.svelte';
-  import { catalogSource, setCatalogEnabled, type CatalogFallback } from './catalog-source.svelte';
-  import SoundSettings from './sound-settings.svelte';
-  import { library, setMode } from './library.svelte';
-  import { downloadPlaybackLog } from './playback-log';
-  import { bg, clearBackground, importBackground } from './background.svelte';
+  import AnalysisSettings from './analysis-settings.svelte'
+  import { assistantAvailable } from './assistant.svelte'
+  import { consent, setLookupConsent } from './consent.svelte'
+  import ActivityPanel from './activity-panel.svelte'
+  import { activity, loadActivity, loadOlderActivity, undoActivity } from './activity.svelte'
+  import ThirdPartyNotices from './third-party-notices.svelte'
+  import { THIRD_PARTY_NOTICES } from './third-party'
+  import { desktop } from './desktop.svelte'
+  import { session } from './api.svelte'
+  import { catalogSource, setCatalogEnabled, type CatalogFallback } from './catalog-source.svelte'
+  import SoundSettings from './sound-settings.svelte'
+  import { library, setMode } from './library.svelte'
+  import { downloadPlaybackLog } from './playback-log'
+  import { bg, clearBackground, importBackground } from './background.svelte'
 
-  let { coversOnly = $bindable(), motion = $bindable(), initialTab = '', onclose, onmanage }: { coversOnly: boolean; motion: boolean; initialTab?: string; onclose: () => void; onmanage?: () => void } = $props();
-  let dialog = $state<HTMLDialogElement>(null!);
-  let content = $state<HTMLDivElement>(null!);
-  let paste = $state(''), bad = $state(false);
-  let backgroundFile = $state<HTMLInputElement>(null!);
-  const manageOffered = $derived(Boolean(onmanage && window.musicCatalog?.openSongs));
+  let {
+    coversOnly = $bindable(),
+    motion = $bindable(),
+    initialTab = '',
+    onclose,
+    onmanage,
+  }: {
+    coversOnly: boolean
+    motion: boolean
+    initialTab?: string
+    onclose: () => void
+    onmanage?: () => void
+  } = $props()
+  let dialog = $state<HTMLDialogElement>(null!)
+  let content = $state<HTMLDivElement>(null!)
+  let paste = $state(''),
+    bad = $state(false)
+  let backgroundFile = $state<HTMLInputElement>(null!)
+  const manageOffered = $derived(Boolean(onmanage && window.musicCatalog?.openSongs))
   const tabs = $derived([
     // The folders and their metadata belong to the desktop app. A browser uses what the server has.
     ...(window.desktop || manageOffered || window.musicJobs ? [{ id: 'library', label: 'Library' }] : []),
@@ -44,22 +57,27 @@
     // The change ledger lives in the desktop library, so there is nothing to list in a browser.
     ...(window.musicCatalog ? [{ id: 'activity', label: 'Activity' }] : []),
     { id: 'about', label: 'About' },
-  ]);
+  ])
   // The width at which the sections move above the settings, as in the styles below.
-  const narrow = new MediaQuery('max-width: 720px');
+  const narrow = new MediaQuery('max-width: 720px')
   // What people come for first: their music where there is a library to set up, else how it looks.
-  const firstTab = () => [initialTab, 'library'].find(id => tabs.some(tab => tab.id === id)) ?? 'appearance';
-  let activeTab = $state(untrack(firstTab));
+  const firstTab = () => [initialTab, 'library'].find((id) => tabs.some((tab) => tab.id === id)) ?? 'appearance'
+  let activeTab = $state(untrack(firstTab))
   // The library's own catalog exists in the desktop app. Turning it on or off loads the library again, as the user asked.
-  const catalogOffered = typeof window.musicCatalog?.catalogAlbums === 'function';
+  const catalogOffered = typeof window.musicCatalog?.catalogAlbums === 'function'
   const CATALOG_STATUS: Record<CatalogFallback, string> = {
     // Nothing to say while the switch tells the truth.
-    '': '', off: '', unavailable: '',
-    empty: 'Nothing has been read yet, so the music server\'s list is shown for now.',
-    'catching-up': 'Your files are still being read, so the music server\'s list is shown for now.',
-    failed: 'Your library could not be read, so the music server\'s list is shown.',
-  };
-  function chooseCatalogSetting(enabled: boolean) { setCatalogEnabled(enabled); void setMode(library.mode); }
+    '': '',
+    off: '',
+    unavailable: '',
+    empty: "Nothing has been read yet, so the music server's list is shown for now.",
+    'catching-up': "Your files are still being read, so the music server's list is shown for now.",
+    failed: "Your library could not be read, so the music server's list is shown.",
+  }
+  function chooseCatalogSetting(enabled: boolean) {
+    setCatalogEnabled(enabled)
+    void setMode(library.mode)
+  }
   const ACTIVITY_REFRESH_DELAY_MS = 300
   $effect(() => {
     if (activeTab !== 'activity') return
@@ -94,74 +112,124 @@
   }
   // The Undo button that was pressed gives way to "Undone". Focus stays in the panel instead of falling out of it.
   async function undo(id: string, operation?: number) {
-    const done = undoActivity(id, operation);
-    await tick();
-    if (!dialog.contains(document.activeElement) || document.activeElement === document.body) content.focus({ preventScroll: true });
-    await done;
+    const done = undoActivity(id, operation)
+    await tick()
+    if (!dialog.contains(document.activeElement) || document.activeElement === document.body)
+      content.focus({ preventScroll: true })
+    await done
   }
 
   onMount(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    dialog.showModal();
-    document.getElementById(`settings-tab-${activeTab}`)?.focus({ preventScroll: true });
+    const previous = document.activeElement as HTMLElement | null
+    dialog.showModal()
+    document.getElementById(`settings-tab-${activeTab}`)?.focus({ preventScroll: true })
     return () => {
-      dialog.close();
-      const target = previous?.isConnected && !previous.closest('[inert]') ? previous : document.querySelector<HTMLElement>('[aria-label="Choose toolbar mode"]');
-      target?.focus({ preventScroll: true });
-    };
-  });
+      dialog.close()
+      const target =
+        previous?.isConnected && !previous.closest('[inert]')
+          ? previous
+          : document.querySelector<HTMLElement>('[aria-label="Choose toolbar mode"]')
+      target?.focus({ preventScroll: true })
+    }
+  })
 
   // a picked file, or SVG / CSS pasted from a generator (fffuel's "copy SVG" or eeencode output)
-  async function load(src: File | string) { bad = !(await importBackground(src)); if (!bad) paste = ''; }
+  async function load(src: File | string) {
+    bad = !(await importBackground(src))
+    if (!bad) paste = ''
+  }
 
-  function close() { dialog.close(); }
+  function close() {
+    dialog.close()
+  }
   function containFocus(event: KeyboardEvent) {
-    const controls = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex]:not([tabindex="-1"])')]
-      .filter(control => control.tabIndex >= 0 && isElementVisible(control) && !control.closest('[inert]'));
-    const first = controls[0], last = controls.at(-1);
-    if (!first || !last) return;
-    const active = document.activeElement;
+    const controls = [
+      ...dialog.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex]:not([tabindex="-1"])',
+      ),
+    ].filter((control) => control.tabIndex >= 0 && isElementVisible(control) && !control.closest('[inert]'))
+    const first = controls[0],
+      last = controls.at(-1)
+    if (!first || !last) return
+    const active = document.activeElement
     if (!dialog.contains(active) || (event.shiftKey ? active === first : active === last)) {
-      event.preventDefault();
-      (event.shiftKey ? last : first).focus({ preventScroll: true });
+      event.preventDefault()
+      ;(event.shiftKey ? last : first).focus({ preventScroll: true })
     }
   }
   function selectTab(id: string) {
-    if (activeTab === id) return;
-    activeTab = id;
-    content.scrollTop = 0;
+    if (activeTab === id) return
+    activeTab = id
+    content.scrollTop = 0
   }
   function tabKeys(event: KeyboardEvent) {
-    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const current = tabs.findIndex((tab) => tab.id === activeTab);
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (current + (event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1) + tabs.length) % tabs.length;
-    selectTab(tabs[next].id);
-    document.getElementById(`settings-tab-${tabs[next].id}`)?.focus();
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    event.stopPropagation()
+    const current = tabs.findIndex((tab) => tab.id === activeTab)
+    const next =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? tabs.length - 1
+          : (current + (event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1) + tabs.length) % tabs.length
+    selectTab(tabs[next].id)
+    document.getElementById(`settings-tab-${tabs[next].id}`)?.focus()
   }
 </script>
 
 <!-- For the few who need it: under Advanced with the music sources, or on its own while those are not known. -->
 {#snippet albumChoice()}
-  <SettingRow label="Browse albums as Kept identified them" state={catalogSource.enabled ? CATALOG_STATUS[catalogSource.fallback] : ''} checked={catalogSource.enabled} onchange={chooseCatalogSetting}
+  <SettingRow
+    label="Browse albums as Kept identified them"
+    state={catalogSource.enabled ? CATALOG_STATUS[catalogSource.fallback] : ''}
+    checked={catalogSource.enabled}
+    onchange={chooseCatalogSetting}
     help="Off shows the music server's own list."
-    details="Albums follow your files, so they keep their tags when the music server renames them, and corrections can be undone." />
+    details="Albums follow your files, so they keep their tags when the music server renames them, and corrections can be undone."
+  />
 {/snippet}
 
-<dialog bind:this={dialog} class="settings-dialog" aria-labelledby="settings-title" onkeydown={(event) => {
-  if (event.defaultPrevented) return;
-  if (event.key === 'Tab') containFocus(event);
-  if (event.key === 'Escape' && dialog.querySelector('[role="combobox"][aria-expanded="true"]')) return;
-  event.stopPropagation();
-  if (event.key === 'Escape') { event.preventDefault(); close(); }
-}} onclick={(event) => { if (event.target === dialog) close(); }} onclose={onclose}>
+<dialog
+  bind:this={dialog}
+  class="settings-dialog"
+  aria-labelledby="settings-title"
+  onkeydown={(event) => {
+    if (event.defaultPrevented) return
+    if (event.key === 'Tab') containFocus(event)
+    if (event.key === 'Escape' && dialog.querySelector('[role="combobox"][aria-expanded="true"]')) return
+    event.stopPropagation()
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      close()
+    }
+  }}
+  onclick={(event) => {
+    if (event.target === dialog) close()
+  }}
+  {onclose}
+>
   <div class="frame">
     <div class="rail">
       <h1 id="settings-title">Settings</h1>
-      <div class="tabs" role="tablist" aria-label="Settings categories" aria-orientation={narrow.current ? 'horizontal' : 'vertical'} use:keyboardScope={tabKeys}>
+      <div
+        class="tabs"
+        role="tablist"
+        aria-label="Settings categories"
+        aria-orientation={narrow.current ? 'horizontal' : 'vertical'}
+        use:keyboardScope={tabKeys}
+      >
         {#each tabs as tab (tab.id)}
-          <button id="settings-tab-{tab.id}" role="tab" aria-selected={activeTab === tab.id} aria-controls="settings-panel" tabindex={activeTab === tab.id ? 0 : -1} onclick={() => selectTab(tab.id)}>{tab.label}</button>
+          <button
+            id="settings-tab-{tab.id}"
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            aria-controls="settings-panel"
+            tabindex={activeTab === tab.id ? 0 : -1}
+            onclick={() => selectTab(tab.id)}
+          >
+            {tab.label}
+          </button>
         {/each}
       </div>
     </div>
@@ -169,15 +237,25 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
     </button>
     <div class="pane">
-      <h2>{tabs.find(tab => tab.id === activeTab)?.label}</h2>
-      <div bind:this={content} id="settings-panel" class="content" role="tabpanel" aria-labelledby="settings-tab-{activeTab}" tabindex="0">
+      <h2>{tabs.find((tab) => tab.id === activeTab)?.label}</h2>
+      <div
+        bind:this={content}
+        id="settings-panel"
+        class="content"
+        role="tabpanel"
+        aria-labelledby="settings-tab-{activeTab}"
+        tabindex="0"
+      >
         {#if activeTab === 'library'}
           {#if window.desktop}<LibraryFolders advanced={catalogOffered ? albumChoice : undefined} />{/if}
           {#if manageOffered || (catalogOffered && !desktop.status)}
             <SettingGroup title="Songs & albums">
               {#if manageOffered}
-                <SettingRow label="Song information" help="Find and fix missing details. Your music files are never modified."
-                  details="See every song with its metadata, and correct one song or many at once. Changes are listed in Activity, where you can undo them.">
+                <SettingRow
+                  label="Song information"
+                  help="Find and fix missing details. Your music files are never modified."
+                  details="See every song with its metadata, and correct one song or many at once. Changes are listed in Activity, where you can undo them."
+                >
                   {#snippet control()}<Button size="sm" onclick={() => onmanage?.()}>Manage library</Button>{/snippet}
                 </SettingRow>
               {/if}
@@ -214,8 +292,13 @@
           <ProfileSettings portalTarget={dialog} />
           <SettingGroup title="Help and licences">
             <SettingRow label="Server" help={session.base} />
-            <SettingRow label="Playback diagnostics" help="The last 100 playback events stay on this device. Includes track IDs and playback state, without credentials or account details.">
-              {#snippet control()}<Button variant="outline" size="sm" onclick={downloadPlaybackLog}>Download playback log</Button>{/snippet}
+            <SettingRow
+              label="Playback diagnostics"
+              help="The last 100 playback events stay on this device. Includes track IDs and playback state, without credentials or account details."
+            >
+              {#snippet control()}<Button variant="outline" size="sm" onclick={downloadPlaybackLog}>
+                  Download playback log
+                </Button>{/snippet}
             </SettingRow>
             <details class="setting-disclosure licences">
               <summary>Third-party licences</summary>
@@ -224,24 +307,68 @@
           </SettingGroup>
         {:else}
           <SettingGroup>
-            <SettingRow label="Only show albums with cover" checked={coversOnly} onchange={checked => (coversOnly = checked)} />
-            <SettingRow label="Motion" help="The covers drift slightly as the pointer moves." checked={motion} onchange={checked => (motion = checked)} />
-            {#if window.desktop}<SettingRow label="Native window frame" help="Show your system's title bar around Kept." checked={desktop.status?.frame ?? true} onchange={checked => void window.desktop!.setFrame(checked)} />{/if}
+            <SettingRow
+              label="Only show albums with cover"
+              checked={coversOnly}
+              onchange={(checked) => (coversOnly = checked)}
+            />
+            <SettingRow
+              label="Motion"
+              help="The covers drift slightly as the pointer moves."
+              checked={motion}
+              onchange={(checked) => (motion = checked)}
+            />
+            {#if window.desktop}<SettingRow
+                label="Native window frame"
+                help="Show your system's title bar around Kept."
+                checked={desktop.status?.frame ?? true}
+                onchange={(checked) => void window.desktop!.setFrame(checked)}
+              />{/if}
           </SettingGroup>
           <SettingGroup title="Background">
-            <SettingRow label="Custom image" help="An SVG, PNG, JPEG or WebP image, or SVG or CSS copied from a generator.">
+            <SettingRow
+              label="Custom image"
+              help="An SVG, PNG, JPEG or WebP image, or SVG or CSS copied from a generator."
+            >
               {#snippet control()}
                 {#if bg.custom}<Button variant="ghost" size="sm" onclick={clearBackground}>Clear</Button>{/if}
                 <Button variant="outline" size="sm" onclick={() => backgroundFile.click()}>Choose file</Button>
               {/snippet}
               <div class="setting-more">
-                <input bind:this={backgroundFile} hidden type="file" accept="image/svg+xml,image/png,image/jpeg,image/webp" onchange={(event) => { const file = event.currentTarget.files?.[0]; if (file) load(file); event.currentTarget.value = ''; }} />
-                <input class="setting-input" type="text" aria-label="Paste SVG or CSS background" placeholder="Or paste SVG / CSS" bind:value={paste} spellcheck="false" onchange={() => paste.trim() && load(paste)} />
+                <input
+                  bind:this={backgroundFile}
+                  hidden
+                  type="file"
+                  accept="image/svg+xml,image/png,image/jpeg,image/webp"
+                  onchange={(event) => {
+                    const file = event.currentTarget.files?.[0]
+                    if (file) load(file)
+                    event.currentTarget.value = ''
+                  }}
+                />
+                <input
+                  class="setting-input"
+                  type="text"
+                  aria-label="Paste SVG or CSS background"
+                  placeholder="Or paste SVG / CSS"
+                  bind:value={paste}
+                  spellcheck="false"
+                  onchange={() => paste.trim() && load(paste)}
+                />
               </div>
               {#if bad}<p class="setting-error" role="alert">Choose an SVG, PNG, JPEG or WebP image.</p>{/if}
             </SettingRow>
-            <SettingRow label="Tile the image" checked={bg.tile} disabled={bg.material !== 'custom' && bg.material !== 'noise'} onchange={checked => (bg.tile = checked)} />
-            <SettingRow label="Scroll with the covers" checked={bg.scroll} onchange={checked => (bg.scroll = checked)} />
+            <SettingRow
+              label="Tile the image"
+              checked={bg.tile}
+              disabled={bg.material !== 'custom' && bg.material !== 'noise'}
+              onchange={(checked) => (bg.tile = checked)}
+            />
+            <SettingRow
+              label="Scroll with the covers"
+              checked={bg.scroll}
+              onchange={(checked) => (bg.scroll = checked)}
+            />
           </SettingGroup>
         {/if}
       </div>
@@ -265,38 +392,194 @@
     overflow: visible;
     font: 14px/20px var(--ui-font);
   }
-  .settings-dialog::backdrop { background: #08080db8; }
-  .frame { position: relative; display: flex; height: 100%; overflow: hidden; border-radius: inherit; }
-  .rail { display: flex; flex: 0 0 176px; flex-direction: column; gap: 14px; box-sizing: border-box; padding: 18px 10px; border-right: 1px solid var(--ui-border); background: color-mix(in srgb, var(--ui-muted) 32%, var(--ui-surface)); }
-  h1 { margin: 0; padding: 0 10px; font-size: 18px; line-height: 24px; font-weight: 650; letter-spacing: -.02em; }
-  .tabs { display: flex; flex-direction: column; gap: 2px; }
-  .tabs button { min-height: 34px; padding: 0 10px; border: 0; border-radius: var(--ui-radius); background: transparent; color: var(--ui-text-muted); font: inherit; text-align: left; cursor: pointer; }
-  .tabs button:hover { color: var(--ui-text); background: color-mix(in srgb, var(--ui-muted) 60%, transparent); }
-  .tabs button[aria-selected="true"] { color: var(--ui-text); background: var(--ui-muted); font-weight: 600; }
-  .pane { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
-  h2 { flex-shrink: 0; margin: 0; padding: 18px 64px 10px 24px; font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: -.015em; }
-  .close { position: absolute; top: 12px; right: 14px; z-index: 1; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--ui-radius); background: transparent; color: var(--ui-text-muted); cursor: pointer; }
-  .close:hover { background: var(--ui-muted); color: var(--ui-text); }
-  .close svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-  .close:focus-visible, .tabs button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
-  .content { display: flex; flex: 1; flex-direction: column; gap: 20px; min-height: 0; box-sizing: border-box; padding: 4px 12px 20px 24px; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--ui-border) var(--ui-surface); scroll-padding-block: 18px; }
-  .content:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
-  .content > :global(*) { flex-shrink: 0; }
+  .settings-dialog::backdrop {
+    background: #08080db8;
+  }
+  .frame {
+    position: relative;
+    display: flex;
+    height: 100%;
+    overflow: hidden;
+    border-radius: inherit;
+  }
+  .rail {
+    display: flex;
+    flex: 0 0 176px;
+    flex-direction: column;
+    gap: 14px;
+    box-sizing: border-box;
+    padding: 18px 10px;
+    border-right: 1px solid var(--ui-border);
+    background: color-mix(in srgb, var(--ui-muted) 32%, var(--ui-surface));
+  }
+  h1 {
+    margin: 0;
+    padding: 0 10px;
+    font-size: 18px;
+    line-height: 24px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+  }
+  .tabs {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .tabs button {
+    min-height: 34px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--ui-radius);
+    background: transparent;
+    color: var(--ui-text-muted);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .tabs button:hover {
+    color: var(--ui-text);
+    background: color-mix(in srgb, var(--ui-muted) 60%, transparent);
+  }
+  .tabs button[aria-selected='true'] {
+    color: var(--ui-text);
+    background: var(--ui-muted);
+    font-weight: 600;
+  }
+  .pane {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  h2 {
+    flex-shrink: 0;
+    margin: 0;
+    padding: 18px 64px 10px 24px;
+    font-size: 16px;
+    line-height: 24px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+  .close {
+    position: absolute;
+    top: 12px;
+    right: 14px;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--ui-radius);
+    background: transparent;
+    color: var(--ui-text-muted);
+    cursor: pointer;
+  }
+  .close:hover {
+    background: var(--ui-muted);
+    color: var(--ui-text);
+  }
+  .close svg {
+    width: 19px;
+    height: 19px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+  }
+  .close:focus-visible,
+  .tabs button:focus-visible {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: -2px;
+  }
+  .content {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 20px;
+    min-height: 0;
+    box-sizing: border-box;
+    padding: 4px 12px 20px 24px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: var(--ui-border) var(--ui-surface);
+    scroll-padding-block: 18px;
+  }
+  .content:focus-visible {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: -2px;
+  }
+  .content > :global(*) {
+    flex-shrink: 0;
+  }
   /* Settings are read, not glanced at: their quiet text is brighter than elsewhere. */
-  .content { --ui-text-muted: color-mix(in srgb, var(--ui-text) 86%, var(--ui-surface)); }
-  .activity-pagination { overflow-anchor: none }
+  .content {
+    --ui-text-muted: color-mix(in srgb, var(--ui-text) 86%, var(--ui-surface));
+  }
+  .activity-pagination {
+    overflow-anchor: none;
+  }
   /* The sections move above the settings. */
   @media (max-width: 720px) {
-    .settings-dialog { width: calc(100vw - 20px); height: min(680px, calc(100dvh - 20px)); }
-    .frame { flex-direction: column; }
-    .rail { flex: none; gap: 8px; padding: 14px 8px 0; border-right: 0; border-bottom: 1px solid var(--ui-border); }
-    .tabs { flex-direction: row; gap: 0; }
-    .tabs button { position: relative; flex: 1 1 auto; min-height: 44px; padding: 0 4px; text-align: center; }
-    .tabs button[aria-selected="true"] { background: transparent; }
-    .tabs button[aria-selected="true"]::after { position: absolute; right: 6px; bottom: -1px; left: 6px; height: 2px; background: var(--ui-accent); content: ''; }
-    .close { top: 4px; right: 4px; width: 44px; height: 44px; }
+    .settings-dialog {
+      width: calc(100vw - 20px);
+      height: min(680px, calc(100dvh - 20px));
+    }
+    .frame {
+      flex-direction: column;
+    }
+    .rail {
+      flex: none;
+      gap: 8px;
+      padding: 14px 8px 0;
+      border-right: 0;
+      border-bottom: 1px solid var(--ui-border);
+    }
+    .tabs {
+      flex-direction: row;
+      gap: 0;
+    }
+    .tabs button {
+      position: relative;
+      flex: 1 1 auto;
+      min-height: 44px;
+      padding: 0 4px;
+      text-align: center;
+    }
+    .tabs button[aria-selected='true'] {
+      background: transparent;
+    }
+    .tabs button[aria-selected='true']::after {
+      position: absolute;
+      right: 6px;
+      bottom: -1px;
+      left: 6px;
+      height: 2px;
+      background: var(--ui-accent);
+      content: '';
+    }
+    .close {
+      top: 4px;
+      right: 4px;
+      width: 44px;
+      height: 44px;
+    }
     /* The selected section says the same right above. */
-    h2 { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-    .content { padding: 14px 8px 20px 16px; }
+    h2 {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .content {
+      padding: 14px 8px 20px 16px;
+    }
   }
 </style>

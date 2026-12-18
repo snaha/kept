@@ -3,18 +3,42 @@ import { render, cleanup } from 'vitest-browser-svelte'
 import { tick } from 'svelte'
 import AnalysisSettings from './analysis-settings.svelte'
 import JobsStatus from './jobs-status.svelte'
-import { jobs, loadCoverage, setAnalysisHidden, type AnalysisCoverage, type JobsBridge, type JobsStatus as Status } from './jobs.svelte'
+import {
+  jobs,
+  loadCoverage,
+  setAnalysisHidden,
+  type AnalysisCoverage,
+  type JobsBridge,
+  type JobsStatus as Status,
+} from './jobs.svelte'
 
-const RUNNING: Status = { mode: 'idle', classes: { analyse: { queued: 6, running: 1, done: 3, failed: 0 } }, paused: [] }
+const RUNNING: Status = {
+  mode: 'idle',
+  classes: { analyse: { queued: 6, running: 1, done: 3, failed: 0 } },
+  paused: [],
+}
 const PAUSED: Status = { ...RUNNING, paused: ['analyse'] }
-const COVERAGE: AnalysisCoverage = { tracks: 40, analysed: 30, unreadable: 1, unavailable: 2, waiting: 7, refused: 5, ready: true }
+const COVERAGE: AnalysisCoverage = {
+  tracks: 40,
+  analysed: 30,
+  unreadable: 1,
+  unavailable: 2,
+  waiting: 7,
+  refused: 5,
+  ready: true,
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>(done => { resolve = done })
+  const promise = new Promise<T>((done) => {
+    resolve = done
+  })
   return { promise, resolve }
 }
-const button = (name: string) => [...document.querySelectorAll('button')].find(item => (item.getAttribute('aria-label') ?? item.textContent?.trim()) === name)
+const button = (name: string) =>
+  [...document.querySelectorAll('button')].find(
+    (item) => (item.getAttribute('aria-label') ?? item.textContent?.trim()) === name,
+  )
 const text = () => document.body.textContent ?? ''
 
 let bridge: { [K in keyof JobsBridge]: ReturnType<typeof vi.fn> }
@@ -22,7 +46,9 @@ beforeEach(() => {
   setAnalysisHidden(false)
   Object.assign(jobs, { status: RUNNING, coverage: undefined, busy: false, error: '', pauseError: '' })
   bridge = {
-    reportPlayback: vi.fn(), status: vi.fn(async () => jobs.status), onChange: vi.fn(() => () => {}),
+    reportPlayback: vi.fn(),
+    status: vi.fn(async () => jobs.status),
+    onChange: vi.fn(() => () => {}),
     analysisCoverage: vi.fn(async () => COVERAGE),
     pauseAnalysis: vi.fn(async (paused: boolean) => (paused ? PAUSED : RUNNING)),
     restartAnalysis: vi.fn(async () => ({ ...COVERAGE, analysed: 0, waiting: 37 })),
@@ -49,7 +75,9 @@ test('the bottom line says Analyzing, pauses and resumes, and hides until Settin
   button('Hide analysis progress')!.click()
   await tick()
   expect(button('Pause analysis')).toBeUndefined()
-  expect(document.querySelector('[role="status"]')?.textContent).toContain('Analysis progress hidden. To show it again, open Settings and choose Library.')
+  expect(document.querySelector('[role="status"]')?.textContent).toContain(
+    'Analysis progress hidden. To show it again, open Settings and choose Library.',
+  )
   expect(jobs.analysisHidden).toBe(true)
   cleanup()
   render(AnalysisSettings)
@@ -70,13 +98,18 @@ test('the analysis settings mention Spotify only when this profile has it', asyn
   try {
     render(AnalysisSettings)
     await vi.waitFor(() => expect(text()).toContain('Spotify tracks are never analyzed.'))
-  } finally { delete window.musicSpotify }
+  } finally {
+    delete window.musicSpotify
+  }
 })
 
 test('a failed pause is announced at the bottom line and keeps focus for retry', async () => {
   const response = deferred<void>()
   const message = 'Fixture pause write failure'
-  bridge.pauseAnalysis.mockImplementationOnce(async () => { await response.promise; throw new Error(message) })
+  bridge.pauseAnalysis.mockImplementationOnce(async () => {
+    await response.promise
+    throw new Error(message)
+  })
   render(JobsStatus)
   const pause = button('Pause analysis')!
   pause.focus()
@@ -99,14 +132,25 @@ test('Settings shows how much of the collection is analyzed and why the rest is 
   await vi.waitFor(() => expect(text()).toContain('30 of 40 tracks analyzed (75%)'))
   const meter = document.querySelector('[role="progressbar"]')!
   expect([meter.getAttribute('aria-valuenow'), meter.getAttribute('aria-valuemax')]).toEqual(['30', '40'])
-  for (const line of ['7 tracks still to analyze', '1 track could not be read', '2 tracks not found right now', '5 tracks from sources that do not allow analysis']) expect(text()).toContain(line)
+  for (const line of [
+    '7 tracks still to analyze',
+    '1 track could not be read',
+    '2 tracks not found right now',
+    '5 tracks from sources that do not allow analysis',
+  ])
+    expect(text()).toContain(line)
   expect(text()).toContain('Analyzing.')
   // The summary is always there, the reasons open on request and close again.
-  const explain = document.querySelector<HTMLButtonElement>('.setting-explain')!, reasons = document.getElementById(explain.getAttribute('aria-controls')!)!
+  const explain = document.querySelector<HTMLButtonElement>('.setting-explain')!,
+    reasons = document.getElementById(explain.getAttribute('aria-controls')!)!
   expect([reasons.hidden, explain.getAttribute('aria-expanded')]).toEqual([true, 'false'])
   explain.click()
   await tick()
-  expect([reasons.hidden, explain.getAttribute('aria-expanded'), reasons.textContent?.includes('7 tracks still to analyze')]).toEqual([false, 'true', true])
+  expect([
+    reasons.hidden,
+    explain.getAttribute('aria-expanded'),
+    reasons.textContent?.includes('7 tracks still to analyze'),
+  ]).toEqual([false, 'true', true])
   explain.click()
   await tick()
   expect(reasons.hidden).toBe(true)

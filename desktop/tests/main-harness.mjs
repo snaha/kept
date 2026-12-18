@@ -1,53 +1,104 @@
 import { createHash } from 'node:crypto'
-import { EventEmitter } from 'node:events';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { build } from 'esbuild';
+import { EventEmitter } from 'node:events'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { build } from 'esbuild'
 import { newControlSecret } from '../profiles.js'
 
 export async function until(predicate, message) {
-  const deadline = Date.now() + 2000;
+  const deadline = Date.now() + 2000
   while (!predicate()) {
-    if (Date.now() > deadline) throw new Error(message);
-    await new Promise(setImmediate);
+    if (Date.now() > deadline) throw new Error(message)
+    await new Promise(setImmediate)
   }
 }
 
 // Run the real main entrypoint with fake OS windows/children, but real HTTP ports
 // and credential files. Keep every file and resource inside this temporary fixture.
-export async function mainHarness({ setupComplete = false, musicFolders = [], migrationError, launchFailure, spotifyClientId, analysisSettings, features } = {}) {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'music-main-'));
-  if (features !== undefined) { await mkdir(path.join(directory, 'profile'), { recursive: true }); await writeFile(path.join(directory, 'profile', 'features.json'), JSON.stringify(features)); }
-  if (analysisSettings !== undefined) { mkdirSync(path.join(directory, 'profile'), { recursive: true }); writeFileSync(path.join(directory, 'profile', 'analysis.json'), JSON.stringify(analysisSettings)); }
-  const key = crypto.randomUUID();
+export async function mainHarness({
+  setupComplete = false,
+  musicFolders = [],
+  migrationError,
+  launchFailure,
+  spotifyClientId,
+  analysisSettings,
+  features,
+} = {}) {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'music-main-'))
+  if (features !== undefined) {
+    await mkdir(path.join(directory, 'profile'), { recursive: true })
+    await writeFile(path.join(directory, 'profile', 'features.json'), JSON.stringify(features))
+  }
+  if (analysisSettings !== undefined) {
+    mkdirSync(path.join(directory, 'profile'), { recursive: true })
+    writeFileSync(path.join(directory, 'profile', 'analysis.json'), JSON.stringify(analysisSettings))
+  }
+  const key = crypto.randomUUID()
   const state = {
-    directory, trace: [], windows: [], handlers: new Map(), children: [], databases: [], catalogs: [],
-    config: { setupComplete, musicFolders, musicFolder: '', source: 'empty' }, listeners: new Map(), songSources: {},
-    profile: { name: 'review', root: directory, directory: path.join(directory, 'profile'), existingDirectory: path.join(directory, 'normal'), existing: false, portable: true },
-    app: new EventEmitter(), migrationError, saveError: undefined, paths: {}, launchFailure, pauses: [], restarts: 0, newControlSecret,
-  };
-  state.migration = new Promise(resolve => { state.finishMigration = resolve; });
-  Object.assign(state.app, {
-    setName(name) { state.appName = name },
-    getVersion: () => 'test', getPath: name => name === 'music' ? path.join(directory, 'Music') : directory,
-    setPath(name, value) { state.paths[name] = value }, requestSingleInstanceLock: () => true, whenReady: async () => {}, isReady: () => true,
-    quit() {
-      const event = { prevented: false, preventDefault() { this.prevented = true; } };
-      state.app.emit('before-quit', event);
-      if (!event.prevented) state.stopped = true;
+    directory,
+    trace: [],
+    windows: [],
+    handlers: new Map(),
+    children: [],
+    databases: [],
+    catalogs: [],
+    config: { setupComplete, musicFolders, musicFolder: '', source: 'empty' },
+    listeners: new Map(),
+    songSources: {},
+    profile: {
+      name: 'review',
+      root: directory,
+      directory: path.join(directory, 'profile'),
+      existingDirectory: path.join(directory, 'normal'),
+      existing: false,
+      portable: true,
     },
-  });
+    app: new EventEmitter(),
+    migrationError,
+    saveError: undefined,
+    paths: {},
+    launchFailure,
+    pauses: [],
+    restarts: 0,
+    newControlSecret,
+  }
+  state.migration = new Promise((resolve) => {
+    state.finishMigration = resolve
+  })
+  Object.assign(state.app, {
+    setName(name) {
+      state.appName = name
+    },
+    getVersion: () => 'test',
+    getPath: (name) => (name === 'music' ? path.join(directory, 'Music') : directory),
+    setPath(name, value) {
+      state.paths[name] = value
+    },
+    requestSingleInstanceLock: () => true,
+    whenReady: async () => {},
+    isReady: () => true,
+    quit() {
+      const event = {
+        prevented: false,
+        preventDefault() {
+          this.prevented = true
+        },
+      }
+      state.app.emit('before-quit', event)
+      if (!event.prevented) state.stopped = true
+    },
+  })
   state.event = (url = 'app://music/') => {
-    const frame = { url };
-    return { senderFrame: frame, sender: { mainFrame: frame } };
-  };
-  state.invoke = (name, ...args) => state.handlers.get(`desktop:${name}`)(state.event(), ...args);
-  const fixtures = globalThis.__musicMainFixtures ??= new Map();
-  fixtures.set(key, state);
-  const access = `const state = globalThis.__musicMainFixtures.get(${JSON.stringify(key)});`;
+    const frame = { url }
+    return { senderFrame: frame, sender: { mainFrame: frame } }
+  }
+  state.invoke = (name, ...args) => state.handlers.get(`desktop:${name}`)(state.event(), ...args)
+  const fixtures = (globalThis.__musicMainFixtures ??= new Map())
+  fixtures.set(key, state)
+  const access = `const state = globalThis.__musicMainFixtures.get(${JSON.stringify(key)});`
   if (spotifyClientId) {
     state.spotifyConfig = Promise.withResolvers()
     const root = path.join(state.profile.directory, 'adapters', 'spotify')
@@ -155,32 +206,66 @@ export async function mainHarness({ setupComplete = false, musicFolders = [], mi
         return child;
       }
     `,
-  };
-  const mapping = { electron: 'electron', './profiles.js': 'profiles', './storage-migration.js': 'migration', './music-database.js': 'database', './catalog-database.js': 'catalog', './library-service.js': 'library', 'node:child_process': 'child' };
+  }
+  const mapping = {
+    electron: 'electron',
+    './profiles.js': 'profiles',
+    './storage-migration.js': 'migration',
+    './music-database.js': 'database',
+    './catalog-database.js': 'catalog',
+    './library-service.js': 'library',
+    'node:child_process': 'child',
+  }
   const dispose = async () => {
-    state.spotifyConfig?.resolve();
-    state.finishMigration();
-    state.app.quit();
-    await until(() => state.stopped, 'Main fixture did not finish shutting down');
-    fixtures.delete(key);
-    await rm(directory, { recursive: true, force: true });
-  };
+    state.spotifyConfig?.resolve()
+    state.finishMigration()
+    state.app.quit()
+    await until(() => state.stopped, 'Main fixture did not finish shutting down')
+    fixtures.delete(key)
+    await rm(directory, { recursive: true, force: true })
+  }
   try {
-    await mkdir(path.join(directory, 'dist'));
-    await writeFile(path.join(directory, 'dist/index.html'), '<!doctype html><title>Fixture</title>');
-    const outfile = path.join(directory, 'main.mjs');
+    await mkdir(path.join(directory, 'dist'))
+    await writeFile(path.join(directory, 'dist/index.html'), '<!doctype html><title>Fixture</title>')
+    const outfile = path.join(directory, 'main.mjs')
     await build({
-      entryPoints: [new URL('../main.js', import.meta.url).pathname], outfile,
-      bundle: true, platform: 'node', format: 'esm', logLevel: 'silent',
+      entryPoints: [new URL('../main.js', import.meta.url).pathname],
+      outfile,
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      logLevel: 'silent',
       // ws is CommonJS and requires node builtins at load; an ESM bundle has no require of its own
-      banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
-      plugins: [{ name: 'main-fixture', setup(builder) {
-        builder.onResolve({ filter: /^(electron|node:child_process|\.\/(profiles|storage-migration|music-database|catalog-database|library-service)\.js)$/ }, ({ path: name }) => ({ path: mapping[name], namespace: 'fixture' }));
-        builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path: name }) => ({ contents: mocks[name], loader: 'js' }));
-      } }],
-    });
-    await import(pathToFileURL(outfile).href);
-    await until(() => state.trace.some(([event]) => event === 'migrate') || state.fatal, 'Main fixture did not reach storage migration');
-    return { state, dispose };
-  } catch (error) { await dispose(); throw error; }
+      banner: {
+        js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
+      },
+      plugins: [
+        {
+          name: 'main-fixture',
+          setup(builder) {
+            builder.onResolve(
+              {
+                filter:
+                  /^(electron|node:child_process|\.\/(profiles|storage-migration|music-database|catalog-database|library-service)\.js)$/,
+              },
+              ({ path: name }) => ({ path: mapping[name], namespace: 'fixture' }),
+            )
+            builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path: name }) => ({
+              contents: mocks[name],
+              loader: 'js',
+            }))
+          },
+        },
+      ],
+    })
+    await import(pathToFileURL(outfile).href)
+    await until(
+      () => state.trace.some(([event]) => event === 'migrate') || state.fatal,
+      'Main fixture did not reach storage migration',
+    )
+    return { state, dispose }
+  } catch (error) {
+    await dispose()
+    throw error
+  }
 }

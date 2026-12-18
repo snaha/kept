@@ -9,17 +9,47 @@ import { runCatalogContractSuite } from '../shared/catalog-contract-suite.js'
 import { CatalogDatabase } from './catalog-database.js'
 import { CATALOG_SCHEMA_VERSION, CatalogStore } from './catalog-store.js'
 
-const T1 = 1000, T2 = 2000
+const T1 = 1000,
+  T2 = 2000
 const SIZE = 4096
 const ENERGY = 80
 const SUGGESTION_ALBUM_SCHEMA = 7 // before the suggestions kept their album
 const FUTURE_VERSION = CATALOG_SCHEMA_VERSION + 1
 const LEGACY_LOCATION_SCHEMA = 4
 const temporary = () => mkdtempSync(path.join(os.tmpdir(), 'kept-catalog-'))
-const folder = { id: 'folder-a', kind: 'local-folder', label: 'Music', evidenceClass: 'deterministic', licence: 'user', policy: { analysisAllowed: true, network: 'none' } }
-const navidrome = { id: 'navidrome', kind: 'navidrome', label: 'Navidrome', evidenceClass: 'deterministic', licence: 'user', policy: { analysisAllowed: true, network: 'lan' } }
-const snapshot = { sourceId: folder.id, providerSourceId: navidrome.id, observedAt: T1, rootAvailable: true, complete: true,
-  files: [{ path: 'Artist/Album/one.flac', contentHash: 'hash-one', size: SIZE, track: 1, providerTrackId: 'nd-one', providerAlbumId: 'nd-album' }] }
+const folder = {
+  id: 'folder-a',
+  kind: 'local-folder',
+  label: 'Music',
+  evidenceClass: 'deterministic',
+  licence: 'user',
+  policy: { analysisAllowed: true, network: 'none' },
+}
+const navidrome = {
+  id: 'navidrome',
+  kind: 'navidrome',
+  label: 'Navidrome',
+  evidenceClass: 'deterministic',
+  licence: 'user',
+  policy: { analysisAllowed: true, network: 'lan' },
+}
+const snapshot = {
+  sourceId: folder.id,
+  providerSourceId: navidrome.id,
+  observedAt: T1,
+  rootAvailable: true,
+  complete: true,
+  files: [
+    {
+      path: 'Artist/Album/one.flac',
+      contentHash: 'hash-one',
+      size: SIZE,
+      track: 1,
+      providerTrackId: 'nd-one',
+      providerAlbumId: 'nd-album',
+    },
+  ],
+}
 
 // The same suite as the fake, through the worker thread and a real library.sqlite.
 runCatalogContractSuite('sqlite catalog service', () => {
@@ -34,18 +64,24 @@ runCatalogContractSuite('sqlite catalog service', () => {
       database = new CatalogDatabase(file)
       return database.service
     },
-    dispose: async () => { await database.close(); rmSync(directory, { recursive: true, force: true }) },
+    dispose: async () => {
+      await database.close()
+      rmSync(directory, { recursive: true, force: true })
+    },
   }
 })
 
-test('the catalog survives a restart with its anchors, decisions and consent', t => {
+test('the catalog survives a restart with its anchors, decisions and consent', (t) => {
   const directory = temporary()
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const file = path.join(directory, 'library.sqlite')
   let store = new CatalogStore(file)
   store.call('registerSource', folder)
   store.call('registerSource', navidrome)
-  const { albumIds: [albumId], assetIds } = store.call('ingestScan', snapshot)
+  const {
+    albumIds: [albumId],
+    assetIds,
+  } = store.call('ingestScan', snapshot)
   const album = { kind: 'album', id: albumId }
   store.call('recordUserDecision', { kind: 'trait', subject: album, trait: 'energy', value: ENERGY, decidedAt: T1 })
   store.call('recordUserDecision', { kind: 'favorite', subject: album, value: true, decidedAt: T1 })
@@ -58,12 +94,22 @@ test('the catalog survives a restart with its anchors, decisions and consent', t
   assert.deepEqual(store.call('getAlbum', { albumId }), before)
   assert.equal(before.album.traits.energy.value, ENERGY)
   assert.equal(before.album.favorite, true)
-  assert.deepEqual(store.call('getConsent'), { 'online-lookups': 'granted', acoustid: 'not-asked', spotify: 'not-asked' })
-  assert.deepEqual(store.call('ingestScan', { ...snapshot, observedAt: T2 }), { assetIds, albumIds: [albumId], conflicts: [] })
-  assert.deepEqual(store.call('resolveProviderId', { sourceId: navidrome.id, kind: 'album', externalId: 'nd-album' }), { subject: album })
+  assert.deepEqual(store.call('getConsent'), {
+    'online-lookups': 'granted',
+    acoustid: 'not-asked',
+    spotify: 'not-asked',
+  })
+  assert.deepEqual(store.call('ingestScan', { ...snapshot, observedAt: T2 }), {
+    assetIds,
+    albumIds: [albumId],
+    conflicts: [],
+  })
+  assert.deepEqual(store.call('resolveProviderId', { sourceId: navidrome.id, kind: 'album', externalId: 'nd-album' }), {
+    subject: album,
+  })
 })
 
-test('projections that were never written, or written in another format, are rebuilt on open', t => {
+test('projections that were never written, or written in another format, are rebuilt on open', (t) => {
   const directory = temporary()
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const file = path.join(directory, 'library.sqlite')
@@ -71,25 +117,40 @@ test('projections that were never written, or written in another format, are reb
   store.call('registerSource', folder)
   store.call('registerSource', navidrome)
   const [tagged] = snapshot.files
-  const { albumIds: [albumId] } = store.call('ingestScan', { ...snapshot, files: [{ ...tagged, tags: { title: 'One', artist: 'Artist', album: 'Album' } }] })
-  store.call('commitChangeSet', { id: 'change-1', author: { kind: 'user' }, operations: [{ kind: 'set-field', subject: { kind: 'album', id: albumId }, field: 'title', value: 'Renamed' }], committedAt: T2 })
+  const {
+    albumIds: [albumId],
+  } = store.call('ingestScan', {
+    ...snapshot,
+    files: [{ ...tagged, tags: { title: 'One', artist: 'Artist', album: 'Album' } }],
+  })
+  store.call('commitChangeSet', {
+    id: 'change-1',
+    author: { kind: 'user' },
+    operations: [{ kind: 'set-field', subject: { kind: 'album', id: albumId }, field: 'title', value: 'Renamed' }],
+    committedAt: T2,
+  })
   const before = store.call('getCatalogAlbum', { albumId })
   assert.equal(before.album.title, 'Renamed')
   store.close()
   // As a library from before the read model existed: nothing projected, nothing indexed.
   const raw = new DatabaseSync(file)
-  raw.exec('DELETE FROM album_projection; DELETE FROM search_rows; DELETE FROM catalog_fts; UPDATE catalog_meta SET value=0 WHERE key=\'projection_format\'')
+  raw.exec(
+    "DELETE FROM album_projection; DELETE FROM search_rows; DELETE FROM catalog_fts; UPDATE catalog_meta SET value=0 WHERE key='projection_format'",
+  )
   raw.close()
   store = new CatalogStore(file)
   t.after(() => store.close())
   const after = store.call('getCatalogAlbum', { albumId })
   assert.deepEqual(after.album, { ...before.album, version: after.version })
   assert.ok(after.version > before.version, 'every album counts as changed, so nothing computed earlier applies blind')
-  assert.deepEqual(store.call('searchCatalog', { query: 'renamed' }).albums.map(album => album.id), [albumId])
+  assert.deepEqual(
+    store.call('searchCatalog', { query: 'renamed' }).albums.map((album) => album.id),
+    [albumId],
+  )
   assert.deepEqual(store.call('verifyProjections'), { consistent: true, albums: 1, differing: [] })
 })
 
-test('upgrading a legacy catalog keeps its streams until ingest can replace them', async t => {
+test('upgrading a legacy catalog keeps its streams until ingest can replace them', async (t) => {
   const directory = temporary()
   const file = path.join(directory, 'library.sqlite')
   let database
@@ -100,11 +161,18 @@ test('upgrading a legacy catalog keeps its streams until ingest can replace them
   const seed = new CatalogStore(file)
   seed.call('registerSource', folder)
   seed.call('registerSource', navidrome)
-  const { albumIds: [albumId], assetIds: [assetId] } = seed.call('ingestScan', snapshot)
+  const {
+    albumIds: [albumId],
+    assetIds: [assetId],
+  } = seed.call('ingestScan', snapshot)
   const copy = { ...folder, id: 'legacy-copy' }
   const copyId = 'nd-copy'
   seed.call('registerSource', copy)
-  seed.call('ingestScan', { ...snapshot, sourceId: copy.id, files: [{ ...snapshot.files[0], providerTrackId: copyId }] })
+  seed.call('ingestScan', {
+    ...snapshot,
+    sourceId: copy.id,
+    files: [{ ...snapshot.files[0], providerTrackId: copyId }],
+  })
   seed.close()
   const raw = new DatabaseSync(file)
   // The old schema recorded track links on assets, with no per-location IDs.
@@ -126,31 +194,47 @@ test('upgrading a legacy catalog keeps its streams until ingest can replace them
   const bridge = createCatalogBridge(database.service)
   const expectStreams = async (...ids) => {
     const { album } = await bridge.catalogAlbum({ albumId })
-    const links = ids.map(externalId => ({ sourceId: navidrome.id, externalId }))
+    const links = ids.map((externalId) => ({ sourceId: navidrome.id, externalId }))
     assert.equal(album.tracks[0].availability, 'available')
     assert.deepEqual(album.tracks[0].links, links)
     assert.deepEqual((await bridge.playbackLinks({ assetIds: [assetId] })).links[assetId], links)
   }
   await expectStreams(copyId, snapshot.files[0].providerTrackId)
-  await database.service.ingestScan({ ...snapshot, sourceId: copy.id, observedAt: T2, rootAvailable: false, complete: false, files: [] })
+  await database.service.ingestScan({
+    ...snapshot,
+    sourceId: copy.id,
+    observedAt: T2,
+    rootAvailable: false,
+    complete: false,
+    files: [],
+  })
   await expectStreams()
   const providerTrackId = 'nd-after-upgrade'
   await database.service.ingestScan({ ...snapshot, observedAt: T2, files: [{ ...snapshot.files[0], providerTrackId }] })
   await expectStreams(providerTrackId)
 })
 
-test('a commit that fails before it is durable leaves no change, no receipt and no projection', t => {
+test('a commit that fails before it is durable leaves no change, no receipt and no projection', (t) => {
   const directory = temporary()
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const store = new CatalogStore(path.join(directory, 'library.sqlite'))
   t.after(() => store.close())
   store.call('registerSource', folder)
   store.call('registerSource', navidrome)
-  const { albumIds: [albumId] } = store.call('ingestScan', snapshot)
-  const change = { id: 'change-1', author: { kind: 'user' }, operations: [{ kind: 'set-field', subject: { kind: 'album', id: albumId }, field: 'title', value: 'Renamed' }], committedAt: T2 }
+  const {
+    albumIds: [albumId],
+  } = store.call('ingestScan', snapshot)
+  const change = {
+    id: 'change-1',
+    author: { kind: 'user' },
+    operations: [{ kind: 'set-field', subject: { kind: 'album', id: albumId }, field: 'title', value: 'Renamed' }],
+    committedAt: T2,
+  }
   const before = store.call('getCatalogAlbum', { albumId })
   const { insertChangeSet } = store
-  store.insertChangeSet = () => { throw new Error('disk full') }
+  store.insertChangeSet = () => {
+    throw new Error('disk full')
+  }
   assert.throws(() => store.call('commitChangeSet', change), /disk full/)
   store.insertChangeSet = insertChangeSet
   assert.deepEqual(store.call('getCatalogAlbum', { albumId }), before)
@@ -163,7 +247,7 @@ test('a commit that fails before it is durable leaves no change, no receipt and 
   assert.equal(store.call('getCatalogAlbum', { albumId }).album.title, 'Renamed')
 })
 
-test('a library from a newer schema is refused and left untouched', t => {
+test('a library from a newer schema is refused and left untouched', (t) => {
   const directory = temporary()
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const file = path.join(directory, 'library.sqlite')
@@ -178,7 +262,7 @@ test('a library from a newer schema is refused and left untouched', t => {
   assert.equal(check.prepare('SELECT count(*) AS n FROM sources').get().n, 1)
 })
 
-test('the worker rejects unknown operations and a failed open rejects every call', async t => {
+test('the worker rejects unknown operations and a failed open rejects every call', async (t) => {
   const directory = temporary()
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const database = new CatalogDatabase(path.join(directory, 'library.sqlite'))
@@ -190,20 +274,26 @@ test('the worker rejects unknown operations and a failed open rejects every call
   await broken.close()
 })
 
-test('the scanner remembers and prunes file hashes per source', t => {
+test('the scanner remembers and prunes file hashes per source', (t) => {
   const directory = temporary()
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const store = new CatalogStore(path.join(directory, 'library.sqlite'))
   t.after(() => store.close())
   store.call('registerSource', folder)
-  const entry = (name, modifiedMs = T1) => ({ path: `${name}.mp3`, fileSize: SIZE, modifiedMs, contentHash: `hash-${name}`, size: SIZE })
+  const entry = (name, modifiedMs = T1) => ({
+    path: `${name}.mp3`,
+    fileSize: SIZE,
+    modifiedMs,
+    contentHash: `hash-${name}`,
+    size: SIZE,
+  })
   store.call('storeFileHashes', { sourceId: folder.id, entries: [entry('one'), entry('two')] })
   store.call('storeFileHashes', { sourceId: folder.id, entries: [entry('one', T2)], prune: true })
   assert.deepEqual(store.call('fileHashes', { sourceId: folder.id }), { entries: [entry('one', T2)] })
   assert.throws(() => store.call('fileHashes', { sourceId: 'folder-none' }), /^Error: unknown-source:/)
 })
 
-test('a catalog saved before suggestions kept the album they read gains the column and keeps its answers', t => {
+test('a catalog saved before suggestions kept the album they read gains the column and keeps its answers', (t) => {
   const directory = temporary()
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const file = path.join(directory, 'library.sqlite')
@@ -220,5 +310,8 @@ test('a catalog saved before suggestions kept the album they read gains the colu
   const store = new CatalogStore(file)
   t.after(() => store.close())
   assert.equal(store.schemaVersion(), CATALOG_SCHEMA_VERSION)
-  assert.deepEqual(store.all('SELECT asset_id, album FROM suggestion_cache').map(row => ({ ...row })), [{ asset_id: 'asset:old', album: null }])
+  assert.deepEqual(
+    store.all('SELECT asset_id, album FROM suggestion_cache').map((row) => ({ ...row })),
+    [{ asset_id: 'asset:old', album: null }],
+  )
 })

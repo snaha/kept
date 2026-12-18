@@ -3,11 +3,31 @@ import { catalog, dig, digScore, resetDig, setEstimatedTraits, saveMetadata } fr
 import { resolveTraits } from './traits'
 import type { Collection } from './music'
 
-const album = (id: string): Collection => ({ id, rawId: id, source: 'local', kind: 'album', title: id, sub: 'Artist', cover: '', count: 1, available: true })
+const album = (id: string): Collection => ({
+  id,
+  rawId: id,
+  source: 'local',
+  kind: 'album',
+  title: id,
+  sub: 'Artist',
+  cover: '',
+  count: 1,
+  available: true,
+})
 
 describe('Dig scoring uses only the axes an album has', () => {
-  beforeEach(() => { resetDig(); catalog.items = {}; catalog.estimated = {}; catalog.stats = {} })
-  afterEach(() => { resetDig(); catalog.items = {}; catalog.estimated = {}; catalog.stats = {} })
+  beforeEach(() => {
+    resetDig()
+    catalog.items = {}
+    catalog.estimated = {}
+    catalog.stats = {}
+  })
+  afterEach(() => {
+    resetDig()
+    catalog.items = {}
+    catalog.estimated = {}
+    catalog.stats = {}
+  })
 
   it('scores everything the same while Dig is idle', () => {
     expect(digScore(album('none'))).toBe(1)
@@ -42,8 +62,8 @@ describe('Dig scoring uses only the axes an album has', () => {
 
   it('lets estimated traits fill axes and hand-set values win', () => {
     Object.assign(dig, { moodOn: true, mood: 50, energy: 20 })
-    setEstimatedTraits('e', { energy: { value: 25, confidence: .6 } })
-    expect(digScore(album('e'))).toBeCloseTo(.95)
+    setEstimatedTraits('e', { energy: { value: 25, confidence: 0.6 } })
+    expect(digScore(album('e'))).toBeCloseTo(0.95)
     saveMetadata('e', { traits: { energy: 90 } })
     expect(digScore(album('e'))).toBe(0)
   })
@@ -60,8 +80,9 @@ describe('Dig scoring uses only the axes an album has', () => {
   })
 
   it('resolves a hand value over an estimate per axis', () => {
-    expect(resolveTraits({ mood: 40 }, { mood: { value: 70 }, energy: { value: 20, confidence: .5 } })).toEqual({
-      mood: { value: 40, source: 'hand' }, energy: { value: 20, source: 'estimated', confidence: .5 },
+    expect(resolveTraits({ mood: 40 }, { mood: { value: 70 }, energy: { value: 20, confidence: 0.5 } })).toEqual({
+      mood: { value: 40, source: 'hand' },
+      energy: { value: 20, source: 'estimated', confidence: 0.5 },
     })
   })
 })

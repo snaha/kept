@@ -23,9 +23,18 @@ const openStore = (t, file) => {
   const directory = file ? undefined : mkdtempSync(path.join(os.tmpdir(), 'kept-worker-'))
   const target = file ?? path.join(directory, 'library.sqlite')
   const raw = new CatalogStore(target)
-  t.after(() => { try { raw.close() } catch { /* closed by the test */ } if (directory) rmSync(directory, { recursive: true, force: true }) })
+  t.after(() => {
+    try {
+      raw.close()
+    } catch {
+      /* closed by the test */
+    }
+    if (directory) rmSync(directory, { recursive: true, force: true })
+  })
   // The catalog worker's interface: every call answers asynchronously.
-  const store = Object.fromEntries(STORE_METHODS.map(method => [method, async request => raw.call(method, request)]))
+  const store = Object.fromEntries(
+    STORE_METHODS.map((method) => [method, async (request) => raw.call(method, request)]),
+  )
   return { raw, store, file: target }
 }
 const until = async (check, what, timeout = 5000) => {
@@ -41,31 +50,53 @@ const manual = (t, { file, commit } = {}) => {
   const { raw, store, file: location } = openStore(t, file)
   let now = T0
   const timers = new Set()
-  const runs = new Map(), aborted = [], gates = [], errors = []
+  const runs = new Map(),
+    aborted = [],
+    gates = [],
+    errors = []
   const executor = {
-    setGate: snapshot => gates.push(snapshot.mode),
+    setGate: (snapshot) => gates.push(snapshot.mode),
     run: (job, options) => new Promise((resolve, reject) => runs.set(job.id, { job, options, resolve, reject })),
-    abort: id => aborted.push(id),
+    abort: (id) => aborted.push(id),
     close: async () => {},
   }
   const policy = new ResourcePolicy({ now: () => now, idleConcurrency: IDLE_CONCURRENCY })
   const worker = new LibraryWorker({
-    store, classes: [{ ...CLASS, commit }], executorFor: () => executor, policy, now: () => now, owner: 'worker:test', onError: error => errors.push(error.message),
-    setTimer: (fn, ms) => { const timer = { fn, at: now + ms }; timers.add(timer); return timer }, clearTimer: timer => timers.delete(timer),
+    store,
+    classes: [{ ...CLASS, commit }],
+    executorFor: () => executor,
+    policy,
+    now: () => now,
+    owner: 'worker:test',
+    onError: (error) => errors.push(error.message),
+    setTimer: (fn, ms) => {
+      const timer = { fn, at: now + ms }
+      timers.add(timer)
+      return timer
+    },
+    clearTimer: (timer) => timers.delete(timer),
   })
   t.after(() => worker.stop())
-  const advance = async ms => {
+  const advance = async (ms) => {
     now += ms
-    for (const timer of [...timers].filter(item => item.at <= now)) { timers.delete(timer); timer.fn() }
+    for (const timer of [...timers].filter((item) => item.at <= now)) {
+      timers.delete(timer)
+      timer.fn()
+    }
     await sleep(20)
   }
   return { raw, store, file: location, worker, policy, runs, aborted, gates, errors, advance, clock: () => now, timers }
 }
-const jobs = count => Array.from({ length: count }, (_, index) => ({ class: 'fixture', subject: `s${index}`, payload: { n: index } }))
-const running = h => [...h.runs.values()].filter(run => !run.done).map(run => run.job.subject)
-const finish = (h, subject, result = {}) => { const run = [...h.runs.values()].find(item => item.job.subject === subject); run.done = true; run.resolve(result) }
+const jobs = (count) =>
+  Array.from({ length: count }, (_, index) => ({ class: 'fixture', subject: `s${index}`, payload: { n: index } }))
+const running = (h) => [...h.runs.values()].filter((run) => !run.done).map((run) => run.job.subject)
+const finish = (h, subject, result = {}) => {
+  const run = [...h.runs.values()].find((item) => item.job.subject === subject)
+  run.done = true
+  run.resolve(result)
+}
 
-test('the policy decides how many jobs run: full when idle, one while playing, none while a track starts', async t => {
+test('the policy decides how many jobs run: full when idle, one while playing, none while a track starts', async (t) => {
   const h = manual(t)
   await h.worker.start()
   await h.worker.enqueue(jobs(5))
@@ -92,7 +123,7 @@ test('the policy decides how many jobs run: full when idle, one while playing, n
   assert.equal(h.gates.at(-1), 'idle')
 })
 
-test('jobs claimed while idle are released when playing shrinks the allowance', async t => {
+test('jobs claimed while idle are released when playing shrinks the allowance', async (t) => {
   const h = manual(t)
   await h.worker.start()
   await h.worker.enqueue(jobs(3))
@@ -106,41 +137,56 @@ test('jobs claimed while idle are released when playing shrinks the allowance', 
   assert.equal(counts.fixture.queued, 2)
 })
 
-test('jobs claimed while a class is being paused go back without running or spending an attempt', { timeout: CLAIM_TIMEOUT_MS }, async t => {
-  const h = manual(t)
-  const claimed = Promise.withResolvers(), release = Promise.withResolvers()
-  const claimJobs = h.store.claimJobs
-  t.mock.method(h.store, 'claimJobs', async request => {
-    const answer = await claimJobs(request)
-    if (answer.jobs.length) {
-      claimed.resolve()
-      await release.promise
+test(
+  'jobs claimed while a class is being paused go back without running or spending an attempt',
+  { timeout: CLAIM_TIMEOUT_MS },
+  async (t) => {
+    const h = manual(t)
+    const claimed = Promise.withResolvers(),
+      release = Promise.withResolvers()
+    const claimJobs = h.store.claimJobs
+    t.mock.method(h.store, 'claimJobs', async (request) => {
+      const answer = await claimJobs(request)
+      if (answer.jobs.length) {
+        claimed.resolve()
+        await release.promise
+      }
+      return answer
+    })
+    await h.worker.start()
+    const [id] = await h.worker.enqueue(jobs(1))
+    await claimed.promise
+    try {
+      await h.worker.setClassPaused(CLASS.name, true)
+    } finally {
+      release.resolve()
     }
-    return answer
-  })
-  await h.worker.start()
-  const [id] = await h.worker.enqueue(jobs(1))
-  await claimed.promise
-  try { await h.worker.setClassPaused(CLASS.name, true) }
-  finally { release.resolve() }
-  const job = async () => (await h.store.getJobs({ ids: [id] })).jobs[0]
-  await until(async () => (await job()).state === 'queued' || h.runs.size > 0, 'the claim is handled')
-  assert.equal(h.runs.size, 0)
-  assert.deepEqual([(await job()).state, (await job()).attempts], ['queued', 0])
-  await h.worker.setClassPaused(CLASS.name, false)
-  await until(() => h.runs.has(id), 'the job runs after resuming')
-  assert.equal(h.runs.get(id).job.attempts, 1)
-})
+    const job = async () => (await h.store.getJobs({ ids: [id] })).jobs[0]
+    await until(async () => (await job()).state === 'queued' || h.runs.size > 0, 'the claim is handled')
+    assert.equal(h.runs.size, 0)
+    assert.deepEqual([(await job()).state, (await job()).attempts], ['queued', 0])
+    await h.worker.setClassPaused(CLASS.name, false)
+    await until(() => h.runs.has(id), 'the job runs after resuming')
+    assert.equal(h.runs.get(id).job.attempts, 1)
+  },
+)
 
-test('waiting on a job leaves no listener on the signal once it ends', async t => {
+test('waiting on a job leaves no listener on the signal once it ends', async (t) => {
   const h = manual(t)
   await h.worker.start()
   const controller = new AbortController()
   let listeners = 0
   const { signal } = controller
-  const add = signal.addEventListener.bind(signal), remove = signal.removeEventListener.bind(signal)
-  signal.addEventListener = (...args) => { listeners++; add(...args) }
-  signal.removeEventListener = (...args) => { listeners--; remove(...args) }
+  const add = signal.addEventListener.bind(signal),
+    remove = signal.removeEventListener.bind(signal)
+  signal.addEventListener = (...args) => {
+    listeners++
+    add(...args)
+  }
+  signal.removeEventListener = (...args) => {
+    listeners--
+    remove(...args)
+  }
   const [id] = await h.worker.enqueue(jobs(1))
   const waited = h.worker.waitFor(id, signal)
   await until(() => h.runs.has(id), 'the job runs')
@@ -149,11 +195,14 @@ test('waiting on a job leaves no listener on the signal once it ends', async t =
   assert.equal(listeners, 0)
 })
 
-test('a failed job is retried after its backoff and only the last failure reaches the waiter', async t => {
+test('a failed job is retried after its backoff and only the last failure reaches the waiter', async (t) => {
   const h = manual(t)
   await h.worker.start()
   const [id] = await h.worker.enqueue(jobs(1))
-  const outcome = h.worker.waitFor(id).then(value => ({ value }), error => ({ error: error.message }))
+  const outcome = h.worker.waitFor(id).then(
+    (value) => ({ value }),
+    (error) => ({ error: error.message }),
+  )
   for (let attempt = 1; attempt <= 3; attempt++) {
     await until(() => h.runs.get(id)?.job.attempts === attempt, `attempt ${attempt}`)
     h.runs.get(id).reject(new Error(`broke ${attempt}`))
@@ -169,9 +218,13 @@ test('a failed job is retried after its backoff and only the last failure reache
   assert.equal((await h.store.getJobs({ ids: [id] })).jobs[0].state, 'failed')
 })
 
-test('a result is committed before the job is done, and the waiter gets it', async t => {
+test('a result is committed before the job is done, and the waiter gets it', async (t) => {
   const committed = []
-  const h = manual(t, { commit: async (job, result) => { committed.push([job.subject, result, (await h.store.getJobs({ ids: [job.id] })).jobs[0].state]) } })
+  const h = manual(t, {
+    commit: async (job, result) => {
+      committed.push([job.subject, result, (await h.store.getJobs({ ids: [job.id] })).jobs[0].state])
+    },
+  })
   await h.worker.start()
   const [id] = await h.worker.enqueue(jobs(1))
   const waited = h.worker.waitFor(id)
@@ -183,14 +236,17 @@ test('a result is committed before the job is done, and the waiter gets it', asy
   await assert.rejects(h.worker.enqueue([{ class: 'nope', subject: 'x', payload: {} }]), /Unknown job class/)
 })
 
-test('checkpoints are kept, and after a crash a new worker resumes from the last one', async t => {
+test('checkpoints are kept, and after a crash a new worker resumes from the last one', async (t) => {
   const first = manual(t)
   await first.worker.start()
   const [id] = await first.worker.enqueue(jobs(1))
   await until(() => first.runs.size === 1, 'job runs')
   first.runs.get(id).options.onCheckpoint({ step: 7 })
   first.runs.get(id).options.onCheckpoint({ step: 12 })
-  await until(async () => (await first.store.getJobs({ ids: [id] })).jobs[0].checkpoint?.step === 12, 'checkpoint stored')
+  await until(
+    async () => (await first.store.getJobs({ ids: [id] })).jobs[0].checkpoint?.step === 12,
+    'checkpoint stored',
+  )
   // The crash: the process is gone without stopping anything. Its timers die with it.
   first.worker.stopped = true
   for (const entry of first.worker.running.values()) clearInterval(entry.lease)
@@ -203,13 +259,19 @@ test('checkpoints are kept, and after a crash a new worker resumes from the last
   assert.deepEqual([resumed.checkpoint, resumed.attempts], [{ step: 12 }, 2])
 })
 
-test('a worker that lost its lease stops the job and its result is dropped', async t => {
+test('a worker that lost its lease stops the job and its result is dropped', async (t) => {
   const h = manual(t)
   await h.worker.start()
   const [id] = await h.worker.enqueue(jobs(1))
   await until(() => h.runs.size === 1, 'job runs')
   // The lease ran out and another worker took the job over.
-  const takeover = await h.store.claimJobs({ owner: 'worker:other', classes: ['fixture'], limit: 1, leaseMs: LEASE_MS, now: h.clock() + 2 * LEASE_MS })
+  const takeover = await h.store.claimJobs({
+    owner: 'worker:other',
+    classes: ['fixture'],
+    limit: 1,
+    leaseMs: LEASE_MS,
+    now: h.clock() + 2 * LEASE_MS,
+  })
   assert.equal(takeover.jobs[0].id, id)
   await h.worker.renew(h.worker.running.get(id))
   assert.deepEqual(h.aborted, [id])
@@ -219,27 +281,39 @@ test('a worker that lost its lease stops the job and its result is dropped', asy
   assert.deepEqual([job.state, job.leaseOwner, job.result], ['leased', 'worker:other', undefined])
 })
 
-test('stopping hands running jobs back to the queue without costing an attempt', async t => {
+test('stopping hands running jobs back to the queue without costing an attempt', async (t) => {
   const h = manual(t)
   await h.worker.start()
   const ids = await h.worker.enqueue(jobs(3))
   await until(() => h.runs.size === IDLE_CONCURRENCY, 'jobs run')
-  const waited = h.worker.waitFor(ids[0]).catch(error => error.message)
+  const waited = h.worker.waitFor(ids[0]).catch((error) => error.message)
   await h.worker.stop()
   assert.equal(await waited, 'Stopped')
-  const states = (await h.store.getJobs({ ids })).jobs.map(job => [job.state, job.attempts])
-  assert.deepEqual(states, [['queued', 0], ['queued', 0], ['queued', 0]])
+  const states = (await h.store.getJobs({ ids })).jobs.map((job) => [job.state, job.attempts])
+  assert.deepEqual(states, [
+    ['queued', 0],
+    ['queued', 0],
+    ['queued', 0],
+  ])
 })
 
-test('a paused class keeps its queue, hands back running jobs without an attempt and resumes where it stopped', async t => {
+test('a paused class keeps its queue, hands back running jobs without an attempt and resumes where it stopped', async (t) => {
   const h = manual(t)
   await h.worker.start()
   const ids = await h.worker.enqueue(jobs(3))
   await until(() => running(h).length === IDLE_CONCURRENCY, 'two jobs run')
   await h.worker.setClassPaused('fixture', true)
   assert.equal(h.aborted.length, IDLE_CONCURRENCY, 'the running jobs are stopped')
-  const states = (await h.store.getJobs({ ids })).jobs.map(job => [job.state, job.attempts])
-  assert.deepEqual(states, [['queued', 0], ['queued', 0], ['queued', 0]], 'all three wait, no attempt is spent')
+  const states = (await h.store.getJobs({ ids })).jobs.map((job) => [job.state, job.attempts])
+  assert.deepEqual(
+    states,
+    [
+      ['queued', 0],
+      ['queued', 0],
+      ['queued', 0],
+    ],
+    'all three wait, no attempt is spent',
+  )
   assert.deepEqual((await h.worker.status()).paused, ['fixture'])
   const started = h.runs.size
   await h.advance(LEASE_MS)
@@ -257,33 +331,60 @@ const real = (t, extra = {}) => {
   const { raw, store } = openStore(t)
   let offset = 0
   const policy = new ResourcePolicy({ idleConcurrency: IDLE_CONCURRENCY })
-  const service = createLibraryService({ store, fork: nodeFork, classes: [CLASS], policy, now: () => Date.now() + offset, onError: () => {}, ...extra })
+  const service = createLibraryService({
+    store,
+    fork: nodeFork,
+    classes: [CLASS],
+    policy,
+    now: () => Date.now() + offset,
+    onError: () => {},
+    ...extra,
+  })
   t.after(() => service.stop())
-  return { raw, store, service, policy, skip: ms => { offset += ms } }
+  return {
+    raw,
+    store,
+    service,
+    policy,
+    skip: (ms) => {
+      offset += ms
+    },
+  }
 }
 
-test('a job runs in a separate process of lower priority and its result comes back', async t => {
+test('a job runs in a separate process of lower priority and its result comes back', async (t) => {
   const { service } = real(t)
   await service.start()
-  const [id] = await service.worker.enqueue([{ class: 'fixture', subject: 'echo', payload: { kind: 'echo', value: 'hello' } }])
+  const [id] = await service.worker.enqueue([
+    { class: 'fixture', subject: 'echo', payload: { kind: 'echo', value: 'hello' } },
+  ])
   const result = await service.worker.waitFor(id)
   assert.equal(result.value, 'hello')
   assert.notEqual(result.pid, process.pid)
   assert.ok(result.priority > 0, `nice value ${result.priority}`)
 })
 
-test('a worker process with nothing to do is stopped, and the next job starts a new one', async t => {
+test('a worker process with nothing to do is stopped, and the next job starts a new one', async (t) => {
   const { store } = openStore(t)
   const executors = []
   const idleMs = 150
-  const service = createLibraryService({ store, classes: [CLASS], onError: () => {}, idleMs, fork: (file, name) => {
-    const child = nodeFork(file, name)
-    executors.push(child)
-    return child
-  } })
+  const service = createLibraryService({
+    store,
+    classes: [CLASS],
+    onError: () => {},
+    idleMs,
+    fork: (file, name) => {
+      const child = nodeFork(file, name)
+      executors.push(child)
+      return child
+    },
+  })
   t.after(() => service.stop())
   await service.start()
-  const echo = async subject => service.worker.waitFor((await service.worker.enqueue([{ class: 'fixture', subject, payload: { kind: 'echo', value: subject } }]))[0])
+  const echo = async (subject) =>
+    service.worker.waitFor(
+      (await service.worker.enqueue([{ class: 'fixture', subject, payload: { kind: 'echo', value: subject } }]))[0],
+    )
   const first = await echo('one')
   const second = await echo('two')
   assert.equal(second.pid, first.pid, 'a busy process is kept')
@@ -294,16 +395,20 @@ test('a worker process with nothing to do is stopped, and the next job starts a 
   assert.equal(executors.length, 2)
 })
 
-test('a handler that throws fails the attempt, and a process that dies is replaced for the retry', async t => {
+test('a handler that throws fails the attempt, and a process that dies is replaced for the retry', async (t) => {
   const { service, store, skip } = real(t)
   await service.start()
-  const [bad] = await service.worker.enqueue([{ class: 'fixture', subject: 'bad', payload: { kind: 'throw' }, maxAttempts: 1 }])
+  const [bad] = await service.worker.enqueue([
+    { class: 'fixture', subject: 'bad', payload: { kind: 'throw' }, maxAttempts: 1 },
+  ])
   await assert.rejects(service.worker.waitFor(bad), /handler failed/)
   const [died] = await service.worker.enqueue([{ class: 'fixture', subject: 'die', payload: { kind: 'die' } }])
   const outcome = service.worker.waitFor(died)
   outcome.catch(() => {})
   await until(async () => {
-    const { jobs: [job] } = await store.getJobs({ ids: [died] })
+    const {
+      jobs: [job],
+    } = await store.getJobs({ ids: [died] })
     return job.state === 'queued' && job.attempts === 1
   }, 'the death is noticed and the job queued again')
   skip(backoffMs(1))
@@ -311,14 +416,18 @@ test('a handler that throws fails the attempt, and a process that dies is replac
   assert.deepEqual(await outcome, { attempts: 2 })
 })
 
-test('a job interrupted by a process crash resumes from its checkpoint on the retry', async t => {
+test('a job interrupted by a process crash resumes from its checkpoint on the retry', async (t) => {
   const { service, store, skip } = real(t)
   await service.start()
-  const [id] = await service.worker.enqueue([{ class: 'fixture', subject: 'steps', payload: { kind: 'steps', to: 10, crashAt: 6 } }])
+  const [id] = await service.worker.enqueue([
+    { class: 'fixture', subject: 'steps', payload: { kind: 'steps', to: 10, crashAt: 6 } },
+  ])
   const outcome = service.worker.waitFor(id)
   outcome.catch(() => {})
   await until(async () => {
-    const { jobs: [job] } = await store.getJobs({ ids: [id] })
+    const {
+      jobs: [job],
+    } = await store.getJobs({ ids: [id] })
     return job.state === 'queued' && job.attempts === 1
   }, 'the crash is noticed')
   assert.equal((await store.getJobs({ ids: [id] })).jobs[0].checkpoint.step, 6)
@@ -327,22 +436,32 @@ test('a job interrupted by a process crash resumes from its checkpoint on the re
   assert.deepEqual(await outcome, { startedAt: 6, steps: 10 })
 })
 
-test('work in the process waits while the window reports a stall and goes on afterwards', async t => {
+test('work in the process waits while the window reports a stall and goes on afterwards', async (t) => {
   const { service, store } = real(t)
   await service.start()
   service.reportPlayback(playing(true, true))
-  const [id] = await service.worker.enqueue([{ class: 'fixture', subject: 'steps', payload: { kind: 'steps', to: 30 } }])
+  const [id] = await service.worker.enqueue([
+    { class: 'fixture', subject: 'steps', payload: { kind: 'steps', to: 30 } },
+  ])
   await sleep(300)
   assert.equal((await store.getJobs({ ids: [id] })).jobs[0].state, 'queued', 'nothing is claimed while the audio waits')
   service.reportPlayback(playing(true, false))
   service.reportPlayback(playing(false))
   const outcome = service.worker.waitFor(id)
-  await until(async () => (await store.getJobs({ ids: [id] })).jobs[0].checkpoint?.step > 3, 'the job runs once idle', 5000)
+  await until(
+    async () => (await store.getJobs({ ids: [id] })).jobs[0].checkpoint?.step > 3,
+    'the job runs once idle',
+    5000,
+  )
   service.reportPlayback(playing(true, true))
   await sleep(100)
   const during = (await store.getJobs({ ids: [id] })).jobs[0].checkpoint?.step
   await sleep(300)
-  assert.equal((await store.getJobs({ ids: [id] })).jobs[0].checkpoint?.step, during, 'a job that is running stops at its next rest')
+  assert.equal(
+    (await store.getJobs({ ids: [id] })).jobs[0].checkpoint?.step,
+    during,
+    'a job that is running stops at its next rest',
+  )
   service.reportPlayback(playing(false))
   assert.equal((await outcome).steps, 30)
   assert.ok(PLAYING_DUTY < 1)

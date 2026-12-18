@@ -1,30 +1,40 @@
-import { createHash } from 'node:crypto';
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { execFileSync } from 'node:child_process';
-import path from 'node:path';
+import { execFileSync } from 'node:child_process'
+import path from 'node:path'
 import { stageLinuxPortable } from './portable-linux.mjs'
 import { verifyMacApp, macNotarizationRequired, macDownloadNotice } from './mac-distribution.mjs'
 
-const root = path.resolve(import.meta.dirname, '..');
-const info = JSON.parse(await readFile(path.join(root, 'build-info.json'), 'utf8'));
-const release = path.join(root, 'release');
-const platform = process.platform === 'darwin' ? 'mac-arm64' : `linux-${process.arch}`;
+const root = path.resolve(import.meta.dirname, '..')
+const info = JSON.parse(await readFile(path.join(root, 'build-info.json'), 'utf8'))
+const release = path.join(root, 'release')
+const platform = process.platform === 'darwin' ? 'mac-arm64' : `linux-${process.arch}`
 const notarized = macNotarizationRequired(info)
-const name = `Kept-${info.channel}-${info.commit.slice(0, 7)}-portable-${platform}${process.platform === 'darwin' && !notarized ? '-not-notarized' : ''}`;
-const staging = path.join(root, '.portable-build', name);
-await rm(path.dirname(staging), { recursive: true, force: true });
-await mkdir(path.join(staging, 'Data'), { recursive: true, mode: 0o700 });
-await writeFile(path.join(staging, 'Data', '.keep'), '');
+const name = `Kept-${info.channel}-${info.commit.slice(0, 7)}-portable-${platform}${process.platform === 'darwin' && !notarized ? '-not-notarized' : ''}`
+const staging = path.join(root, '.portable-build', name)
+await rm(path.dirname(staging), { recursive: true, force: true })
+await mkdir(path.join(staging, 'Data'), { recursive: true, mode: 0o700 })
+await writeFile(path.join(staging, 'Data', '.keep'), '')
 if (process.platform === 'darwin') {
   const bundle = `${info.productName}.app`
   verifyMacApp(path.join(release, 'mac-arm64', bundle), notarized)
   // Preserve macOS metadata, including the stapled ticket, in the shipped copy.
-  execFileSync('/usr/bin/ditto', [path.join(release, 'mac-arm64', bundle), path.join(staging, bundle)], { stdio: 'inherit' })
+  execFileSync('/usr/bin/ditto', [path.join(release, 'mac-arm64', bundle), path.join(staging, bundle)], {
+    stdio: 'inherit',
+  })
   verifyMacApp(path.join(staging, bundle), notarized)
-  const executable = execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleExecutable', path.join(staging, bundle, 'Contents', 'Info.plist')], { encoding: 'utf8' }).trim();
-  await writeFile(path.join(staging, 'Open Kept.command'), `#!/bin/zsh\nset -eu\nmusic_preview_dir="$(cd -- "$(dirname -- "$0")" && pwd)"\nexec "$music_preview_dir/${bundle}/Contents/MacOS/${executable}" --data-dir "$music_preview_dir/Data" "$@"\n`, { mode: 0o755 });
+  const executable = execFileSync(
+    '/usr/libexec/PlistBuddy',
+    ['-c', 'Print :CFBundleExecutable', path.join(staging, bundle, 'Contents', 'Info.plist')],
+    { encoding: 'utf8' },
+  ).trim()
+  await writeFile(
+    path.join(staging, 'Open Kept.command'),
+    `#!/bin/zsh\nset -eu\nmusic_preview_dir="$(cd -- "$(dirname -- "$0")" && pwd)"\nexec "$music_preview_dir/${bundle}/Contents/MacOS/${executable}" --data-dir "$music_preview_dir/Data" "$@"\n`,
+    { mode: 0o755 },
+  )
 } else {
-  await stageLinuxPortable(release, staging, info.version);
+  await stageLinuxPortable(release, staging, info.version)
 }
 const readme = `# ${info.productName} ${info.version}
 
@@ -55,12 +65,15 @@ Moving this folder to another computer requires choosing accessible music-folder
 
 ${process.platform === 'darwin' ? macDownloadNotice(notarized, { portable: true, productName: info.productName }) : ''}
 No personal library or login is included in this download.
-`;
-await writeFile(path.join(staging, 'README.md'), readme);
-await writeFile(path.join(release, `Kept-${info.channel}-${info.commit.slice(0, 7)}-${platform}-README.md`), readme);
-const archive = path.join(release, name + (process.platform === 'darwin' ? '.zip' : '.tar.gz'));
-if (process.platform === 'darwin') execFileSync('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', staging, archive], { stdio: 'inherit' });
-else execFileSync('tar', ['-czf', archive, '-C', path.dirname(staging), name], { stdio: 'inherit' });
-const checksum = createHash('sha256').update(await readFile(archive)).digest('hex');
-console.log(`${checksum}  ${path.basename(archive)}`);
-await rm(path.dirname(staging), { recursive: true, force: true });
+`
+await writeFile(path.join(staging, 'README.md'), readme)
+await writeFile(path.join(release, `Kept-${info.channel}-${info.commit.slice(0, 7)}-${platform}-README.md`), readme)
+const archive = path.join(release, name + (process.platform === 'darwin' ? '.zip' : '.tar.gz'))
+if (process.platform === 'darwin')
+  execFileSync('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', staging, archive], { stdio: 'inherit' })
+else execFileSync('tar', ['-czf', archive, '-C', path.dirname(staging), name], { stdio: 'inherit' })
+const checksum = createHash('sha256')
+  .update(await readFile(archive))
+  .digest('hex')
+console.log(`${checksum}  ${path.basename(archive)}`)
+await rm(path.dirname(staging), { recursive: true, force: true })

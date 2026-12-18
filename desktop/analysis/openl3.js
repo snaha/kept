@@ -31,7 +31,10 @@ export function createMelFrontend(basis, mels) {
         last = b
       }
     }
-    filters.push({ first, weights: last < 0 ? new Float32Array(0) : basis.slice(m * N_BINS + first, m * N_BINS + last + 1) })
+    filters.push({
+      first,
+      weights: last < 0 ? new Float32Array(0) : basis.slice(m * N_BINS + first, m * N_BINS + last + 1),
+    })
   }
   const fft = createFft(N_FFT)
   const window = hannWindow(N_FFT)
@@ -64,10 +67,15 @@ export async function loadOpenl3Graph(bytes, mels) {
   // WASM fixes its thread pool at first initialization for the process.
   env.wasm.numThreads = 1
   const session = await InferenceSession.create(bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' })
-  const embedMel = async input => {
+  const embedMel = async (input) => {
     const result = await session.run({ melspectrogram: new Tensor('float32', input, [1, 1, mels, MEL_FRAMES]) })
     const embedding = result.embedding
-    if (embedding?.type !== 'float32' || embedding.dims.length !== 2 || embedding.dims[0] !== 1 || embedding.dims[1] !== EMBEDDING_SIZE) {
+    if (
+      embedding?.type !== 'float32' ||
+      embedding.dims.length !== 2 ||
+      embedding.dims[0] !== 1 ||
+      embedding.dims[1] !== EMBEDDING_SIZE
+    ) {
       throw new Error('Invalid OpenL3 embedding shape or type')
     }
     return Float32Array.from(embedding.data)
@@ -81,7 +89,15 @@ export async function loadOpenl3Graph(bytes, mels) {
  */
 export async function loadOpenl3(modelDir, { model, mels }) {
   const basisFile = await readFile(path.join(modelDir, `${model.replace('-music-512', '')}-basis.f32`))
-  const melSpectrogram = createMelFrontend(new Float32Array(basisFile.buffer.slice(basisFile.byteOffset, basisFile.byteOffset + mels * N_BINS * Float32Array.BYTES_PER_ELEMENT)), mels)
+  const melSpectrogram = createMelFrontend(
+    new Float32Array(
+      basisFile.buffer.slice(
+        basisFile.byteOffset,
+        basisFile.byteOffset + mels * N_BINS * Float32Array.BYTES_PER_ELEMENT,
+      ),
+    ),
+    mels,
+  )
   const graph = await loadOpenl3Graph(await readFile(path.join(modelDir, `${model}.onnx`)), mels)
   let queue = Promise.resolve()
   const embed = (audio, offset) => {

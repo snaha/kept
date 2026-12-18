@@ -11,17 +11,26 @@ import type { Collection } from './music'
 
 const SEARCH_SETTLED_MS = 600
 const SPOTIFY_QUERY_LIMIT = 200
-const RESULT = (id: string, title: string): SpotifySearchResult => ({ id, title, artist: 'Fixture artist', album: 'Fixture album', duration: 200 })
+const RESULT = (id: string, title: string): SpotifySearchResult => ({
+  id,
+  title,
+  artist: 'Fixture artist',
+  album: 'Fixture album',
+  duration: 200,
+})
 const FIRST = RESULT('keptSpotifySearch0001', 'Fixture moon song')
 const SECOND = RESULT('keptSpotifySearch0002', 'Fixture moon dance')
 const initialApi = session.api
 
 function deferred<T>() {
   let resolve!: (value: T) => void, reject!: (error: Error) => void
-  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done
+    reject = fail
+  })
   return { promise, resolve, reject }
 }
-const settle = () => new Promise(resolve => setTimeout(resolve, SEARCH_SETTLED_MS))
+const settle = () => new Promise((resolve) => setTimeout(resolve, SEARCH_SETTLED_MS))
 const renderSearch = () => {
   const card = createRawSnippet((tile: () => Collection) => ({ render: () => `<div>${tile().title}</div>` }))
   return render(CatalogSearch, { kind: 'all', top: 0, card, onartist: () => {}, onclear: () => {} })
@@ -45,9 +54,15 @@ afterEach(() => {
 
 test('signed in and online, the library search also asks Spotify once typing settles', async () => {
   for (const query of ['m', 'mo', 'moo', 'moon']) startCatalogSearch(query, 'all')
-  await vi.waitFor(() => expect(catalogSearch.providerResults[0].tracks.map(track => track.rawId)).toEqual([FIRST.id, SECOND.id]))
+  await vi.waitFor(() =>
+    expect(catalogSearch.providerResults[0].tracks.map((track) => track.rawId)).toEqual([FIRST.id, SECOND.id]),
+  )
   expect(search.mock.calls).toEqual([['moon']])
-  expect(catalogSearch.providerResults[0].tracks.every(track => track.source === 'spotify' && track.catalogRef?.kind === 'spotify')).toBe(true)
+  expect(
+    catalogSearch.providerResults[0].tracks.every(
+      (track) => track.source === 'spotify' && track.catalogRef?.kind === 'spotify',
+    ),
+  ).toBe(true)
   expect(catalogSearch.providerLoading).toBe(false)
 })
 
@@ -58,7 +73,9 @@ test('a local refresh of the same query neither cancels nor repeats the Spotify 
   await vi.waitFor(() => expect(search).toHaveBeenCalledTimes(1))
   startCatalogSearch('moon', 'all') // a scan bumped the library revision
   answer.resolve([FIRST])
-  await vi.waitFor(() => expect(catalogSearch.providerResults[0].tracks.map(track => track.rawId)).toEqual([FIRST.id]))
+  await vi.waitFor(() =>
+    expect(catalogSearch.providerResults[0].tracks.map((track) => track.rawId)).toEqual([FIRST.id]),
+  )
   await settle()
   expect(search).toHaveBeenCalledTimes(1)
 })
@@ -69,10 +86,12 @@ test('a late answer for an abandoned query never replaces the current one', asyn
   startCatalogSearch('moon', 'all')
   await vi.waitFor(() => expect(search).toHaveBeenCalledTimes(1))
   startCatalogSearch('moon dance', 'all')
-  await vi.waitFor(() => expect(catalogSearch.providerResults[0].tracks.map(track => track.rawId)).toEqual([SECOND.id]))
+  await vi.waitFor(() =>
+    expect(catalogSearch.providerResults[0].tracks.map((track) => track.rawId)).toEqual([SECOND.id]),
+  )
   old.resolve([FIRST])
   await settle()
-  expect(catalogSearch.providerResults[0].tracks.map(track => track.rawId)).toEqual([SECOND.id])
+  expect(catalogSearch.providerResults[0].tracks.map((track) => track.rawId)).toEqual([SECOND.id])
 })
 
 test('Spotify stays out when signed out, offline or browsing local music only', async () => {
@@ -139,7 +158,10 @@ test('Spotify songs render in their own section, labelled, with play and queue a
   await tick()
   const section = document.querySelector('[aria-label="Spotify song results"]')!
   expect(section.querySelector('h2')?.textContent).toContain('On Spotify')
-  expect([...section.querySelectorAll('.song-source')].map(label => label.textContent)).toEqual(['Spotify', 'Spotify'])
+  expect([...section.querySelectorAll('.song-source')].map((label) => label.textContent)).toEqual([
+    'Spotify',
+    'Spotify',
+  ])
   expect(section.querySelector(`[aria-label="Play ${FIRST.title}"]`)).not.toBeNull()
   expect(section.querySelector(`[aria-label="Add ${FIRST.title} to queue"]`)).not.toBeNull()
   expect(document.querySelector('header p')?.textContent).toContain('Your music and Spotify')

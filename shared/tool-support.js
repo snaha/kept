@@ -29,17 +29,21 @@ export const MIN_POOL_ALBUMS = 20
 const DETAIL_BATCH = 50
 const FOLDER_DEPTH = 1
 
-export const clampScore = value => Math.min(1, Math.max(0, value))
-export const roundScore = value => Math.round(clampScore(value) * SCORE_PRECISION) / SCORE_PRECISION
+export const clampScore = (value) => Math.min(1, Math.max(0, value))
+export const roundScore = (value) => Math.round(clampScore(value) * SCORE_PRECISION) / SCORE_PRECISION
 export const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
-export const normalName = value => (typeof value === 'string' ? value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim() : undefined)
+export const normalName = (value) =>
+  typeof value === 'string' ? value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim() : undefined
 
 // Cosine similarity of two vectors, or undefined when they cannot be compared.
 export function cosine(a, b) {
   if (!a || !b || a.length === 0 || a.length !== b.length) return undefined
-  let dot = 0, normA = 0, normB = 0
+  let dot = 0,
+    normA = 0,
+    normB = 0
   for (let index = 0; index < a.length; index++) {
-    const x = a[index], y = b[index]
+    const x = a[index],
+      y = b[index]
     if (!Number.isFinite(x) || !Number.isFinite(y)) return undefined
     dot += x * y
     normA += x * x
@@ -49,7 +53,8 @@ export function cosine(a, b) {
 }
 
 // Sound similarity 0..1 with the folder bonus, scaled so the best possible value is 1.
-export const hybridScore = (similarity, sameFolder) => (Math.max(0, similarity) + (sameFolder ? FOLDER_BONUS_WEIGHT : 0)) / (1 + FOLDER_BONUS_WEIGHT)
+export const hybridScore = (similarity, sameFolder) =>
+  (Math.max(0, similarity) + (sameFolder ? FOLDER_BONUS_WEIGHT : 0)) / (1 + FOLDER_BONUS_WEIGHT)
 
 export function familiarity(plays = 0) {
   return Math.min(1, Math.log2(plays + 1) / Math.log2(FULL_FAMILIARITY_PLAYS + 1))
@@ -59,13 +64,18 @@ export const noveltyFit = (novelty, plays) => novelty * (1 - familiarity(plays))
 
 // 1 minus the mean distance to the targets over the traits the item has, or undefined when it has none of them.
 export function traitFit(targets, traits) {
-  const distances = Object.entries(targets ?? {}).flatMap(([name, target]) => (traits?.[name] ? [Math.abs(traits[name].value - target)] : []))
-  return distances.length ? 1 - distances.reduce((sum, value) => sum + value, 0) / distances.length / (TRAIT_MAX - TRAIT_MIN) : undefined
+  const distances = Object.entries(targets ?? {}).flatMap(([name, target]) =>
+    traits?.[name] ? [Math.abs(traits[name].value - target)] : [],
+  )
+  return distances.length
+    ? 1 - distances.reduce((sum, value) => sum + value, 0) / distances.length / (TRAIT_MAX - TRAIT_MIN)
+    : undefined
 }
 
 // Weighted mean of the parts that are present.
 export function blend(parts, weights) {
-  let total = 0, weight = 0
+  let total = 0,
+    weight = 0
   for (const [name, value] of Object.entries(parts)) {
     if (value === undefined) continue
     total += weights[name] * value
@@ -126,10 +136,13 @@ export function createCatalogSnapshot(catalog) {
     if (cached?.version === album.version) return cached.folder
     const first = (await readDetail(album))?.tracks[0]
     const { asset } = first ? await catalog.getAsset({ assetId: first.assetId }) : {}
-    const location = [...(asset?.locations ?? [])].sort((a, b) => compareText(`${a.sourceId}/${a.path}`, `${b.sourceId}/${b.path}`))[0]
+    const location = [...(asset?.locations ?? [])].sort((a, b) =>
+      compareText(`${a.sourceId}/${a.path}`, `${b.sourceId}/${b.path}`),
+    )[0]
     const parts = location?.path.split('/') ?? []
     const value = parts.length > FOLDER_DEPTH ? `${location.sourceId}/${parts[0]}` : undefined
-    if (album.version >= (folders.get(album.id)?.version ?? -1)) folders.set(album.id, { version: album.version, folder: value })
+    if (album.version >= (folders.get(album.id)?.version ?? -1))
+      folders.set(album.id, { version: album.version, folder: value })
     return value
   }
 
@@ -146,14 +159,14 @@ export function createCatalogSnapshot(catalog) {
         const result = new Map()
         for (let start = 0; start < albumIds.length; start += DETAIL_BATCH) {
           const batch = albumIds.slice(start, start + DETAIL_BATCH)
-          const values = await Promise.all(batch.map(id => folder(albums.get(id))))
+          const values = await Promise.all(batch.map((id) => folder(albums.get(id))))
           batch.forEach((id, index) => result.set(id, values[index]))
         }
         return result
       },
       // Includes offline tracks used as seeds. Built once per catalog version.
       tracks() {
-        tracks ??= loadTracks(albums).catch(error => {
+        tracks ??= loadTracks(albums).catch((error) => {
           tracks = undefined
           throw error
         })

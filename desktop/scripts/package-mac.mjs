@@ -9,7 +9,12 @@ const info = JSON.parse(readFileSync(path.join(root, 'build-info.json'), 'utf8')
 const configuration = JSON.parse(readFileSync(path.join(root, 'builder-config.json'), 'utf8'))
 const notarized = macNotarizationRequired(info)
 const expectedChannel = process.env.MUSIC_CHANNEL === 'preview' ? 'preview' : 'stable'
-if (notarized !== Boolean(signing.developerSigned && signing.notarizationConfigured) || info.channel !== expectedChannel || Boolean(configuration.mac.notarize) !== notarized || (notarized && configuration.mac.identity === '-')) {
+if (
+  notarized !== Boolean(signing.developerSigned && signing.notarizationConfigured) ||
+  info.channel !== expectedChannel ||
+  Boolean(configuration.mac.notarize) !== notarized ||
+  (notarized && configuration.mac.identity === '-')
+) {
   throw new Error('Stale build configuration. Run pnpm dist:mac with the intended channel and signing credentials.')
 }
 const appPath = path.join(root, 'release', 'mac-arm64', `${info.productName}.app`)
@@ -22,6 +27,8 @@ else {
 }
 args.push('--publish', 'never')
 // Empty GitHub secrets must not be interpreted as certificate file paths.
-const environment = Object.fromEntries(Object.entries(process.env).filter(([key, value]) => value || !/^(CSC_|APPLE_)/.test(key)))
+const environment = Object.fromEntries(
+  Object.entries(process.env).filter(([key, value]) => value || !/^(CSC_|APPLE_)/.test(key)),
+)
 execFileSync('pnpm', args, { cwd: root, env: environment, stdio: 'inherit' })
 verifyMacApp(appPath, notarized)

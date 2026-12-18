@@ -16,7 +16,7 @@ async function fixture(t) {
   const profile = await mkdtemp(path.join(os.tmpdir(), 'plugin-'))
   t.after(() => rm(profile, { recursive: true, force: true }))
   const source = { revision: 'a', id, offline: false }
-  const request = async endpoint => {
+  const request = async (endpoint) => {
     if (source.offline) throw new Error('Offline')
     const sha = source.revision.repeat(SHA_LENGTH)
     if (endpoint.endsWith('/commits/HEAD')) {
@@ -24,23 +24,28 @@ async function fixture(t) {
       return { sha }
     }
     assert.ok(endpoint.endsWith('?ref=' + sha))
-    const bytes = Buffer.from(endpoint.includes('/kept-plugin.json?')
-      ? JSON.stringify({ apiVersion: 1, id: source.id, name: 'Synth' })
-      : source.code ?? `throw new Error("must never evaluate ${source.revision}")`)
+    const bytes = Buffer.from(
+      endpoint.includes('/kept-plugin.json?')
+        ? JSON.stringify({ apiVersion: 1, id: source.id, name: 'Synth' })
+        : (source.code ?? `throw new Error("must never evaluate ${source.revision}")`),
+    )
     return { type: 'file', encoding: 'base64', size: bytes.length, content: bytes.toString('base64') }
   }
   const launch = () => pluginManager(profile, installedAdapters(profile), request)
   const manage = launch()
-  const file = name => path.join(profile, 'adapters', id, name)
+  const file = (name) => path.join(profile, 'adapters', id, name)
   const apply = async () => manage('apply', (await manage('review', repo)).token, approve)
   return { source, profile, launch, manage, apply, file, request }
 }
 
-test('only an explicit confirmation installs the pinned module, even when HEAD moves', async t => {
+test('only an explicit confirmation installs the pinned module, even when HEAD moves', async (t) => {
   const { source, profile, manage, launch } = await fixture(t)
   const review = await manage('review', 'https://github.com/Example/Synth.git')
   assert.equal(review.mode, 'Install')
-  assert.equal(await manage('code', review.token, undefined, url => url), `https://github.com/${repo}/blob/${review.sha}/adapter.mjs`)
+  assert.equal(
+    await manage('code', review.token, undefined, (url) => url),
+    `https://github.com/${repo}/blob/${review.sha}/adapter.mjs`,
+  )
   assert.deepEqual((await manage('apply', review.token, cancel)).plugins, [])
   await assert.rejects(manage('apply', review.token, approve), /again/)
   const next = await manage('review', repo)
@@ -51,7 +56,7 @@ test('only an explicit confirmation installs the pinned module, even when HEAD m
   assert.equal((await launch()('list')).restart, false)
 })
 
-test('disabled plugins survive cancelled, failed and successful updates until explicitly enabled', async t => {
+test('disabled plugins survive cancelled, failed and successful updates until explicitly enabled', async (t) => {
   const { source, profile, apply, launch } = await fixture(t)
   await apply()
   const manage = launch()
@@ -80,7 +85,7 @@ test('disabled plugins survive cancelled, failed and successful updates until ex
   assert.deepEqual((await manage('remove', id, approve)).plugins, [])
 })
 
-test('link requires identical trusted bytes and stale reviews cannot modify local changes', async t => {
+test('link requires identical trusted bytes and stale reviews cannot modify local changes', async (t) => {
   const { source, apply, launch, file } = await fixture(t)
   await apply()
   await rm(file('github.json'))
@@ -101,7 +106,7 @@ test('link requires identical trusted bytes and stale reviews cannot modify loca
   await assert.rejects(manage('remove', id, approve), /Unexpected files/)
 })
 
-test('rejects external hosts, invalid IDs and malformed revisions', async t => {
+test('rejects external hosts, invalid IDs and malformed revisions', async (t) => {
   for (const value of ['https://other.test/a/b', 'owner/..', 'owner/repo?ref=x', 'a/b/tree/main']) {
     assert.throws(() => repository(value))
   }
@@ -112,7 +117,7 @@ test('rejects external hosts, invalid IDs and malformed revisions', async t => {
   await assert.rejects(manage('review', repo), /revision/)
 })
 
-test('Finder metadata allows disabling and never causes a permanent restart prompt', async t => {
+test('Finder metadata allows disabling and never causes a permanent restart prompt', async (t) => {
   const { file, apply, launch, profile } = await fixture(t)
   await apply()
   await writeFile(file('.DS_Store'), 'finder')
@@ -128,7 +133,7 @@ test('Finder metadata allows disabling and never causes a permanent restart prom
   assert.equal(await readFile(file('notes'), 'utf8'), 'keep')
 })
 
-test('a verified repair retains the marker preference and requires confirmation', async t => {
+test('a verified repair retains the marker preference and requires confirmation', async (t) => {
   const { manage, file, apply } = await fixture(t)
   await apply()
   for (const enabled of [true, false]) {
@@ -143,7 +148,7 @@ test('a verified repair retains the marker preference and requires confirmation'
   }
 })
 
-test('returning to Plugins lists installations while a GitHub check is pending', async t => {
+test('returning to Plugins lists installations while a GitHub check is pending', async (t) => {
   const { manage, apply, source } = await fixture(t)
   await apply()
   const wait = Promise.withResolvers()
@@ -166,11 +171,11 @@ for (const [reason, code] of [
   ['contract', 'export const manifest = {}'],
   ['initialization', workingCode.replace('status() {}', 'init() { throw Error("offline") }, status() {}')],
 ]) {
-  test('restore a working revision after failure during ' + reason, async t => {
+  test('restore a working revision after failure during ' + reason, async (t) => {
     const { apply, source, profile, file, request } = await fixture(t)
     source.code = workingCode
     const first = (await apply()).plugins[0]
-    const boot = async ok => {
+    const boot = async (ok) => {
       const loaded = installedAdapters(profile)
       const adapter = startAdapter(id, loaded.get(id), {})
       if (ok) await adapter.ready
@@ -195,7 +200,7 @@ for (const [reason, code] of [
   })
 }
 
-test('consecutive untried updates keep the same trusted recovery revision', async t => {
+test('consecutive untried updates keep the same trusted recovery revision', async (t) => {
   const { source, apply, manage, file } = await fixture(t)
   source.code = workingCode
   const first = (await apply()).plugins[0]
@@ -211,7 +216,7 @@ test('consecutive untried updates keep the same trusted recovery revision', asyn
   assert.equal(await readFile(file('adapter.mjs'), 'utf8'), workingCode)
 })
 
-test('reinstalling a removed running module still requires a restart', async t => {
+test('reinstalling a removed running module still requires a restart', async (t) => {
   const { apply, launch } = await fixture(t)
   await apply()
   const manage = launch()
@@ -222,7 +227,7 @@ test('reinstalling a removed running module still requires a restart', async t =
   assert.equal((await launch()('list')).restart, false)
 })
 
-test('a new repository cannot silently inherit a removed plugin’s saved data', async t => {
+test('a new repository cannot silently inherit a removed plugin’s saved data', async (t) => {
   const { profile, apply, manage, launch } = await fixture(t)
   await apply()
   await mkdir(path.join(profile, 'provider-data', id), { recursive: true })
@@ -230,7 +235,7 @@ test('a new repository cannot silently inherit a removed plugin’s saved data',
   const next = launch()
   const review = await next('review', 'another/synth')
   const modes = []
-  const denied = await next('apply', review.token, async prompt => {
+  const denied = await next('apply', review.token, async (prompt) => {
     modes.push(prompt.mode)
     assert.equal(prompt.repo, 'another/synth')
     return prompt.mode === 'Install'

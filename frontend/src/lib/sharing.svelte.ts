@@ -10,9 +10,16 @@ type ShareUser = Record<string, unknown> & { id: string; userName: string; isAdm
 let operation = 0
 
 function shareUser(value: unknown): ShareUser {
-  if (!value || typeof value !== 'object' || !('id' in value) || typeof value.id !== 'string'
-    || !('userName' in value) || typeof value.userName !== 'string'
-    || !('isAdmin' in value) || typeof value.isAdmin !== 'boolean') {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !('id' in value) ||
+    typeof value.id !== 'string' ||
+    !('userName' in value) ||
+    typeof value.userName !== 'string' ||
+    !('isAdmin' in value) ||
+    typeof value.isAdmin !== 'boolean'
+  ) {
     throw new Error('The server returned an invalid sharing account.')
   }
   return value as ShareUser
@@ -28,8 +35,14 @@ export async function shareLinks(signal?: AbortSignal) {
   const base = serverUrl(originalBase)
   const page = currentPageUrl()
   const assertCurrent = () => {
-    if (signal?.aborted || current !== operation || api !== session.api
-      || originalBase !== session.base || username !== session.username || !session.admin) {
+    if (
+      signal?.aborted ||
+      current !== operation ||
+      api !== session.api ||
+      originalBase !== session.base ||
+      username !== session.username ||
+      !session.admin
+    ) {
       throw new Error('Sharing was cancelled. Open Share again for the current account.')
     }
   }
@@ -48,10 +61,15 @@ export async function shareLinks(signal?: AbortSignal) {
   const lan = (value: string) => {
     const url = new URL(value)
     // Only rewrite local HTTP addresses. HTTPS certificates belong to their host.
-    if (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) url.hostname = __LAN_IP__
+    if (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
+      url.hostname = __LAN_IP__
     return url.href
   }
-  const frontend = catalog ? `${catalog.origin}/` : d ? `http://${ip}:${d.webPort}/` : lan(`${page.origin}${page.pathname}`)
+  const frontend = catalog
+    ? `${catalog.origin}/`
+    : d
+      ? `http://${ip}:${d.webPort}/`
+      : lan(`${page.origin}${page.pathname}`)
   const server = catalog?.server ?? (d ? `http://${ip}:${d.port}` : serverUrl(lan(base)))
   serverUrl(frontend)
   serverUrl(server)
@@ -64,7 +82,7 @@ export async function shareLinks(signal?: AbortSignal) {
     if (!writePreference(key, password)) throw new Error('Save your device preferences before sharing.')
   }
 
-  const { token } = await api.navidromeSession() as { token: string }
+  const { token } = (await api.navidromeSession()) as { token: string }
   assertCurrent()
   const headers = { 'x-nd-authorization': `Bearer ${token}`, 'content-type': 'application/json' }
   const nd = async (path: string, init?: RequestInit): Promise<unknown> => {
@@ -78,7 +96,7 @@ export async function shareLinks(signal?: AbortSignal) {
   }
   const users = await nd('/user')
   if (!Array.isArray(users)) throw new Error('The server returned an invalid sharing account list.')
-  const existing = users.map(shareUser).find(user => user.userName === USER)
+  const existing = users.map(shareUser).find((user) => user.userName === USER)
   if (existing?.isAdmin) {
     throw new Error('The account named “share” is an administrator. Use a separate non-admin sharing account.')
   }
@@ -86,10 +104,14 @@ export async function shareLinks(signal?: AbortSignal) {
   // Explicitly constrain updates as well as creation to a non-admin account.
   if (existing) {
     await nd(`/user/${encodeURIComponent(existing.id)}`, {
-      method: 'PUT', body: JSON.stringify({ ...existing, password, isAdmin: false }),
+      method: 'PUT',
+      body: JSON.stringify({ ...existing, password, isAdmin: false }),
     })
   } else {
-    await nd('/user', { method: 'POST', body: JSON.stringify({ userName: USER, name: 'Share', password, isAdmin: false }) })
+    await nd('/user', {
+      method: 'POST',
+      body: JSON.stringify({ userName: USER, name: 'Share', password, isAdmin: false }),
+    })
   }
 
   assertCurrent()

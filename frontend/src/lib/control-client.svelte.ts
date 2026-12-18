@@ -2,14 +2,24 @@ import { untrack } from 'svelte'
 import { readShareMode, rememberShareMode, shareMode } from './control-mode.svelte'
 import { coverUrl, session } from './api.svelte'
 import { disposePlayback, player, remote } from './player.svelte'
-import { MAX_COMMAND_ITEMS, TRACK_LIMIT_ERROR, type ControlCommand, type ControlTrack, type ControlState } from './control-host.svelte'
+import {
+  MAX_COMMAND_ITEMS,
+  TRACK_LIMIT_ERROR,
+  type ControlCommand,
+  type ControlTrack,
+  type ControlState,
+} from './control-host.svelte'
 import type { ShareMode } from './sharing.svelte'
 
 export const control = $state({
   connected: false,
   host: false,
-  get mode() { return shareMode.mode },
-  get active() { return shareMode.mode === 'control' && !!session.controlSecret },
+  get mode() {
+    return shareMode.mode
+  },
+  get active() {
+    return shareMode.mode === 'control' && !!session.controlSecret
+  },
 })
 const RETRY_MS = 3000
 
@@ -41,7 +51,7 @@ function applyState(state: ControlState, preserveError: boolean) {
   if (!preserveError) player.error = state.error
   player.loadingCollectionId = state.loadingCollectionId
 }
-export function startControlClient(socket: (url: string) => WebSocket = url => new WebSocket(url)) {
+export function startControlClient(socket: (url: string) => WebSocket = (url) => new WebSocket(url)) {
   if (window.desktop) return () => {}
   readShareMode()
   let ws: WebSocket | undefined
@@ -50,7 +60,8 @@ export function startControlClient(socket: (url: string) => WebSocket = url => n
   let queueParts: string[] | undefined
   let appliedQueueRevision: number | undefined
   let latest: ControlState | undefined
-  const updateTransport = (state: ControlState) => applyState(state, trackLimitRejected && player.error === TRACK_LIMIT_ERROR)
+  const updateTransport = (state: ControlState) =>
+    applyState(state, trackLimitRejected && player.error === TRACK_LIMIT_ERROR)
   const receiveState = (state: ControlState) => {
     if (!Number.isSafeInteger(state.queueRevision)) return
     if (latest?.queueRevision !== state.queueRevision) queueParts = undefined
@@ -75,7 +86,8 @@ export function startControlClient(socket: (url: string) => WebSocket = url => n
       player.error = 'The computer is disconnected. Reconnect before changing playback.'
       return
     }
-    if (command.name === 'seek' && (!command.entryId || !latest || latest.queueRevision !== appliedQueueRevision)) return
+    if (command.name === 'seek' && (!command.entryId || !latest || latest.queueRevision !== appliedQueueRevision))
+      return
     trackLimitRejected = false
     const size = 'tracks' in command ? command.tracks.length : 'collections' in command ? command.collections.length : 0
     if (size > MAX_COMMAND_ITEMS) {
@@ -99,11 +111,25 @@ export function startControlClient(socket: (url: string) => WebSocket = url => n
     const protocol = location.protocol === 'https:' ? 'wss' : 'ws'
     const mine = socket(`${protocol}://${location.host}/control?c=${encodeURIComponent(secret)}`)
     ws = mine
-    mine.onopen = () => { if (ws === mine) control.connected = true }
-    mine.onmessage = event => {
+    mine.onopen = () => {
+      if (ws === mine) control.connected = true
+    }
+    mine.onmessage = (event) => {
       if (ws !== mine) return
-      let message: { type: string; connected?: boolean; state?: ControlState; queueRevision?: number; first?: boolean; complete?: boolean; part?: string }
-      try { message = JSON.parse(String(event.data)) } catch { return }
+      let message: {
+        type: string
+        connected?: boolean
+        state?: ControlState
+        queueRevision?: number
+        first?: boolean
+        complete?: boolean
+        part?: string
+      }
+      try {
+        message = JSON.parse(String(event.data))
+      } catch {
+        return
+      }
       if (message.type === 'host') {
         clearSnapshot()
         control.host = !!message.connected
@@ -123,12 +149,15 @@ export function startControlClient(socket: (url: string) => WebSocket = url => n
           const tracks: ControlTrack[] = JSON.parse(serialized)
           if (tracks.length !== latest.queueLength) return
           player.queue = tracks.map(({ origin, ...track }) => ({
-            ...track, cover: coverUrl(track.coverId),
+            ...track,
+            cover: coverUrl(track.coverId),
             playbackOrigin: origin ? { ...origin, cover: coverUrl(origin.coverId) } : undefined,
           }))
           appliedQueueRevision = latest.queueRevision
           updateTransport(latest)
-        } catch { /* A later snapshot can still replace the queue. */ }
+        } catch {
+          /* A later snapshot can still replace the queue. */
+        }
       }
     }
     mine.onclose = () => {

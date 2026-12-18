@@ -14,32 +14,55 @@
   const coverage = $derived(jobs.coverage)
   const paused = $derived(analysisPaused(jobs.status))
   const percent = $derived(coverage?.tracks ? Math.floor((coverage.analysed / coverage.tracks) * PERCENT) : 0)
-  const summary = $derived(!coverage ? '' : paused ? 'Paused. Kept keeps its place and continues when you resume.'
-    : !coverage.waiting ? 'Up to date. New and changed tracks are analyzed after each scan.'
-    : jobs.status?.mode === 'playing' ? 'Analyzing slowly while music plays.'
-    : jobs.status?.mode === 'hold' ? 'Waiting for playback to settle.'
-    : 'Analyzing.')
+  const summary = $derived(
+    !coverage
+      ? ''
+      : paused
+        ? 'Paused. Kept keeps its place and continues when you resume.'
+        : !coverage.waiting
+          ? 'Up to date. New and changed tracks are analyzed after each scan.'
+          : jobs.status?.mode === 'playing'
+            ? 'Analyzing slowly while music plays.'
+            : jobs.status?.mode === 'hold'
+              ? 'Waiting for playback to settle.'
+              : 'Analyzing.',
+  )
   const count = (value: number, noun: string) => `${value.toLocaleString()} ${noun}${value === 1 ? '' : 's'}`
   // Why the rest is not analyzed.
-  const left = $derived(!coverage ? [] : [
-    coverage.waiting && `${count(coverage.waiting, 'track')} still to analyze`,
-    coverage.unreadable && `${count(coverage.unreadable, 'track')} could not be read`,
-    coverage.unavailable && `${count(coverage.unavailable, 'track')} not found right now, for example on a disconnected drive`,
-    coverage.refused && `${count(coverage.refused, 'track')} from sources that do not allow analysis`,
-  ].filter(Boolean))
+  const left = $derived(
+    !coverage
+      ? []
+      : [
+          coverage.waiting && `${count(coverage.waiting, 'track')} still to analyze`,
+          coverage.unreadable && `${count(coverage.unreadable, 'track')} could not be read`,
+          coverage.unavailable &&
+            `${count(coverage.unavailable, 'track')} not found right now, for example on a disconnected drive`,
+          coverage.refused && `${count(coverage.refused, 'track')} from sources that do not allow analysis`,
+        ].filter(Boolean),
+  )
   const unavailable = $derived(!!coverage && !coverage.ready)
-  const details = $derived([
-    !unavailable && left.length && `${left.join(' · ')}.`,
-    'Kept listens to three short excerpts of each track to learn how it sounds. That powers Dig, similar albums and the energy and mood estimates. It slows down while music plays.',
-    ...installedProviders().map(provider => `${provider.state.info.name} tracks are never analyzed.`),
-  ].filter(Boolean).join(' '))
+  const details = $derived(
+    [
+      !unavailable && left.length && `${left.join(' · ')}.`,
+      'Kept listens to three short excerpts of each track to learn how it sounds. That powers Dig, similar albums and the energy and mood estimates. It slows down while music plays.',
+      ...installedProviders().map((provider) => `${provider.state.info.name} tracks are never analyzed.`),
+    ]
+      .filter(Boolean)
+      .join(' '),
+  )
 
   // The counts follow the work: refreshed on open and at most every two seconds while tracks finish.
-  $effect(() => { untrack(() => void loadCoverage()) })
+  $effect(() => {
+    untrack(() => void loadCoverage())
+  })
   let timer: ReturnType<typeof setTimeout> | undefined
   $effect(() => {
     jobs.status
-    if (timer === undefined) timer = setTimeout(() => { timer = undefined; void loadCoverage() }, COVERAGE_REFRESH_MS)
+    if (timer === undefined)
+      timer = setTimeout(() => {
+        timer = undefined
+        void loadCoverage()
+      }, COVERAGE_REFRESH_MS)
   })
   $effect(() => () => clearTimeout(timer))
   async function openQuestion() {
@@ -67,33 +90,99 @@
     {:else if unavailable}
       <SettingRow label="Status" state="Unavailable in this copy of Kept: {coverage.missing}." {details} />
     {:else}
-      <SettingRow label="{coverage.analysed.toLocaleString()} of {count(coverage.tracks, 'track')} analyzed ({percent}%)" state={summary} help="Runs on this computer only and never changes your files." {details}>
+      <SettingRow
+        label="{coverage.analysed.toLocaleString()} of {count(coverage.tracks, 'track')} analyzed ({percent}%)"
+        state={summary}
+        help="Runs on this computer only and never changes your files."
+        {details}
+      >
         {#snippet control()}
-          {#if !confirming}<Button id="analysis-start-over" variant="ghost" size="sm" disabled={jobs.busy} onclick={openQuestion}>Start over…</Button>{/if}
-          <Button variant="outline" size="sm" aria-disabled={jobs.busy} onclick={() => pauseAnalysis(!paused)}>{paused ? 'Resume analysis' : 'Pause analysis'}</Button>
+          {#if !confirming}<Button
+              id="analysis-start-over"
+              variant="ghost"
+              size="sm"
+              disabled={jobs.busy}
+              onclick={openQuestion}
+            >
+              Start over…
+            </Button>{/if}
+          <Button variant="outline" size="sm" aria-disabled={jobs.busy} onclick={() => pauseAnalysis(!paused)}>
+            {paused ? 'Resume analysis' : 'Pause analysis'}
+          </Button>
         {/snippet}
-        <div class="meter" role="progressbar" aria-label="Tracks analyzed" aria-valuemin={0} aria-valuemax={coverage.tracks} aria-valuenow={coverage.analysed} aria-valuetext="{percent}%"><span style:width="{percent}%"></span></div>
+        <div
+          class="meter"
+          role="progressbar"
+          aria-label="Tracks analyzed"
+          aria-valuemin={0}
+          aria-valuemax={coverage.tracks}
+          aria-valuenow={coverage.analysed}
+          aria-valuetext="{percent}%"
+        >
+          <span style:width="{percent}%"></span>
+        </div>
         {#if confirming}
           <div class="confirm" role="group" aria-labelledby="start-over-question">
-            <p id="start-over-question">Forget everything Kept has heard and analyze the whole collection again? Dig and similar albums fill in again as tracks are analyzed.</p>
+            <p id="start-over-question">
+              Forget everything Kept has heard and analyze the whole collection again? Dig and similar albums fill in
+              again as tracks are analyzed.
+            </p>
             <div class="setting-actions">
               <Button variant="outline" size="sm" aria-disabled={jobs.busy} onclick={startOver}>Start over</Button>
-              <Button id="analysis-cancel-restart" variant="outline" size="sm" aria-disabled={jobs.busy} onclick={closeQuestion}>Cancel</Button>
+              <Button
+                id="analysis-cancel-restart"
+                variant="outline"
+                size="sm"
+                aria-disabled={jobs.busy}
+                onclick={closeQuestion}
+              >
+                Cancel
+              </Button>
             </div>
           </div>
         {/if}
       </SettingRow>
     {/if}
     <!-- Without analysis there is no progress to show. The choice is kept for when there is. -->
-    <SettingRow label="Show progress at the bottom of the library" checked={!jobs.analysisHidden} disabled={unavailable} onchange={checked => setAnalysisHidden(!checked)} />
+    <SettingRow
+      label="Show progress at the bottom of the library"
+      checked={!jobs.analysisHidden}
+      disabled={unavailable}
+      onchange={(checked) => setAnalysisHidden(!checked)}
+    />
     {#if jobs.error}<p class="setting-error" role="alert">{jobs.error}</p>{/if}
   </SettingGroup>
 </div>
 
 <style>
-  .meter { height: 4px; margin: 8px 0 0; border-radius: 2px; background: var(--ui-muted); overflow: hidden; }
-  .meter span { display: block; height: 100%; background: var(--ui-accent); transition: width .4s ease; }
-  @media (prefers-reduced-motion: reduce) { .meter span { transition: none; } }
-  .confirm { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; padding: 12px; border: 1px solid var(--ui-border); border-radius: var(--ui-radius); }
-  .confirm p { margin: 0; }
+  .meter {
+    height: 4px;
+    margin: 8px 0 0;
+    border-radius: 2px;
+    background: var(--ui-muted);
+    overflow: hidden;
+  }
+  .meter span {
+    display: block;
+    height: 100%;
+    background: var(--ui-accent);
+    transition: width 0.4s ease;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .meter span {
+      transition: none;
+    }
+  }
+  .confirm {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-top: 12px;
+    padding: 12px;
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius);
+  }
+  .confirm p {
+    margin: 0;
+  }
 </style>

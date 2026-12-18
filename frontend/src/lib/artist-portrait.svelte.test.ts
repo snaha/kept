@@ -5,8 +5,15 @@ import { portrait } from './artist-portraits'
 import ArtistPortrait from './artist-portrait.svelte'
 
 const artist = {
-  id: 'local:artist:fixture', rawId: 'artist:Fixture Portrait', title: 'Fixture Portrait', source: 'local',
-  kind: 'artist', count: 1, available: true, cover: '', sub: '',
+  id: 'local:artist:fixture',
+  rawId: 'artist:Fixture Portrait',
+  title: 'Fixture Portrait',
+  source: 'local',
+  kind: 'artist',
+  count: 1,
+  available: true,
+  cover: '',
+  sub: '',
 } as const
 
 afterEach(() => {
@@ -17,10 +24,19 @@ afterEach(() => {
 })
 
 it('shares a local artist index and only resolves matching names', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ 'subsonic-response': {
-    status: 'ok', version: '1.16.1', user: { adminRole: false },
-    artists: { index: [{ artist: [{ name: artist.title, coverArt: 'fixture-cover' }] }] },
-  } })))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        'subsonic-response': {
+          status: 'ok',
+          version: '1.16.1',
+          user: { adminRole: false },
+          artists: { index: [{ artist: [{ name: artist.title, coverArt: 'fixture-cover' }] }] },
+        },
+      }),
+    ),
+  )
   await login({ url: 'https://fixture.example', username: 'fixture', password: 'fixture' })
   vi.mocked(fetch).mockClear()
   const [found, missing] = await Promise.all([portrait(artist), portrait({ ...artist, title: 'missing' })])

@@ -8,4 +8,7 @@ export type CatalogServiceHandle = {
 }
 // Registers node:test cases that every CatalogService implementation must pass.
 // The factory is called once per case and must return an empty catalog.
-export function runCatalogContractSuite(label: string, createService: () => CatalogServiceHandle | Promise<CatalogServiceHandle>): void
+export function runCatalogContractSuite(
+  label: string,
+  createService: () => CatalogServiceHandle | Promise<CatalogServiceHandle>,
+): void

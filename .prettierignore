@@ -1,0 +1,15 @@
+**/dist/
+**/dist-ssr/
+**/fixtures/local/
+desktop/bin/
+desktop/release/
+desktop/native/build/
+desktop/.local-app/
+desktop/.portable-build/
+desktop/.ffmpeg-build/
+desktop/.models-build/
+desktop/models/
+desktop/tagsmith-read.js
+
+# The evaluation budget depends on the exact bytes of these fixtures.
+desktop/tagging-lab/sealed/

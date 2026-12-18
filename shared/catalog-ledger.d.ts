@@ -1,12 +1,24 @@
 import type {
-  CatalogSource, CatalogService, ChangeSet, EntityRef, JsonValue, Observation, ProviderLink, SourceInput,
+  CatalogSource,
+  CatalogService,
+  ChangeSet,
+  EntityRef,
+  JsonValue,
+  Observation,
+  ProviderLink,
+  SourceInput,
 } from './catalog'
 
 // A track's place in an anchor, as the spine stores it.
 export type MemberPlace = { albumId: string; disc?: number; track?: number; path: string }
 export type StoredDecision = { value?: JsonValue; decidedAt: number }
 // A stored change set: the ChangeSet plus the writes of each operation and its index keys.
-export type LedgerRecord = Omit<ChangeSet, 'dependents'> & { seq: number; fingerprint: string; keys: string[]; suppressed?: boolean }
+export type LedgerRecord = Omit<ChangeSet, 'dependents'> & {
+  seq: number
+  fingerprint: string
+  keys: string[]
+  suppressed?: boolean
+}
 // What the ledger needs of the spine. Every call is synchronous and runs inside transaction().
 export type LedgerStore = {
   transaction<T>(body: () => T): T // rolls back everything when body throws
@@ -40,7 +52,12 @@ export type LedgerStore = {
   setSuppression(author: string, fingerprint: string, changeSetId: string): void
 }
 type Sync<T> = { [K in keyof T]: T[K] extends (request: infer R) => Promise<infer V> ? (request: R) => V : never }
-export type Ledger = Sync<Pick<CatalogService, 'commitChangeSet' | 'undoChangeSet' | 'undoBatch' | 'undoField' | 'getChangeSet' | 'listChangeSets'>>
+export type Ledger = Sync<
+  Pick<
+    CatalogService,
+    'commitChangeSet' | 'undoChangeSet' | 'undoBatch' | 'undoField' | 'getChangeSet' | 'listChangeSets'
+  >
+>
 
 export const DEFAULT_CHANGE_PAGE: number
 export const MAX_CHANGE_PAGE: number
@@ -48,6 +65,13 @@ export const MAX_OPERATIONS: number
 export const MAX_SUMMARY_LENGTH: number
 export const BATCH_UNDO_SETS: number
 export const NUMBER_FIELDS: readonly ['disc', 'track']
-export function shownNumber(own: { value?: unknown } | undefined, corrected: number | undefined, scanned: number | undefined): number | undefined
+export function shownNumber(
+  own: { value?: unknown } | undefined,
+  corrected: number | undefined,
+  scanned: number | undefined,
+): number | undefined
 export function createLedger(store: LedgerStore): Ledger
-export function trackNumbering(assetIds: string[], changeSetsByKeys: LedgerStore['changeSetsByKeys']): Map<string, Pick<MemberPlace, 'disc' | 'track'>>
+export function trackNumbering(
+  assetIds: string[],
+  changeSetsByKeys: LedgerStore['changeSetsByKeys'],
+): Map<string, Pick<MemberPlace, 'disc' | 'track'>>

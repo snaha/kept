@@ -16,9 +16,15 @@ const output = path.join(ROOT, '.audit-results', `validation-${runId}`)
 await mkdir(output, { recursive: true })
 const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim()
 const sourceHash = createHash('sha256')
-for (const file of git('ls-files', '--cached', '--others', '--exclude-standard', '-z').split('\0').filter(Boolean).sort()) {
+for (const file of git('ls-files', '--cached', '--others', '--exclude-standard', '-z')
+  .split('\0')
+  .filter(Boolean)
+  .sort()) {
   const filename = path.join(ROOT, file)
-  sourceHash.update(file).update('\0').update(existsSync(filename) ? readFileSync(filename) : '<deleted>')
+  sourceHash
+    .update(file)
+    .update('\0')
+    .update(existsSync(filename) ? readFileSync(filename) : '<deleted>')
 }
 const report = {
   commit: git('rev-parse', 'HEAD'),
@@ -47,8 +53,11 @@ const journeyCli = path.join(ROOT, 'frontend/node_modules/.bin/agent-browser')
 function launch(command, args, name, extra = {}) {
   const log = createWriteStream(path.join(output, `${name}.log`))
   const child = spawn(command, args, {
-    cwd: ROOT, env, detached: process.platform !== 'win32',
-    stdio: ['ignore', 'pipe', 'pipe'], ...extra,
+    cwd: ROOT,
+    env,
+    detached: process.platform !== 'win32',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    ...extra,
   })
   children.add(child)
   child.stdout.pipe(log, { end: false })
@@ -82,7 +91,11 @@ function signal(child, value) {
 async function stop(child) {
   signal(child, 'SIGTERM')
   const timer = setTimeout(() => signal(child, 'SIGKILL'), STOP_TIMEOUT_MS)
-  try { await child.completion.catch(() => {}) } finally { clearTimeout(timer) }
+  try {
+    await child.completion.catch(() => {})
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 async function stage(name, action) {
@@ -94,7 +107,9 @@ async function stage(name, action) {
   try {
     await Promise.race([
       Promise.resolve().then(action),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${name} timed out`)), STAGE_TIMEOUT_MS) }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${name} timed out`)), STAGE_TIMEOUT_MS)
+      }),
     ])
     if (interrupted) throw new Error('Validation interrupted')
     entry.status = 'passed'
@@ -102,30 +117,43 @@ async function stage(name, action) {
     entry.status = 'failed'
     entry.error = error.message
     throw error
-  } finally { clearTimeout(timer); entry.finishedAt = new Date().toISOString() }
+  } finally {
+    clearTimeout(timer)
+    entry.finishedAt = new Date().toISOString()
+  }
 }
 
-const pnpm = (directory, script, name = script) => stage(name, () =>
-  launch('pnpm', ['--dir', directory, script], name).completion)
+const pnpm = (directory, script, name = script) =>
+  stage(name, () => launch('pnpm', ['--dir', directory, script], name).completion)
 
-for (const event of ['SIGINT', 'SIGTERM']) process.once(event, () => {
-  interrupted = true
-  for (const child of children) void stop(child)
-})
+for (const event of ['SIGINT', 'SIGTERM'])
+  process.once(event, () => {
+    interrupted = true
+    for (const child of children) void stop(child)
+  })
 
 try {
   await stage('preflight', () => {
     const database = new DatabaseSync(':memory:')
-    try { database.exec('CREATE VIRTUAL TABLE probe USING fts5(content)') } catch {
+    try {
+      database.exec('CREATE VIRTUAL TABLE probe USING fts5(content)')
+    } catch {
       throw new Error(`Node ${process.version} lacks SQLite FTS5. Use a Node build with FTS5 (CI uses Node 22).`)
-    } finally { database.close() }
-    if (!existsSync(browser)) throw new Error('Chromium is missing. Run pnpm --dir frontend exec playwright install chromium')
+    } finally {
+      database.close()
+    }
+    if (!existsSync(browser))
+      throw new Error('Chromium is missing. Run pnpm --dir frontend exec playwright install chromium')
     if (!existsSync(journeyCli)) {
       throw new Error('Run pnpm --dir frontend install --frozen-lockfile to install the pinned journey runner')
     }
-    if (process.env.MUSIC_AUDIT_VIEWPORT) throw new Error('Full validation requires all four viewports; unset MUSIC_AUDIT_VIEWPORT')
+    if (process.env.MUSIC_AUDIT_VIEWPORT)
+      throw new Error('Full validation requires all four viewports; unset MUSIC_AUDIT_VIEWPORT')
   })
-  await stage('plugin-kit', () => launch(process.execPath, ['--experimental-strip-types', 'plugins/validate.mjs'], 'plugin-kit').completion)
+  await stage(
+    'plugin-kit',
+    () => launch(process.execPath, ['--experimental-strip-types', 'plugins/validate.mjs'], 'plugin-kit').completion,
+  )
   await pnpm('frontend', 'check')
   await pnpm('frontend', 'test:unit', 'components')
   await pnpm('desktop', 'test', 'desktop-and-helpers')
@@ -142,13 +170,26 @@ try {
     try {
       const url = await new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('Fixture readiness timed out')), READY_TIMEOUT_MS)
-        fixture.once('message', message => { clearTimeout(timer); resolve(message.url) })
-        fixture.completion.then(() => { clearTimeout(timer); reject(new Error('Fixture exited before the journey')) }, error => { clearTimeout(timer); reject(error) })
+        fixture.once('message', (message) => {
+          clearTimeout(timer)
+          resolve(message.url)
+        })
+        fixture.completion.then(
+          () => {
+            clearTimeout(timer)
+            reject(new Error('Fixture exited before the journey'))
+          },
+          (error) => {
+            clearTimeout(timer)
+            reject(error)
+          },
+        )
       })
       journeyStarted = true
       await launch('pnpm', ['--dir', 'frontend', 'audit:regressions'], 'application-journey', {
         env: {
-          ...env, MUSIC_AUDIT_URL: url,
+          ...env,
+          MUSIC_AUDIT_URL: url,
           MUSIC_AUDIT_OUTPUT: path.join(output, 'journey'),
           MUSIC_AGENT_BROWSER: journeyCli,
           MUSIC_AUDIT_SESSION: journeySession,
@@ -168,7 +209,13 @@ try {
   await Promise.all([...children].map(stop))
   // A terminated journey cannot execute its own finally block. Reclaim its isolated daemon too.
   if (journeyStarted && report.status !== 'passed') {
-    try { execFileSync(journeyCli, ['--session', journeySession, 'close'], { env, timeout: READY_TIMEOUT_MS, stdio: 'ignore' }) } catch (error) {
+    try {
+      execFileSync(journeyCli, ['--session', journeySession, 'close'], {
+        env,
+        timeout: READY_TIMEOUT_MS,
+        stdio: 'ignore',
+      })
+    } catch (error) {
       report.cleanupError = `Browser cleanup failed: ${error.message}`
       report.status = 'failed'
     }

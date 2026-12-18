@@ -165,7 +165,8 @@ function press(c: Context, r: Random, [, haze, ridge, ink, light]: string[], tit
     const rowHeight = RULE / lines.length
     const inkHeight = Math.max(1, metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent)
     const height = Math.min(TYPE_HEIGHT / lines.length, (rowHeight - 2 * ROW_PADDING) / inkHeight)
-    const baseline = rowHeight * (index + MID) + height * (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2
+    const baseline =
+      rowHeight * (index + MID) + (height * (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent)) / 2
     c.translate(offset, y + baseline)
     c.scale(scale, height)
     c.fillText(line, 0, 0)
@@ -273,8 +274,7 @@ function jazz(c: Context, r: Random, [sky, haze]: string[], title: SleeveTitle) 
   c.textAlign = 'left'
   c.font = 'italic bold 13px Georgia, serif'
   const heading = title.mark ? title.mark.join('. ') + '.' : title.text
-  const lines = !title.mark && c.measureText(heading).width > TITLE_WIDTH * WRAP_RATIO
-    ? titleLines(heading) : [heading]
+  const lines = !title.mark && c.measureText(heading).width > TITLE_WIDTH * WRAP_RATIO ? titleLines(heading) : [heading]
   const height = lines.length === 1 ? TITLE_HEIGHT : WRAPPED_HEIGHT
   c.fillStyle = stock
   c.fillRect(OBI, 0, UNITS - OBI, height)
@@ -282,7 +282,7 @@ function jazz(c: Context, r: Random, [sky, haze]: string[], title: SleeveTitle) 
   c.textBaseline = 'middle'
   if (lines.length > 1) c.font = 'italic bold 9px Georgia, serif'
   for (const [index, line] of lines.entries()) {
-    fitLine(c, line, OBI + PADDING, (index + MID) * height / lines.length, TITLE_WIDTH)
+    fitLine(c, line, OBI + PADDING, ((index + MID) * height) / lines.length, TITLE_WIDTH)
   }
 }
 
@@ -385,7 +385,7 @@ function silk(c: Context, r: Random) {
   const TWIST = 2.85
   const LENGTH = 0.43
   const BEND = 0.23
-  const WIDTH = 0.30
+  const WIDTH = 0.3
   const RADIUS = 0.085
   const RIM = 0.92
   const HIGHLIGHT = 0.72
@@ -405,8 +405,12 @@ function silk(c: Context, r: Random) {
   const bend = (r() * 2 - 1) * BEND
   const opening = NARROW + r() * MID
   const bias = r() * MID
-  const colors = [shadow, silkColor, shine].map(hex =>
-    hex.slice(1).match(/../g)!.map(pair => Number.parseInt(pair, HEX_RADIX)))
+  const colors = [shadow, silkColor, shine].map((hex) =>
+    hex
+      .slice(1)
+      .match(/../g)!
+      .map((pair) => Number.parseInt(pair, HEX_RADIX)),
+  )
   for (let i = 0; i <= SECTIONS; i++) {
     const t = i / SECTIONS
     const swell = Math.sin(Math.PI * t)
@@ -414,7 +418,8 @@ function silk(c: Context, r: Random) {
     const brightness = Math.sin((t + bias) * FULL) * MID + MID
     const intensity = brightness * HIGHLIGHT + t * (1 - HIGHLIGHT)
     const rgb = colors[0].map((v, channel) =>
-      Math.round(v + (colors[1][channel] - v) * intensity + (colors[2][channel] - colors[1][channel]) * intensity ** 2))
+      Math.round(v + (colors[1][channel] - v) * intensity + (colors[2][channel] - colors[1][channel]) * intensity ** 2),
+    )
     c.fillStyle = 'rgb(' + rgb.join(',') + ')'
     c.beginPath()
     c.ellipse((t - MID) * LENGTH, bend * swell, RADIUS * size, WIDTH * size, twist * (t - MID), 0, FULL)
@@ -451,16 +456,16 @@ function orbitType(c: Context, label: string) {
     fitLine(c, label, 0, -RADIUS, RADIUS * 2)
     return
   }
-  const advances = letters.map(letter => c.measureText(letter).width + TRACKING)
+  const advances = letters.map((letter) => c.measureText(letter).width + TRACKING)
   const arc = advances.reduce((sum, width) => sum + width, 0) / RADIUS
   const scale = Math.min(1, MAX_ARC / arc)
   // Repeat compact titles at quarter turns, longer ones at half turns.
   const copies = arc < QUARTER ? 4 : 2
   for (let i = 0; i < copies; i++) {
     c.save()
-    c.rotate(-arc * scale / 2)
+    c.rotate((-arc * scale) / 2)
     for (const [index, letter] of letters.entries()) {
-      const halfStep = advances[index] * scale / (2 * RADIUS)
+      const halfStep = (advances[index] * scale) / (2 * RADIUS)
       c.rotate(halfStep)
       c.save()
       c.translate(0, -RADIUS)

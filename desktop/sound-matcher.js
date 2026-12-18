@@ -27,7 +27,14 @@ const KNOWN_TRACK = '9ff43b6a-4f16-427c-93c2-92307ca505e0'
 
 const EXECUTABLE = process.platform === 'win32' ? 'fpcalc.exe' : 'fpcalc'
 const SYSTEM_FOLDERS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']
-const isExecutable = file => { try { accessSync(file, constants.X_OK); return true } catch { return false } }
+const isExecutable = (file) => {
+  try {
+    accessSync(file, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
 const run = promisify(execFile)
 const failure = (code, message) => Object.assign(new Error(message), { code })
 
@@ -37,15 +44,23 @@ export function resolveFpcalc({ packaged, resources, desktop, env = process.env,
   if (exists(bundled)) return bundled
   if (packaged) return undefined
   const folders = [...(env.PATH ?? '').split(path.delimiter).filter(Boolean), ...SYSTEM_FOLDERS]
-  return [env.KEPT_FPCALC, ...folders.map(folder => path.join(folder, EXECUTABLE))].find(file => file && exists(file))
+  return [env.KEPT_FPCALC, ...folders.map((folder) => path.join(folder, EXECUTABLE))].find(
+    (file) => file && exists(file),
+  )
 }
 
 // { duration, fingerprint } of a file, or undefined when it cannot be read as audio.
 export async function fingerprintOf(fpcalc, file, signal) {
   try {
-    const { stdout } = await run(fpcalc, ['-json', '-length', String(LISTEN_SECONDS), file], { signal, timeout: FINGERPRINT_TIMEOUT_MS, maxBuffer: MAX_FINGERPRINT_BYTES })
+    const { stdout } = await run(fpcalc, ['-json', '-length', String(LISTEN_SECONDS), file], {
+      signal,
+      timeout: FINGERPRINT_TIMEOUT_MS,
+      maxBuffer: MAX_FINGERPRINT_BYTES,
+    })
     const { duration, fingerprint } = JSON.parse(stdout)
-    return Number(duration) > 0 && typeof fingerprint === 'string' && fingerprint ? { duration: Math.round(duration), fingerprint } : undefined
+    return Number(duration) > 0 && typeof fingerprint === 'string' && fingerprint
+      ? { duration: Math.round(duration), fingerprint }
+      : undefined
   } catch (error) {
     if (signal?.aborted) throw failure('aborted', 'Aborted')
     if (error.code === 'ENOENT') throw failure('fingerprint', 'The fingerprint tool could not be started')
@@ -57,7 +72,19 @@ export async function fingerprintOf(fpcalc, file, signal) {
 let queue = Promise.resolve()
 let lastRequestAt = 0
 
-async function ask(fields, { client, key, appVersion = desktopPackage.version, fetch = globalThis.fetch, sleep = delay, now = Date.now, intervalMs = SOUND_INTERVAL_MS, signal }) {
+async function ask(
+  fields,
+  {
+    client,
+    key,
+    appVersion = desktopPackage.version,
+    fetch = globalThis.fetch,
+    sleep = delay,
+    now = Date.now,
+    intervalMs = SOUND_INTERVAL_MS,
+    signal,
+  },
+) {
   const body = new URLSearchParams({ format: 'json', client, user: key, ...fields })
   const task = queue.then(async () => {
     for (let attempt = 0; ; attempt++) {
@@ -68,12 +95,20 @@ async function ask(fields, { client, key, appVersion = desktopPackage.version, f
       let response, answer
       try {
         // In the body, so neither key is part of an address.
-        response = await fetch(ACOUSTID_API, { method: 'POST', headers: { 'User-Agent': `Kept/${appVersion} ( ${desktopPackage.homepage} )` }, body, signal })
+        response = await fetch(ACOUSTID_API, {
+          method: 'POST',
+          headers: { 'User-Agent': `Kept/${appVersion} ( ${desktopPackage.homepage} )` },
+          body,
+          signal,
+        })
         answer = await response.json()
-      } catch { throw failure(signal?.aborted ? 'aborted' : 'network', 'AcoustID could not be reached') }
+      } catch {
+        throw failure(signal?.aborted ? 'aborted' : 'network', 'AcoustID could not be reached')
+      }
       if (answer?.status === 'ok') return answer
       const code = answer?.error?.code
-      if (code === APPLICATION_KEY_ERROR) throw failure('application-key', 'AcoustID does not accept this version of Kept')
+      if (code === APPLICATION_KEY_ERROR)
+        throw failure('application-key', 'AcoustID does not accept this version of Kept')
       if (USER_KEY_ERRORS.includes(code)) throw failure('user-key', 'AcoustID does not accept your key')
       const busy = response.status === HTTP_TOO_MANY || code === TOO_MANY_ERROR
       if (!busy || attempt > 0) throw failure('network', `AcoustID answered ${response.status}`)
@@ -85,7 +120,9 @@ async function ask(fields, { client, key, appVersion = desktopPackage.version, f
 }
 
 // Whether AcoustID takes this key. Throws 'user-key', 'application-key' or 'network'.
-export const checkSoundKey = async options => { await ask({ trackid: KNOWN_TRACK }, options) }
+export const checkSoundKey = async (options) => {
+  await ask({ trackid: KNOWN_TRACK }, options)
+}
 
 // tools: { fpcalc, client, key }, prepared by the main process. known: [{ assetId, matches }], answers kept earlier.
 // match({ assetId, file }) -> matches, or undefined when the file cannot be read.
@@ -99,7 +136,12 @@ export function createSoundMatcher({ fpcalc, known = [], rest, signal, ...option
       await rest?.()
       const print = await fingerprintOf(fpcalc, file, signal)
       if (!print) return undefined
-      const matches = reduceSoundMatches(await ask({ meta: LOOKUP_META, duration: String(print.duration), fingerprint: print.fingerprint }, { ...options, signal }))
+      const matches = reduceSoundMatches(
+        await ask(
+          { meta: LOOKUP_META, duration: String(print.duration), fingerprint: print.fingerprint },
+          { ...options, signal },
+        ),
+      )
       kept.set(assetId, matches)
       fresh.set(assetId, matches)
       return matches

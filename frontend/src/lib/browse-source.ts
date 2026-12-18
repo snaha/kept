@@ -5,7 +5,9 @@ let source: (() => BrowseItem[]) | undefined
 
 export function registerBrowseSource(read: () => BrowseItem[]): () => void {
   source = read
-  return () => { if (source === read) source = undefined }
+  return () => {
+    if (source === read) source = undefined
+  }
 }
 
 export function browseItems(fallback: Collection[] = []): BrowseItem[] {
@@ -16,6 +18,8 @@ export function browseItems(fallback: Collection[] = []): BrowseItem[] {
 let atRest = () => true
 export function registerWallRest(read: () => boolean): () => void {
   atRest = read
-  return () => { if (atRest === read) atRest = () => true }
+  return () => {
+    if (atRest === read) atRest = () => true
+  }
 }
 export const wallAtRest = () => atRest()

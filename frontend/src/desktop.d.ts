@@ -1,60 +1,77 @@
-type DesktopStatus = import('../../shared/contracts').DesktopStatus;
-type DesktopProfile = import('../../shared/contracts').DesktopProfile;
-type ProfileEntry = import('../../shared/contracts').ProfileEntry;
+type DesktopStatus = import('../../shared/contracts').DesktopStatus
+type DesktopProfile = import('../../shared/contracts').DesktopProfile
+type ProfileEntry = import('../../shared/contracts').ProfileEntry
 // injected by the Electron preload (desktop/preload.js)
 interface Window {
   musicHistory?: {
-    stats?(query: { scope: string }): Promise<Record<string, { plays: number; lastPlayed: number }>>;
+    stats?(query: { scope: string }): Promise<Record<string, { plays: number; lastPlayed: number }>>
     write(batch: import('../../shared/contracts').HistoryBatch): Promise<void | { refreshStats: true }>
-    list(query: { scope: string; query?: string; offset?: number; limit?: number }): Promise<import('../../shared/contracts').HistoryPage>;
-    clear(scope: string): Promise<void>;
-  };
+    list(query: {
+      scope: string
+      query?: string
+      offset?: number
+      limit?: number
+    }): Promise<import('../../shared/contracts').HistoryPage>
+    clear(scope: string): Promise<void>
+  }
   // The identity spine (desktop/preload.js). Absent in a browser: device preferences serve instead.
-  musicCatalog?: import('../../shared/catalog-bridge').CatalogBridge & { onChange: (callback: () => void) => () => void; onSuggestionsChange?: (callback: (assetId: string) => void) => () => void; saveCover?: (bytes: Uint8Array) => Promise<string> };
+  musicCatalog?: import('../../shared/catalog-bridge').CatalogBridge & {
+    onChange: (callback: () => void) => () => void
+    onSuggestionsChange?: (callback: (assetId: string) => void) => () => void
+    saveCover?: (bytes: Uint8Array) => Promise<string>
+  }
   // Background jobs (desktop/preload.js): playback reports go to the library worker, progress comes back.
-  musicJobs?: import('./lib/jobs.svelte').JobsBridge;
+  musicJobs?: import('./lib/jobs.svelte').JobsBridge
   // "Tidy up library" (desktop/preload.js).
-  musicTidy?: import('./lib/tidy.svelte').TidyBridge;
+  musicTidy?: import('./lib/tidy.svelte').TidyBridge
   // Recognising songs by their sound (desktop/preload.js). The key stays in the main process.
   musicSound?: {
-    status(): Promise<{ available: boolean; hasKey: boolean; canStoreKey: boolean; storeKeyReason?: string }>;
-    save(key: string): Promise<{ available: boolean; hasKey: boolean; canStoreKey: boolean; storeKeyReason?: string }>;
-    clear(): Promise<{ available: boolean; hasKey: boolean; canStoreKey: boolean; storeKeyReason?: string }>;
-  };
+    status(): Promise<{ available: boolean; hasKey: boolean; canStoreKey: boolean; storeKeyReason?: string }>
+    save(key: string): Promise<{ available: boolean; hasKey: boolean; canStoreKey: boolean; storeKeyReason?: string }>
+    clear(): Promise<{ available: boolean; hasKey: boolean; canStoreKey: boolean; storeKeyReason?: string }>
+  }
   // The optional LLM assistant (desktop/preload.js). The key is kept by the main process; the window only learns that one exists.
   // Spotify, playback only (desktop/preload.js). Tokens stay in the main process.
   musicProviders?: Record<string, import('./lib/providers.svelte').ProviderBridge>
-  musicSpotify?: import('./lib/spotify.svelte').SpotifyBridge;
+  musicSpotify?: import('./lib/spotify.svelte').SpotifyBridge
   musicAssistant?: {
-    status(): Promise<import('./lib/assistant.svelte').AssistantStatus>;
-    save(change: import('./lib/assistant.svelte').AssistantChange): Promise<import('./lib/assistant.svelte').AssistantStatus>;
-    ask(request: { request: string; id: string }): Promise<import('./lib/assistant.svelte').AssistantReply>;
-    cancel(id?: string): Promise<void>;
-  };
+    status(): Promise<import('./lib/assistant.svelte').AssistantStatus>
+    save(
+      change: import('./lib/assistant.svelte').AssistantChange,
+    ): Promise<import('./lib/assistant.svelte').AssistantStatus>
+    ask(request: { request: string; id: string }): Promise<import('./lib/assistant.svelte').AssistantReply>
+    cancel(id?: string): Promise<void>
+  }
   desktop?: {
     cancelDiscovery?(): Promise<void>
     discoverAlbums?(albumId: string): Promise<string[]>
-    status: () => Promise<DesktopStatus>;
-    start: (options?: { source?: 'folder' | 'empty'; musicFolder?: string; musicFolders?: string[] }) => Promise<DesktopStatus>;
-    chooseFolder: () => Promise<string | null>;
-    finishSetup: () => Promise<DesktopStatus>;
-    profiles: () => Promise<ProfileEntry[]>;
-    switchProfile: (mode: 'fresh' | 'copy' | 'continue' | 'existing', name?: string) => Promise<void>;
-    showData: () => Promise<string>;
-    changeFolder: (mode?: 'replace' | 'add' | 'remove', folder?: string) => Promise<void>;
-    restart: () => Promise<void>;
+    status: () => Promise<DesktopStatus>
+    start: (options?: {
+      source?: 'folder' | 'empty'
+      musicFolder?: string
+      musicFolders?: string[]
+    }) => Promise<DesktopStatus>
+    chooseFolder: () => Promise<string | null>
+    finishSetup: () => Promise<DesktopStatus>
+    profiles: () => Promise<ProfileEntry[]>
+    switchProfile: (mode: 'fresh' | 'copy' | 'continue' | 'existing', name?: string) => Promise<void>
+    showData: () => Promise<string>
+    changeFolder: (mode?: 'replace' | 'add' | 'remove', folder?: string) => Promise<void>
+    restart: () => Promise<void>
     plugin?: import('./lib/plugin-manager').PluginManager
-    onChange: (callback: (status: DesktopStatus) => void) => () => void;
-    lanIp: () => Promise<string>;
-    lanShare?: () => Promise<import('./lib/lan-catalog').LanShare | undefined>;
-    setFrame: (on: boolean) => Promise<void>; // reopens the window with or without it
-  };
+    onChange: (callback: (status: DesktopStatus) => void) => () => void
+    lanIp: () => Promise<string>
+    lanShare?: () => Promise<import('./lib/lan-catalog').LanShare | undefined>
+    setFrame: (on: boolean) => Promise<void> // reopens the window with or without it
+  }
 }
 
 // the dev machine's LAN address, from vite.config.ts
-declare const __LAN_IP__: string;
+declare const __LAN_IP__: string
 
 // AudioWorkletGlobalScope (not included in TypeScript's DOM library).
-declare const sampleRate: number;
-declare class AudioWorkletProcessor { readonly port: MessagePort; }
-declare function registerProcessor(name: string, processor: typeof AudioWorkletProcessor): void;
+declare const sampleRate: number
+declare class AudioWorkletProcessor {
+  readonly port: MessagePort
+}
+declare function registerProcessor(name: string, processor: typeof AudioWorkletProcessor): void

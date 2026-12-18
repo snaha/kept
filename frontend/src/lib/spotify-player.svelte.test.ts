@@ -14,9 +14,29 @@ import { spotifyTrack } from './spotify-track'
 const DURATION = 120
 const PROGRESS = 1
 const PAUSE_BUDGET_MS = 1000
-const REMOTE = spotifyTrack({ id: 'keptSpotifyTestTrack01', title: 'Fixture remote track', artist: '', album: '', duration: DURATION })
-const LOCAL: Track = { id: 'local:track:fixture', rawId: 'fixture', title: 'Fixture local track', source: 'local', cover: '', available: true }
-const SIGNED_OUT: SpotifyStatus = { connected: false, deviceId: '', account: '', deviceName: '', clientId: '', error: '' }
+const REMOTE = spotifyTrack({
+  id: 'keptSpotifyTestTrack01',
+  title: 'Fixture remote track',
+  artist: '',
+  album: '',
+  duration: DURATION,
+})
+const LOCAL: Track = {
+  id: 'local:track:fixture',
+  rawId: 'fixture',
+  title: 'Fixture local track',
+  source: 'local',
+  cover: '',
+  available: true,
+}
+const SIGNED_OUT: SpotifyStatus = {
+  connected: false,
+  deviceId: '',
+  account: '',
+  deviceName: '',
+  clientId: '',
+  error: '',
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -31,10 +51,16 @@ function deferred<T>() {
 class TestAudio extends EventTarget {
   src = ''
   paused = true
-  async play() { this.paused = false }
-  pause() { this.paused = true }
+  async play() {
+    this.paused = false
+  }
+  pause() {
+    this.paused = true
+  }
   load() {}
-  removeAttribute() { this.src = '' }
+  removeAttribute() {
+    this.src = ''
+  }
 }
 
 let command: ReturnType<typeof vi.fn<SpotifyBridge['command']>>
@@ -51,7 +77,7 @@ beforeEach(() => {
   player.index = -1
   spotify.connected = true
   spotify.deviceId = 'fixture-device'
-  command = vi.fn(async action => {
+  command = vi.fn(async (action) => {
     if (action === 'pause' && !spotify.connected) throw new Error('The Spotify account is gone')
     return action === 'play' ? 'fixture-device' : undefined
   })
@@ -113,7 +139,13 @@ test('local Play waits for the outgoing Spotify pause and survives sign-out', as
 test('Spotify progress still follows the playing device after Settings selects another', async () => {
   vi.useFakeTimers()
   const deviceId = spotify.deviceId
-  const playback = async () => ({ deviceId, trackId: REMOTE.rawId, playing: true, progress: PROGRESS, duration: DURATION })
+  const playback = async () => ({
+    deviceId,
+    trackId: REMOTE.rawId,
+    playing: true,
+    progress: PROGRESS,
+    duration: DURATION,
+  })
   vi.stubGlobal('musicSpotify', { command, playback })
   play([REMOTE])
   await vi.waitFor(() => expect(player.playing).toBe(true))
@@ -155,7 +187,13 @@ test('automatic queue advance pauses Spotify autoplay before starting local audi
 for (const failure of ['lost device', 'missing reply']) {
   test(`blocked autoplay attempts a pause and a ${failure} cannot block local Play`, async () => {
     vi.useFakeTimers()
-    const state = { deviceId: spotify.deviceId, trackId: REMOTE.rawId, playing: true, progress: PROGRESS, duration: DURATION }
+    const state = {
+      deviceId: spotify.deviceId,
+      trackId: REMOTE.rawId,
+      playing: true,
+      progress: PROGRESS,
+      duration: DURATION,
+    }
     vi.stubGlobal('musicSpotify', { command, playback: async () => ({ ...state }) })
     const localPlay = vi.spyOn(TestAudio.prototype, 'play')
     const pauseReply = deferred<undefined>()
@@ -167,7 +205,7 @@ for (const failure of ['lost device', 'missing reply']) {
     await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
     state.trackId = 'keptSpotifyTestTrack02'
     state.progress = 0
-    command.mockImplementation(action => {
+    command.mockImplementation((action) => {
       if (action !== 'pause') throw new Error('Unexpected Spotify command')
       if (failure === 'lost device') return Promise.reject(new Error('No Spotify device is active'))
       return pauseReply.promise
@@ -207,8 +245,14 @@ test('local Play starts when Spotify moves devices before the next poll and the 
 
 test('rejected pause follows the actual device and abandons recovery on local handoff', async () => {
   vi.useFakeTimers()
-  const playback = vi.fn(async () => ({ deviceId: spotify.deviceId, trackId: REMOTE.rawId, playing: true, progress: PROGRESS, duration: DURATION }))
-  command.mockImplementation(async action => {
+  const playback = vi.fn(async () => ({
+    deviceId: spotify.deviceId,
+    trackId: REMOTE.rawId,
+    playing: true,
+    progress: PROGRESS,
+    duration: DURATION,
+  }))
+  command.mockImplementation(async (action) => {
     if (action === 'pause') throw new Error('Pause rejected')
     return spotify.deviceId
   })
@@ -247,8 +291,18 @@ test('a Pause superseding a local handoff still addresses the outgoing device', 
 
 test('a delayed startup snapshot and a stop at full duration advance to the next queue entry once', async () => {
   vi.useFakeTimers()
-  const state = { deviceId: spotify.deviceId, trackId: REMOTE.rawId, playing: true, progress: DURATION - 1, duration: DURATION }
-  const playback = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce({ ...state, progress: PROGRESS }).mockResolvedValueOnce(state)
+  const state = {
+    deviceId: spotify.deviceId,
+    trackId: REMOTE.rawId,
+    playing: true,
+    progress: DURATION - 1,
+    duration: DURATION,
+  }
+  const playback = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce({ ...state, progress: PROGRESS })
+    .mockResolvedValueOnce(state)
     .mockResolvedValue({ ...state, progress: DURATION, playing: false })
   vi.stubGlobal('musicSpotify', { command, playback })
   const localPlay = vi.spyOn(TestAudio.prototype, 'play')
@@ -285,9 +339,23 @@ test('a second seek cannot supersede pause while the first seek is outstanding',
 
 test('automatic advance and pause show progress on the button without flashing a notice', async () => {
   vi.useFakeTimers()
-  const state = { deviceId: spotify.deviceId, trackId: REMOTE.rawId, playing: true, progress: PROGRESS, duration: DURATION }
-  const successor = spotifyTrack({ id: 'keptSpotifyTestTrack02', title: 'Second', artist: '', album: '', duration: DURATION })
-  const playback = vi.fn().mockResolvedValueOnce(state)
+  const state = {
+    deviceId: spotify.deviceId,
+    trackId: REMOTE.rawId,
+    playing: true,
+    progress: PROGRESS,
+    duration: DURATION,
+  }
+  const successor = spotifyTrack({
+    id: 'keptSpotifyTestTrack02',
+    title: 'Second',
+    artist: '',
+    album: '',
+    duration: DURATION,
+  })
+  const playback = vi
+    .fn()
+    .mockResolvedValueOnce(state)
     .mockResolvedValueOnce({ ...state, progress: DURATION, playing: false })
     .mockResolvedValue({ ...state, trackId: successor.rawId })
   vi.stubGlobal('musicSpotify', { ...window.musicSpotify, command, playback })

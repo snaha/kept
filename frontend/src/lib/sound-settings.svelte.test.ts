@@ -8,17 +8,31 @@ function setup({ available = true, refuse = false } = {}) {
   let hasKey = false
   const consents = { 'online-lookups': 'granted', acoustid: 'not-asked' }
   const status = () => ({ available, hasKey, canStoreKey: true })
-  const setConsent = vi.fn(async ({ value }: { value: string }) => { consents.acoustid = value; return consents })
+  const setConsent = vi.fn(async ({ value }: { value: string }) => {
+    consents.acoustid = value
+    return consents
+  })
   window.musicSound = {
     status: async () => status(),
-    save: async () => { if (refuse) throw new Error('AcoustID does not accept your key'); hasKey = true; return status() },
-    clear: async () => { hasKey = false; return status() },
+    save: async () => {
+      if (refuse) throw new Error('AcoustID does not accept your key')
+      hasKey = true
+      return status()
+    },
+    clear: async () => {
+      hasKey = false
+      return status()
+    },
   }
   window.musicCatalog = { consent: async () => consents, setConsent } as unknown as NonNullable<Window['musicCatalog']>
   render(SoundSettings)
   return { setConsent, consents }
 }
-afterEach(() => { cleanup(); delete window.musicSound; delete window.musicCatalog })
+afterEach(() => {
+  cleanup()
+  delete window.musicSound
+  delete window.musicCatalog
+})
 const key = () => page.getByLabelText('Your AcoustID key')
 const add = () => page.getByRole('button', { name: 'Add key…' }).click()
 
@@ -50,6 +64,6 @@ test('a refused key says so, stays in the field and grants nothing', async () =>
 
 test('a build that cannot do it shows nothing', async () => {
   setup({ available: false })
-  await new Promise(resolve => setTimeout(resolve, 50))
+  await new Promise((resolve) => setTimeout(resolve, 50))
   expect(document.body.textContent).not.toContain('Recognise songs')
 })

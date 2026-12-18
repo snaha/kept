@@ -5,23 +5,32 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createMusicRoots } from './music-roots.js'
 
-const POLL_MS = 5, TIMEOUT_MS = 20, DEADLINE_MS = 3000
+const POLL_MS = 5,
+  TIMEOUT_MS = 20,
+  DEADLINE_MS = 3000
 const until = async (check, message) => {
   for (const end = Date.now() + DEADLINE_MS; Date.now() < end;) {
     if (check()) return
-    await new Promise(resolve => setTimeout(resolve, POLL_MS))
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS))
   }
   assert.fail(message)
 }
 const watch = (t, lookAt) => {
   const changes = []
-  const roots = createMusicRoots({ lookAt, timeoutMs: TIMEOUT_MS, presentMs: POLL_MS, absentMs: POLL_MS, onChange: (folder, state) => changes.push(state) })
+  const roots = createMusicRoots({
+    lookAt,
+    timeoutMs: TIMEOUT_MS,
+    presentMs: POLL_MS,
+    absentMs: POLL_MS,
+    onChange: (folder, state) => changes.push(state),
+  })
   t.after(() => roots.stop())
   return { roots, changes }
 }
 
-test('a drive is noticed when it goes and when it comes back, and its empty mount point is not it', async t => {
-  const base = mkdtempSync(path.join(tmpdir(), 'kept-roots-')), drive = path.join(base, 'Drive')
+test('a drive is noticed when it goes and when it comes back, and its empty mount point is not it', async (t) => {
+  const base = mkdtempSync(path.join(tmpdir(), 'kept-roots-')),
+    drive = path.join(base, 'Drive')
   t.after(() => rmSync(base, { recursive: true, force: true }))
   const { roots, changes } = watch(t)
   await roots.follow([drive])
@@ -37,13 +46,22 @@ test('a drive is noticed when it goes and when it comes back, and its empty moun
   assert.deepEqual(changes, ['disconnected', 'empty', 'connected', 'disconnected'])
 })
 
-test('a drive that flickers while it mounts is not back yet, and one slow answer is not a loss', async t => {
-  const answers = ['connected', 'late', 'connected', 'disconnected', 'connected', 'disconnected', 'connected', 'connected']
+test('a drive that flickers while it mounts is not back yet, and one slow answer is not a loss', async (t) => {
+  const answers = [
+    'connected',
+    'late',
+    'connected',
+    'disconnected',
+    'connected',
+    'disconnected',
+    'connected',
+    'connected',
+  ]
   const seen = []
   const { roots, changes } = watch(t, async () => {
     const answer = answers.shift() ?? 'connected'
     seen.push(answer)
-    if (answer === 'late') await new Promise(resolve => setTimeout(resolve, TIMEOUT_MS + POLL_MS))
+    if (answer === 'late') await new Promise((resolve) => setTimeout(resolve, TIMEOUT_MS + POLL_MS))
     return answer === 'late' ? 'connected' : answer
   })
   await roots.follow(['/drive'])
@@ -51,12 +69,15 @@ test('a drive that flickers while it mounts is not back yet, and one slow answer
   assert.deepEqual(changes, ['connected', 'disconnected', 'connected'])
 })
 
-test('a folder that hangs is asked once, holds nothing up and counts as gone', async t => {
+test('a folder that hangs is asked once, holds nothing up and counts as gone', async (t) => {
   let asked = 0
-  const { roots } = watch(t, () => { asked++; return new Promise(() => {}) })
+  const { roots } = watch(t, () => {
+    asked++
+    return new Promise(() => {})
+  })
   await roots.follow(['/share'])
   assert.equal(roots.states()['/share'], 'disconnected')
-  await new Promise(resolve => setTimeout(resolve, TIMEOUT_MS * 4))
+  await new Promise((resolve) => setTimeout(resolve, TIMEOUT_MS * 4))
   assert.equal(asked, 1)
   await roots.follow([])
   assert.deepEqual(roots.states(), {})

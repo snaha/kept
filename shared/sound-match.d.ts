@@ -1,4 +1,11 @@
-export type SoundRecording = { id: string; title?: string; artist?: string; length?: number; sources: number; releases: string[] }
+export type SoundRecording = {
+  id: string
+  title?: string
+  artist?: string
+  length?: number
+  sources: number
+  releases: string[]
+}
 export type SoundMatch = { score: number; recordings: SoundRecording[] }
 export const SOUND_MIN_SCORE: number
 export const SOUND_MAX_RECORDINGS: number

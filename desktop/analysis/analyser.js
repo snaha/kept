@@ -13,15 +13,23 @@ export const REFUSED_REASON = 'analysis-not-allowed'
 /** Keeps an evenly spread share of the items: thin([0, 2, 4, 6, 8], 0.4) -> [2, 6]. */
 function thin(items, share) {
   const count = Math.max(1, Math.min(items.length, Math.round(items.length * share)))
-  return Array.from({ length: count }, (_, i) => items[Math.round(((i + HALF_SLOT) * items.length) / count - HALF_SLOT)])
+  return Array.from(
+    { length: count },
+    (_, i) => items[Math.round(((i + HALF_SLOT) * items.length) / count - HALF_SLOT)],
+  )
 }
 
 /** The window offsets (in samples) inside each excerpt: every other second, thinned to `windows` in all. */
 export function windowPlan(excerpts, windows, sampleRate = SAMPLE_RATE) {
-  const slots = excerpts.map(excerpt => Array.from({ length: Math.ceil(Math.floor(excerpt.length / sampleRate) / WINDOW_STRIDE_SECONDS) }, (_, i) => i * WINDOW_STRIDE_SECONDS * sampleRate))
+  const slots = excerpts.map((excerpt) =>
+    Array.from(
+      { length: Math.ceil(Math.floor(excerpt.length / sampleRate) / WINDOW_STRIDE_SECONDS) },
+      (_, i) => i * WINDOW_STRIDE_SECONDS * sampleRate,
+    ),
+  )
   const total = slots.reduce((sum, offsets) => sum + offsets.length, 0)
   const share = Math.min(1, windows / Math.max(total, 1))
-  return slots.map(offsets => (offsets.length ? thin(offsets, share) : []))
+  return slots.map((offsets) => (offsets.length ? thin(offsets, share) : []))
 }
 
 export function createAnalyser({ decode, loadModel, createDsp, clock = () => performance.now() }) {
@@ -35,7 +43,9 @@ export function createAnalyser({ decode, loadModel, createDsp, clock = () => per
       current = undefined
       await (await old?.model)?.release?.()
       current = { key, model: loadModel(modelDir, method) }
-      current.model.catch(() => { if (current?.key === key) current = undefined })
+      current.model.catch(() => {
+        if (current?.key === key) current = undefined
+      })
     }
     return current.model
   }
@@ -48,7 +58,17 @@ export function createAnalyser({ decode, loadModel, createDsp, clock = () => per
     if (!file) return { ...about, outcome: 'unavailable' }
     const started = clock()
     let excerpts
-    try { excerpts = await decode({ ffmpeg, file, duration, method, sampleRate: SAMPLE_RATE, signal: ctx.signal, rest: ctx.rest }) } catch (error) {
+    try {
+      excerpts = await decode({
+        ffmpeg,
+        file,
+        duration,
+        method,
+        sampleRate: SAMPLE_RATE,
+        signal: ctx.signal,
+        rest: ctx.rest,
+      })
+    } catch (error) {
       if (ctx.signal?.aborted) throw error
       if (error?.unavailable) return { ...about, outcome: 'unavailable', reason: error.message }
       if (!error?.undecodable) throw error
@@ -76,8 +96,17 @@ export function createAnalyser({ decode, loadModel, createDsp, clock = () => per
       }
     }
     return {
-      ...about, outcome: 'done', embedding: encodeVector(mean), dsp: encodeVector(features), windows,
-      timing: { decodeMs: decoded - started, dspMs: measured - decoded, loadMs: loaded - measured, embedMs: clock() - loaded },
+      ...about,
+      outcome: 'done',
+      embedding: encodeVector(mean),
+      dsp: encodeVector(features),
+      windows,
+      timing: {
+        decodeMs: decoded - started,
+        dspMs: measured - decoded,
+        loadMs: loaded - measured,
+        embedMs: clock() - loaded,
+      },
     }
   }
 }

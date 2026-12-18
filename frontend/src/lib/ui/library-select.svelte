@@ -1,17 +1,30 @@
 <script lang="ts">
-  import { Combobox } from 'bits-ui';
-  let { value = $bindable(''), options, label, covered = false, onchange, portalTarget }: {
-    covered?: boolean; value?: string; options: { value: string; label: string; disabled?: boolean }[]; label: string; onchange?: () => void; portalTarget?: Element;
-  } = $props();
+  import { Combobox } from 'bits-ui'
+  let {
+    value = $bindable(''),
+    options,
+    label,
+    covered = false,
+    onchange,
+    portalTarget,
+  }: {
+    covered?: boolean
+    value?: string
+    options: { value: string; label: string; disabled?: boolean }[]
+    label: string
+    onchange?: () => void
+    portalTarget?: Element
+  } = $props()
   let field = $state<HTMLDivElement>()
-  let open = $state(false), query = $state('');
-  const items = $derived(options.map(item => ({ ...item, value: item.value || '__all__' })));
-  const selected = $derived(value || '__all__');
-  const selectedLabel = $derived(options.find(item => item.value === value)?.label ?? label);
-  const matches = $derived(items.filter(item => item.label.toLocaleLowerCase().includes(query.toLocaleLowerCase())));
+  let open = $state(false),
+    query = $state('')
+  const items = $derived(options.map((item) => ({ ...item, value: item.value || '__all__' })))
+  const selected = $derived(value || '__all__')
+  const selectedLabel = $derived(options.find((item) => item.value === value)?.label ?? label)
+  const matches = $derived(items.filter((item) => item.label.toLocaleLowerCase().includes(query.toLocaleLowerCase())))
   const PAGE_SIZE = 60
   let limit = $state(PAGE_SIZE)
-  let inputValue = $state('');
+  let inputValue = $state('')
   $effect.pre(() => {
     if (covered && open) {
       open = false
@@ -19,17 +32,51 @@
       limit = PAGE_SIZE
     }
   })
-  $effect(() => { inputValue = open ? query : selectedLabel; });
+  $effect(() => {
+    inputValue = open ? query : selectedLabel
+  })
 </script>
-<Combobox.Root disabled={covered} type="single" allowDeselect={false} value={selected} {items} bind:open {inputValue}
-  onOpenChange={() => { query = ''; limit = PAGE_SIZE }} onValueChange={(next) => { value = next === '__all__' ? '' : next; onchange?.(); }}>
+
+<Combobox.Root
+  disabled={covered}
+  type="single"
+  allowDeselect={false}
+  value={selected}
+  {items}
+  bind:open
+  {inputValue}
+  onOpenChange={() => {
+    query = ''
+    limit = PAGE_SIZE
+  }}
+  onValueChange={(next) => {
+    value = next === '__all__' ? '' : next
+    onchange?.()
+  }}
+>
   <div class="library-select-field" bind:this={field}>
-    <Combobox.Input aria-label={label} placeholder={selectedLabel}
-      onclick={() => { open = true }}
-      oninput={(event) => { const text = event.currentTarget.value; open = true; query = text; limit = PAGE_SIZE }} />
+    <Combobox.Input
+      aria-label={label}
+      placeholder={selectedLabel}
+      onclick={() => {
+        open = true
+      }}
+      oninput={(event) => {
+        const text = event.currentTarget.value
+        open = true
+        query = text
+        limit = PAGE_SIZE
+      }}
+    />
     <Combobox.Trigger tabindex={-1} aria-label="Open {label}">
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none">
-        <path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+        <path
+          d="m4 6 4 4 4-4"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
       </svg>
     </Combobox.Trigger>
   </div>
@@ -37,10 +84,18 @@
     <Combobox.Content customAnchor={field} class="library-select-menu" sideOffset={6} align="start">
       <Combobox.Viewport>
         {#each matches.slice(0, limit) as item (item.value)}
-          <Combobox.Item disabled={item.disabled} value={item.value} label={item.label} class="library-select-item"><span>{item.label}</span><span aria-hidden="true">{selected === item.value ? '✓' : ''}</span></Combobox.Item>
+          <Combobox.Item disabled={item.disabled} value={item.value} label={item.label} class="library-select-item">
+            <span>{item.label}</span><span aria-hidden="true">{selected === item.value ? '✓' : ''}</span>
+          </Combobox.Item>
         {/each}
         {#if !matches.length}<p class="library-select-note">No matches</p>{/if}
-        {#if matches.length > limit}<button class="library-select-more" onpointerdown={(event) => event.preventDefault()} onclick={() => (limit += PAGE_SIZE)}>Show more · {matches.length - limit} remaining</button>{/if}
+        {#if matches.length > limit}<button
+            class="library-select-more"
+            onpointerdown={(event) => event.preventDefault()}
+            onclick={() => (limit += PAGE_SIZE)}
+          >
+            Show more · {matches.length - limit} remaining
+          </button>{/if}
       </Combobox.Viewport>
     </Combobox.Content>
   </Combobox.Portal>

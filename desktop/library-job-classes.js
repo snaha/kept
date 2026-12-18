@@ -8,7 +8,10 @@ import { SUGGEST_CLASS, commitSuggestion, prepareSuggestion } from './track-sugg
 
 export const createLibraryJobClasses = ({ onCatalogChange, onSuggestionsChange, appVersion, sound, claims } = {}) => [
   {
-    name: 'hash', process: 'library', module: new URL('./jobs/hash-job.js', import.meta.url).href, maxAttempts: 3,
+    name: 'hash',
+    process: 'library',
+    module: new URL('./jobs/hash-job.js', import.meta.url).href,
+    maxAttempts: 3,
     // A replaced file has no result. Cache only the metadata of the version the worker read.
     commit(job, { contentHash, size, fileSize, modifiedMs, fileVersion }, store) {
       if (contentHash === undefined) return
@@ -20,18 +23,24 @@ export const createLibraryJobClasses = ({ onCatalogChange, onSuggestionsChange, 
   },
   // The reconstruction ladder over one album (jobs/reconstruct-job.js). Its own process: it is the only class that may open a socket.
   {
-    name: RECONSTRUCT_CLASS, process: 'reconstruct', module: new URL('./jobs/reconstruct-job.js', import.meta.url).href, maxAttempts: 4,
+    name: RECONSTRUCT_CLASS,
+    process: 'reconstruct',
+    module: new URL('./jobs/reconstruct-job.js', import.meta.url).href,
+    maxAttempts: 4,
     prepare: (job, store) => prepareReconstruction(job, store, appVersion, sound),
     async commit(job, result, store) {
       const stored = await commitReconstruction(job, result, store, Date.now, claims)
-      if (stored.commits.some(commit => commit.status === 'applied' && !commit.replayed)) onCatalogChange?.()
+      if (stored.commits.some((commit) => commit.status === 'applied' && !commit.replayed)) onCatalogChange?.()
       return stored
     },
   },
   // One source's suggestions for one track (jobs/suggest-job.js). Shares the reconstruction's process: it is the one that may open a
   // socket, and MusicBrainz is asked one request a second for the whole of Kept.
   {
-    name: SUGGEST_CLASS, process: 'reconstruct', module: new URL('./jobs/suggest-job.js', import.meta.url).href, maxAttempts: 3,
+    name: SUGGEST_CLASS,
+    process: 'reconstruct',
+    module: new URL('./jobs/suggest-job.js', import.meta.url).href,
+    maxAttempts: 3,
     prepare: (job, store) => prepareSuggestion(job, store, appVersion, sound),
     async commit(job, result, store) {
       const stored = await commitSuggestion(job, result, store)

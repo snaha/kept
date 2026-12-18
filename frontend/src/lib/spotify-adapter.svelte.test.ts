@@ -15,15 +15,25 @@ function setup(rejectPause = false) {
   const observer = { progress: vi.fn(), ended: vi.fn(), lost: vi.fn(), paused: vi.fn(), resumed: vi.fn() }
   const adapter = createProviderAdapter({
     name: () => 'Spotify',
-    commands: { command: async action => {
-      if (rejectPause && action === 'pause') throw new Error('rate limited')
-      return action === 'play' ? 'test-device' : undefined
-    }, playback },
+    commands: {
+      command: async (action) => {
+        if (rejectPause && action === 'pause') throw new Error('rate limited')
+        return action === 'play' ? 'test-device' : undefined
+      },
+      playback,
+    },
     observer,
     ready: () => ready,
     resolve: () => ({ kind: 'spotify-track', trackId: TRACK_ID }),
   })
-  return { adapter, playback, observer, signOut: () => { ready = false } }
+  return {
+    adapter,
+    playback,
+    observer,
+    signOut: () => {
+      ready = false
+    },
+  }
 }
 
 afterEach(() => vi.useRealTimers())
@@ -31,7 +41,13 @@ afterEach(() => vi.useRealTimers())
 test('a rate-limited poll waits for Retry-After and then reports the same track again', async () => {
   const { adapter, playback, observer } = setup()
   playback.mockResolvedValueOnce({ retryAfterMs: RETRY_AFTER_MS })
-  playback.mockResolvedValue({ deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: TRACK_PROGRESS, duration: TRACK_DURATION })
+  playback.mockResolvedValue({
+    deviceId: 'test-device',
+    playing: true,
+    trackId: TRACK_ID,
+    progress: TRACK_PROGRESS,
+    duration: TRACK_DURATION,
+  })
 
   await adapter.start(track)
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
@@ -46,7 +62,11 @@ test('a rate-limited poll waits for Retry-After and then reports the same track 
 test('a rate-limit response that arrives after pause cannot start another poll', async () => {
   const { adapter, playback, observer } = setup()
   let deliver!: (state: ProviderPlayback) => void
-  playback.mockReturnValue(new Promise(resolve => { deliver = resolve }))
+  playback.mockReturnValue(
+    new Promise((resolve) => {
+      deliver = resolve
+    }),
+  )
   await adapter.start(track)
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
   await adapter.pause()
@@ -70,7 +90,13 @@ test('a revoked sign-in stops polling and reports lost playback', async () => {
 
 test('a rejected pause reconciles with the device and release cancels recovery', async () => {
   const { adapter, playback, observer } = setup(true)
-  playback.mockResolvedValue({ deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: TRACK_PROGRESS, duration: TRACK_DURATION })
+  playback.mockResolvedValue({
+    deviceId: 'test-device',
+    playing: true,
+    trackId: TRACK_ID,
+    progress: TRACK_PROGRESS,
+    duration: TRACK_DURATION,
+  })
   await adapter.start(track)
   await expect(adapter.pause()).rejects.toThrow('rate limited')
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
@@ -108,7 +134,8 @@ test('explicit resume clears pause recovery before the next genuine track ending
 test('start tolerates an empty, previous and paused snapshot before Spotify catches up', async () => {
   const { adapter, playback, observer } = setup()
   const state = { deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: 2, duration: TRACK_DURATION }
-  playback.mockResolvedValueOnce(undefined)
+  playback
+    .mockResolvedValueOnce(undefined)
     .mockResolvedValueOnce({ ...state, trackId: 'previous' })
     .mockResolvedValueOnce({ ...state, playing: false })
     .mockResolvedValue(state)
@@ -121,9 +148,20 @@ test('start tolerates an empty, previous and paused snapshot before Spotify catc
 
 test('seek drops old polls and keeps the paused position through resume and a terminal stop', async () => {
   const { adapter, playback, observer } = setup()
-  const state = { deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: TRACK_PROGRESS, duration: TRACK_DURATION }
+  const state = {
+    deviceId: 'test-device',
+    playing: true,
+    trackId: TRACK_ID,
+    progress: TRACK_PROGRESS,
+    duration: TRACK_DURATION,
+  }
   let finish!: (value: ProviderPlayback) => void
-  playback.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  playback
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
     .mockResolvedValueOnce(state)
     .mockResolvedValueOnce({ ...state, progress: TRACK_DURATION - 1 })
     .mockResolvedValue({ ...state, playing: false, progress: TRACK_DURATION })
@@ -152,7 +190,13 @@ test('an accepted start without a playable item is not an external takeover', as
 
 test('a paused previous item is not evidence of competing playback', async () => {
   const { adapter, playback, observer } = setup()
-  playback.mockResolvedValue({ deviceId: 'test-device', playing: false, trackId: 'previous', progress: TRACK_PROGRESS, duration: TRACK_DURATION })
+  playback.mockResolvedValue({
+    deviceId: 'test-device',
+    playing: false,
+    trackId: 'previous',
+    progress: TRACK_PROGRESS,
+    duration: TRACK_DURATION,
+  })
   await adapter.start(track)
   const startupPolls = 8
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * startupPolls)
@@ -163,7 +207,11 @@ test('a transient mismatch after confirmation recovers, a sustained takeover rel
   const { adapter, playback, observer } = setup()
   const state = { deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: 1, duration: TRACK_DURATION }
   const other = { ...state, trackId: 'other' }
-  playback.mockResolvedValueOnce(state).mockResolvedValueOnce(other).mockResolvedValueOnce(state).mockResolvedValue(other)
+  playback
+    .mockResolvedValueOnce(state)
+    .mockResolvedValueOnce(other)
+    .mockResolvedValueOnce(state)
+    .mockResolvedValue(other)
   await adapter.start(track)
   const recoveryPolls = 3
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * recoveryPolls)
@@ -175,7 +223,14 @@ test('a transient mismatch after confirmation recovers, a sustained takeover rel
 
 test('a device that stops reporting a confirmed track is distinct from a failed start', async () => {
   const { adapter, playback, observer } = setup()
-  playback.mockResolvedValueOnce({ deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: 1, duration: TRACK_DURATION })
+  playback
+    .mockResolvedValueOnce({
+      deviceId: 'test-device',
+      playing: true,
+      trackId: TRACK_ID,
+      progress: 1,
+      duration: TRACK_DURATION,
+    })
     .mockResolvedValue(undefined)
   await adapter.start(track)
   const lostAfter = 3
@@ -186,7 +241,13 @@ test('a device that stops reporting a confirmed track is distinct from a failed 
 test('old playback during startup does not count toward a takeover after settling', async () => {
   const { adapter, playback, observer } = setup()
   const delayedPolls = 5
-  const state = { deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: delayedPolls + 1, duration: TRACK_DURATION }
+  const state = {
+    deviceId: 'test-device',
+    playing: true,
+    trackId: TRACK_ID,
+    progress: delayedPolls + 1,
+    duration: TRACK_DURATION,
+  }
   for (let index = 0; index < delayedPolls; index++) {
     playback.mockResolvedValueOnce({ ...state, trackId: 'previous' })
   }
@@ -197,21 +258,25 @@ test('old playback during startup does not count toward a takeover after settlin
   expect(observer.progress).toHaveBeenCalledOnce()
 })
 
-test.each([false, true])('competing playback can change tracks while confirming a takeover after failed pause %s', async rejectPause => {
-  const { adapter, playback, observer } = setup(rejectPause)
-  const state = { deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: 1, duration: TRACK_DURATION }
-  playback.mockResolvedValueOnce(state)
-    .mockResolvedValueOnce({ ...state, trackId: 'other' })
-    .mockResolvedValueOnce({ ...state, trackId: 'another' })
-  await adapter.start(track)
-  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
-  if (rejectPause) await expect(adapter.pause()).rejects.toThrow()
-  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
-  expect(observer.lost).not.toHaveBeenCalled()
-  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
-  expect(observer.lost).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('playing something else'))
-  expect(observer.ended).not.toHaveBeenCalled()
-})
+test.each([false, true])(
+  'competing playback can change tracks while confirming a takeover after failed pause %s',
+  async (rejectPause) => {
+    const { adapter, playback, observer } = setup(rejectPause)
+    const state = { deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: 1, duration: TRACK_DURATION }
+    playback
+      .mockResolvedValueOnce(state)
+      .mockResolvedValueOnce({ ...state, trackId: 'other' })
+      .mockResolvedValueOnce({ ...state, trackId: 'another' })
+    await adapter.start(track)
+    await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+    if (rejectPause) await expect(adapter.pause()).rejects.toThrow()
+    await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+    expect(observer.lost).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+    expect(observer.lost).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('playing something else'))
+    expect(observer.ended).not.toHaveBeenCalled()
+  },
+)
 
 test('a rejected pause during startup does not promote stale tracks to a takeover', async () => {
   const { adapter, playback, observer } = setup(true)

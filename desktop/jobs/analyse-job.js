@@ -7,7 +7,7 @@ import { loadOpenl3 } from '../analysis/openl3.js'
 // payload: { assetId, file, duration, method, ffmpeg, modelDir, analysisAllowed } (see analysis-jobs.js).
 // The model loads once and stays for the life of this process.
 export default createAnalyser({
-  decode: request => createDecoder(request.ffmpeg)(request),
+  decode: (request) => createDecoder(request.ffmpeg)(request),
   loadModel: loadOpenl3,
   createDsp,
 })

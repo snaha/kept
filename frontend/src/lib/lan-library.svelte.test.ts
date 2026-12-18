@@ -18,8 +18,12 @@ const SESSION_TTL_MS = 3_600_000
 const MAX_FALLBACK_WAIT_MS = 500
 const PROBE_DELAY_MS = 250
 const catalogAlbum = {
-  id: 'album:lan-fixture', title: 'Fixture catalog album', trackCount: 1,
-  availability: 'available', addedAt: 0, links: [],
+  id: 'album:lan-fixture',
+  title: 'Fixture catalog album',
+  trackCount: 1,
+  availability: 'available',
+  addedAt: 0,
+  links: [],
 }
 const page = { albums: [catalogAlbum], total: 1, version: 1 }
 const localAlbum = { id: 'nav-fixture', name: 'Fixture server album', songCount: 1 }
@@ -38,18 +42,25 @@ const subsonic = (payload: object) => {
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>(done => { resolve = done })
+  const promise = new Promise<T>((done) => {
+    resolve = done
+  })
   return { promise, resolve }
 }
 
 class TestAudio extends EventTarget {
   static element: TestAudio | undefined
   src = ''
-  constructor() { super(); TestAudio.element ??= this }
+  constructor() {
+    super()
+    TestAudio.element ??= this
+  }
   async play() {}
   pause() {}
   load() {}
-  removeAttribute() { this.src = '' }
+  removeAttribute() {
+    this.src = ''
+  }
 }
 
 let originalHref = ''
@@ -74,10 +85,12 @@ beforeEach(() => {
     })
     let current = new URL('http://kept.example/')
     vi.stubGlobal('location', current)
-    vi.stubGlobal('history', { replaceState: (_state: unknown, _unused: string, path: string) => {
-      current = new URL(path, current)
-      vi.stubGlobal('location', current)
-    } })
+    vi.stubGlobal('history', {
+      replaceState: (_state: unknown, _unused: string, path: string) => {
+        current = new URL(path, current)
+        vi.stubGlobal('location', current)
+      },
+    })
   }
   vi.stubGlobal('Audio', TestAudio)
   TestAudio.element = undefined
@@ -114,19 +127,19 @@ afterEach(() => {
 })
 
 test('ordinary Navidrome login and mode changes keep credentials off the page origin', async () => {
-  handle = url => url.pathname.includes('/getUser') ? authReply(true) : undefined
+  handle = (url) => (url.pathname.includes('/getUser') ? authReply(true) : undefined)
   await login({ ...creds, username: 'fixture-admin' })
   await setMode('albums')
   await setMode('playlists')
   await setMode('albums')
-  expect(library.tiles.map(tile => tile.rawId)).toEqual([localAlbum.id])
+  expect(library.tiles.map((tile) => tile.rawId)).toEqual([localAlbum.id])
   expect(request.mock.calls.every(([input]) => new URL(String(input)).origin === SERVER)).toBe(true)
 })
 
 test('the first Share album load sees the catalog even with getUser pending', async () => {
   const userRequest = deferred<void>()
   const user = deferred<Response>()
-  handle = url => {
+  handle = (url) => {
     if (!url.pathname.includes('/getUser')) return
     userRequest.resolve()
     return user.promise
@@ -137,7 +150,7 @@ test('the first Share album load sees the catalog even with getUser pending', as
   try {
     expect(session.api).toBeTruthy()
     await setMode('albums')
-    expect(library.tiles.map(tile => tile.rawId)).toEqual([catalogAlbum.id])
+    expect(library.tiles.map((tile) => tile.rawId)).toEqual([catalogAlbum.id])
     const exchanges = lanCalls().filter(([input]) => String(input).endsWith('/session'))
     expect(exchanges).toHaveLength(1)
     expect(JSON.parse(String(exchanges[0][1]?.body))).toEqual({ key: CATALOG_KEY, server: SERVER })
@@ -151,22 +164,31 @@ test('a Share fragment copied to a different page origin only opens Navidrome', 
   shareFragment('http://different-kept.example')
   await restore()
   await setMode('albums')
-  expect(library.tiles.map(tile => tile.rawId)).toEqual([localAlbum.id])
+  expect(library.tiles.map((tile) => tile.rawId)).toEqual([localAlbum.id])
   expect(lanCalls()).toHaveLength(0)
 })
 
 test('browser history replays an asset from a saved Share account before opening its album', async () => {
   const track: Track = {
-    id: 'local:track:fixture-occurrence', rawId: ASSET_ID, title: 'Fixture stored track',
-    source: 'local', cover: '', available: true, catalogRef: { kind: 'asset', id: ASSET_ID },
+    id: 'local:track:fixture-occurrence',
+    rawId: ASSET_ID,
+    title: 'Fixture stored track',
+    source: 'local',
+    cover: '',
+    available: true,
+    catalogRef: { kind: 'asset', id: ASSET_ID },
   }
   const context = { id: 'fixture-history-context', queue: [track], order: 'normal', permutation: [] }
   localStorage.setItem('creds', JSON.stringify({ ...creds, lan: { origin, server: SERVER, key: CATALOG_KEY } }))
-  localStorage.setItem(`music.history.v1:${SERVER}:${USER}`, JSON.stringify({
-    contexts: [context], entries: [{ id: 'fixture-play', contextId: context.id, index: 0, playedAt: PLAYED_AT, cursor: 0 }],
-  }))
+  localStorage.setItem(
+    `music.history.v1:${SERVER}:${USER}`,
+    JSON.stringify({
+      contexts: [context],
+      entries: [{ id: 'fixture-play', contextId: context.id, index: 0, playedAt: PLAYED_AT, cursor: 0 }],
+    }),
+  )
   const reply = deferred<Response>()
-  handle = url => url.pathname.endsWith('/playback-links') ? reply.promise : undefined
+  handle = (url) => (url.pathname.endsWith('/playback-links') ? reply.promise : undefined)
   await restore()
   expect(resolveTrackPlayback(track)).toBeUndefined()
   loadHistory()
@@ -175,14 +197,17 @@ test('browser history replays an asset from a saved Share account before opening
   reply.resolve(value({ version: 1, links: { [ASSET_ID]: [{ sourceId: 'navidrome', externalId: SONG_ID }] } }))
   await vi.waitFor(() => expect(player.playing).toBe(true))
   expect(TestAudio.element?.src).toContain(`/rest/stream?id=${SONG_ID}`)
-  expect(lanCalls().map(([input]) => new URL(String(input)).pathname.split('/').at(-1))).toEqual(['session', 'playback-links'])
+  expect(lanCalls().map(([input]) => new URL(String(input)).pathname.split('/').at(-1))).toEqual([
+    'session',
+    'playback-links',
+  ])
 })
 
 test('Playlists load while a Share catalog sign-in is still pending', async () => {
   vi.useFakeTimers()
   const started = deferred<void>()
   const reply = deferred<Response>()
-  handle = url => {
+  handle = (url) => {
     if (!url.pathname.endsWith('/session')) return
     started.resolve()
     return reply.promise
@@ -195,18 +220,22 @@ test('Playlists load while a Share catalog sign-in is still pending', async () =
   await vi.advanceTimersByTimeAsync(0)
   expect(library.loading).toBe(false)
   await playlists
-  expect(library.tiles.map(tile => tile.rawId)).toEqual([playlist.id])
+  expect(library.tiles.map((tile) => tile.rawId)).toEqual([playlist.id])
   reply.resolve(sessionReply())
   await albums
-  expect(library.tiles.map(tile => tile.rawId)).toEqual([playlist.id])
+  expect(library.tiles.map((tile) => tile.rawId)).toEqual([playlist.id])
 })
 
 test('a slow catalog probe falls back quickly, preserves visible albums and is reused', async () => {
   vi.useFakeTimers()
   const started = deferred<void>()
   const reply = deferred<Response>()
-  const probing = vi.fn(() => { started.resolve(); return reply.promise })
-  handle = (url, init) => url.pathname.endsWith('/catalog-albums') && String(init?.body).includes('"limit":1') ? probing() : undefined
+  const probing = vi.fn(() => {
+    started.resolve()
+    return reply.promise
+  })
+  handle = (url, init) =>
+    url.pathname.endsWith('/catalog-albums') && String(init?.body).includes('"limit":1') ? probing() : undefined
   shareFragment()
   await restore()
   const initial = setMode('albums')
@@ -214,19 +243,19 @@ test('a slow catalog probe falls back quickly, preserves visible albums and is r
   await vi.advanceTimersByTimeAsync(MAX_FALLBACK_WAIT_MS)
   expect(library.loading).toBe(false)
   await initial
-  expect(library.tiles.map(tile => tile.rawId)).toEqual([localAlbum.id])
+  expect(library.tiles.map((tile) => tile.rawId)).toEqual([localAlbum.id])
 
   const retry = setMode('albums')
-  expect(library.tiles.map(tile => tile.rawId)).toEqual([localAlbum.id])
+  expect(library.tiles.map((tile) => tile.rawId)).toEqual([localAlbum.id])
   await vi.advanceTimersByTimeAsync(MAX_FALLBACK_WAIT_MS)
   expect(library.loading).toBe(false)
   await retry
   expect(probing).toHaveBeenCalledOnce()
   reply.resolve(value(page))
   await vi.advanceTimersByTimeAsync(0)
-  expect(library.tiles.map(tile => tile.rawId)).toEqual([localAlbum.id])
+  expect(library.tiles.map((tile) => tile.rawId)).toEqual([localAlbum.id])
   await setMode('albums')
-  expect(library.tiles.map(tile => tile.rawId)).toEqual([catalogAlbum.id])
+  expect(library.tiles.map((tile) => tile.rawId)).toEqual([catalogAlbum.id])
   expect(probing).toHaveBeenCalledOnce()
 })
 
@@ -250,14 +279,14 @@ test('the first LAN album page shares the probe deadline and cannot overwrite th
   probe.resolve(value(page))
   await firstPageStarted.promise
   await vi.advanceTimersByTimeAsync(MAX_FALLBACK_WAIT_MS - PROBE_DELAY_MS)
-  expect(library.tiles.map(tile => tile.rawId)).toEqual([localAlbum.id])
+  expect(library.tiles.map((tile) => tile.rawId)).toEqual([localAlbum.id])
   expect(library.loading).toBe(false)
   await albums
 
   firstPage.resolve(value(page))
   await vi.advanceTimersByTimeAsync(0)
-  expect(library.tiles.map(tile => tile.rawId)).toEqual([localAlbum.id])
+  expect(library.tiles.map((tile) => tile.rawId)).toEqual([localAlbum.id])
   await setMode('albums', true)
-  expect(library.tiles.map(tile => tile.rawId)).toEqual([localAlbum.id])
+  expect(library.tiles.map((tile) => tile.rawId)).toEqual([localAlbum.id])
   expect(library.error).toBe('')
 })

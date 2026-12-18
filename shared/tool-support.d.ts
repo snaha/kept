@@ -21,8 +21,14 @@ export function cosine(a: ArrayLike<number> | undefined, b: ArrayLike<number> | 
 export function hybridScore(similarity: number, sameFolder: boolean): number
 export function familiarity(plays?: number): number
 export function noveltyFit(novelty: number, plays: number): number
-export function traitFit(targets: Partial<Record<TraitName, number>> | undefined, traits: TraitValues | undefined): number | undefined
-export function blend<Part extends string>(parts: Partial<Record<Part, number | undefined>>, weights: Record<Part, number>): number | undefined
+export function traitFit(
+  targets: Partial<Record<TraitName, number>> | undefined,
+  traits: TraitValues | undefined,
+): number | undefined
+export function blend<Part extends string>(
+  parts: Partial<Record<Part, number | undefined>>,
+  weights: Record<Part, number>,
+): number | undefined
 export function byScore(a: { score: number; id?: string }, b: { score: number; id?: string }): number
 
 export type CatalogSnapshot = {
