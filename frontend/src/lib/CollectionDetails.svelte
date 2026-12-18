@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { canAdoptFavorite, favoriteStatus, setFavorite, useServerFavorite } from './server-favorites.svelte'
   import { canGenerate, generatedCover } from './sleeves.svelte'
   import { coverEditions, regenerateCover, selectEdition, canSaveCover } from './sleeve-preferences.svelte'
   import { onMount, tick, untrack } from 'svelte';
@@ -10,7 +11,7 @@
   import { library, trackPages, pick, addCollection, grid, type Tile } from './library.svelte';
   import { collectionTrackIsCurrent, play, player, toggle, enqueue, setOrder } from './player.svelte';
   import { artworkPalette, fallbackPalette, imageHue, cachedHue } from './artwork-palette';
-  import { catalog, coverRevision, metadata, saveMetadata } from './discovery.svelte';
+  import { catalog, coverRevision, localFavorite, metadata, saveMetadata } from './discovery.svelte';
   import CollectionPlayback from './CollectionPlayback.svelte';
   import AlbumTraits from './AlbumTraits.svelte';
   import AlbumReview from './album-review.svelte';
@@ -31,7 +32,12 @@
     control?.focus({ preventScroll: true })
     tagPanel.scrollIntoView({ block: 'nearest' })
   })
-  const info = $derived(metadata(tile));
+  const info = $derived(metadata(tile))
+  const starStatus = $derived(favoriteStatus(tile, localFavorite(tile)))
+  function updateFavorite(favorite: boolean) {
+    const target = tile
+    void setFavorite(target, favorite, () => saveMetadata(target.id, { favorite }))
+  }
 
   let artworkActive = false;
   onMount(() => { artworkActive = true; return () => { artworkActive = false; }; });
@@ -222,11 +228,20 @@
   </div>
   <div class="actions">
     {#if loading || tracks.some(track => track.available)}<CollectionPlayback collection={tile} onplay={() => { void pick(tile); }} />{/if}
-    <button class="toggle favorite" aria-pressed={info.favorite} aria-label={info.favorite ? 'Remove from favorites' : 'Add to favorites'} title={info.favorite ? 'Remove from favorites' : 'Add to favorites'} onclick={() => saveMetadata(tile.id, { favorite: !info.favorite })}><Icon name="star" size={16} /></button>
+    <button class="toggle favorite" aria-pressed={info.favorite} aria-label={info.favorite ? 'Remove from favorites' : 'Add to favorites'} title={info.favorite ? 'Remove from favorites' : 'Add to favorites'} aria-busy={starStatus === 'pending'} aria-disabled={starStatus === 'pending'} onclick={() => updateFavorite(!info.favorite)}><Icon name="star" size={16} /></button>
     <!-- shuffle is the player's own order, so Play starts shuffled; there is no repeat mode in the player yet, so no repeat control -->
     <button class="toggle" aria-pressed={player.order === 'shuffle'} aria-label="Shuffle" title="Shuffle" onclick={() => setOrder(player.order === 'shuffle' ? 'normal' : 'shuffle', grid)}><Icon name="shuffle" size={16} /></button>
     <label class="track-search"><Icon name="search" size={16} /><input bind:this={trackSearch} aria-label="Search tracks" placeholder={tile.kind === 'playlist' ? 'Search playlist' : 'Search album'} bind:value={query} /></label>
   </div>
+  {#if starStatus === 'failed' || starStatus === 'local'}
+    <p role="status" class="notice">
+      {starStatus === 'failed' ? 'Saved here. Couldn’t sync with the server.' : 'This device has a different favorite setting.'}
+      <button onclick={() => updateFavorite(info.favorite)}>Sync to server</button>
+      {#if canAdoptFavorite(tile)}
+        <button onclick={() => useServerFavorite(tile, favorite => saveMetadata(tile.id, { favorite }))}>Use server</button>
+      {/if}
+    </p>
+  {/if}
   {#if similarShown}<SimilarLane />{/if}
   <div class="track-list">
       {#if error}<p class="notice" role="alert">{error} <button onclick={() => retryRevision++}>Retry loading tracks</button></p>{/if}
@@ -262,6 +277,7 @@
   {#if tracks.length}<p class="album-count">{tracks.length} {tracks.length === 1 ? 'song' : 'songs'} • {total(totalSeconds)}{#if loading} · Loading…{/if}</p>{/if}
 </AlbumView>
 <style>
+  .favorite[aria-busy=true] { opacity: .6; cursor: progress; }
 
   button { font: inherit; color: inherit; cursor: pointer; } button:disabled { opacity: .4; cursor: default; }
   .album-header { padding: 32px 32px 0; }

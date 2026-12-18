@@ -1,3 +1,4 @@
+import { refreshFavorites } from './server-favorites.svelte'
 import type { ScanStatus } from 'subsonic-api';
 import { ok, session } from './api.svelte';
 import { setOrder, continueQueue, appendToSession, enqueue, play, player, beginCollectionOperation, queueSession, remote, type Grid } from './player.svelte';
@@ -107,6 +108,7 @@ export async function setMode(mode: Mode, refresh = false) {
   try {
     if (!api) return;
     if (mode === 'albums') {
+      if (fresh) void refreshFavorites()
       // A refresh keeps the source already on screen. Playlists have no catalog dependency.
       const previousSource = catalogSource.active
       const firstPageDeadline = fresh ? await chooseCatalog(api, current) : undefined

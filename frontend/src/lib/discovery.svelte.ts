@@ -1,3 +1,4 @@
+import { serverFavorite } from './server-favorites.svelte'
 import { readJsonPreference, writePreference } from './preferences';
 import { untrack } from 'svelte';
 import { session } from './api.svelte';
@@ -177,14 +178,18 @@ function flush() {
   if (items && colors) catalog.error = '';
 }
 function persist() { clearTimeout(saveTimer); saveTimer = setTimeout(flush, 200); }
+export function localFavorite(tile: Collection) {
+  return catalog.items[tile.id]?.favorite ?? (isVirtualCollection(tile) && tile.favorite ? true : undefined)
+}
 export function metadata(tile: Collection) {
-  const item = catalog.items[tile.id];
-  if (!isVirtualCollection(tile)) return { favorite: item?.favorite ?? tile.favorite ?? false, genres: item?.genres ?? tile.genres ?? [], year: item?.year ?? tile.year, traits: item?.traits };
+  const item = catalog.items[tile.id]
+  const favorite = serverFavorite(tile, localFavorite(tile)) ?? item?.favorite ?? tile.favorite ?? false
+  if (!isVirtualCollection(tile)) return { favorite, genres: item?.genres ?? tile.genres ?? [], year: item?.year ?? tile.year, traits: item?.traits };
   // An album of the library's catalog shows the catalog's genre and year, which are corrected and undone there.
   // What was typed on this device, also under the music server's ID, only fills what the catalog lacks.
   const typed = [item, ...(tile.aliases ?? []).map(id => catalog.items[id])];
   return {
-    favorite: item?.favorite ?? tile.favorite ?? false, traits: item?.traits,
+    favorite, traits: item?.traits,
     genres: tile.genres?.length ? tile.genres : typed.find(entry => entry?.genres?.length)?.genres ?? [],
     year: tile.year ?? typed.find(entry => entry?.year)?.year,
   };
