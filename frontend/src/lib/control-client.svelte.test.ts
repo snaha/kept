@@ -251,7 +251,8 @@ describe('phone control', () => {
   })
 
   it('opens the selected artist’s albums locally while the computer controls playback', async () => {
-    const previousTiles = library.tiles;
+    const previousTiles = library.tiles
+    const previousFilter = library.artistFilter
     const getArtist = vi.fn(async () => ({ status: 'ok', artist: { album: [{ id: 'cinder', name: 'Glowing Cinder' }] } }));
     session.api = { getArtist } as never;
     setShareMode('control');
@@ -263,12 +264,14 @@ describe('phone control', () => {
       socket.receive({ type: 'host', connected: true });
       const artist: Tile = { ...tile, kind: 'artist', id: 'local:artist:chalk', rawId: 'chalk', title: 'Chalk Atlas' };
       await pick(artist);
-      expect(getArtist).toHaveBeenCalledExactlyOnceWith({ id: artist.rawId });
-      expect(library.tiles.map(album => album.title)).toEqual(['Glowing Cinder']);
+      expect(getArtist).toHaveBeenCalledExactlyOnceWith({ id: artist.rawId })
+      expect(library.artistAlbums?.has('local:album:cinder')).toBe(true)
+      expect(library.artistFilter).toBe(artist.title)
+      expect(library.tiles).toBe(previousTiles)
       expect(socket.sent).toEqual([]);
     } finally {
       stop();
-      library.tiles = previousTiles;
+      library.artistFilter = previousFilter
     }
   });
 });

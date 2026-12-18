@@ -2,6 +2,7 @@ import type { ScanStatus } from 'subsonic-api';
 import { ok, session } from './api.svelte';
 import { setOrder, continueQueue, appendToSession, enqueue, play, player, beginCollectionOperation, queueSession, remote, type Grid } from './player.svelte';
 import { type Collection, type Source, type Track } from './music';
+import { isVirtualCollection } from './virtual-catalog'
 import { localCatalog } from './local-catalog';
 export { album, playlist, localTrack } from './local-catalog';
 import { providerFor } from './providers.svelte'
@@ -29,7 +30,17 @@ class LibraryState {
   tiles = $state.raw<Tile[]>([]);
   revision = $state(0);
   loading = $state(false);
-  artistLoading = $state(false);
+  private artistName = $state('')
+  selectedArtist = $state.raw<Tile>()
+  artistAlbums = $state.raw<ReadonlySet<string>>()
+  artistLoading = $state(false)
+  get artistFilter() { return this.artistName }
+  set artistFilter(name: string) {
+    this.artistName = name
+    this.selectedArtist = undefined
+    this.artistAlbums = undefined
+    this.artistLoading = false
+  }
   error = $state('');
   source = $state<Source | 'all'>('all')
   scan = $state({ scanning: false, count: 0, checked: false, error: '', pending: false, startError: '' });
@@ -38,7 +49,7 @@ class LibraryState {
   albumIdentities = $state.raw<ReadonlyMap<string, AlbumIdentity>>(new Map())
 }
 export const library = new LibraryState();
-let localTiles: Tile[] = [], req = 0, artistRequest = 0, pickRequest = 0, listing = true;
+let localTiles: Tile[] = [], req = 0, pickRequest = 0;
 let viewAccount: typeof session.api
 // Provider snapshots can refresh or disappear independently of the local library mode.
 let providerAlbums = $state.raw(indexAlbums([]))
@@ -55,7 +66,7 @@ export function mountCollections(items: Tile[]) {
   providerAlbums = indexAlbums(items)
   const selected = library.details
   if (selected && selected.source !== 'local') library.details = items.find(tile => tile.id === selected.id)
-  if (listing) publish(true)
+  publish(true)
   library.revision++
 }
 
@@ -84,14 +95,14 @@ export async function setMode(mode: Mode, refresh = false) {
   const current = () => mine === req && api === session.api
   const sameAccount = api === viewAccount
   const fresh = !refresh || !sameAccount
-  const keepTiles = listing && mode === library.mode && sameAccount
+  const keepTiles = mode === library.mode && sameAccount
   if (!sameAccount) {
     library.albumIdentities = new Map()
     resetCatalogChoice()
   }
   viewAccount = api
-  library.artistLoading = false;
-  library.mode = mode; library.loading = true; library.error = ''; listing = true;
+  if (!sameAccount || mode !== library.mode) library.artistFilter = ''
+  library.mode = mode; library.loading = true; library.error = '';
   if (!keepTiles) { localTiles = []; publish(false); }
   try {
     if (!api) return;
@@ -112,7 +123,13 @@ export async function setMode(mode: Mode, refresh = false) {
       const result = await localCatalog.playlists(api);
       if (current()) { localTiles = result; publish(keepTiles); }
     }
-    if (current()) library.revision++;
+    if (current()) {
+      library.revision++
+      if (library.selectedArtist) {
+        if (isVirtualCollection(library.selectedArtist) !== (catalogSource.active === 'virtual')) library.artistFilter = ''
+        else if (!library.artistLoading) void refreshArtist(library.selectedArtist)
+      }
+    }
   } catch (error) { if (current()) library.error = (error as Error).message; }
   finally { if (mine === req) library.loading = false; }
 }
@@ -158,7 +175,7 @@ export function watchScan() {
       if (!previous || previous.count !== next.count || previous.lastScan !== next.lastScan || (previous.scanning && !next.scanning)) { refreshPending = true; library.revision++; }
       previous = next;
       const now = performance.now();
-      if (listing && !library.loading && !library.artistLoading && (!next.scanning ? refreshPending : now - lastRefresh >= 5000)) {
+      if (!library.loading && (!next.scanning ? refreshPending : now - lastRefresh >= 5000)) {
         refreshPending = false; lastRefresh = now;
         await setMode(library.mode, true);
       }
@@ -179,16 +196,15 @@ export function watchCatalog() {
     timer = undefined;
     if (!session.api) return;
     if (catalogSource.active !== 'virtual') { void adopt(); return; }
-    // A load in flight, or an artist the user opened, owns the list: come back when it is done rather than supersede it.
-    if (library.loading || library.artistLoading) { timer = setTimeout(refresh, CATALOG_REFRESH_RETRY); return; }
-    // An artist's albums picked from search are not a listing: only the open album and the search follow the change.
-    if (listing) void setMode(library.mode, true); else library.revision++;
+    if (library.loading) { timer = setTimeout(refresh, CATALOG_REFRESH_RETRY); return }
+    void setMode(library.mode, true)
   };
   // A library that was empty or still being read when it was loaded gets its own catalog once that is filled, at a
   // moment when the wall can change without the user losing their place.
   const adopt = async () => {
     if (!catalogAwaited() || library.mode !== 'albums' || !(await catalogReady()) || !catalogAwaited() || stopped) return;
-    if (library.loading || library.artistLoading || !listing || !wallAtRest()) { timer ??= setTimeout(refresh, CATALOG_REFRESH_RETRY); return; }
+    if (library.mode !== 'albums') return
+    if (library.loading || library.artistFilter || !wallAtRest()) { timer ??= setTimeout(refresh, CATALOG_REFRESH_RETRY); return; }
     void setMode('albums');
   };
   let stopped = false;
@@ -213,21 +229,6 @@ export async function* trackPages(t: Tile, current = () => true, wait = false): 
   if (!t.available) throw new Error('This collection has no playable tracks. Check your music folders in Settings.');
   const api = session.api; if (!api) throw new Error('Your library is not connected.');
   yield* trackPagesOf(api, t);
-}
-// Browsing an artist changes only this screen, so a phone in Control mode browses on its own.
-async function browseArtist(t: Tile) {
-  const api = session.api, mine = ++artistRequest, modeRequest = req;
-  const current = () => mine === artistRequest && modeRequest === req && api === session.api;
-  library.artistLoading = true; library.error = '';
-  try {
-    if (!api) throw new Error('Your library is not connected.');
-    const albums = await artistAlbumsOf(api, t);
-    if (!current()) return;
-    req++; library.loading = false;
-    listing = false; library.mode = 'albums'; library.tiles = albums;
-  } catch (error) {
-    if (current()) library.error = (error as Error).message;
-  } finally { if (mine === artistRequest) library.artistLoading = false; }
 }
 const playable = (item: BrowseItem) => item.available && (!('kind' in item) || !item.indexing)
   && (item.source === 'local' || !!remote.send || providerFor(item.source)?.ready())
@@ -269,8 +270,37 @@ export async function playDisplayed(selected?: BrowseItem, view = browseItems(li
   return startSelection(ordered, items)
 }
 
+// A guest credit can match an album with a different display artist. Keep
+// those IDs alongside the filter, never in place of the complete wall.
+let artistRequest = 0
+async function refreshArtist(artist: Tile) {
+  const api = session.api
+  if (!api) return
+  const mine = ++artistRequest
+  const revision = library.revision
+  const current = () => mine === artistRequest && library.selectedArtist === artist && api === session.api
+  library.artistLoading = true
+  try {
+    const albums = await artistAlbumsOf(api, artist)
+    if (current()) library.artistAlbums = new Set(albums.map(album => album.id))
+  } catch (error) {
+    if (current() && !library.artistAlbums) library.error = (error as Error).message
+  } finally {
+    if (mine === artistRequest) library.artistLoading = false
+    if (current() && revision !== library.revision && !library.loading) void refreshArtist(artist)
+  }
+}
+
 export async function pick(t: Tile) {
-  if (t.kind === 'artist') return browseArtist(t)
+  // Browsing stays on this device even when playback is controlled remotely.
+  if (t.kind === 'artist') {
+    if (library.mode !== 'albums') void setMode('albums')
+    library.error = ''
+    library.artistFilter = t.title
+    library.selectedArtist = t
+    if (!library.loading) return refreshArtist(t)
+    return
+  }
   if (remote.send) return remote.send({ type: 'command', name: 'play', collection: t })
   return startSelection([t])
 }
@@ -332,7 +362,7 @@ export function addCollection(t: Tile, { revealQueue = true } = {}) {
   });
   return addTail;
 }
-export function disposeLibrary() { req++; artistRequest++; pickRequest++; library.artistLoading = false; }
+export function disposeLibrary() { req++; pickRequest++; library.artistFilter = '' }
 
 export function canDiscoverMusic() {
   return !player.requesting && !player.randomRequesting &&

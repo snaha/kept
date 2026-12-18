@@ -425,6 +425,15 @@ try {
     run('wait', '500');
     run('press', '/');
     const librarySearch = '[aria-label="Search library"]'
+    run('fill', librarySearch, 'Bowie')
+    run('press', 'Enter')
+    run('wait', '.results button.artist')
+    run('click', '.results button.artist')
+    run('wait', '--fn', `document.querySelector('[aria-label="Filter by artist"]')?.value === 'David Bowie'`)
+    assert(`document.querySelector('.library-count').textContent === '120 of 240 albums'`, 'Artist search must retain the library')
+    run('click', '.filter-tray [data-slot="button"]')
+    assert(`document.querySelector('.library-count').textContent === '240 of 240 albums'`, 'Reset must restore all artists')
+    run('click', button('Back to library'))
     run('fill', librarySearch, 'Album 010')
     run('wait', '--fn', `document.querySelector('.matches strong')?.textContent==='1 album matching'`)
     assert(`!document.querySelector('.results') && document.querySelectorAll('.tile').length===1 && document.querySelector('.tile').ariaLabel.includes('Album 010')`, 'Typing must filter the current wall in place')
