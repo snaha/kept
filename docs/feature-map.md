@@ -58,13 +58,13 @@ inspect, not a verified result for the current candidate.
 | `history.clear-account` | Clear/account change prevents late data from repopulating the wrong view; a subsequent play survives | In-flight reads/writes, failed clear, account switch or port change | H: clear/account/port checks; add explicit deferred/failed-clear cases when affected |
 | `history.replay` | Replay restores the recorded context and exact duplicate occurrence | Queue edits, shuffle state, unavailable saved source | [Player tests](../desktop/player.test.js), S. Audible continuity requires native playback |
 | `history.view` | Open/refresh preserves the user's loaded view, focus and scroll unless they request a reset | Reconnect after an outage, background playback, tab close/reopen | A covers ordinary history/search. Long-history outage scroll/focus remains a browser gap |
-| `history.stats` | Discovery counts follow the active account and durable events without duplicate retry counts | Account change, pending/failed write, clear/retry | H/S provide stats/storage boundaries; incremental/write-only redesign is deferred. Add discovery-effect ownership scenarios for that redesign |
+| `history.stats` | Discovery counts follow the active account and durable events without duplicate retry counts | Account change, pending/failed write, clear/retry | H checks incremental counts after acknowledgement, retry and clear. Discovery effect ownership still needs a UI check |
 
-Opening History currently switches tabs; same-account `loadHistory()` does not
-refresh a stale list. A write-only redesign must introduce that read owner and
-handle plays while History is already visible. It cannot assume the current open
-handler provides it. Cost budgets, such as reads per play, belong
-in separate performance assertions, not in the definition of Retry or view preservation.
+Opening History refreshes the loaded window. An unfiltered view includes a new
+play immediately. A filtered view reconciles matches on opening, searching or
+paging. A play during an active read preserves the requested window. The
+`history.play-cost` tests check that a routine play with three loaded pages
+requires one write and no reads, including discovery counts.
 
 ## Starting evidence for the other features
 

@@ -362,6 +362,20 @@ describe('component integration and occurrence identity', () => {
       if (hide) Object.defineProperty(HTMLElement.prototype, 'hidePopover', hide);
     }
   });
+  it('refreshes the saved rows when the history tab opens', async () => {
+    const context = { id: 'saved', queue: [track], order: 'normal' as const, permutation: [] }
+    const entry = { id: 'earlier', playedAt: Date.now(), index: 0, cursor: 0, context }
+    let saved = false
+    const list = vi.fn(async () => ({ entries: saved ? [entry] : [], total: saved ? 1 : 0, hasMore: false }))
+    vi.stubGlobal('musicHistory', { list, write: async () => {}, clear: async () => {} })
+    const options = createRawSnippet(() => ({ render: () => '<span></span>' }))
+    render(Queue, { onclose: () => {}, options })
+    await vi.waitFor(() => expect(list).toHaveBeenCalled())
+    saved = true
+    document.getElementById('player-tab-history')!.click()
+    await vi.waitFor(() => expect(document.querySelector('.recent-song')?.textContent).toContain(track.title))
+  })
+
   it('restores the queue scroll when enqueue switches away from history', async () => {
     const queueLength = 24
     const scrollPosition = 300

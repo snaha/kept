@@ -88,6 +88,11 @@
   function listen(index: number) { if (index === player.index && player.song?.id === player.queue[index]?.id) void toggle(); else jump(index); }
   const fmt = (s = 0) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   function close() { onclose(); player.topHidden = true; }
+  $effect(() => {
+    if (player.queueTab === 'history' && window.musicHistory) {
+      untrack(() => { void searchHistory(listeningHistory.query, false, true) })
+    }
+  })
   onMount(() => {
     loadHistory(); historyQuery = listeningHistory.query;
   });

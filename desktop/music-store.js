@@ -32,6 +32,10 @@ export class MusicStore {
       const put = this.db.prepare('INSERT OR IGNORE INTO plays VALUES(?,?,?,?,?,?,?,?,?,?)');
       const index = this.db.prepare('INSERT INTO play_search(scope,id,title,artist,album,origin) VALUES(?,?,?,?,?,?)');
       const entity = this.db.prepare('INSERT INTO music_entities VALUES(?,?,?,?,?,?) ON CONFLICT(scope,id) DO UPDATE SET metadata=excluded.metadata,updated_at=excluded.updated_at');
+      // Stats attribute past plays to a track's latest album. Only a move or
+      // an idempotent resend needs a fresh aggregate in the renderer.
+      const previousAlbum = this.db.prepare("SELECT json_extract(metadata, '$.albumId') AS album FROM music_entities WHERE scope=? AND id=?")
+      let refreshStats = false
       const cachedContexts = new Map(contexts.map(c => [c.id, c]));
       const getContext = this.db.prepare('SELECT data FROM history_contexts WHERE scope=? AND id=?');
       for (const entry of entries) {
@@ -42,11 +46,14 @@ export class MusicStore {
         const origin = track.playbackOrigin || context.origin;
         const result = put.run(scope, entry.id, entry.contextId, track.id, track.source, origin?.id ?? null, origin?.kind ?? null, entry.index, entry.cursor, entry.playedAt);
         if (result.changes) index.run(scope, entry.id, track.title, track.artist || '', track.album || '', origin?.title || '');
+        const previous = previousAlbum.get(scope, track.id)
+        if (!result.changes || (previous && (previous.album ?? undefined) !== track.albumId)) refreshStats = true
         entity.run(scope, track.id, track.source, 'track', JSON.stringify(track), entry.playedAt);
         if (origin) entity.run(scope, origin.id, origin.source, origin.kind, JSON.stringify(origin), entry.playedAt);
       }
       if (importKey) this.db.prepare('INSERT INTO imports VALUES(?,?)').run(scope, importKey);
-      this.db.exec('COMMIT');
+      this.db.exec('COMMIT')
+      if (refreshStats) return { refreshStats: true }
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
   list(request) {
