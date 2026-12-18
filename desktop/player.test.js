@@ -112,6 +112,17 @@ test('actual local player works without randomUUID: collections, audio, queue oc
       assert.deepEqual(m.player.queue.map(track => track.id), ids, 'cancelled random lookup cannot append a stale track');
       assert.equal(m.player.randomRequesting, false);
     }
+    const GRID_SIZE = 813
+    const largeGrid = { count: GRID_SIZE, key: 'large', song: async () => randomTrack }
+    m.jumpRandom(() => largeGrid)
+    await settle()
+    m.next()
+    await settle()
+    m.appendToSession([other], m.queueSession())
+    const saved = m.listeningHistory.entries[0].context
+    assert.equal(saved.order, 'random')
+    assert.ok(saved.queue.length < largeGrid.count)
+    assert.deepEqual([...saved.permutation], [])
     const gridForShuffle = { count: 0, key: 'unused', find: () => 0, song: async () => undefined };
     m.setOrder('shuffle', () => gridForShuffle);
     m.play([local, other, local, { ...other, rawId: '3', id: 'local:track:3' }, { ...other, rawId: '4', id: 'local:track:4' }]);

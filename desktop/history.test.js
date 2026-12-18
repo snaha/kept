@@ -141,6 +141,46 @@ for (const query of ['', 'night']) {
   });
 }
 
+test('[history.invalid-write] a rejected random context cannot strand valid plays or block later history reads', async t => {
+  const harness = await pagedHistory(t, '')
+  const { module: m, controls, settle } = harness
+  const OUTSIDE_QUEUE = 37
+  const random = { ...night, id: 'random', order: 'random' }
+  const before = m.listeningHistory.total
+  controls.requests.length = 0
+  m.recordHistory({ ...random, permutation: [OUTSIDE_QUEUE] }, 0, 0)
+  m.recordHistory(night, 0, 0)
+  await m.searchHistory('')
+  await settle()
+  assert.equal(m.listeningHistory.total, before + 1)
+  assert.equal(m.listeningHistory.error, '')
+  assert.ok(m.listeningHistory.skipped)
+  assert.ok(controls.requests.some(request => request.method === 'list'))
+  m.recordHistory(random, 0, 0)
+  m.retryHistory()
+  await settle()
+  assert.equal(m.listeningHistory.total, before + 2)
+  assert.equal(m.listeningHistory.entries[0].context.order, 'random')
+  await assertDurableOrder(harness, '')
+  m.clearHistory()
+  await settle()
+  assert.equal(m.listeningHistory.skipped, false)
+})
+
+test('[history.invalid-write] restore a missing context after an Electron validation error', async t => {
+  const { module: m, controls, settle } = await pagedHistory(t, '')
+  m.recordHistory(night, 0, 0)
+  await settle()
+  controls.requests.length = 0
+  controls.failNext('write', new Error('Error invoking remote method music-history:write: Error: Invalid listening event'))
+  m.recordHistory(night, 0, 0)
+  await settle()
+  const writes = controls.requests.filter(request => request.method === 'write')
+  assert.deepEqual(writes.map(request => request.args.contexts.length), [0, 1])
+  assert.equal(m.listeningHistory.skipped, false)
+  assert.equal(m.listeningHistory.total, 402)
+})
+
 test('[history.write-retry] A lost write acknowledgement retains the play and retries without duplication', { timeout: 5000 }, async t => {
   const harness = await pagedHistory(t, '');
   const { module: m, controls, settle } = harness;
