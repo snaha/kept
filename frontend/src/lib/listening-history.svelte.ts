@@ -10,7 +10,7 @@ import type { PlaybackOrigin, ListeningContext, HistoryEntry } from '../../../sh
 export type { PlaybackOrigin, ListeningContext, HistoryEntry } from '../../../shared/contracts';
 export type ListeningStats = Record<string, { plays: number; lastPlayed: number }>;
 const browserStats = $state({ values: {} as ListeningStats });
-export const listeningHistory = $state({ persistedRevision: 0, entries: [] as HistoryEntry[], total: 0, hasMore: false, loading: false, query: '', error: '' });
+export const listeningHistory = $state({ persistedRevision: 0, skipped: false, entries: [] as HistoryEntry[], total: 0, hasMore: false, loading: false, query: '', error: '' });
 let account = '';
 let browserPriming: { api: typeof session.api; pending: Promise<boolean> } | undefined
 let persistenceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -44,6 +44,7 @@ export function loadHistory() {
   clearTimeout(persistenceTimer);
   if (account && !window.musicHistory) void persist();
   browserStats.values = {};
+  listeningHistory.skipped = false
   account = next; listeningHistory.entries = []; listeningHistory.query = ''; listeningHistory.total = 0; listeningHistory.hasMore = false; listeningHistory.error = '';
   queryRevision++;
   requestedWindow = 50;
@@ -53,7 +54,7 @@ export function loadHistory() {
     const contexts = new Map<string, ListeningContext>(data.contexts.filter((c: ListeningContext) => isListeningContext(c)).map((c: ListeningContext) => [c.id, c]));
     listeningHistory.entries = data.entries.flatMap((e: HistoryEntry & { contextId: string }) => {
       const context = contexts.get(e.contextId);
-      return context && Number.isInteger(e.index) && context.queue[e.index] && typeof e.id === 'string' && Number.isFinite(e.playedAt) && e.playedAt > 0 && e.playedAt <= 8640000000000000 ? [{ id: e.id, context, index: e.index, cursor: Number.isInteger(e.cursor) ? e.cursor : 0, playedAt: e.playedAt }] : [];
+      return context && Number.isInteger(e.index) && context.queue[e.index] && typeof e.id === 'string' && Number.isSafeInteger(e.playedAt) && e.playedAt > 0 && e.playedAt <= 8640000000000000 ? [{ id: e.id, context, index: e.index, cursor: Number.isInteger(e.cursor) ? e.cursor : 0, playedAt: e.playedAt }] : [];
     }).slice(0, 100);
     if (data.stats && typeof data.stats === 'object') browserStats.values = Object.fromEntries(Object.entries(data.stats).filter(([, value]) => { const stat = value as ListeningStats[string]; return stat && Number.isInteger(stat.plays) && stat.plays >= 0 && Number.isFinite(stat.lastPlayed); })) as ListeningStats;
     else for (const entry of listeningHistory.entries) countEntry(entry, browserStats.values);
@@ -64,7 +65,7 @@ export function loadHistory() {
     const bridge = window.musicHistory;
     const importKey = account;
     unsaved.set(batch.scope, [...(unsaved.get(batch.scope) || []), batch]);
-    enqueue(async () => { await bridge.write({ ...batch, entries: [...batch.entries].reverse(), importKey }); if (importKey === account) listeningHistory.persistedRevision++; const pending = unsaved.get(batch.scope); if (pending) unsaved.set(batch.scope, pending.filter(item => item !== batch)); });
+    enqueue(() => writePending(bridge, [batch], importKey))
     void searchHistory('');
   } else if (session.api && listeningHistory.entries.length) {
     const contexts = new Map(listeningHistory.entries.map(({ context }) => [context.id, context]))
@@ -91,23 +92,72 @@ function enqueue(task: () => Promise<unknown>) {
   void result.catch(() => { if (activeAccount === account) listeningHistory.error = 'History could not be saved or loaded. Your current session is still available. Try again.'; });
   return result;
 }
+type PendingWrite = ReturnType<typeof snapshot>
+// Keep just the live reference while queued. Copy the full context only if
+// the store lost it or rejected an earlier write that introduced it.
+const newPlays = new WeakMap<PendingWrite, HistoryEntry>()
+type HistoryBridge = NonNullable<Window['musicHistory']>
+
+function forgetWrites(key: string, completed: PendingWrite[]) {
+  const done = new Set(completed)
+  unsaved.set(key, (unsaved.get(key) ?? []).filter(item => !done.has(item)))
+}
+
+// Only the worker's deterministic validation failures are permanent. Electron
+// adds an invocation prefix to errors crossing the preload boundary.
+function invalidWrite(error: unknown) {
+  return error instanceof Error && /(?:^|Error: )Invalid (history batch|listening event|playback context)$/.test(error.message)
+}
+
+async function writePending(bridge: HistoryBridge, pending: PendingWrite[], importKey?: string): Promise<void> {
+  const batch = pending[0]
+  if (!batch) return
+  const contexts = new Map(pending.flatMap(item => item.contexts).map(context => [context.id, context]))
+  const entries = new Map(pending.flatMap(item => item.entries).map(entry => [entry.id, entry]))
+  const rows = [...entries.values()]
+  try {
+    await bridge.write({ version: HISTORY_SCHEMA_VERSION, scope: batch.scope, contexts: [...contexts.values()],
+      entries: importKey ? rows.reverse() : rows, importKey })
+  } catch (error) {
+    if (!invalidWrite(error)) throw error
+    // A rejected transaction wrote nothing. Isolate the bad play without
+    // discarding coalesced neighbours or retrying an invalid batch forever.
+    if (pending.length > 1) {
+      for (const item of pending) await writePending(bridge, [item])
+      return
+    }
+    const known = queuedContexts.get(batch.scope)
+    for (const id of contexts.keys()) known?.delete(id)
+    for (const row of rows) known?.delete(row.contextId)
+    const play = newPlays.get(batch)
+    if (play && !contexts.size && batch.scope === scope() && !pendingClears.has(batch.scope)) {
+      // Retry once with the actual queue. Subsequent failures are definitive.
+      batch.contexts = snapshot([play]).contexts
+      return writePending(bridge, pending)
+    }
+    forgetWrites(batch.scope, pending)
+    if (batch.scope === scope() && !pendingClears.has(batch.scope)) {
+      listeningHistory.skipped = true
+      const before = listeningHistory.entries.length
+      listeningHistory.entries = listeningHistory.entries.filter(entry => !entries.has(entry.id))
+      listeningHistory.total -= before - listeningHistory.entries.length
+    }
+    return
+  }
+  forgetWrites(batch.scope, pending)
+  if (batch.scope === scope()) listeningHistory.persistedRevision++
+}
+
 function persist(entries = listeningHistory.entries, changedContext?: ListeningContext, onlyNew = false) {
   const batch = snapshot(entries, changedContext, onlyNew);
   if (window.musicHistory) {
     const bridge = window.musicHistory;
+    if (onlyNew && entries[0]) newPlays.set(batch, entries[0])
     const known = queuedContexts.get(batch.scope) || new Set<string>();
     for (const context of batch.contexts) known.add(context.id);
     queuedContexts.set(batch.scope, known);
     unsaved.set(batch.scope, [...(unsaved.get(batch.scope) || []), batch]);
-    return enqueue(async () => {
-      const pending = unsaved.get(batch.scope) || [];
-      if (!pending.length) return;
-      const contexts = new Map(pending.flatMap(item => item.contexts).map(context => [context.id, context]));
-      const entries = new Map(pending.flatMap(item => item.entries).map(entry => [entry.id, entry]));
-      await bridge.write({ version: HISTORY_SCHEMA_VERSION, scope: batch.scope, contexts: [...contexts.values()], entries: [...entries.values()] });
-      unsaved.set(batch.scope, (unsaved.get(batch.scope) || []).filter(item => !pending.includes(item)));
-      if (batch.scope === scope()) listeningHistory.persistedRevision++;
-    });
+    return enqueue(() => writePending(bridge, unsaved.get(batch.scope) ?? []))
   }
   if (writePreference(account, JSON.stringify({ ...batch, stats: $state.snapshot(browserStats.values) }))) { listeningHistory.persistedRevision++; listeningHistory.error = ''; }
   else listeningHistory.error = 'Browser storage is full. Your current session is still available.';
@@ -181,10 +231,19 @@ export function saveHistory(context?: ListeningContext) {
   if (window.musicHistory) { void persist(context ? [] : listeningHistory.entries, context); return; }
   persistenceTimer = setTimeout(() => { void persist(); }, 250);
 }
-export function retryHistory() { if (pendingClears.has(scope())) clearHistory(); else void persist(); void searchHistory(listeningHistory.query, false, true); }
+export function retryHistory() {
+  if (pendingClears.has(scope())) clearHistory()
+  else if (window.musicHistory) {
+    const bridge = window.musicHistory
+    const activeScope = scope()
+    void enqueue(() => writePending(bridge, unsaved.get(activeScope) ?? []))
+  } else void persist()
+  void searchHistory(listeningHistory.query, false, true)
+}
 export function clearHistory() {
   loadHistory(); clearTimeout(persistenceTimer); queryRevision++; requestedWindow = 50;
   browserStats.values = {};
+  listeningHistory.skipped = false
   listeningHistory.entries = []; listeningHistory.total = 0; listeningHistory.hasMore = false; listeningHistory.loading = false;
   if (window.musicHistory) {
     const bridge = window.musicHistory; const activeScope = scope(); const activeAccount = account;

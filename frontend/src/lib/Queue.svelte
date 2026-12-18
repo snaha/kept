@@ -136,6 +136,12 @@
         {#if window.musicHistory}
           <input bind:this={historyInput} class="history-search" type="search" aria-label="Search listening history" placeholder="Search songs, artists, albums or playlists" bind:value={historyQuery} oninput={() => { clearTimeout(searchTimer); searchTimer = setTimeout(() => void searchHistory(historyQuery), 180); }} />
         {/if}
+        {#if listeningHistory.skipped}
+          <p role="status" class="empty">Some listening history could not be saved. <button class="clear-history" onclick={() => {
+            listeningHistory.skipped = false
+            historyInput?.focus({ preventScroll: true })
+          }}>Dismiss</button></p>
+        {/if}
         {#if listeningHistory.error}<p role="status" class="empty">{listeningHistory.error} <button class="clear-history" onclick={retryHistory}>Retry</button></p>{/if}
         {#if !recent.length && !listeningHistory.loading && !listeningHistory.error}
           <p class="empty" role="status">
