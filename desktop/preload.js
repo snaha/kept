@@ -7,6 +7,8 @@ const desktopCall = async (name, ...args) => {
   return reply.value;
 };
 contextBridge.exposeInMainWorld('desktop', {
+  cancelDiscovery: () => desktopCall('cancel-discovery'),
+  discoverAlbums: albumId => desktopCall('discover-albums', albumId),
   status: () => desktopCall('status'), start: options => desktopCall('start', options),
   chooseFolder: () => desktopCall('choose-folder'), finishSetup: () => desktopCall('finish-setup'),
   profiles: () => desktopCall('profiles'), switchProfile: (mode, name) => desktopCall('switch-profile', mode, name),

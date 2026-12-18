@@ -32,6 +32,8 @@ interface Window {
     cancel(id?: string): Promise<void>;
   };
   desktop?: {
+    cancelDiscovery?(): Promise<void>
+    discoverAlbums?(albumId: string): Promise<string[]>
     status: () => Promise<DesktopStatus>;
     start: (options?: { source?: 'folder' | 'empty'; musicFolder?: string; musicFolders?: string[] }) => Promise<DesktopStatus>;
     chooseFolder: () => Promise<string | null>;

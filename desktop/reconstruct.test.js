@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { validateCatalogChange } from '../shared/catalog-rules.js'
 import { LADDER_POLICY, MUSICBRAINZ_SOURCE, ACOUSTID_SOURCE, ROUTES, ROUTE_STATUSES, runLadder } from '../shared/reconstruct.js'
 import { NAME_SIMILARITY, PAIR_MARGIN, assignTracks, chooseRelease, cleanTitle, discOfTitle, evaluateRelease, hungarian, known, parseFileName, primaryCredit, sameArtist, similarity, squash } from '../shared/reconstruct-match.js'
-import { MIN_INTERVAL_MS, cacheOf, createMusicBrainz, reduceRelease } from './musicbrainz.js'
+import { MIN_INTERVAL_MS, albumDiscovery, cacheOf, createMusicBrainz, reduceRelease } from './musicbrainz.js'
 
 const SECOND = 1000
 const LENGTH = 200
@@ -302,4 +302,61 @@ test('an aborted MusicBrainz request does not start after waiting for its turn',
   resume.resolve()
   await assert.rejects(next, { code: 'aborted' })
   assert.equal(requests.length, 1)
+})
+
+test('discovery checks consent and removes owned albums, duplicate titles and other artists', async () => {
+  let permission = 'denied'
+  const artist = 'Fixture Artist 728'
+  const bridge = {
+    consent: async () => ({ 'online-lookups': permission }),
+    catalogAlbum: async () => ({ album: { artist, title: 'Seed' } }),
+    catalogSearch: async () => ({ albums: [{ title: 'Owned', artist: '  FIXTURE artist 728 ' }] }),
+  }
+  let sent = 0
+  const lookup = albumDiscovery(bridge, options => createMusicBrainz({ ...options, intervalMs: 0, fetch: async url => {
+    sent++
+    assert.equal(new URL(url).searchParams.get('query'), `artist:"${artist}" AND primarytype:album`)
+    return Response.json({ 'release-groups': ['Seed', 'owned', 'Owned (Deluxe Edition)', 'New', ' NEW ', 'Other'].map(title => ({
+      title, 'artist-credit': [{ name: title === 'Other' ? 'Different' : artist }],
+    })) })
+  } }))
+  await assert.rejects(lookup.discover('album:seed'), /off/)
+  assert.equal(sent, 0)
+  permission = 'granted'
+  for (const name of ['Unknown Artist', 'VA', 'Various Artists', 'test@example.invalid', 'https://example.invalid']) {
+    const invalid = albumDiscovery({ ...bridge, catalogAlbum: async () => ({ album: { artist: name } }) }, () => assert.fail('unexpected lookup'))
+    await assert.rejects(invalid.discover('album:seed'), /Missing artist/)
+  }
+  assert.deepEqual(await lookup.discover('album:seed'), ['New'])
+  assert.equal(sent, 1)
+  let searches = 0
+  const broad = albumDiscovery({
+    ...bridge,
+    catalogSearch: async ({ albums }) => {
+      searches++
+      return { albums: Array(albums.limit).fill({ title: 'Other', artist: 'Other' }) }
+    },
+    catalogAlbums: async request => {
+      assert.equal(request.artist, artist)
+      return { albums: [{ title: 'Owned' }], total: 1 }
+    },
+  }, () => ({ artistAlbums: async () => [{ title: 'Owned', artist }] }))
+  assert.deepEqual(await broad.discover('album:seed'), [])
+  assert.equal(searches, 1)
+  let started
+  const queued = new Promise(resolve => { started = resolve })
+  const blocked = albumDiscovery(bridge, () => ({
+    artistAlbums: () => {
+      started()
+      return new Promise(() => {})
+    },
+  }))
+  const pending = blocked.discover('album:seed')
+  await queued
+  blocked.cancel()
+  await assert.rejects(pending, { name: 'AbortError' })
+  const waiting = lookup.discover('album:seed')
+  lookup.cancel()
+  await assert.rejects(waiting, { name: 'AbortError' })
+  assert.equal(sent, 1)
 })
