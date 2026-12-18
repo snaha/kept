@@ -14,6 +14,7 @@ Component cases below live in
 
 | Fixed error / protected invariant | Maintained check | Boundary / remaining check |
 | --- | --- | --- |
+| A transient local startup failure strands the user | api-transport.svelte.test.ts covers automatic recovery, exhaustion, manual retry and profile cancellation | Wake a sleeping laptop during hot reload |
 | Dock and Dig reflow must preserve the visible album, and a full-screen queue must dismiss covered filters | [agent/run.mjs](../frontend/tests/agent/run.mjs) checks collection identity and vertical offset, then resizes an open dropdown and checks focus | Physical device rotation remains manual |
 | Successful track transitions flash a playback message | [Spotify player](../frontend/src/lib/spotify-player.svelte.test.ts) holds the automatic successor, pause and resume commands pending. It checks inline progress and an immediately dismissible error on rejection. | Seek near the end of a playlist track, let it advance and pause during the first few seconds. Check diagnostics and distinguish progress from a message with a Settings action. |
 | A plugin setting hides the wrong collections | [Bridge](../desktop/features.test.js) checks declared keys, types and sign-out with malformed controls. [Settings](../frontend/src/lib/spotify-settings.svelte.test.ts) checks immediate filtering and rollback. [Cache](../frontend/src/lib/spotify-library.svelte.test.ts) checks old snapshots, visibility flags and live key changes during an outage. | Toggle offline, restart and verify partial releases and playlists remain visible. |

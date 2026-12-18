@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
-  import { restore, session } from './lib/api.svelte';
+  import { connectLocalServer, restore, session } from './lib/api.svelte';
   import { mountCollections, library, MODES, pick, setMode, tileIdOf } from './lib/library.svelte';
   import { next, player, prev, toggle } from './lib/player.svelte';
   import { initProviders } from './lib/providers.svelte';
@@ -30,16 +30,27 @@
   onMount(() => initProviders(mountCollections));
   onMount(() => { wake(); return () => clearTimeout(idleTimer); });
   $effect(() => { if (session.api) untrack(() => setMode('albums')); });
-  let attempted = false;
-  function connectDesktop() {
-    attempted = true; desktop.error = '';
-    void restore().then(() => { if (desktop.status?.phase === 'ready') ready = true; }).catch(error => { desktop.error = error.message; });
-  }
+  let retry = $state(0)
+  const connection = $derived.by(() => {
+    const status = desktop.status
+    if (status?.phase !== 'ready' || status.onboarding) return
+    return JSON.stringify([status.profile?.directory, status.url, status.username, status.password, retry])
+  })
   $effect(() => {
-    const status = desktop.status;
-    if (status && status.phase !== 'ready') { attempted = false; return; }
-    if (status?.phase === 'ready' && !status.onboarding && !attempted) untrack(connectDesktop);
-  });
+    if (!window.desktop) return
+    ready = false
+    if (!connection) return
+    const status = untrack(() => desktop.status)
+    if (!status) return
+    const controller = new AbortController()
+    desktop.error = ''
+    void connectLocalServer(status, controller.signal).then(() => {
+      if (!controller.signal.aborted) ready = true
+    }, error => {
+      if (!controller.signal.aborted) desktop.error = error.message || 'Login failed'
+    })
+    return () => controller.abort()
+  })
 
   // Touch must finish activating its target before returning chrome can cover it.
   // A canceled touch/scroll does not wake chrome; scrolling to the top still reveals it in Grid.
@@ -128,7 +139,7 @@
 <svelte:window onkeydown={onkeydown} onpointermove={wakeFromPointer} onpointerdown={wakeFromPointer} onclick={wake} />
 
 {#if window.desktop && (!ready || desktop.status?.phase !== 'ready' || desktop.status?.onboarding)}
-  <Startup onretry={connectDesktop} />
+  <Startup onretry={() => retry++} />
 {:else if !ready}
   <!-- black until we know whether a session exists -->
 {:else if !session.api}

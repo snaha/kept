@@ -22,7 +22,45 @@ export function ok<T extends { status: string }>(r: T): T {
 
 export function login(c: Creds) { return signIn(c) }
 
-async function signIn(c: Creds, share?: Partial<LanShare>) {
+const RETRY_DELAYS_MS = [200, 500]
+const LOGIN_TIMEOUT_MS = 20000
+
+async function startupFetch(input: RequestInfo | URL, init: RequestInit, signal: AbortSignal) {
+  for (const delay of RETRY_DELAYS_MS) {
+    signal.throwIfAborted()
+    try {
+      return await fetch(input, { ...init, signal })
+    } catch (error) {
+      if (!(error instanceof TypeError) || signal.aborted) throw error
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(finish, delay)
+        function finish() {
+          clearTimeout(timer)
+          signal.removeEventListener('abort', finish)
+          resolve()
+        }
+        signal.addEventListener('abort', finish, { once: true })
+      })
+    }
+  }
+  signal.throwIfAborted()
+  return fetch(input, { ...init, signal })
+}
+
+export async function connectLocalServer(credentials: Creds, signal: AbortSignal) {
+  const deadline = AbortSignal.timeout(LOGIN_TIMEOUT_MS)
+  const attempt = signIn(credentials, undefined, AbortSignal.any([signal, deadline]))
+  const mine = loginRevision
+  try {
+    await attempt
+  } catch (error) {
+    if (!signal.aborted && mine === loginRevision) logout()
+    if (deadline.aborted) throw new Error('The local music server took too long to respond.')
+    throw error
+  }
+}
+
+async function signIn(c: Creds, share?: Partial<LanShare>, startup?: AbortSignal) {
   const mine = ++loginRevision
   session.error = ''
   const base = serverUrl(c.url)
@@ -31,13 +69,19 @@ async function signIn(c: Creds, share?: Partial<LanShare>) {
   writePreference('auth.salt', salt);
   const api = new SubsonicAPI({
     url: base, auth: { username: c.username, password: c.password }, salt, reuseSalt: true,
-    fetch: (input, init) => fetch(input, { ...init, redirect: 'error' }),
+    fetch: (input, init) => startup
+      ? startupFetch(input, { ...init, redirect: 'error' }, startup)
+      : fetch(input, { ...init, redirect: 'error' }),
   })
   const r = await api.ping(); // the library resolves failures, so check status ourselves
   if (r.status === 'failed') throw new Error(r.error.message);
   // ponytail: capture the token/salt query once so cover and stream URLs can be built synchronously
   const u = new URL(await api.getCoverArtURL({ id: '-' }));
   u.searchParams.delete('id');
+  if (mine !== loginRevision) return
+  const desktopUser = startup ? ok(await api.getUser({ username: c.username })).user : undefined
+  startup?.throwIfAborted()
+  startup = undefined
   if (mine !== loginRevision) return
   const lan = share !== undefined && !window.desktop && c.username === 'share' && share.origin === location.origin
     && share.server === base && typeof share.key === 'string' && share.key
@@ -50,7 +94,7 @@ async function signIn(c: Creds, share?: Partial<LanShare>) {
   session.admin = false
   session.controlSecret = c.controlSecret
   session.api = api
-  const admin = ok(await api.getUser({ username: c.username })).user.adminRole
+  const admin = (desktopUser ?? ok(await api.getUser({ username: c.username })).user).adminRole
   if (mine !== loginRevision) return
   session.admin = admin
   writePreference('creds', JSON.stringify({ url: c.url, username: c.username, password: c.password, controlSecret: c.controlSecret, lan }))
@@ -89,7 +133,7 @@ export async function restore() {
   // the desktop app injects its local server and account; otherwise use what the user typed last time
   if (window.desktop) {
     const status = await window.desktop.status();
-    if (status.phase === 'ready') await login(status);
+    if (status.phase === 'ready') await connectLocalServer(status, new AbortController().signal)
     return;
   }
   const saved = readJsonPreference<Partial<Creds> & { lan?: Partial<LanShare> }>('creds', {})
