@@ -1,38 +1,9 @@
 <script lang="ts" module>
-  import { type VariantProps, tv } from 'tailwind-variants'
-  import { cn, type WithElementRef } from './utils'
+  import type { WithElementRef } from './utils'
   import type { HTMLAnchorAttributes, HTMLButtonAttributes } from 'svelte/elements'
 
-  export const buttonVariants = tv({
-    base: 'cn-button group/button inline-flex shrink-0 items-center justify-center whitespace-nowrap transition-all outline-none select-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0',
-    variants: {
-      variant: {
-        default: 'cn-button-variant-default',
-        outline: 'cn-button-variant-outline',
-        secondary: 'cn-button-variant-secondary',
-        ghost: 'cn-button-variant-ghost',
-        destructive: 'cn-button-variant-destructive',
-        link: 'cn-button-variant-link',
-      },
-      size: {
-        default: 'cn-button-size-default',
-        xs: 'cn-button-size-xs',
-        sm: 'cn-button-size-sm',
-        lg: 'cn-button-size-lg',
-        icon: 'cn-button-size-icon',
-        'icon-xs': 'cn-button-size-icon-xs',
-        'icon-sm': 'cn-button-size-icon-sm',
-        'icon-lg': 'cn-button-size-icon-lg',
-      },
-    },
-    defaultVariants: {
-      variant: 'default',
-      size: 'default',
-    },
-  })
-
-  export type ButtonVariant = VariantProps<typeof buttonVariants>['variant']
-  export type ButtonSize = VariantProps<typeof buttonVariants>['size']
+  export type ButtonVariant = 'default' | 'outline' | 'secondary' | 'ghost' | 'destructive' | 'link'
+  export type ButtonSize = 'default' | 'xs' | 'sm' | 'lg' | 'icon' | 'icon-xs' | 'icon-sm' | 'icon-lg'
 
   export type ButtonProps = WithElementRef<HTMLButtonAttributes> &
     WithElementRef<HTMLAnchorAttributes> & {
@@ -53,13 +24,14 @@
     children,
     ...restProps
   }: ButtonProps = $props()
+  const classes = $derived(['cn-button', `cn-button-variant-${variant}`, `cn-button-size-${size}`, className])
 </script>
 
 {#if href}
   <a
     bind:this={ref}
     data-slot="button"
-    class={cn(buttonVariants({ variant, size }), className)}
+    class={classes}
     href={disabled ? undefined : href}
     aria-disabled={disabled}
     role={disabled ? 'link' : undefined}
@@ -69,14 +41,7 @@
     {@render children?.()}
   </a>
 {:else}
-  <button
-    bind:this={ref}
-    data-slot="button"
-    class={cn(buttonVariants({ variant, size }), className)}
-    {type}
-    {disabled}
-    {...restProps}
-  >
+  <button bind:this={ref} data-slot="button" class={classes} {type} {disabled} {...restProps}>
     {@render children?.()}
   </button>
 {/if}

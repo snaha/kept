@@ -1,13 +1,14 @@
 # Display style costs
 
-At `bef5a08`, keep all four styles, Inter and Bits UI. Simplify Button and
-Slider class construction in a separate change. A plain Svelte prototype
-saved **22,108 gzip bytes** in the common entry script. These are size
+Button and Slider now use Svelte class arrays. Compared with `0e31be1`,
+the production entry script fell from 704,289 to 634,901 bytes, saving
+**22,201 gzip bytes** (228,279 to 206,078). The CSS was byte-identical.
+All four styles, Inter and Bits UI remain in place. These are size
 measurements only. They do not establish a frame rate or startup improvement.
 
 ## Production build comparison
 
-On macOS arm64 with Node 22.21.0 and pnpm 11.1.3, use the frozen frontend
+For the original prototype at `bef5a08` on macOS arm64 with Node 22.21.0 and pnpm 11.1.3, use the frozen frontend
 lockfile and run `pnpm --dir frontend build --outDir ../.audit-results/baseline`.
 Repeat with a fresh output directory for each temporary variant below.
 Measure the emitted assets/index-*.js and assets/index-*.css separately,
@@ -48,9 +49,9 @@ rules. Default and icon sizes have no dedicated size selector.
 Slider styling targets data slots, including focus-visible on the thumb.
 The emitted CSS has no matching Tailwind rules for the wrappers' layout,
 selection, disabled or orientation utilities such as inline-flex, shrink-0,
-touch-none and data-vertical:flex-col. The variant factory also assembles
-real hooks. Preserve those hooks. The merge step handles utility conflicts
-that the current stylesheets do not need.
+touch-none and data-vertical:flex-col. The old variant factory also assembled
+real hooks. Button now builds those names directly. The stylesheets do
+not need utility conflict resolution.
 
 [Bits UI](../frontend/src/lib/ui/library-select.svelte) supplies combobox
 interaction and the [slider primitive](../frontend/src/lib/ui/slider.svelte)
@@ -77,9 +78,10 @@ loaded faces and inspect WOFF2 resource entries for transferSize and
 encodedBodySize. Only [Coss](../frontend/src/coss.css) selected Inter.
 This measures switching in one session, with Coss last, not four cold loads.
 
-No prototype changes ship here. If removing tailwind-variants later, update
-optimizeDeps.include in frontend/vitest.config.ts too. Keep the [saved style key](../frontend/src/lib/ui-style.svelte.ts)
-and Studio default. Before adopting simpler wrappers, compare button and link
-variants, disabled states, visible keyboard focus, selector navigation and
-slider input in each style at 1920×1080, 1440×900, 1024×768 and 390×844.
-Check saved selection after reload and inspect the screenshots for layout drift.
+## Regression checks
+
+Keep the [saved style key](../frontend/src/lib/ui-style.svelte.ts)
+and Studio default. Compare button and link variants, disabled states,
+visible keyboard focus, selector navigation and slider input in each style
+at 1920×1080, 1440×900, 1024×768 and 390×844. Check saved selection after
+reload and inspect the screenshots for layout drift.
