@@ -6,7 +6,7 @@
   import ConsentDialog from './consent-dialog.svelte'
   import { desktop } from './desktop.svelte'
   import { session } from './api.svelte'
-  import { library, requestScan } from './library.svelte'
+  import { expectScan, library, requestScan } from './library.svelte'
   // The folders the library is made of, and reading them again.
   // advanced: more rows for the end of Advanced.
   let { advanced }: { advanced?: Snippet } = $props()
@@ -29,6 +29,7 @@
     error = ''
     try {
       await window.desktop!.changeFolder(mode, path)
+      expectScan()
     } catch (failure) {
       error = (failure as Error).message
     } finally {

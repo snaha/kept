@@ -204,6 +204,16 @@ type LibraryScanStatus = ScanStatus & { lastScan?: string | Date; error?: string
 let polls = 0,
   scanRequested = -1,
   scanOwner: typeof session.api = null
+const SCAN_TICK_MS = 1000
+const IDLE_SCAN_TICKS = 5
+let scanWake = 0
+
+// A folder change schedules a server rescan asynchronously. Keep watching through
+// the next idle interval even if the first response still says idle.
+export function expectScan() {
+  scanWake++
+}
+
 export async function requestScan(full: boolean): Promise<void> {
   const api = session.api
   if (!api || library.scan.pending) return
@@ -219,9 +229,14 @@ export async function requestScan(full: boolean): Promise<void> {
     library.scan.pending = false
     scanRequested = -1
     library.scan.startError = `The scan could not start: ${(error as Error).message}`
+  } finally {
+    if (api === session.api) expectScan()
   }
 }
 export function watchScan() {
+  let skipTicks = 0
+  let seenWake = scanWake
+  let fastPolls = 0
   let busy = false,
     stopped = false,
     lastApi: typeof session.api = null
@@ -233,6 +248,8 @@ export function watchScan() {
     const api = session.api
     if (api !== lastApi) {
       lastApi = api
+      skipTicks = 0
+      fastPolls = IDLE_SCAN_TICKS
       previous = undefined
       refreshPending = false
       lastRefresh = Number.NEGATIVE_INFINITY
@@ -248,6 +265,18 @@ export function watchScan() {
       }
     }
     if (!api) return
+    // Keep the cheap account check responsive. Only skip the network request.
+    // Slow requests and refreshes must not consume the next burst of polls.
+    if (seenWake !== scanWake) {
+      seenWake = scanWake
+      fastPolls = IDLE_SCAN_TICKS
+    }
+    if (skipTicks > 0 && !library.scan.pending && !fastPolls) {
+      skipTicks--
+      return
+    }
+    if (fastPolls) fastPolls--
+    skipTicks = 0
     busy = true
     const poll = ++polls
     try {
@@ -280,13 +309,14 @@ export function watchScan() {
         lastRefresh = now
         await setMode(library.mode, true)
       }
+      if (!next.scanning && !refreshPending && !library.scan.pending) skipTicks = IDLE_SCAN_TICKS - 1
     } catch (error) {
       if (!stopped && api === session.api)
         library.scan.error = `Cannot check music indexing: ${(error as Error).message}`
     } finally {
       busy = false
     }
-  }, 1000)
+  }, SCAN_TICK_MS)
   return () => {
     stopped = true
     clearInterval(timer)
