@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { bootstrap } from './fixture.mjs'
+import { bootstrap, pluginFree } from './fixture.mjs'
 
 test('synthetic desktop bridge matches the ready profile contract and disposes listeners', async (t) => {
   const previous = { window: globalThis.window, location: globalThis.location, localStorage: globalThis.localStorage }
@@ -15,8 +15,7 @@ test('synthetic desktop bridge matches the ready profile contract and disposes l
     }
   })
   bootstrap()
-  assert.equal(window.spotify, undefined)
-  assert.equal(window.spotifyCapture, undefined)
+  assert.ok(pluginFree(window))
   const desktop = window.desktop
   for (const method of [
     'status',
@@ -56,4 +55,10 @@ test('synthetic desktop bridge matches the ready profile contract and disposes l
   assert.deepEqual(await desktop.profiles(), [])
   await desktop.changeFolder('add')
   assert.deepEqual(window.__auditDesktopCommands.at(-1), ['changeFolder', 'add'])
+})
+
+test('plugin-free checks reject exposed providers and plugin management independently', () => {
+  assert.equal(pluginFree({ musicSpotify: {} }), false)
+  assert.equal(pluginFree({ musicProviders: { example: {} } }), false)
+  assert.equal(pluginFree({ desktop: { plugin: {} } }), false)
 })
