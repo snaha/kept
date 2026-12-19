@@ -150,7 +150,7 @@ test('Linux server launch offsets inherited priority and keeps a direct fallback
   assert.equal(access.mock.callCount(), 0)
 })
 
-test('skip square precaching everywhere and limit acquisition only on a Raspberry Pi', () => {
+test('skip square precaching everywhere and limit server parallelism only on a Raspberry Pi', () => {
   const ordinary = { limitCoverWarming: false, env: { ND_ENABLEARTWORKPRECACHE: 'false' } }
   const pi = test.mock.fn((file, encoding) => {
     assert.equal(file, '/proc/device-tree/model')
@@ -161,7 +161,7 @@ test('skip square precaching everywhere and limit acquisition only on a Raspberr
   assert.equal(pi.mock.callCount(), 0)
   assert.deepEqual(artworkPolicy('linux', pi), {
     limitCoverWarming: true,
-    env: { ...ordinary.env, ND_DEVARTWORKWORKERCONCURRENCY: '1' },
+    env: { ...ordinary.env, ND_DEVARTWORKWORKERCONCURRENCY: '1', GOMAXPROCS: '1' },
   })
   assert.deepEqual(
     artworkPolicy('linux', () => 'Other ARM board'),
