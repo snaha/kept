@@ -288,3 +288,50 @@ test('a finished cleanup card does not hide a new background lookup', async () =
     tidy.status = initial
   }
 })
+
+test('lookups that outlive cleanup return with their own recovery advice', async () => {
+  const initial = tidy.status
+  try {
+    const progress = RUNNING.classes.analyse
+    jobs.status = { ...RUNNING, classes: { suggest: progress, hash: progress } }
+    render(JobsStatus)
+    await tick()
+    expect(text()).toContain('Looking up song details')
+    tidy.status = { state: 'running', total: 1, checked: 0, edited: 0 }
+    await tick()
+    expect(text()).not.toContain('Looking up song details')
+    tidy.status = { ...tidy.status, state: 'stopped' }
+    await tick()
+    expect(text()).toContain('Looking up song details')
+    const failed = { done: 0, queued: 0, running: 0, failed: 1 }
+    jobs.status = { ...RUNNING, classes: { suggest: failed, hash: failed } }
+    await tick()
+    const [lookup, files] = document.querySelectorAll('.notification')
+    expect(lookup.textContent).toContain('Check your connection')
+    expect(lookup.textContent).not.toContain('music folder')
+    expect(files.textContent).toContain('music folder')
+  } finally {
+    tidy.status = initial
+  }
+})
+
+test('cleanup finishing before the last job snapshot does not duplicate its result', async () => {
+  const initial = tidy.status
+  try {
+    tidy.status = { state: 'running', total: 1, checked: 0, edited: 0 }
+    jobs.status = { ...RUNNING, classes: { suggest: RUNNING.classes.analyse } }
+    render(JobsStatus)
+    await tick()
+    tidy.status = { ...tidy.status, state: 'finished', checked: 1 }
+    await tick()
+    expect(document.querySelector('.notification')).toBeFalsy()
+    jobs.status = { ...RUNNING, classes: { suggest: { queued: 0, running: 0, done: 1, failed: 0 } } }
+    await tick()
+    expect(document.querySelector('.notification')).toBeFalsy()
+    jobs.status = { ...RUNNING, classes: { suggest: RUNNING.classes.analyse } }
+    await tick()
+    expect(text()).toContain('Looking up song details')
+  } finally {
+    tidy.status = initial
+  }
+})

@@ -160,6 +160,30 @@ export const catalogStandIn = () => {
   const params = new URLSearchParams(location.search),
     estimates = params.get('estimates') === 'on',
     similar = params.get('similar')
+  if (params.has('activity')) {
+    const idle = { state: 'idle', checked: 0, total: 0, edited: 0 }
+    w.musicTidy = {
+      status: async () => idle,
+      onChange: () => () => {},
+      start: async () => ({ ...idle, state: 'finished', checked: 1, total: 1 }),
+      close: async () => idle,
+    }
+    w.musicJobs = {
+      status: async () => ({ mode: 'idle', classes: {} }),
+      analysisCoverage: async () => undefined,
+      reportPlayback() {},
+      onChange(listener) {
+        w.__auditAnalyse = () =>
+          listener({
+            mode: 'idle',
+            classes: { analyse: { queued: 1, running: 0, done: 1, failed: 0 } },
+          })
+        return () => {
+          delete w.__auditAnalyse
+        }
+      },
+    }
+  }
   const ENERGY_STEP = 37,
     PERCENT = 100
   const state = {

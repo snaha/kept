@@ -339,6 +339,8 @@
   const covered = $derived(
     player.view === 'now-playing' || !!library.details || player.view === 'songs' || (player.queueOpen && !docked),
   )
+  // The editor has its own notification slot in the header.
+  const activityCovered = $derived(covered && player.view !== 'songs')
   const currentDetails = $derived.by(() => {
     const selected = library.details
     return selected ? library.tiles.find((tile) => tile.id === selected.id) || selected : null
@@ -1641,13 +1643,13 @@
 {/if}
 {#if library.scan.scanning || library.scan.pending}
   <Notification
-    {covered}
+    covered={activityCovered}
     state="running"
     title={library.scan.scanning ? 'Indexing music' : 'Starting library scan…'}
     summary={library.scan.scanning ? library.scan.count.toLocaleString() + ' songs indexed.' : undefined}
   />
 {/if}
-<JobsStatus covered={covered || player.view === 'settings'} />
+<JobsStatus covered={activityCovered || player.view === 'settings'} />
 {#if library.loading || (library.artistLoading && !library.artistAlbums)}
   <Notification {covered} state="running" title="Loading music…" />
 {/if}
@@ -1657,7 +1659,7 @@
       onclose={closeDetails}
     />{/key}{/if}
 {#if library.error || library.scan.error || library.scan.startError}
-  <Notification {covered} state="failed" title="Library error" expanded>
+  <Notification covered={activityCovered} state="failed" title="Library error" expanded>
     <p role="alert">{library.error || library.scan.error || library.scan.startError}</p>
   </Notification>
 {/if}
@@ -1675,7 +1677,7 @@
   />{/if}
 {#if player.view === 'songs'}<ManageLibrary onclose={() => (player.view = '')} />{/if}
 {#if window.musicTidy}<TidyCard
-    covered={covered && player.view !== 'songs'}
+    covered={activityCovered}
     onreview={(query) => {
       tidy.query = query
       player.view = 'songs'

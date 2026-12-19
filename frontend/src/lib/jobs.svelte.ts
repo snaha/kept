@@ -28,11 +28,31 @@ export type JobsBridge = {
 }
 
 export const ANALYSE = 'analyse'
-const LABELS: Record<string, { running: string; subject: string; unit: string }> = {
-  suggest: { running: 'Looking up song details', subject: 'Song lookup', unit: 'lookups' },
-  hash: { running: 'Reading files', subject: 'File reading', unit: 'files' },
-  reconstruct: { running: 'Repairing albums', subject: 'Album repair', unit: 'albums' },
-  [ANALYSE]: { running: 'Analyzing songs', subject: 'Song analysis', unit: 'songs' },
+const LABELS: Record<string, { running: string; subject: string; unit: string; recovery: string }> = {
+  suggest: {
+    running: 'Looking up song details',
+    subject: 'Song lookup',
+    unit: 'lookups',
+    recovery: 'Check your connection, then reopen the song or run Tidy up library.',
+  },
+  hash: {
+    running: 'Reading files',
+    subject: 'File reading',
+    unit: 'files',
+    recovery: 'Check access to your music folder and refresh your library.',
+  },
+  reconstruct: {
+    running: 'Repairing albums',
+    subject: 'Album repair',
+    unit: 'albums',
+    recovery: 'Check your connection and access to your music folder, then run Tidy up library.',
+  },
+  [ANALYSE]: {
+    running: 'Analyzing songs',
+    subject: 'Song analysis',
+    unit: 'songs',
+    recovery: 'Check that the files are available, then restart analysis in Settings → Library.',
+  },
 }
 const HIDDEN_PREFERENCE = 'analysis.progress'
 const HIDDEN = 'hidden'
@@ -63,11 +83,16 @@ export function jobProgress(status: JobsStatus | undefined, hideAnalysis = false
       const total = done + progress.running + progress.queued
       const active = total > done
       const paused = active && !!status?.paused?.includes(name)
-      const { running, subject, unit } = LABELS[name] ?? { running: name, subject: name, unit: 'items' }
+      const { running, subject, unit, recovery } = LABELS[name] ?? {
+        running: name,
+        subject: name,
+        unit: 'items',
+        recovery: 'Try again later.',
+      }
       let title = running
       if (paused) title = name === ANALYSE ? 'Analysis paused' : subject + ' paused'
       else if (!active) title = subject + (progress.failed ? ' finished with errors' : ' finished')
-      return { name, done, total, active, paused, title, unit, failed: progress.failed }
+      return { name, done, total, active, paused, title, unit, recovery, failed: progress.failed }
     })
 }
 
