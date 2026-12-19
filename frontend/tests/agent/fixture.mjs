@@ -737,3 +737,7 @@ export const assistantStandIn = () => {
     },
   }
 }
+
+// Serialized into the browser journey, so keep this predicate self-contained.
+export const pluginFree = (target) =>
+  !('musicSpotify' in target) && !('musicProviders' in target) && !target.desktop?.plugin

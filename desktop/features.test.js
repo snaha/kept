@@ -38,9 +38,9 @@ async function exposedBy(argv) {
     external: ['electron'],
     write: false,
   })
-  const exposed = []
+  const exposed = new Map()
   const electron = {
-    contextBridge: { exposeInMainWorld: (name) => exposed.push(name) },
+    contextBridge: { exposeInMainWorld: (name, bridge) => exposed.set(name, bridge) },
     ipcRenderer: { invoke: async () => ({}), on() {}, removeListener() {}, send() {} },
   }
   vm.runInNewContext(outputFiles[0].text, {
@@ -55,10 +55,19 @@ async function exposedBy(argv) {
 
 test('the preload gives the window a Spotify bridge only when the main process says Spotify is on', async () => {
   const off = await exposedBy(['electron', featureArgument({ spotify: false })])
-  assert.equal(off.includes('musicSpotify'), false)
-  assert.equal(off.includes('desktop'), true, 'the rest of the bridge is still there')
-  assert.equal((await exposedBy(['electron'])).includes('musicSpotify'), false)
-  assert.equal((await exposedBy(['electron', featureArgument({ spotify: true })])).includes('musicSpotify'), true)
+  assert.equal(off.has('musicSpotify'), false)
+  assert.equal(off.has('desktop'), true, 'the rest of the bridge is still there')
+  assert.equal((await exposedBy(['electron'])).has('musicSpotify'), false)
+  assert.equal((await exposedBy(['electron', featureArgument({ spotify: true })])).has('musicSpotify'), true)
+})
+
+test('the preload exposes the plugin registry only for enabled provider channels', async () => {
+  for (const enabled of [false, true]) {
+    const bridges = await exposedBy(['electron', featureArgument({ 'provider-example': enabled })])
+    assert.equal(bridges.has('musicProviders'), enabled)
+    if (enabled) assert.deepEqual(Object.keys(bridges.get('musicProviders')), ['example'])
+    assert.equal(bridges.has('musicSpotify'), false)
+  }
 })
 
 test('two plugins own separate IDs and shutdown even when a sibling fails initialization', async (t) => {

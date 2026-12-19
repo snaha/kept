@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { pluginFree } from './fixture.mjs'
 import { songs } from './data.mjs'
 
 const output =
@@ -686,7 +687,7 @@ try {
       'Every settings category must be visible',
     )
     assert(
-      `!window.spotify && !window.spotifyCapture && !document.querySelector('#settings-tab-spotify') && document.querySelector('.library-folders').innerText.includes('/synthetic/Music')`,
+      `(${pluginFree.toString()})(window) && !document.querySelector('#settings-tab-plugins') && document.querySelector('.library-folders').innerText.includes('/synthetic/Music')`,
       'Core Settings must expose local folders without provider setup',
     )
     run('click', '.library-folders button:text-is("Add music folder")')
@@ -716,6 +717,12 @@ try {
     capture(size, 'settings-folders')
     for (const tab of ['online', 'appearance']) {
       run('click', `#settings-tab-${tab}`)
+      if (tab === 'online') {
+        assert(
+          `document.querySelector('#settings-panel[aria-labelledby="settings-tab-online"] .setting-group')?.innerText.includes('Look up album details online') && !document.querySelector('#settings-panel .setting-group:is(.spotify, .provider)')`,
+          'Online must show local lookup settings without installed provider controls',
+        )
+      }
       capture(size, `settings-${tab}`)
     }
     run('click', '#settings-tab-about')
