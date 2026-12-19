@@ -123,10 +123,12 @@ This does not establish physical-device or full cross-browser certification.
 - Trusted IPC permits query/hash changes within `app://music/`, while rejecting
   other documents, origins and subframes.
 
-Embeddings and entity schema scaffolding remain deliberately in core for upcoming
-work. This does not claim an embedding pipeline is implemented. Spotify-only URI,
-external-link and saved-state fields and the unused sidebar were removed from core;
-provider interfaces and unavailable-source guards remain.
+Keep provider interfaces and unavailable-source guards intact.
+
+The history store retains observed entities and reserves space for future
+metadata embeddings. Audio analysis already writes versioned vectors to
+a separate, rebuildable feature store. See [storage ownership](listening-history.md#audio-vectors-live-separately)
+and the [analysis design](kept/b1.md).
 
 ## Validation
 

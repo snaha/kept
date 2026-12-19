@@ -57,8 +57,9 @@ by a commit protects ordering; it does not prove 60 fps on a phone.
   detect the defect where practical using a disposable copy or mutation.
 - Separate bugs from scope/design preferences and intentionally retained scaffolding.
   Consult current user decisions and [integration boundaries](../../../docs/core-reliability.md).
-  Do not report planned embeddings as implemented functionality or remove them
-  merely because the pipeline is not yet built.
+  Preserve the reserved history embeddings table. Distinguish future metadata
+  search from [active audio vectors](../../../docs/listening-history.md#audio-vectors-live-separately)
+  when reviewing storage changes.
 - For core/Spotify splits, compare branch trees and their common ancestor. Inherited
   code may vanish after a rebase if removed from core. Identify transfers,
   dependencies and validation before recommending removal.

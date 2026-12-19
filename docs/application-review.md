@@ -18,7 +18,9 @@ core is not necessarily restored by the Spotify branch's unique commit.
 
 Separate correctness findings, coverage gaps and scope changes. Current core
 intentionally keeps generic provider boundaries, unavailable-source guards and
-embeddings/entity schema scaffolding. The embedding pipeline is not delivered yet.
+reserved history vectors for observed entities. Review audio analysis separately.
+It already writes [versioned audio features](listening-history.md#audio-vectors-live-separately)
+to a rebuildable database. Check method isolation when reviewing vector reads.
 A different scope requires a user decision and a viable integration path.
 
 ## Establish the affected behavior table
