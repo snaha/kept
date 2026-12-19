@@ -39,13 +39,52 @@ boundaries. History writes declare schema version 1; unversioned legacy batches
 remain supported. Packaging includes the shared validator module alongside the app resources.
 The main process validates the trusted frame and request envelope; full queue/event validation runs once in the database worker, including for direct callers.
 
-`CatalogProvider<Client>` defines domain-level catalog capabilities, pages, tracks
-and search results. `local-catalog.ts` adapts Subsonic to this contract. Future Spotify
-work should implement an adapter at this boundary and add its PlaybackAdapter to the
-existing serial playback controller. Provider authentication and transport data
-should stay outside Grid and queue components. Rebase the Spotify follow-up onto
-committed core changes before integration; this local candidate does not change that
-branch.
+### Reading a collection
+
+The two local adapters share `CatalogProvider<Client>`. In `frontend/src/lib/`,
+`catalog-source.svelte.ts` selects the catalog for browsing. `local-catalog.ts`
+reads the Subsonic server. `virtual-catalog.ts` uses the desktop bridge or the read-only LAN client,
+keeps album anchors and track occurrences distinct, and registers asset playback
+links with the resolver. Local playlists still come from the server. Both
+adapters produce collections and tracks from [shared/music.ts](../shared/music.ts).
+
+Installed providers enter through a separate bridge. [Desktop main](../desktop/main.js)
+starts the adapters and registers their IPC operations. The [preload](../desktop/preload.js)
+exposes Spotify on `window.musicSpotify` when enabled. Other enabled channels
+named `provider-<id>` appear under `window.musicProviders[id]`. With no providers
+neither global is exposed. [Provider registration](../frontend/src/lib/providers.svelte.ts)
+reserves a Spotify entry even without its bridge. `installedProviders()` filters
+out missing and removed bridges. `initProviders` subscribes to installed providers
+and publishes their collections to the library. Grid and Queue consume domain
+objects without handling credentials.
+
+### Playing a saved plugin track
+
+1. A plugin named `example` supplies a track with source `plugin:example`.
+   The source, provider ID and catalog reference survive in a saved history
+   context. [History validation](../shared/contracts.js) checks the shape and
+   identity of these fields independently of which plugins are installed today.
+2. [The player](../frontend/src/lib/player.svelte.ts) registers the local adapter
+   and one remote adapter per registered provider with `PlaybackController`.
+   On the playback host, `play` checks the selected row with `blocked` before
+   replacing the queue. History replay first calls the same guard in
+   `replayQueue` before changing play order. A missing plugin or unavailable
+   track can prevent playback even when the row is still visible.
+3. At module setup, `playbackFor` builds each remote adapter with
+   `createProviderAdapter`. At play time the controller selects the existing
+   adapter by source. Commands go to the provider bridge.
+   If the plugin has been removed, rejecting the request before replacement
+   preserves the current queue and playing track. Keep this guard when adding
+   a source or changing history replay.
+
+See [desktop bridge tests](../desktop/features.test.js),
+[provider lifecycle tests](../frontend/src/lib/providers.svelte.test.ts) and
+[playback tests](../frontend/src/lib/spotify-player.svelte.test.ts) for Spotify
+bridge exposure, registration and Spotify handoffs. Check removed-plugin replay
+separately. Try once after removing the plugin in the current session and
+again after restarting without it. In each case start local playback, then
+replay a saved entry for that plugin. Check that a provider availability
+error opens Settings and leaves the track, queue and play order intact.
 
 ## Preferences and compatibility
 

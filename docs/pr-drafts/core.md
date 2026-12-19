@@ -1,5 +1,10 @@
 # feat: add local library onboarding, discovery and playback
 
+> **Historical draft for [PR #12](https://github.com/snaha/kept/pull/12).**
+> The branch layout and integration plan below describe the original split.
+> For current behavior, see [provider boundaries](../core-reliability.md#shared-contracts-and-providers),
+> [application review](../application-review.md) and [validation](../testing.md).
+
 ## Summary
 
 Replace the core portion of PR #10 with a complete local music application on `jose/core-library`: default/custom folder onboarding, indexing, catalog discovery, local playback, queue/history and isolated preview builds. Spotify integration remains on `jose/spotify-integration-v2` as a separate stacked follow-up.
