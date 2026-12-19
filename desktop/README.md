@@ -52,10 +52,47 @@ and the six-request grid pool. Browser clients keep their own normal pool.
 On Linux, Kept uses /usr/bin/nice when available to start Navidrome at nice 5
 or keep a lower existing priority. This covers initial artwork processing as
 well as scans. The server also streams audio, so it still needs CPU during playback.
-If Bluetooth skips during a cold import, compare PipeWire errors in pw-top
-before and after the import and check the server's nice value with ps.
-Check PipeWire realtime scheduling on the device as well. Installing rtkit
-alone did not resolve the reported Debian 13 case.
+
+### Check for audio dropouts
+
+1. Play a local track through the affected output. Run `pw-top` for one minute
+   while you hear skips. Note how much the **ERR** counters increase for the
+   player stream and the output device. Press **Ctrl+C** to quit. Existing errors
+   can predate the test. If importing, repeat with the same track and output
+   once the import finishes. For a repeatable comparison, use **Settings →
+   Library → Advanced → Full rescan** before and after a change. A rescan may
+   do less artwork processing than the first import.
+2. While playing, run these read-only checks from the desktop user's terminal.
+
+   ```sh
+   ps -C navidrome -o pid,ni,comm
+   pgrep -u "$(id -u)" -d, -x 'pipewire|pipewire-pulse|wireplumber' |
+     xargs -r -I '{}' ps -L -p '{}' -o pid,tid,cls,rtprio,comm
+   id -nG
+   ulimit -r
+   ```
+
+   Check Navidrome's nice value in **NI**. The second command
+   lists threads for the current user's running audio services. If it prints
+   nothing, check which audio server the session uses. Look for data-loop threads
+   with class **FF** or **RR** and a numeric realtime priority. The main thread
+   can use ordinary scheduling. Check whether `id -nG` lists the group named
+   by your system's audio policy. A zero from `ulimit -r` is inconclusive.
+   [PipeWire](https://docs.pipewire.org/page_module_rt.html) can also request
+   realtime scheduling through the desktop portal or RTKit.
+3. If errors keep increasing and the data loops lack realtime priority, check
+   the distribution's PipeWire setup. On the [Debian 13 Pi in issue #36](https://github.com/snaha/kept/issues/36),
+   installing `rtkit` alone left a portal error. The system already had a
+   `pipewire` group and an `@pipewire` realtime allowance in
+   `/etc/security/limits.d/25-pw-rlimits.conf`. Adding the playback user to
+   that group and rebooting enabled realtime scheduling on that device.
+
+   Ask the administrator to verify the local policy before granting access.
+   Group membership can give other programs run by that user realtime priority
+   too. Leave permissions alone if the policy differs or realtime scheduling
+   already works. After a change, reboot and repeat both checks with the same
+   output. If skips persist, compare wired and Bluetooth outputs and check for
+   thermal throttling.
 
 ## Preview profiles and portable folders
 

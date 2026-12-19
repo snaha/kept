@@ -125,6 +125,8 @@ See [publishing previews](desktop/README.md#share-a-preview-with-github-actions)
 
 **The AppImage won’t start.** On Ubuntu 22.04, check for `libfuse2`. On 24.04 or later, check for `libfuse2t64`. You can also run `./Kept-*.AppImage --appimage-extract-and-run`.
 
+**Playback skips on a Raspberry Pi.** Compare playback during a library import and after it finishes. The [Raspberry Pi playback guide](desktop/README.md#playback-on-raspberry-pi) explains how to check PipeWire errors and scheduling.
+
 **Navidrome stopped.** Quit every copy of Kept, including any still running in the Mac Dock, then reopen the app. If the problem persists, try a fresh profile and keep your existing data for troubleshooting.
 
 **The visualizer stays black.** Check WebGL 2 support and update your graphics drivers.
