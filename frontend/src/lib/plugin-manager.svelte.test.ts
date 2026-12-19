@@ -44,3 +44,33 @@ test('canceling removal keeps the running provider and its library available', a
     remove.mockRestore()
   }
 })
+
+test('a plugin update reports its download, review, installation and restart in Settings', async () => {
+  const item = { id: 'demo', name: 'Demo', repo: 'example/demo', enabled: true, verified: true }
+  let downloaded!: () => void
+  let installed!: () => void
+  const download = new Promise<void>((resolve) => {
+    downloaded = resolve
+  })
+  const installation = new Promise<void>((resolve) => {
+    installed = resolve
+  })
+  const plugin = vi.fn(async (action: string) => {
+    if (action === 'update') {
+      await download
+      return { ...item, mode: 'Update', token: 'candidate', sha: 'bbbbbbbb' }
+    }
+    if (action === 'apply') await installation
+    return { restart: action === 'apply', plugins: [item] }
+  })
+  vi.stubGlobal('desktop', { plugin })
+  const view = render(PluginManager)
+  await view.getByRole('button', { name: 'Check for updates' }).click()
+  await expect.element(view.getByRole('heading', { name: 'Checking for plugin updates…' })).toBeVisible()
+  downloaded()
+  await view.getByRole('button', { name: 'Update Demo' }).click()
+  await expect.element(view.getByRole('heading', { name: 'Updating plugin…' })).toBeVisible()
+  installed()
+  await expect.element(view.getByRole('button', { name: 'Restart Kept' })).toBeVisible()
+  expect(plugin).toHaveBeenCalledWith('apply', 'candidate')
+})

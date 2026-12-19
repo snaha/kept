@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Notification from './notification.svelte'
   import { canGenerate, hasRemix, generatedCover, noteCoverScroll } from './sleeves.svelte'
   import { phone, mobileLibrary } from './mobile.svelte'
   import { wideQueue } from './queue-layout'
@@ -158,10 +159,6 @@
     closeModes()
     openAssistant(document.querySelector('.bar-modes > button'))
   }
-  function focusLibrarySearch() {
-    if (phone.current && !phoneSearch) void toggleSearch()
-    else searchInput.focus({ preventScroll: true })
-  }
   function dismissModes(event: PointerEvent) {
     if (phone.current && toolbar.selecting && event.target instanceof Element && !event.target.closest('.bar-modes')) {
       toolbar.selecting = false
@@ -308,9 +305,11 @@
     library.source = 'all'
     library.artistFilter = ''
   })
+  let colorApplied = $state(false)
   let colorOrder = $state.raw<Record<string, number>>({})
   $effect(() => {
     const tiles = sourceTiles
+    colorApplied = false
     if (activeSort === 'color') untrack(() => warmColors(tiles))
   })
   function applySort() {
@@ -1305,19 +1304,6 @@
         {:else if toolbar.mode === 'theme'}<ComponentStyles />{/if}
       </div>
     {/if}
-    {#if revealMessage}<div class="color-status" role="status">
-        {revealMessage}{#if previousBrowse}<button onclick={() => void returnToBrowse()}>
-            Return to previous view
-          </button>{/if}
-      </div>{/if}
-    {#if activeSort === 'color'}<div class="color-status" role="status">
-        {catalog.colorsLoading ? `Reading cover colors · ${colorsReady} ready` : 'Cover colors ready'}<button
-          disabled={catalog.colorsLoading}
-          onclick={applySort}
-        >
-          Apply color sort
-        </button>
-      </div>{/if}
   </div>
 </div>
 
@@ -1603,22 +1589,67 @@
   </div>
 {/if}
 
-{#if library.scan.scanning}<div class="scan">Indexing… {library.scan.count} songs</div>{:else}<JobsStatus
-    covered={covered || player.view === 'settings'}
-    onhide={focusLibrarySearch}
-  />{/if}
-{#if library.loading || (library.artistLoading && !library.artistAlbums)}<div class="library-status" role="status">
-    Loading music…
-  </div>{/if}
+{#if revealMessage}
+  <Notification {covered} title={revealMessage} expanded>
+    {#snippet actions()}
+      {#if previousBrowse}<button class="primary" onclick={() => void returnToBrowse()}>
+          Return to previous view
+        </button>{/if}
+      <button
+        onclick={() => {
+          previousBrowse = undefined
+          revealMessage = ''
+        }}
+      >
+        Close
+      </button>
+    {/snippet}
+  </Notification>
+{/if}
+{#if activeSort === 'color' && (catalog.colorsLoading || !colorApplied)}
+  <Notification
+    {covered}
+    state={catalog.colorsLoading ? 'running' : 'finished'}
+    title={catalog.colorsLoading ? 'Reading cover colors' : 'Cover colors ready'}
+    summary={colorsReady.toLocaleString() + ' covers ready.'}
+    expanded
+  >
+    {#snippet actions()}
+      <button
+        class="primary"
+        disabled={catalog.colorsLoading}
+        onclick={() => {
+          applySort()
+          colorApplied = true
+        }}
+      >
+        Apply color sort
+      </button>
+    {/snippet}
+  </Notification>
+{/if}
+{#if library.scan.scanning || library.scan.pending}
+  <Notification
+    {covered}
+    state="running"
+    title={library.scan.scanning ? 'Indexing music' : 'Starting library scan…'}
+    summary={library.scan.scanning ? library.scan.count.toLocaleString() + ' songs indexed.' : undefined}
+  />
+{/if}
+<JobsStatus covered={covered || player.view === 'settings'} />
+{#if library.loading || (library.artistLoading && !library.artistAlbums)}
+  <Notification {covered} state="running" title="Loading music…" />
+{/if}
 {#if currentDetails}{#key currentDetails.id}<CollectionDetails
       startTagging={tagId === currentDetails.id}
       tile={currentDetails}
       onclose={closeDetails}
     />{/key}{/if}
-{#if library.error || library.scan.error}<div class="library-status" role="alert">
-    {library.error || library.scan.error}
-  </div>{/if}
-
+{#if library.error || library.scan.error || library.scan.startError}
+  <Notification {covered} state="failed" title="Library error" expanded>
+    <p role="alert">{library.error || library.scan.error || library.scan.startError}</p>
+  </Notification>
+{/if}
 {#if player.view === 'settings'}<Settings
     bind:coversOnly
     bind:motion
@@ -1633,13 +1664,13 @@
   />{/if}
 {#if player.view === 'songs'}<ManageLibrary onclose={() => (player.view = '')} />{/if}
 {#if window.musicTidy}<TidyCard
-    left={player.view === 'songs'}
+    covered={covered && player.view !== 'songs'}
     onreview={(query) => {
       tidy.query = query
       player.view = 'songs'
     }}
     onsettings={() => {
-      settingsTab = 'online'
+      settingsTab = 'library'
       player.view = 'settings'
     }}
   />{/if}
@@ -1726,6 +1757,10 @@
     border-bottom: 1px solid var(--ui-border);
     font: 12px/1.4 var(--ui-font);
     will-change: transform;
+  }
+  /* An open toolbar menu must take clicks ahead of the notification stack. */
+  .browse.selecting {
+    z-index: 10;
   }
   .matches {
     display: flex;
@@ -2037,22 +2072,6 @@
   .group button.on {
     background: var(--ui-muted);
   }
-  .color-status {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 12px;
-    padding: 6px 14px;
-    color: var(--ui-text-muted);
-    border-top: 1px solid var(--ui-border);
-  }
-  .color-status button {
-    color: var(--ui-text);
-    min-height: 32px;
-    padding: 4px 8px;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
   /* --edge is the outline from Figma, drawn outside the cover: 2px on hover, 8px on a 200px tile (scaled with it) while playing */
   .tile-wrap {
     position: relative;
@@ -2262,19 +2281,6 @@
     outline: 2px solid var(--ui-accent);
     outline-offset: 3px;
   }
-  .library-status,
-  .scan {
-    position: fixed;
-    left: 16px;
-    bottom: 90px;
-    max-width: min(650px, calc(100vw - 32px));
-    padding: 8px 12px;
-    box-sizing: border-box;
-    color: var(--ui-text);
-    background: var(--ui-surface);
-    z-index: 3;
-    font: 12px/1.5 var(--ui-font);
-  }
   @media (max-width: 1460px) {
     .docked .inline-size {
       display: none;
@@ -2405,11 +2411,6 @@
     }
     .mode-options {
       right: -40px;
-    }
-    .color-status {
-      font-size: 11px;
-      flex-wrap: wrap;
-      justify-content: flex-start;
     }
     .tile-info {
       font-size: 11px;

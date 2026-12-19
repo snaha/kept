@@ -53,13 +53,15 @@ export function watchTidy() {
   if (!bridge) return () => {}
   let timer: ReturnType<typeof setTimeout> | undefined,
     stopped = false
+  let countRequest = 0
   // What is still missing, while the card shows it.
   const count = async () => {
+    const request = ++countRequest
     timer = undefined
-    if (tidy.status.state === 'idle' || !catalog?.songCounts) return
+    if (stopped || tidy.status.state === 'idle' || !catalog?.songCounts) return
     try {
       const { counts } = await catalog.songCounts({ query: {} })
-      if (!stopped) tidy.counts = counts
+      if (!stopped && request === countRequest) tidy.counts = counts
     } catch {
       /* the last numbers stay */
     }
@@ -90,4 +92,8 @@ export async function undoBatch(batch: string) {
   } catch {
     tidy.error = 'Not everything could be undone.'
   }
+}
+
+export function canStartTidy() {
+  return tidy.status.state === 'idle' || tidy.status.state === 'finished'
 }

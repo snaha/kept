@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { jobsSummary } from './jobs.svelte'
+import { jobProgress } from './jobs.svelte'
 import { watchPlaybackActivity, type PlaybackReport } from './playback-activity'
 
 const element = () => {
@@ -57,32 +57,26 @@ describe('playback activity reports', () => {
   })
 })
 
-describe('job progress text', () => {
-  it('shows what is left in each class and nothing once it is all done', () => {
-    expect(jobsSummary(undefined)).toBeUndefined()
-    expect(jobsSummary({ mode: 'idle', classes: { hash: { queued: 3, running: 2, done: 5, failed: 0 } } })).toBe(
-      'Reading files 5 / 10',
-    )
-    expect(jobsSummary({ mode: 'idle', classes: { reconstruct: { queued: 1, running: 1, done: 2, failed: 0 } } })).toBe(
-      'Repairing albums 2 / 4',
-    )
+describe('job progress', () => {
+  it('counts settled work, distinguishes job types and filters only hidden analysis', () => {
+    expect(jobProgress(undefined)).toEqual([])
+    const status = {
+      mode: 'playing' as const,
+      classes: {
+        hash: { queued: 3, running: 2, done: 5, failed: 0 },
+        reconstruct: { queued: 1, running: 1, done: 2, failed: 0 },
+        analyse: { queued: 1, running: 0, done: 0, failed: 1 },
+      },
+    }
+    expect(jobProgress(status)).toMatchObject([
+      { title: 'Reading files', done: 5, total: 10 },
+      { title: 'Repairing albums', done: 2, total: 4 },
+      { title: 'Analyzing songs', done: 1, total: 2, failed: 1 },
+    ])
+    expect(jobProgress({ ...status, paused: ['analyse'] })[2].title).toBe('Analysis paused')
+    expect(jobProgress(status, true).map((job) => job.name)).toEqual(['hash', 'reconstruct'])
     expect(
-      jobsSummary({
-        mode: 'playing',
-        classes: {
-          hash: { queued: 0, running: 0, done: 10, failed: 0 },
-          analyse: { queued: 1, running: 0, done: 0, failed: 1 },
-        },
-      }),
-    ).toBe('Analyzing 1 / 2')
-    const analysing = { mode: 'idle' as const, classes: { analyse: { queued: 4, running: 1, done: 5, failed: 0 } } }
-    expect(jobsSummary({ ...analysing, paused: ['analyse'] })).toBe('Analysis paused 5 / 10')
-    expect(jobsSummary(analysing, { analysisHidden: true })).toBeUndefined()
-    expect(
-      jobsSummary(
-        { ...analysing, classes: { ...analysing.classes, hash: { queued: 1, running: 0, done: 1, failed: 0 } } },
-        { analysisHidden: true },
-      ),
-    ).toBe('Reading files 1 / 2')
+      jobProgress({ mode: 'idle', classes: { hash: { queued: 0, running: 0, done: 10, failed: 0 } } })[0].active,
+    ).toBe(false)
   })
 })

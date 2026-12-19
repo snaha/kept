@@ -1275,9 +1275,30 @@ try {
       `(() => { const label = [...document.querySelectorAll('.manage .panel label')].find(item => item.textContent.trim() === 'Genre'); const input = document.getElementById(label.htmlFor); input.focus(); input.value = 'Dub'; input.dispatchEvent(new Event('input', { bubbles: true })) })()`,
     )
     run('press', 'Enter')
-    run('wait', '--fn', `document.querySelector('.manage .notice')?.textContent.includes('Changed 2 songs')`)
-    run('click', '.manage .notice button:text-is("Undo")')
-    run('wait', '--fn', `document.querySelector('.manage .notice')?.textContent.includes('Undone')`)
+    run(
+      'wait',
+      '--fn',
+      `document.querySelector('.manage > header .notifications .edit-notice')?.textContent.includes('Changed 2 songs')`,
+    )
+    evaluate(
+      `window.__undoFailed = false
+       window.__recordUndoError = () => { window.__undoFailed = true }
+       window.addEventListener('error', window.__recordUndoError)`,
+    )
+    assert(
+      `(() => {
+        const notice = document.querySelector('.manage > header .edit-notice')
+        const grid = document.querySelector('.manage [role="grid"]')
+        return notice.getBoundingClientRect().bottom <= grid.getBoundingClientRect().top &&
+          document.querySelectorAll('.notifications .edit-notice').length === 1
+      })()`,
+      'Library edits must appear once in the header without covering songs',
+    )
+    capture(size, 'manage-library-notice')
+    run('click', '.notifications .edit-notice button:text-is("Undo")')
+    run('wait', '--fn', `document.querySelector('.notifications .edit-notice')?.textContent.includes('Undone')`)
+    evaluate(`window.removeEventListener('error', window.__recordUndoError); delete window.__recordUndoError`)
+    assert('!window.__undoFailed', 'Replacing the edit notification during undo must not throw')
     run('focus', '.manage [role="grid"]')
     run('press', 'Escape')
     assert(

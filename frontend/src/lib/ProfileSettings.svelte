@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import Notification from './notification.svelte'
   import Button from './ui/button.svelte'
   import SettingGroup from './setting-group.svelte'
   import SettingRow from './setting-row.svelte'
@@ -78,7 +79,7 @@
             New fresh profile
           </Button>
           {#if status.canCopy}<Button variant="outline" size="sm" disabled={!!busy} onclick={() => change('copy')}>
-              {busy === 'copy' ? 'Copying profile…' : 'Copy existing profile'}
+              Copy existing profile
             </Button>{/if}
         </div>
         {#if profiles.length}
@@ -113,9 +114,13 @@
             </div>
           </details>
         {/if}
-        {#if busy && busy !== 'copy'}<p class="setting-help" role="status">Opening profile…</p>{/if}
+        {#if busy}<Notification
+            inline
+            state="running"
+            title={busy === 'copy' ? 'Copying profile…' : 'Opening profile…'}
+          />{/if}
       </div>
     </details>
-    {#if error}<p class="setting-error" role="alert">{error}</p>{/if}
+    {#if error}<Notification inline state="failed" title="Profile error" {error} expanded />{/if}
   </SettingGroup>
 {/if}

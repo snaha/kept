@@ -361,6 +361,11 @@ export class LibraryWorker {
     this.executor(this.classes.get(entry.job.class).process).abort(entry.job.id)
   }
 
+  // Restarting one class must not carry its previous results into the replacement sweep.
+  resetProgress(jobClass) {
+    delete this.finished[jobClass]
+  }
+
   count(jobClass, outcome) {
     const finished = (this.finished[jobClass] ??= { done: 0, failed: 0 })
     finished[outcome]++

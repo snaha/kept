@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Notification from './notification.svelte'
   import { hasRemix, generatedCover, trackSleeve } from './sleeves.svelte'
   import { phone } from './mobile.svelte'
   import { control } from './control-client.svelte'
@@ -432,24 +433,27 @@
       </span>
     </div>
     {#if player.error}
-      <div class="playback-status" role="alert">
-        {player.error}
-        {#if phone.current && control.active && !control.host}
-          <button onclick={() => output?.open()}>Audio output</button>
-        {:else}
-          <button
-            onclick={() => {
-              player.viewFrom = 'right'
-              player.view = 'settings'
-            }}
-          >
-            Settings
-          </button>
-        {/if}
-        <button onclick={() => (player.error = '')} aria-label="Dismiss playback message">×</button>
-      </div>
+      <Notification title="Playback error" state="failed" expanded>
+        <p class="playback-status" role="alert">{player.error}</p>
+        {#snippet actions()}
+          {#if phone.current && control.active && !control.host}
+            <button class="primary" onclick={() => output?.open()}>Audio output</button>
+          {:else}
+            <button
+              class="primary"
+              onclick={() => {
+                player.viewFrom = 'right'
+                player.view = 'settings'
+              }}
+            >
+              Settings
+            </button>
+          {/if}
+          <button onclick={() => (player.error = '')} aria-label="Dismiss playback message">Close</button>
+        {/snippet}
+      </Notification>
     {:else if player.requesting || player.randomRequesting}
-      <div class="playback-status" role="status">Loading tracks…</div>
+      <Notification className="playback-status" state="running" title="Loading tracks…" />
     {/if}
     <div
       class="bar library-bar"
@@ -1013,30 +1017,6 @@
     margin-left: auto;
     color: var(--play-muted);
   }
-  .playback-status {
-    position: fixed;
-    bottom: calc(var(--botbar, 60px) + 16px);
-    left: 50%;
-    transform: translateX(-50%);
-    max-width: min(90vw, 720px);
-    background: #161616f5;
-    color: #eee;
-    padding: 12px 16px;
-    border: 1px solid #555;
-    border-radius: 6px;
-    z-index: 10;
-    font: 14px/1.5 var(--ui-font);
-  }
-  .playback-status button {
-    background: none;
-    color: white;
-    font: inherit;
-    border: 1px solid #777;
-    border-radius: 3px;
-    padding: 4px 8px;
-    margin-left: 10px;
-    cursor: pointer;
-  }
   @media (max-width: 1100px) {
     .volume {
       width: 100px;
@@ -1098,15 +1078,6 @@
     }
     .menu-panel {
       width: min(280px, calc(100vw - 24px));
-    }
-  }
-  @media (max-width: 700px) {
-    .playback-status {
-      box-sizing: border-box;
-      width: calc(100vw - 24px);
-    }
-    .playback-status button {
-      min-height: 44px;
     }
   }
   .phone .bar-content {

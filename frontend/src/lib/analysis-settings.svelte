@@ -145,7 +145,7 @@
     {/if}
     <!-- Without analysis there is no progress to show. The choice is kept for when there is. -->
     <SettingRow
-      label="Show progress at the bottom of the library"
+      label="Show analysis progress in the library"
       checked={!jobs.analysisHidden}
       disabled={unavailable}
       onchange={(checked) => setAnalysisHidden(!checked)}

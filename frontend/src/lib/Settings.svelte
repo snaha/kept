@@ -25,6 +25,7 @@
   import { catalogSource, setCatalogEnabled, type CatalogFallback } from './catalog-source.svelte'
   import SoundSettings from './sound-settings.svelte'
   import { library, setMode } from './library.svelte'
+  import Notification from './notification.svelte'
   import { downloadPlaybackLog } from './playback-log'
   import { bg, clearBackground, importBackground } from './background.svelte'
 
@@ -176,6 +177,7 @@
     selectTab(tabs[next].id)
     document.getElementById(`settings-tab-${tabs[next].id}`)?.focus()
   }
+  let requestedLog = $state(false)
 </script>
 
 <!-- For the few who need it: under Advanced with the music sources, or on its own while those are not known. -->
@@ -296,10 +298,22 @@
               label="Playback diagnostics"
               help="The last 100 playback events stay on this device. Includes track IDs and playback state, without credentials or account details."
             >
-              {#snippet control()}<Button variant="outline" size="sm" onclick={downloadPlaybackLog}>
+              {#snippet control()}<Button
+                  variant="outline"
+                  size="sm"
+                  onclick={() => {
+                    downloadPlaybackLog()
+                    requestedLog = true
+                  }}
+                >
                   Download playback log
                 </Button>{/snippet}
             </SettingRow>
+            {#if requestedLog}
+              <Notification inline title="Playback log download requested" expanded>
+                {#snippet actions()}<button onclick={() => (requestedLog = false)}>Close</button>{/snippet}
+              </Notification>
+            {/if}
             <details class="setting-disclosure licences">
               <summary>Third-party licences</summary>
               <div class="setting-more"><ThirdPartyNotices notices={THIRD_PARTY_NOTICES} /></div>
