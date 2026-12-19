@@ -1563,6 +1563,55 @@ describe('review regressions', () => {
     await view.unmount()
     expect(TestImage.started.at(-1)?.src).toBe('')
   })
+  it('on a Pi, lets the current cover finish during full search and resumes warming on return', async () => {
+    const { TestImage, many } = coverFixture()
+    const COUNT = 240
+    vi.stubGlobal('desktop', { limitCoverWarming: true })
+    session.api = api({ search3: async () => ok({ searchResult3: {} }) })
+    render(Grid, { tiles: many(COUNT), onpick: () => {}, hidden: false })
+    const search = document.querySelector<HTMLInputElement>('[aria-label="Search library"]')!
+    search.value = 'Album'
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+    await tick()
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await tick()
+    expect(document.querySelector('.grid')).toBeFalsy()
+    TestImage.started[0].onload!()
+    await tick()
+    expect(TestImage.started).toHaveLength(1)
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await tick()
+    expect(document.querySelector('.grid')).toBeTruthy()
+    expect(TestImage.started).toHaveLength(2)
+  })
+  it('on a Pi, finishes warming the mounted rows and follows a jump without draining the library', async () => {
+    const { TestImage, many } = coverFixture()
+    const COUNT = 5000
+    vi.stubGlobal('desktop', { limitCoverWarming: true })
+    const view = render(Grid, { tiles: many(COUNT), onpick: () => {}, hidden: false })
+    await tick()
+    const mounted = document.querySelectorAll('.tile-wrap').length
+    expect(mounted).toBeGreaterThan(0)
+    expect(mounted).toBeLessThan(COUNT)
+    for (let i = 0; i < mounted; i++) {
+      TestImage.started[i].onload!()
+      await tick()
+    }
+    expect(TestImage.started).toHaveLength(mounted)
+    const scroller = document.querySelector<HTMLElement>('.scroll')!
+    scroller.scrollTop = scroller.scrollHeight / 2
+    scroller.dispatchEvent(new Event('scroll'))
+    await tick()
+    expect(TestImage.started).toHaveLength(mounted + 1)
+    const next = TestImage.started[mounted].src
+    const tile = scroller.querySelector<HTMLElement>(`.tile:has(img[src="${next}"])`)
+    expect(tile).toBeTruthy()
+    const bounds = tile!.getBoundingClientRect()
+    expect(bounds.bottom).toBeGreaterThan(scroller.getBoundingClientRect().top)
+    expect(bounds.top).toBeLessThan(scroller.getBoundingClientRect().bottom)
+    await view.unmount()
+    expect(TestImage.started[mounted].src).toBe('')
+  })
   it('mounts a bounded window of a large library and warms covers through one deduplicated pool', async () => {
     const { TestImage, many } = coverFixture()
     const view = render(Grid, { tiles: many(5000), onpick: () => {}, hidden: false })

@@ -525,8 +525,8 @@
     Math.max(1, (viewportWidth - pixelGap * (effectiveCols + 1)) / effectiveCols + pixelGap + captionHeight),
   )
   const totalRows = $derived(Math.ceil(shown.length / effectiveCols))
-  // a bounded window of rows is mounted: a couple of viewports each side so a fling lands on mounted rows, while the
-  // cover warming below primes the cache far beyond it. Mounting more makes every scroll step and warmed update dearer
+  // a bounded window of rows is mounted: a couple of viewports each side so a fling lands on mounted rows, while
+  // only the normal pool warms beyond it. Mounting more makes every scroll step and warmed update dearer
   const BUFFER_VIEWPORTS = 2
   const bufferRows = $derived(Math.ceil((BUFFER_VIEWPORTS * viewportHeight) / rowStep))
   const firstRow = $derived(
@@ -602,9 +602,13 @@
     }
   }
   $effect(() => {
-    const tiles = browseLayout === 'grid' ? shown : []
+    // On Pi, stop after the mounted rows. Refill only when the buffered window
+    // moves, keeping absolute indices so nearest() still follows a scroll jump.
+    const grid = browseLayout === 'grid' && !(limited && extended)
+    const tiles = grid ? (limited ? visibleTiles : shown) : []
+    const offset = grid && limited ? firstRow * effectiveCols : 0
     untrack(() => {
-      queue = tiles.flatMap((t, i) => (t.cover && !warmed.has(t.cover) ? [{ i, u: t.cover }] : []))
+      queue = tiles.flatMap((t, i) => (t.cover && !warmed.has(t.cover) ? [{ i: offset + i, u: t.cover }] : []))
       startWarmers()
     })
   })
