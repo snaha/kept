@@ -58,6 +58,75 @@ not a validated build. Individual test commands and the interactive
 [`audit:serve` workflow](../frontend/tests/agent/README.md) remain available for
 diagnosing failures.
 
+## Raspberry Pi playback simulation
+
+On an idle native ARM64 Docker host with CPUs 0–3 available, cgroup v2 and
+at least 2 GiB available to the container, install the frontend dependencies
+as above and run this optional performance gate from the repository root.
+
+```sh
+pnpm --dir desktop test:pi
+```
+
+Use a local Docker engine with access to the host temporary directory.
+The build downloads the pinned Linux Navidrome from the desktop fetch script
+and installs Debian's Chromium and FFmpeg. Each sample runs in a fresh offline
+container with 2 GiB memory, no swap and the same four CPU IDs. The runner
+uses the production frontend, synthetic desktop bridge, Pi policy and real
+server launcher. Only the device model is simulated for policy selection.
+The browser uses default motion settings and browser history storage. It
+clicks **Play current view** on one synthetic MP3. The import
+cases add 239 albums with distinct 1200 px covers once playback starts.
+The fixture requests a single scan and disables Navidrome's file watcher
+to avoid scheduling a second scan for the same files.
+
+| Sample | Aggregate CPU quota | What it checks |
+| --- | --- | --- |
+| Idle | 1 | Playback without a competing scan |
+| Import | 4 | Scanning and loading covers with headroom |
+| Import | 1 | Shared CPU quota exhaustion under load |
+
+Each sample prints a JSON record. `gaps` measures elapsed milliseconds minus
+media clock progress once a second for 30 seconds. A small initial offset is
+normal. The 500 ms maximum is a regression threshold for accumulated drift.
+The original constrained import lost over 600 ms even without a waiting event.
+This threshold does not represent acceptable audible latency. The command
+also fails on incomplete playback, media errors, buffering after playback
+starts, unloaded tile images, excessive warming or an incomplete scan.
+The cover budget counts distinct cover IDs with successful image responses.
+It allows two revisions per mounted tile and one player cover. A slow scan
+can refresh the grid more often. Check for extra revisions before attributing
+a budget failure to speculative requests. Check image identity separately.
+
+Chromium may buffer the whole track. To check end-to-end responsiveness during
+playback, the browser also requests fresh 1 KiB ranges every two seconds.
+Each must return partial content within 500 ms. The record includes these
+round-trip times in `ranges`. Imports add one request when Navidrome reports
+an active scan. At least one request must start during the observed scan.
+`scanMs` runs from the scan request to the first completed 240-track status.
+`rangesDuringScan` counts requests started before that observation. Status
+polling has a 200 ms interval, so these are approximate boundaries.
+`longFrames` counts frame intervals over 50 ms. `cpuSeconds` covers the
+container from browser launch through the sample, excluding fixture creation.
+Compare these diagnostics on the same host and image. Record the Docker
+image ID printed at startup alongside the results.
+
+For calibration on a new host, use a disposable worktree at the suite's
+revision and install the same dependencies there. Run the suite, then
+restore just the pre-fix launcher in that worktree with
+`git restore --source=eecebde -- desktop/service-lifecycle.js` and rerun.
+Check whether the old constrained import exceeds 500 ms. If both builds
+pass, report the measured gaps and treat that host's ability to detect
+the original slowdown as unverified. If both builds fail, check competing
+workloads, scan duration and range timing before drawing conclusions about
+the change. All three samples run even if an
+earlier one fails. A failed sample makes the command exit nonzero.
+
+Run separately from normal CI and other heavy workloads. Quota exhaustion
+can pause the whole container. A Pi has different CPU speeds, thermals and
+audio scheduling. Keep the [native playback check](../desktop/README.md#playback-on-raspberry-pi)
+for PipeWire errors, audible skips, seeking and Bluetooth output.
+
 ## Close the remaining gaps
 
 An automated pass is required for every candidate build. It does not turn the
