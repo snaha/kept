@@ -1175,7 +1175,7 @@ describe('review regressions', () => {
     reset.focus()
     expect(document.activeElement).toBe(reset)
   })
-  it('isolates the jobs controls under Queue, artwork and Settings, and Hide focuses library search without scrolling', async () => {
+  it('isolates the jobs controls under Queue, artwork and Settings, and Hide leaves library search alone', async () => {
     const previousStatus = jobs.status
     const wasHidden = jobs.analysisHidden
     jobs.status = { mode: 'idle', classes: { analyse: { queued: 1, running: 0, done: 0, failed: 0 } } }
@@ -1183,8 +1183,10 @@ describe('review regressions', () => {
     try {
       render(Grid, { tiles: [tile], onpick: () => {}, hidden: false })
       await tick()
+      document.querySelector<HTMLButtonElement>('.notification .head')!.click()
+      await tick()
       const pause = document.querySelector<HTMLButtonElement>('[aria-label="Pause analysis"]')!
-      const hide = document.querySelector<HTMLButtonElement>('[aria-label="Hide analysis progress"]')!
+      const hide = document.querySelector<HTMLButtonElement>('[aria-label="Hide by default"]')!
       const expectCovered = async () => {
         await tick()
         pause.focus()
@@ -1210,8 +1212,7 @@ describe('review regressions', () => {
       expect(document.activeElement).toBe(hide)
       hide.click()
       await tick()
-      expect(document.activeElement).toBe(search)
-      expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+      expect(focus).not.toHaveBeenCalled()
       expect(hide.isConnected).toBe(false)
     } finally {
       jobs.status = previousStatus

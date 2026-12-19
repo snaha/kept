@@ -1,4 +1,6 @@
 <script lang="ts">
+  import NotificationStack, { provideNotifications } from './lib/notification-stack.svelte'
+  import Notification from './lib/notification.svelte'
   import { onMount, tick, untrack } from 'svelte'
   import { connectLocalServer, restore, session } from './lib/api.svelte'
   import { mountCollections, library, MODES, pick, setMode, tileIdOf } from './lib/library.svelte'
@@ -197,35 +199,35 @@
     e.preventDefault()
     wake()
   }
+  const notices = provideNotifications()
 </script>
 
+<svelte:window {onkeydown} onpointermove={wakeFromPointer} onpointerdown={wakeFromPointer} onclick={wake} />
 {#if preferenceStatus.error || catalog.error}
-  <div class="preference-notice" role="status">
-    {preferenceStatus.error || catalog.error}
-    <button onclick={retryPreferences}>Retry saving</button><button
-      aria-label="Dismiss saving notice"
-      onclick={() => {
-        dismissPreferenceError()
-        catalog.error = ''
-      }}
-    >
-      Dismiss
-    </button>
-  </div>
+  <Notification state="failed" title="Couldn’t save changes" expanded>
+    <p role="alert">{preferenceStatus.error || catalog.error}</p>
+    {#snippet actions()}
+      <button class="primary" onclick={retryPreferences}>Retry saving</button>
+      <button
+        aria-label="Dismiss saving notice"
+        onclick={() => {
+          dismissPreferenceError()
+          catalog.error = ''
+        }}
+      >
+        Dismiss
+      </button>
+    {/snippet}
+  </Notification>
 {/if}
 {#if desktop.status?.warning && dismissedStartupWarning !== desktop.status.warning}
-  <div class="preference-notice" role="status">
-    {desktop.status.warning}
-    <button
-      onclick={() => {
-        dismissedStartupWarning = desktop.status?.warning || ''
-      }}
-    >
-      Dismiss
-    </button>
-  </div>
+  <Notification title="Startup warning" state="failed" expanded>
+    <p role="alert">{desktop.status?.warning}</p>
+    {#snippet actions()}<button onclick={() => (dismissedStartupWarning = desktop.status?.warning || '')}>
+        Dismiss
+      </button>{/snippet}
+  </Notification>
 {/if}
-<svelte:window {onkeydown} onpointermove={wakeFromPointer} onpointerdown={wakeFromPointer} onclick={wake} />
 
 {#if window.desktop && (!ready || desktop.status?.phase !== 'ready' || desktop.status?.onboarding)}
   <Startup onretry={() => retry++} />
@@ -314,6 +316,8 @@
   {#if player.visOpen || bg.material === 'viz'}<Visualizer background={!player.visOpen} />{/if}
 {/if}
 
+{#if player.view !== 'songs'}<NotificationStack {notices} />{/if}
+
 <style>
   .hint {
     position: fixed;
@@ -373,21 +377,5 @@
   kbd {
     font: inherit;
     color: var(--ui-text);
-  }
-
-  .preference-notice {
-    position: fixed;
-    bottom: 80px;
-    left: 16px;
-    right: 16px;
-    z-index: 100;
-    padding: 12px;
-    background: var(--bg, #18181b);
-    color: var(--fg, #fff);
-    border: 1px solid currentColor;
-    border-radius: 8px;
-  }
-  .preference-notice button {
-    margin-left: 12px;
   }
 </style>

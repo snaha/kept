@@ -32,16 +32,21 @@ export const tidy = $state<{ status: TidyStatus; counts?: SongCounts; error: str
 })
 // Every answer carries the whole state, and a pushed change is newer than an answer that was on its way.
 let pushed = 0
+// Button requests can overlap. A progress tick supersedes a status snapshot, but
+// only a different action, phase or batch supersedes an action error.
+let action = 0
 
 export async function ask(call: (bridge: TidyBridge) => Promise<TidyStatus>) {
   const bridge = window.musicTidy
   if (!bridge) return
+  const mine = ++action
   const before = pushed
   tidy.error = ''
   try {
     const status = await call(bridge)
-    if (pushed === before) tidy.status = status
+    if (mine === action && pushed === before) tidy.status = status
   } catch (reason) {
+    if (mine !== action) return
     tidy.error = reason instanceof Error && reason.message ? reason.message : FAILED
   }
 }
@@ -53,19 +58,25 @@ export function watchTidy() {
   if (!bridge) return () => {}
   let timer: ReturnType<typeof setTimeout> | undefined,
     stopped = false
+  let countRequest = 0
   // What is still missing, while the card shows it.
   const count = async () => {
+    const request = ++countRequest
     timer = undefined
-    if (tidy.status.state === 'idle' || !catalog?.songCounts) return
+    if (stopped || tidy.status.state === 'idle' || !catalog?.songCounts) return
     try {
       const { counts } = await catalog.songCounts({ query: {} })
-      if (!stopped) tidy.counts = counts
+      if (!stopped && request === countRequest) tidy.counts = counts
     } catch {
       /* the last numbers stay */
     }
   }
   const unwatch = bridge.onChange((status) => {
     const moved = status.state !== tidy.status.state
+    if (moved || status.batch !== tidy.status.batch || status.grouping?.batch !== tidy.status.grouping?.batch) {
+      action++
+      tidy.error = ''
+    }
     pushed++
     tidy.status = status
     if (moved) {
@@ -76,18 +87,26 @@ export function watchTidy() {
   void ask((current) => current.status()).then(count)
   return () => {
     stopped = true
+    action++
     clearTimeout(timer)
     unwatch()
   }
 }
 export async function undoBatch(batch: string) {
   const catalog = window.musicCatalog
-  if (!catalog) return
+  if (!catalog) return false
+  const mine = ++action
   tidy.error = ''
   try {
     for (let before: number | undefined, remaining = true; remaining;)
       ({ before, remaining } = await catalog.undoSongEdit({ batch, before }))
+    return mine === action
   } catch {
-    tidy.error = 'Not everything could be undone.'
+    if (mine === action) tidy.error = 'Not everything could be undone.'
+    return false
   }
+}
+
+export function canStartTidy() {
+  return tidy.status.state === 'idle' || tidy.status.state === 'finished'
 }

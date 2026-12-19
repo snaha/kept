@@ -7,7 +7,7 @@
   import type { SongEditorState } from './song-editor.svelte'
   import type { SongField as FieldName } from '../../../shared/song-rows'
   import { compareField } from '../../../shared/field-comparison.js'
-  import { ask, tidy } from './tidy.svelte'
+  import { ask, canStartTidy } from './tidy.svelte'
   import { LOOKUP_FIELDS, editValue } from '../../../shared/song-rows.js'
 
   let {
@@ -204,7 +204,7 @@
               {#if window.musicTidy}
                 <Button
                   variant="outline"
-                  disabled={!findable || tidy.status.state === 'running'}
+                  disabled={!findable || !canStartTidy()}
                   onclick={() => {
                     const { listId, selected } = editor
                     close()

@@ -71,7 +71,10 @@ export function createLibraryService({
       restarting = (async () => {
         try {
           await worker.setClassPaused(name, true)
-          return await analysis.restart(worker, onCatalogChange)
+          return await analysis.restart(worker, () => {
+            worker.resetProgress(name)
+            onCatalogChange?.()
+          })
         } finally {
           // A pause or resume requested during the reset takes effect when the sweep ends.
           restarting = undefined

@@ -28,10 +28,11 @@ export type JobsBridge = {
 }
 
 export const ANALYSE = 'analyse'
-const LABELS: Record<string, string> = {
-  hash: 'Reading files',
-  reconstruct: 'Repairing albums',
-  [ANALYSE]: 'Analyzing',
+const LABELS: Record<string, { running: string; subject: string; unit: string }> = {
+  suggest: { running: 'Looking up song details', subject: 'Song lookup', unit: 'lookups' },
+  hash: { running: 'Reading files', subject: 'File reading', unit: 'files' },
+  reconstruct: { running: 'Repairing albums', subject: 'Album repair', unit: 'albums' },
+  [ANALYSE]: { running: 'Analyzing songs', subject: 'Song analysis', unit: 'songs' },
 }
 const HIDDEN_PREFERENCE = 'analysis.progress'
 const HIDDEN = 'hidden'
@@ -53,26 +54,21 @@ export const jobs = $state<{
 const bridge = () => window.musicJobs
 
 export const analysisPaused = (status = jobs.status) => !!status?.paused?.includes(ANALYSE)
-/** The analysis batch on screen: how many of the queued tracks are through, or undefined when none is waiting. */
-export function analysisProgress(status = jobs.status) {
-  const progress = status?.classes[ANALYSE]
-  if (!progress || !(progress.queued + progress.running)) return undefined
-  const finished = progress.done + progress.failed
-  return { finished, total: finished + progress.queued + progress.running }
-}
-
-/** Short text for what is being worked on, or undefined when nothing is. A hidden analysis is left out. */
-export function jobsSummary(status: JobsStatus | undefined, { analysisHidden = false } = {}): string | undefined {
-  if (!status) return undefined
-  const parts: string[] = []
-  for (const [name, progress] of Object.entries(status.classes)) {
-    const remaining = progress.queued + progress.running
-    if (!remaining || (name === ANALYSE && analysisHidden)) continue
-    const total = remaining + progress.done + progress.failed
-    const label = name === ANALYSE && analysisPaused(status) ? 'Analysis paused' : (LABELS[name] ?? name)
-    parts.push(`${label} ${progress.done + progress.failed} / ${total}`)
-  }
-  return parts.length ? parts.join(' · ') : undefined
+/** The desktop reports cumulative counts, including jobs completed before this window opened. */
+export function jobProgress(status: JobsStatus | undefined, hideAnalysis = false) {
+  return Object.entries(status?.classes ?? {})
+    .filter(([name]) => !(hideAnalysis && name === ANALYSE))
+    .map(([name, progress]) => {
+      const done = progress.done + progress.failed
+      const total = done + progress.running + progress.queued
+      const active = total > done
+      const paused = active && !!status?.paused?.includes(name)
+      const { running, subject, unit } = LABELS[name] ?? { running: name, subject: name, unit: 'items' }
+      let title = running
+      if (paused) title = name === ANALYSE ? 'Analysis paused' : subject + ' paused'
+      else if (!active) title = subject + (progress.failed ? ' finished with errors' : ' finished')
+      return { name, done, total, active, paused, title, unit, failed: progress.failed }
+    })
 }
 
 /** Follows the desktop's job progress. Returns a function that stops following. */

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import NotificationStack, { notificationHost } from './notification-stack.svelte'
+  import Notification from './notification.svelte'
   import { onMount, tick, untrack } from 'svelte'
   import Button from './ui/button.svelte'
   import SongFilters from './song-filters.svelte'
@@ -17,9 +19,10 @@
     type ColumnLayout,
   } from './song-columns'
   import { createSongEditor } from './song-editor.svelte'
-  import { ask, tidy } from './tidy.svelte'
+  import { ask, canStartTidy, tidy } from './tidy.svelte'
   import { readJsonPreference, writePreference } from './preferences'
 
+  const notices = notificationHost()
   let { onclose }: { onclose: () => void } = $props()
   const COLUMNS_PREFERENCE = 'song-columns',
     WIDTH_STEP = 16,
@@ -40,6 +43,7 @@
       untrack(() => {
         tidy.query = undefined
         editor.show(query)
+        void tick().then(() => table?.focus())
       })
   })
   let layout = $state.raw<ColumnLayout>(readLayout(readJsonPreference<unknown>(COLUMNS_PREFERENCE, {})))
@@ -56,7 +60,10 @@
   const count = (value: number, one: string, more: string) => `${value.toLocaleString()} ${value === 1 ? one : more}`
 
   onMount(() => {
-    const opener = document.activeElement as HTMLElement | null
+    const active = document.activeElement
+    const opener =
+      active?.closest('.notification')?.querySelector<HTMLElement>('.head') ??
+      (active instanceof HTMLElement ? active : undefined)
     void editor.open()
     void tick().then(() => table?.focus())
     return () => {
@@ -129,20 +136,26 @@
 <div class="manage" bind:this={root} aria-labelledby="manage-title" role="region" tabindex="-1" onkeydown={keys}>
   <header>
     <h1 id="manage-title">Manage library</h1>
-    {#if editor.counts}<p class="incomplete">
-        {editor.counts.incomplete
-          ? `${count(editor.counts.incomplete, 'song is', 'songs are')} missing information`
-          : 'Nothing is missing'}
-      </p>{/if}
-    {#if window.musicTidy}<Button
-        variant="outline"
-        size="sm"
-        disabled={tidy.status.state === 'running'}
-        title="Look for missing information in your files and the services you allow"
-        onclick={() => void ask((tidyUp) => tidyUp.start())}
-      >
-        Tidy up library
-      </Button>{/if}
+    {#if notices?.visible.length}
+      <NotificationStack {notices} bar />
+    {:else}
+      {#if editor.counts}<p class="incomplete">
+          {editor.counts.incomplete
+            ? `${count(editor.counts.incomplete, 'song is', 'songs are')} missing information`
+            : 'Nothing is missing'}
+        </p>{/if}
+      {#if window.musicTidy}<Button
+          variant="outline"
+          size="sm"
+          disabled={!canStartTidy()}
+          title={canStartTidy()
+            ? 'Look for missing information in your files and the services you allow'
+            : 'Finish or end the current run in Notifications first'}
+          onclick={() => void ask((tidyUp) => tidyUp.start())}
+        >
+          Tidy up library
+        </Button>{/if}
+    {/if}
     <button class="close" aria-label="Close Manage library" title="Close" onclick={close}>
       <svg
         width="20"
@@ -250,12 +263,26 @@
         table?.focus()
       }}
     />
-    {#if editor.busy || editor.notice}
-      <div class="notice" class:failed={editor.notice?.failed} role="status">
-        <span>{editor.busy || editor.notice?.text}</span>
-        {#if !editor.busy && editor.notice?.batch}<button onclick={() => void editor.undo()}>Undo</button>{/if}
-        {#if !editor.busy}<button aria-label="Dismiss" onclick={() => editor.dismissNotice()}>×</button>{/if}
-      </div>
+    {#if editor.busy}
+      <Notification
+        className="edit-notice"
+        state="running"
+        title={editor.busy}
+        percent={editor.progress?.percent}
+        summary={editor.progress?.summary}
+      />
+    {:else if editor.notice}
+      <Notification
+        className="edit-notice"
+        state={editor.notice?.failed ? 'failed' : 'finished'}
+        title={editor.notice?.text ?? ''}
+        expanded
+      >
+        {#snippet actions()}
+          {#if editor.notice?.batch}<button class="primary" onclick={() => void editor.undo()}>Undo</button>{/if}
+          <button aria-label="Dismiss" onclick={() => editor.dismissNotice()}>Close</button>
+        {/snippet}
+      </Notification>
     {/if}
   </div>
   <SongScope
@@ -295,15 +322,21 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    height: 44px;
+    min-height: 44px;
     flex-shrink: 0;
     padding: 0 8px 0 16px;
     background: #0c0c0c;
   }
+  header:has(> :global(.notifications)) {
+    align-items: flex-start;
+  }
+  header:has(> :global(.notifications)) .close {
+    margin-top: 4px;
+  }
   h1 {
     flex: 1;
     margin: 0;
-    font: 600 14px/20px var(--ui-font);
+    font: 600 14px/44px var(--ui-font);
     white-space: nowrap;
   }
   .incomplete {
@@ -416,46 +449,6 @@
     padding: 12px 16px;
     color: var(--song-danger);
   }
-  .notice {
-    position: absolute;
-    bottom: 16px;
-    left: 50%;
-    z-index: 5;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    transform: translateX(-50%);
-    max-width: calc(100% - 32px);
-    box-sizing: border-box;
-    min-height: 40px;
-    padding: 0 8px 0 16px;
-    border: 1px solid var(--song-line);
-    border-radius: 10px;
-    background: var(--song-raised);
-    box-shadow: 0 12px 32px #0009;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-  }
-  .notice.failed {
-    border-color: var(--song-danger);
-  }
-  .notice button {
-    min-width: 32px;
-    min-height: 32px;
-    padding: 0 8px;
-    border: 0;
-    border-radius: 7px;
-    background: none;
-    color: var(--ui-text);
-    font: 600 14px/20px var(--ui-font);
-    cursor: pointer;
-  }
-  .notice button:hover {
-    background: #ffffff14;
-  }
-  .notice span {
-    padding-right: 8px;
-  }
   .manage :global(input[type='checkbox']) {
     appearance: none;
     flex-shrink: 0;
@@ -486,6 +479,12 @@
   .manage :global(:is(button, input[type='checkbox']):focus-visible) {
     outline: 2px solid #d4d4d4;
     outline-offset: 2px;
+  }
+  @media (max-width: 860px) {
+    header {
+      flex-wrap: wrap;
+      row-gap: 0;
+    }
   }
   @media (max-width: 700px) {
     .tools {

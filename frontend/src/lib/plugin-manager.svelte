@@ -1,10 +1,10 @@
 <script lang="ts">
+  import Notification from './notification.svelte'
   import { onMount, tick } from 'svelte'
   import { providerFor } from './providers.svelte'
   import { forgetCollections } from './provider-cache'
   import Button from './ui/button.svelte'
   import SettingGroup from './setting-group.svelte'
-  import SettingRow from './setting-row.svelte'
   import type { Change, Installation, Review } from './plugin-manager'
 
   const manage = window.desktop!.plugin!
@@ -31,7 +31,7 @@
   }
 
   function inspect(action: 'review' | 'update', value: string) {
-    void run('Checking GitHub…', async () => {
+    void run(action === 'update' ? 'Checking for plugin updates…' : 'Downloading plugin for review…', async () => {
       review = undefined
       review = await manage(action, value)
       await tick()
@@ -40,7 +40,20 @@
   }
 
   function change(action: Change | 'list', value?: string) {
-    void run(action === 'list' ? 'Loading plugins…' : 'Managing plugin…', async () => {
+    const labels = {
+      list: 'Loading plugins…',
+      enable: 'Enabling plugin…',
+      disable: 'Disabling plugin…',
+      restore: 'Restoring plugin…',
+      remove: 'Removing plugin…',
+      apply:
+        review?.mode === 'Link'
+          ? 'Linking plugin…'
+          : review?.mode === 'Update'
+            ? 'Updating plugin…'
+            : 'Installing plugin…',
+    }
+    void run(labels[action], async () => {
       review = undefined
       installation = await manage(action, value)
       // The native confirmation also returns the installation list on Cancel.
@@ -91,11 +104,17 @@
       <strong>{candidate.name}</strong>
       <p class="setting-help">{candidate.repo} · {candidate.sha.slice(0, SHORT_SHA)}</p>
       {#if candidate.mode === 'Current'}
-        <p role="status">
-          {installation?.plugins.some((item) => item.id === candidate.id && item.failed)
-            ? 'The latest version failed to start. Check the recovery options below.'
-            : 'Already up to date.'}
-        </p>
+        {#if installation?.plugins.some((item) => item.id === candidate.id && item.failed)}
+          <Notification
+            inline
+            state="failed"
+            title="The latest version failed to start"
+            error="Check the recovery options below."
+            expanded
+          />
+        {:else}
+          <Notification inline state="finished" title="Already up to date." />
+        {/if}
       {:else}
         {#if candidate.mode === 'Link'}<p>The installed code matches GitHub. Link it to receive updates here.</p>{/if}
         <p>Only trust code you’ve reviewed. Plugins can access files and the network with Kept’s permissions.</p>
@@ -126,25 +145,26 @@
       {/if}
     </section>
   {/if}
-  {#if busy}<p class="setting-help" role="status">{busy}</p>{/if}
-  {#if error}<p class="setting-error" role="alert">{error}</p>{/if}
+  {#if busy}<Notification inline state="running" title={busy} />{/if}
+  {#if error}<Notification inline state="failed" title="Plugin error" expanded>
+      <p role="alert">{error}</p>
+    </Notification>{/if}
 </SettingGroup>
 
 {#if installation}
   <SettingGroup title="Installed plugins">
     {#if installation.restart}
-      <SettingRow
-        label="Restart to apply changes"
-        help="The current plugins stay loaded until Kept restarts. Restarting stops local playback and asks active plugins to stop."
-      >
-        {#snippet control()}<Button
-            size="sm"
-            disabled={!!busy}
-            onclick={() => run('Restarting…', () => window.desktop!.restart())}
-          >
+      <Notification inline state="finished" title="Restart to apply changes" expanded>
+        <p>
+          The current plugins stay loaded until Kept restarts. Restarting stops local playback and asks active plugins
+          to stop.
+        </p>
+        {#snippet actions()}
+          <button class="primary" disabled={!!busy} onclick={() => run('Restarting…', () => window.desktop!.restart())}>
             Restart Kept
-          </Button>{/snippet}
-      </SettingRow>
+          </button>
+        {/snippet}
+      </Notification>
     {/if}
     {#each installation.plugins as item (item.id)}
       <div class="setting">

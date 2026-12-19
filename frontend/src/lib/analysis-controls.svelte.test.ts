@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { render, cleanup } from 'vitest-browser-svelte'
 import { tick } from 'svelte'
 import AnalysisSettings from './analysis-settings.svelte'
+import { tidy } from './tidy.svelte'
 import JobsStatus from './jobs-status.svelte'
 import {
   jobs,
@@ -61,18 +62,23 @@ afterEach(() => {
   setAnalysisHidden(false)
 })
 
-test('the bottom line says Analyzing, pauses and resumes, and hides until Settings shows it again', async () => {
+test('the notification shows analysis progress, pauses and resumes, and hides until Settings shows it again', async () => {
   render(JobsStatus)
   await tick()
-  expect(document.querySelector('[role="status"]')?.textContent).toBe('Analyzing 3 / 10')
+  const trigger = document.querySelector<HTMLButtonElement>('.notification .head')!
+  expect(trigger.textContent).toContain('Analyzing songs • 30%')
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  trigger.click()
+  await tick()
+  expect(document.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('30')
   button('Pause analysis')!.click()
-  await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe('Analysis paused 3 / 10'))
+  await vi.waitFor(() => expect(trigger.textContent).toContain('Analysis paused'))
   expect(bridge.pauseAnalysis).toHaveBeenCalledWith(true)
   button('Resume analysis')!.click()
   await vi.waitFor(() => expect(bridge.pauseAnalysis).toHaveBeenLastCalledWith(false))
   await vi.waitFor(() => expect(button('Pause analysis')).toBeDefined())
 
-  button('Hide analysis progress')!.click()
+  button('Hide by default')!.click()
   await tick()
   expect(button('Pause analysis')).toBeUndefined()
   expect(document.querySelector('[role="status"]')?.textContent).toContain(
@@ -103,7 +109,7 @@ test('the analysis settings mention Spotify only when this profile has it', asyn
   }
 })
 
-test('a failed pause is announced at the bottom line and keeps focus for retry', async () => {
+test('a failed pause is announced in the notification and keeps focus for retry', async () => {
   const response = deferred<void>()
   const message = 'Fixture pause write failure'
   bridge.pauseAnalysis.mockImplementationOnce(async () => {
@@ -111,6 +117,9 @@ test('a failed pause is announced at the bottom line and keeps focus for retry',
     throw new Error(message)
   })
   render(JobsStatus)
+  await tick()
+  document.querySelector<HTMLButtonElement>('.notification .head')!.click()
+  await tick()
   const pause = button('Pause analysis')!
   pause.focus()
   pause.click()
@@ -211,4 +220,71 @@ test('a copy without the decoder or model says so instead of offering controls',
   // There is no progress to show, so the choice waits. It is kept as it was.
   const toggle = document.querySelector<HTMLInputElement>('input[type="checkbox"]')!
   expect([toggle.disabled, toggle.checked]).toEqual([true, !jobs.analysisHidden])
+})
+
+test('concurrent jobs retain expansion and dismissal across snapshots and skip historical results', async () => {
+  const complete = { queued: 0, running: 0, done: 10, failed: 0 }
+  const publish = (hash = RUNNING.classes.analyse, analyse = RUNNING.classes.analyse) => {
+    jobs.status = { ...RUNNING, classes: { hash, analyse, reconstruct: complete } }
+    return tick()
+  }
+  await publish()
+  render(JobsStatus)
+  await tick()
+  const headings = () => document.querySelectorAll<HTMLButtonElement>('.notification .head')
+  expect(headings()).toHaveLength(2)
+  const [reading, analysis] = headings()
+  reading.click()
+  analysis.click()
+  await tick()
+  button('Hide for this run')!.click()
+  await publish({ queued: 2, running: 1, done: 7, failed: 0 })
+  expect(headings()).toHaveLength(1)
+  await publish(complete, { ...complete, done: 9, failed: 1 })
+  expect(headings()[0]).toBe(analysis)
+  expect(analysis.getAttribute('aria-expanded')).toBe('true')
+  expect(analysis.textContent).toContain('finished with errors')
+  button('Close')!.click()
+  await publish(complete, complete)
+  expect(headings()).toHaveLength(0)
+  await publish()
+  expect(headings()).toHaveLength(2)
+})
+
+test('cleanup owns its subtask notices while independent analysis stays visible', async () => {
+  const initial = tidy.status
+  try {
+    tidy.status = { state: 'running', checked: 0, edited: 0, total: 10 }
+    const progress = RUNNING.classes.analyse
+    jobs.status = { ...RUNNING, classes: { analyse: progress, suggest: progress, reconstruct: progress } }
+    render(JobsStatus)
+    await tick()
+    expect(document.querySelectorAll('.notification')).toHaveLength(1)
+    expect(text()).toContain('Analyzing songs')
+    const done = { queued: 0, running: 0, done: 10, failed: 0 }
+    jobs.status = { ...RUNNING, classes: { analyse: progress, suggest: done, reconstruct: done } }
+    await tick()
+    tidy.status = initial
+    await tick()
+    expect(document.querySelectorAll('.notification')).toHaveLength(1)
+    jobs.status = { ...RUNNING, classes: { analyse: progress, suggest: progress } }
+    await tick()
+    expect(text()).toContain('Looking up song details')
+  } finally {
+    tidy.status = initial
+  }
+})
+
+test('a finished cleanup card does not hide a new background lookup', async () => {
+  const initial = tidy.status
+  try {
+    tidy.status = { state: 'finished', checked: 1, total: 1, edited: 0 }
+    render(JobsStatus)
+    await tick()
+    jobs.status = { ...RUNNING, classes: { suggest: RUNNING.classes.analyse } }
+    await tick()
+    expect(text()).toContain('Looking up song details')
+  } finally {
+    tidy.status = initial
+  }
 })

@@ -1155,6 +1155,24 @@ function controlledAnalyser() {
   return { runs, fork, finish }
 }
 
+test('Start over counts a partially analysed collection once in the progress notification', async (t) => {
+  const { runs, fork, finish } = controlledAnalyser()
+  const h = library(t, { fork })
+  await h.service.start()
+  await h.service.analyse()
+  await until(() => runs.length > 0, 'analysis starts')
+  finish(runs[0], LEVELS[0])
+  await until(async () => (await h.service.status()).classes[ANALYSE_CLASS]?.done === 1, 'one track analysed')
+  await h.service.pauseAnalysis(true)
+  await h.service.restartAnalysis()
+  assert.deepEqual((await h.service.status()).classes[ANALYSE_CLASS], {
+    queued: LEVELS.length,
+    running: 0,
+    done: 0,
+    failed: 0,
+  })
+})
+
 test('Start over releases a running job and ignores its reply after the replacement starts', async (t) => {
   const { runs, fork, finish } = controlledAnalyser()
   const h = library(t, { files: ['album/synthetic-tone.wav'], fork })

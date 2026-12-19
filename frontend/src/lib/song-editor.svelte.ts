@@ -53,6 +53,7 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
   let stale = $state(false),
     querying = $state(false)
   const isStale = () => stale || querying
+  let progress = $state<{ percent: number; summary: string }>()
   let busy = $state(''),
     loading = $state(true),
     error = $state(''),
@@ -223,7 +224,11 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
           return
         }
         while (outcome.status === 'running') {
-          busy = `Changing ${songsText(outcome.songs)}… ${Math.floor((outcome.done / outcome.total) * PERCENT)}%`
+          busy = `Changing ${songsText(outcome.songs)}`
+          progress = {
+            percent: (outcome.done / outcome.total) * PERCENT,
+            summary: `Processed ${outcome.done.toLocaleString()} of ${outcome.total.toLocaleString()}.`,
+          }
           outcome = await bridge.continueSongEdit({ batch })
         }
         const count = songsText(outcome.songs)
@@ -242,6 +247,7 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
         // What a long change did before it failed stays, and can be undone.
         else notice = { text: FAILED, batch: busy ? batch : undefined, failed: true }
       } finally {
+        progress = undefined
         busy = ''
       }
       await refresh()
@@ -320,6 +326,9 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
     },
     get notice() {
       return notice
+    },
+    get progress() {
+      return progress
     },
     get busy() {
       return busy
