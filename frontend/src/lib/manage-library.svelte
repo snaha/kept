@@ -19,7 +19,7 @@
     type ColumnLayout,
   } from './song-columns'
   import { createSongEditor } from './song-editor.svelte'
-  import { ask, canStartTidy, tidy } from './tidy.svelte'
+  import { ask, tidy } from './tidy.svelte'
   import { readJsonPreference, writePreference } from './preferences'
 
   const notices = notificationHost()
@@ -138,23 +138,26 @@
     <h1 id="manage-title">Manage library</h1>
     {#if notices?.visible.length}
       <NotificationStack {notices} bar />
-    {:else}
-      {#if editor.counts}<p class="incomplete">
-          {editor.counts.incomplete
-            ? `${count(editor.counts.incomplete, 'song is', 'songs are')} missing information`
-            : 'Nothing is missing'}
-        </p>{/if}
-      {#if window.musicTidy}<Button
-          variant="outline"
-          size="sm"
-          disabled={!canStartTidy()}
-          title={canStartTidy()
-            ? 'Look for missing information in your files and the services you allow'
-            : 'Finish or end the current run in Notifications first'}
-          onclick={() => void ask((tidyUp) => tidyUp.start())}
-        >
-          Tidy up library
-        </Button>{/if}
+    {:else if editor.counts}
+      <p class="incomplete">
+        {editor.counts.incomplete
+          ? `${count(editor.counts.incomplete, 'song is', 'songs are')} missing information`
+          : 'Nothing is missing'}
+      </p>
+    {/if}
+    {#if window.musicTidy && tidy.status.state === 'idle'}
+      <Button
+        variant="outline"
+        size="sm"
+        title="Look for missing information in your files and the services you allow"
+        onclick={() => {
+          // Starting cleanup replaces this button. Keep Escape with the editor's draft guard.
+          root?.focus({ preventScroll: true })
+          void ask((tidyUp) => tidyUp.start())
+        }}
+      >
+        Tidy up library
+      </Button>
     {/if}
     <button class="close" aria-label="Close Manage library" title="Close" onclick={close}>
       <svg
@@ -330,7 +333,7 @@
   header:has(> :global(.notifications)) {
     align-items: flex-start;
   }
-  header:has(> :global(.notifications)) .close {
+  header:has(> :global(.notifications)) > :global(button) {
     margin-top: 4px;
   }
   h1 {

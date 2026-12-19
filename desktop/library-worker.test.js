@@ -46,7 +46,7 @@ const until = async (check, what, timeout = 5000) => {
 }
 
 // A worker on a real store with a clock and timers the test moves by hand, and an executor it controls.
-const manual = (t, { file, commit } = {}) => {
+const manual = (t, { file, commit, extraClasses = [] } = {}) => {
   const { raw, store, file: location } = openStore(t, file)
   let now = T0
   const timers = new Set()
@@ -63,7 +63,7 @@ const manual = (t, { file, commit } = {}) => {
   const policy = new ResourcePolicy({ now: () => now, idleConcurrency: IDLE_CONCURRENCY })
   const worker = new LibraryWorker({
     store,
-    classes: [{ ...CLASS, commit }],
+    classes: [{ ...CLASS, commit }, ...extraClasses],
     executorFor: () => executor,
     policy,
     now: () => now,
@@ -465,4 +465,25 @@ test('work in the process waits while the window reports a stall and goes on aft
   service.reportPlayback(playing(false))
   assert.equal((await outcome).steps, 30)
   assert.ok(PLAYING_DUTY < 1)
+})
+
+test('reading an idle worker keeps the final counts until the next batch', async (t) => {
+  const h = manual(t, { extraClasses: [{ ...CLASS, name: 'other' }] })
+  await h.worker.start()
+  const [, failed] = await h.worker.enqueue(jobs(2).map((job) => ({ ...job, maxAttempts: 1 })))
+  await until(() => h.runs.size === 2, 'both jobs start')
+  finish(h, 's0')
+  h.runs.get(failed).reject(new Error('fixture failure'))
+  await until(() => h.worker.running.size === 0, 'both jobs settle')
+  const result = { queued: 0, running: 0, done: 1, failed: 1 }
+  assert.deepEqual((await h.worker.status()).classes.fixture, result)
+  h.worker.wake()
+  await h.advance(SECOND)
+  assert.deepEqual((await h.worker.status()).classes.fixture, result)
+  await h.worker.enqueue([{ class: 'other', subject: 'unrelated', payload: {} }])
+  await until(() => running(h).includes('unrelated'), 'unrelated work starts')
+  assert.deepEqual((await h.worker.status()).classes.fixture, result)
+  await h.worker.enqueue([{ class: 'fixture', subject: 'next', payload: {} }])
+  await until(() => running(h).includes('next'), 'next batch starts')
+  assert.deepEqual((await h.worker.status()).classes.fixture, { queued: 0, running: 1, done: 0, failed: 0 })
 })

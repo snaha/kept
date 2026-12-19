@@ -81,6 +81,8 @@ export class LibraryWorker {
     for (const job of jobs) await this.checkPolicy(job)
     const defaults = jobs.map((job) => ({ maxAttempts: this.classes.get(job.class).maxAttempts, ...job }))
     const { ids } = await this.store.enqueueJobs({ jobs: defaults, now: this.now() })
+    // Keep the last result readable through idle wakes and playback changes.
+    for (const job of jobs) if (this.finished[job.class]?.drained) this.resetProgress(job.class)
     this.wake()
     return ids
   }
@@ -374,7 +376,7 @@ export class LibraryWorker {
     this.progress()
   }
 
-  // What is queued, running and finished since the queue was last empty, per class, for the window.
+  // Each class keeps its last totals until new work starts for that class.
   async status() {
     const { counts } = await this.store.jobCounts()
     const classes = {}
@@ -382,11 +384,10 @@ export class LibraryWorker {
       const finished = this.finished[name] ?? { done: 0, failed: 0 }
       const queued = states.queued ?? 0,
         running = states.leased ?? 0
+      if (!queued && !running) finished.drained = true
       if (queued + running + finished.done + finished.failed)
         classes[name] = { queued, running, done: finished.done, failed: finished.failed }
     }
-    const live = Object.values(classes).some((entry) => entry.queued + entry.running > 0)
-    if (!live) this.finished = {}
     return { mode: this.policy.snapshot().mode, classes, paused: [...this.paused] }
   }
   progress() {

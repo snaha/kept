@@ -1223,7 +1223,7 @@ try {
     }
     // Manage library: from Settings, over the synthetic catalog. Select, filter, edit several songs, undo, and back to Settings' opener.
     const baseUrl = process.env.MUSIC_AUDIT_URL || `http://127.0.0.1:${process.env.MUSIC_AUDIT_PORT || 4178}`
-    run('open', `${baseUrl}/?catalog=bridge`)
+    run('open', `${baseUrl}/?catalog=bridge&activity`)
     run('wait', '.tile-wrap')
     run('click', button('Dig into your music'))
     run('click', '.presets button:nth-child(2)')
@@ -1273,6 +1273,25 @@ try {
     )
     evaluate(
       `(() => { const label = [...document.querySelectorAll('.manage .panel label')].find(item => item.textContent.trim() === 'Genre'); const input = document.getElementById(label.htmlFor); input.focus(); input.value = 'Dub'; input.dispatchEvent(new Event('input', { bubbles: true })) })()`,
+    )
+    evaluate('window.__auditAnalyse()')
+    run('wait', '.manage > header [aria-label="Pause analysis"]')
+    run('focus', '.manage > header button:text-is("Tidy up library")')
+    run('press', 'Enter')
+    run('wait', '.manage .notification[aria-label="Finished tidying up library"]')
+    assert(
+      `!!document.activeElement.closest('.manage') && document.querySelectorAll('.manage > header .notification').length === 2`,
+      'Cleanup must keep focus in Manage library while analysis is running',
+    )
+    capture(size, 'manage-library-overlap')
+    run('press', 'Escape')
+    run('wait', '.manage dialog[open] button:text-is("Keep editing")')
+    run('click', '.manage dialog[open] button:text-is("Keep editing")')
+    run('click', '.manage .notification button:text-is("Close")')
+    run('click', '.manage .notification button:text-is("Hide by default")')
+    assert(
+      `(() => { const field = [...document.querySelectorAll('.manage .panel input')].find(input => input.value === 'Dub'); field?.focus(); return !!field })()`,
+      'Escape after cleanup must offer to keep the unapplied edit',
     )
     run('press', 'Enter')
     run(

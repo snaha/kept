@@ -11,26 +11,35 @@
   let announcement = $state('')
 
   // Only report completion for work we saw running. The first snapshot includes historical totals.
-  let previous = new Set<string>()
+  const dismissed = new Set<string>()
+  let cleanupSnapshot: typeof jobs.status
   $effect(() => {
-    const active = new Set<string>()
+    // Cleanup can finish before the worker publishes its final, throttled update.
+    // After Stop, outstanding requests are independent immediately.
+    const state = tidy.status.state
+    if (state === 'running') cleanupSnapshot = jobs.status
+    const grouped = state === 'running' || (state === 'finished' && jobs.status === cleanupSnapshot)
+    const active = new Set(entries.filter((entry) => entry.active).map((entry) => entry.name))
+    for (const name of dismissed) if (!active.has(name)) dismissed.delete(name)
     if (jobs.analysisHidden) visible.delete(ANALYSE)
     for (const { name, active: running, failed } of entries) {
-      if (running) active.add(name)
       // Tidy already reports these lookups and repairs, including their combined result.
-      const partOfTidy = (name === 'suggest' || name === 'reconstruct') && tidy.status.state === 'running'
-      if (partOfTidy && !failed) visible.delete(name)
-      else if (running && !previous.has(name)) visible.add(name)
+      const partOfTidy = grouped && (name === 'suggest' || name === 'reconstruct')
+      if (running && partOfTidy && !failed) visible.delete(name)
+      else if (running && !dismissed.has(name)) visible.add(name)
     }
-    previous = active
   })
+  function dismiss(name: string, active: boolean) {
+    if (active) dismissed.add(name)
+    visible.delete(name)
+  }
   function hide() {
     setAnalysisHidden(true)
     announcement = 'Analysis progress hidden. To show it again, open Settings and choose Library.'
   }
 </script>
 
-{#each entries as { name, done, total, active, paused, title, unit, failed } (name)}
+{#each entries as { name, done, total, active, paused, title, unit, failed, recovery } (name)}
   {@const analysis = name === ANALYSE}
   {#if visible.has(name) && total}
     <Notification
@@ -41,9 +50,7 @@
       summary={`Processed ${done.toLocaleString()} of ${total.toLocaleString()} ${unit}.`}
     >
       {#if failed}<p class="error">
-          {failed.toLocaleString()} failed. {analysis
-            ? 'Check that the files are available, then restart analysis in Settings → Library.'
-            : 'Check access to your music folder and refresh your library.'}
+          {failed.toLocaleString()} failed. {recovery}
         </p>{/if}
       {#if analysis && jobs.pauseError}<p class="error" role="alert">{jobs.pauseError}</p>{/if}
       {#if analysis && active}<p class="help">
@@ -61,7 +68,7 @@
           </button>
           <button onclick={hide} aria-label="Hide by default">Hide by default</button>
         {:else}
-          <button onclick={() => visible.delete(name)}>{active ? 'Hide for this run' : 'Close'}</button>
+          <button onclick={() => dismiss(name, active)}>{active ? 'Hide for this run' : 'Close'}</button>
         {/if}
       {/snippet}
     </Notification>
