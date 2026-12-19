@@ -20,3 +20,5 @@ Candidates researched:
 https://www.shadcn-svelte.com/docs/components/button
 https://www.bits-ui.com/
 https://www.skeleton.dev/
+
+See the [production size comparison](../../../../docs/ui-costs.md) for font transfer and class helper measurements.
