@@ -153,10 +153,10 @@ export const THIRD_PARTY_NOTICES = Object.freeze([
     name: 'Interface libraries',
     version: '',
     licence: 'MIT, ISC and OFL-1.1',
-    use: 'Svelte, Bits UI, subsonic-api, qrcode, clsx, tailwind-merge and tailwind-variants build the window. The Inter typeface is used under the SIL Open Font License 1.1.',
+    use: 'Svelte, Bits UI, subsonic-api, qrcode and clsx build the window. The Inter typeface is used under the SIL Open Font License 1.1.',
     source: 'https://github.com/snaha/kept',
     terms: [
-      'Each is used unmodified under its own licence. The exact versions are listed in frontend/package.json in the Kept repository.',
+      'Each is used unmodified under its own licence. The exact versions are listed in frontend/pnpm-lock.yaml in the Kept repository.',
     ],
   },
 ])
