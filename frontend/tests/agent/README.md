@@ -52,7 +52,7 @@ Settings modal centering, focus containment, category keys, local folder actions
 keyboard selection and nested Escape, click-only menus and keyboard dismissal, track-detail
 overflow, and scroll/tile-order preservation during background updates.
 The phone-size journey also dispatches touch events over an album Play button
-under the hidden toolbar, checks that the target remains uncovered until release,
+below the sticky header, checks that the target remains uncovered until release,
 and confirms one activation starts real silent playback. This protects event
 ordering; it does not establish native Safari gesture behavior.
 
@@ -95,7 +95,7 @@ agent-driven application audit with Playwright end-to-end specifications.
 
 ## Phone control (isolated two-browser journey)
 
-In the phone-control branch, start the same synthetic library with its real WebSocket relay:
+Start the same synthetic library with its real WebSocket relay:
 
 ```sh
 MUSIC_AUDIT_PORT=4179 MUSIC_AUDIT_CONTROL=1 pnpm --dir frontend audit:serve

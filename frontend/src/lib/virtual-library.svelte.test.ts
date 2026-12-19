@@ -1,3 +1,4 @@
+import { useViewport } from './test-viewport'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, cleanup } from 'vitest-browser-svelte'
 import { tick } from 'svelte'
@@ -551,6 +552,7 @@ describe('browse, search and details on the same anchor', () => {
   })
 
   it('continues through the displayed albums and lets the card play only one album', async () => {
+    await useViewport('desktop')
     install()
     jobs(0)
     await setMode('albums')

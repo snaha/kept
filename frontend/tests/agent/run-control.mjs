@@ -28,18 +28,19 @@ const wait = (role, expression) => run(role, 'wait', '--fn', expression)
 const click = (role, selector) => run(role, 'click', selector)
 const playing = 'window.__auditAudio.some(audio => !audio.paused)'
 const paused = 'window.__auditAudio.every(audio => audio.paused)'
-const reveal = (role) => run(role, 'mouse', 'move', '100', '4')
 const playFirst = (role) => {
-  // Leave the destination controls so the overlay clears the top row.
-  const [x, y] = JSON.parse(evaluate(role, '[innerWidth / 2, innerHeight / 2]'))
-  run(role, 'mouse', 'move', String(x), String(y))
-  wait(role, 'document.querySelector(".browse").classList.contains("hidden")')
-  run(role, 'hover', '.tile-wrap:first-child')
+  wait(role, 'document.querySelector(".tile-play .collection-play")?.offsetWidth > 0')
   click(role, '.tile-wrap:first-child .tile-play .collection-play')
+}
+const selectOutput = (name) => {
+  click('phone', '.bar .output')
+  click('phone', `[role="radio"]:text-is("${name}")`)
+  click('phone', 'button[aria-label="Close audio output"]')
 }
 let result = { status: 'running' }
 try {
   run('host', 'open', base)
+  run('phone', 'set', 'viewport', ...SIZES.at(-1).map(String))
   run('phone', 'open', `${base}/?phone`)
   wait('phone', '!!document.querySelector(".control-switch") && !document.querySelector(".control-switch .status")')
   playFirst('phone')
@@ -70,13 +71,11 @@ try {
     run('phone', 'screenshot', path.join(output, `${width}x${height}-queue.png`))
   }
   click('phone', 'button[aria-label="Close now playing"]')
-  reveal('phone')
-  click('phone', '[role="radio"]:text-is("This phone")')
+  selectOutput('This phone')
   playFirst('phone')
   wait('phone', playing)
   assert('host', paused, 'Playing on the phone must leave the paused computer alone')
-  reveal('phone')
-  click('phone', '[role="radio"]:text-is("Computer")')
+  selectOutput('Computer')
   wait('phone', paused)
   wait('phone', '!document.querySelector(".control-switch .status")')
   click('phone', '.bar button[aria-label="Play"]')
@@ -86,7 +85,11 @@ try {
   wait('phone', 'document.body.textContent.includes("Computer disconnected")')
   click('phone', '.bar button[aria-label="Play"]')
   wait('phone', 'document.body.textContent.includes("Reconnect before changing playback")')
-  reveal('phone')
+  assert(
+    'phone',
+    'document.querySelector(".output").innerText.includes("Offline")',
+    'Disconnection must remain visible outside the output dialog',
+  )
   run('phone', 'screenshot', path.join(output, '390x844-disconnected.png'))
   result = {
     status: 'passed',

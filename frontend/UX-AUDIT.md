@@ -7,6 +7,9 @@ interaction assertions do not establish a comparison pass against approved art.
 
 ## Library and discovery
 
+- [ ] On a phone, the compact header stays visible after idle and scrolling.
+      Search, Sort and Filters open on request. Each cover has one Play target.
+      Open album options to play only that album.
 - [ ] Artwork leads; hover and keyboard focus reveal usable play actions.
 - [ ] Cover opens the album without playing. The separate play button starts
       its included tracks and displays the listening icon only while playing.
@@ -25,6 +28,11 @@ interaction assertions do not establish a comparison pass against approved art.
 
 ## Player and controls
 
+- [ ] On a phone, tap the thumbnail for Now Playing. Skip both ways, scrub,
+      open the album or source playlist, and return to the song. Rotate with
+      a long title. The transport stays reachable above the safe area.
+- [ ] On a shared phone, verify the output label, switch devices from the
+      speaker button and disconnect the computer while browsing.
 - [ ] Bottom bar background is clickable across its width. Menu opens/closes the
       expanded player; playback/volume controls act independently.
 - [ ] Album detail and Queue/Recently played share full contained artwork and its
