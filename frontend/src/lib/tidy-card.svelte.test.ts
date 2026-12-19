@@ -142,3 +142,51 @@ test('a late count from a running task cannot overwrite its final result', async
   await songCounts.mock.results[0].value
   await expect.element(page.getByText('Nothing is missing!')).toBeVisible()
 })
+
+test('a failed header action reveals the error even with details folded', async () => {
+  const { bridge } = setup(running)
+  await expand()
+  let reject!: () => void
+  bridge.stop.mockImplementationOnce(
+    () =>
+      new Promise((_, fail) => {
+        reject = () => fail(new Error('Could not stop cleanup.'))
+      }),
+  )
+  await button('Stop').click()
+  await expand()
+  push({ ...running, checked: running.checked + 1 })
+  reject()
+  await expect.element(page.getByRole('alert')).toHaveTextContent('Could not stop cleanup.')
+  await expect.element(button('Stop')).toBeVisible()
+})
+
+test('an obsolete Stop failure cannot be attached to a newer cleanup', async () => {
+  const { bridge } = setup(running)
+  await expand()
+  bridge.stop.mockImplementationOnce(async () => {
+    push({ ...running, batch: 'tidy:next' })
+    throw new Error('Old run failed')
+  })
+  await button('Stop').click()
+  await bridge.stop.mock.results[0].value.catch(() => {})
+  expect(tidy.error).toBe('')
+})
+
+test('undo keeps a stopped run from resuming or closing while edits are being reverted', async () => {
+  const { undoSongEdit } = setup({ ...running, state: 'stopped' })
+  let finish!: () => void
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  undoSongEdit.mockImplementationOnce(async () => {
+    await pending
+    return { undone: 1, skipped: 0, remaining: false, version: 2, applied: true }
+  })
+  await expand()
+  await button('Undo all').click()
+  await expect.element(button('Resume')).toBeDisabled()
+  await expect.element(button('End run')).toBeDisabled()
+  finish()
+  await vi.waitFor(() => expect(document.querySelector('.notification')).toBeFalsy())
+})

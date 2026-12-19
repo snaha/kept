@@ -274,3 +274,17 @@ test('cleanup owns its subtask notices while independent analysis stays visible'
     tidy.status = initial
   }
 })
+
+test('a finished cleanup card does not hide a new background lookup', async () => {
+  const initial = tidy.status
+  try {
+    tidy.status = { state: 'finished', checked: 1, total: 1, edited: 0 }
+    render(JobsStatus)
+    await tick()
+    jobs.status = { ...RUNNING, classes: { suggest: RUNNING.classes.analyse } }
+    await tick()
+    expect(text()).toContain('Looking up song details')
+  } finally {
+    tidy.status = initial
+  }
+})

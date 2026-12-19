@@ -18,7 +18,7 @@
     for (const { name, active: running, failed } of entries) {
       if (running) active.add(name)
       // Tidy already reports these lookups and repairs, including their combined result.
-      const partOfTidy = (name === 'suggest' || name === 'reconstruct') && tidy.status.state !== 'idle'
+      const partOfTidy = (name === 'suggest' || name === 'reconstruct') && tidy.status.state === 'running'
       if (partOfTidy && !failed) visible.delete(name)
       else if (running && !previous.has(name)) visible.add(name)
     }

@@ -53,6 +53,9 @@
             : 'There was nothing Kept could look up.',
   )
   let expanded = $state(false)
+  $effect(() => {
+    if (tidy.error) expanded = true
+  })
   function review(query: Partial<SongQuery>) {
     expanded = false
     onreview(query)
@@ -61,9 +64,9 @@
   async function undo(batch: string, then: () => Promise<void>) {
     if (undoing) return
     undoing = true
-    await undoBatch(batch)
+    const undone = await undoBatch(batch)
     undoing = false
-    if (!tidy.error && (tidy.status.batch === batch || tidy.status.grouping?.batch === batch)) await then()
+    if (undone && (tidy.status.batch === batch || tidy.status.grouping?.batch === batch)) await then()
   }
   const close = async () => {
     await ask((bridge) => bridge.close())
@@ -77,11 +80,11 @@
     {covered}
     bind:expanded
     {title}
-    state={status.state}
+    state={tidy.error ? 'failed' : status.state}
     {percent}
     summary={checked}
     meterLabel="Songs checked"
-    error={status.state === 'failed'
+    error={!tidy.error && status.state === 'failed'
       ? 'Kept couldn’t finish the check. Check your connection and try again.'
       : undefined}
   >
@@ -119,12 +122,16 @@
         <button class="primary" onclick={() => review({})}>Review library</button>
       {/if}
       {#if !finished}
-        <button class:primary={!running} onclick={() => ask((bridge) => (running ? bridge.stop() : bridge.resume()))}>
+        <button
+          class:primary={!running}
+          disabled={undoing}
+          onclick={() => ask((bridge) => (running ? bridge.stop() : bridge.resume()))}
+        >
           {running ? 'Stop' : status.state === 'failed' ? 'Try again' : 'Resume'}
         </button>
       {/if}
       {#if !running}
-        <button class:primary={nothingMissing && !status.edited} onclick={close}>
+        <button class:primary={nothingMissing && !status.edited} disabled={undoing} onclick={close}>
           {finished ? 'Close' : 'End run'}
         </button>
         {#if nothingMissing && !status.edited}<button onclick={onsettings}>Open settings</button>{/if}
@@ -137,12 +144,13 @@
     {/snippet}
   </Notification>
 {:else if grouping}
-  <Notification {covered} title="Grouped by folder" state="finished">
+  <Notification {covered} bind:expanded title="Grouped by folder" state={tidy.error ? 'failed' : 'finished'}>
     <p>{groupingSummary}</p>
     {#if tidy.error}<p class="error" role="alert">{tidy.error}</p>{/if}
     {#snippet actions()}
       <button
         class="primary"
+        disabled={undoing}
         onclick={() => {
           onreview({ missing: ['album'] })
           void closeGrouping()
@@ -153,7 +161,13 @@
       <button disabled={undoing} onclick={() => undo(grouping.batch, closeGrouping)}>
         {undoing ? 'Undoing…' : 'Undo'}
       </button>
-      <button onclick={closeGrouping}>Close</button>
+      <button disabled={undoing} onclick={closeGrouping}>Close</button>
+    {/snippet}
+  </Notification>
+{:else if tidy.error}
+  <Notification {covered} title="Library cleanup error" state="failed" error={tidy.error} expanded>
+    {#snippet actions()}
+      <button onclick={() => (tidy.error = '')}>Close</button>
     {/snippet}
   </Notification>
 {/if}
