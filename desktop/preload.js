@@ -7,7 +7,19 @@ const desktopCall = async (name, ...args) => {
   if (reply.error) throw new Error(reply.error)
   return reply.value
 }
+// The visualizer can mount long after the last show or minimize event.
+let windowVisible = false
+const visibilityListeners = new Set()
+ipcRenderer.on('desktop:visibility', (_event, visible) => {
+  windowVisible = visible
+  for (const listener of visibilityListeners) listener(visible)
+})
 contextBridge.exposeInMainWorld('desktop', {
+  onWindowVisibility: (listener) => {
+    visibilityListeners.add(listener)
+    listener(windowVisible)
+    return () => visibilityListeners.delete(listener)
+  },
   limitCoverWarming: features.has('limitCoverWarming'),
   cancelDiscovery: () => desktopCall('cancel-discovery'),
   discoverAlbums: (albumId) => desktopCall('discover-albums', albumId),

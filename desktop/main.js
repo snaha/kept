@@ -739,6 +739,18 @@ app
         },
       })
       const contents = win.webContents
+      // Playback keeps Chromium timers active, so document.hidden cannot tell the
+      // visualizer when this window is minimized. Replay on each document load.
+      const sendVisibility = () => {
+        if (!contents.isDestroyed()) contents.send('desktop:visibility', win.isVisible() && !win.isMinimized())
+      }
+      const visibilityEvents = ['hide', 'show', 'minimize', 'restore']
+      for (const event of visibilityEvents) win.on(event, sendVisibility)
+      contents.on('dom-ready', sendVisibility)
+      win.once('closed', () => {
+        for (const event of visibilityEvents) win.off(event, sendVisibility)
+        contents.off('dom-ready', sendVisibility)
+      })
       win.on('page-title-updated', (event) => event.preventDefault())
       // A window that reloads or dies is not playing any more.
       contents.on('did-start-navigation', (details) => {

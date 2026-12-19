@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { audioGraph, player, next as nextTrack, prev as previousTrack } from './player.svelte'
+  import { loadVisualizerEngine } from './visualizer-engine'
   import { VisualizerPace } from './visualizer-pace'
 
   // background: behind the grid instead of fullscreen; no keys, no click to close, and half resolution so the
@@ -10,6 +11,7 @@
   let host: HTMLDivElement
   let error = $state('')
   let name = $state('') // preset name, shown briefly after a key press (not on automatic changes)
+  let visible = false
   let cycling = $state(true) // R toggles, Scroll Lock locks
   let vis: import('butterchurn').Visualizer | undefined
   let names: string[] = [],
@@ -39,10 +41,14 @@
     const n = history[history.length - 1]
     if (n) show(n, 0, true)
   }
+  const CYCLE_MS = 15000
+  function scheduleCycle() {
+    clearInterval(cycleTimer)
+    if (visible && cycling && vis) cycleTimer = window.setInterval(() => next(2.7), CYCLE_MS)
+  }
   function setCycling(on: boolean) {
     cycling = on
-    clearInterval(cycleTimer)
-    if (on) cycleTimer = window.setInterval(() => next(2.7), 15000)
+    scheduleCycle()
     const n = history[history.length - 1]
     if (n) flash(n) // show the lock state next to the name
   }
@@ -65,7 +71,7 @@
 
   // the engine resamples its picture to the new size, so a change of resolution carries it over
   function size() {
-    if (!canvas) return
+    if (!visible || !canvas) return
     const dpr = Math.min(background ? 0.5 : devicePixelRatio || 1, 1920 / innerWidth) * pace.scale
     canvas.width = innerWidth * dpr
     canvas.height = innerHeight * dpr
@@ -84,25 +90,34 @@
     }
     let raf = 0,
       rest = 0,
-      shown = 0,
+      loading = false,
       disposed = false
     const { ctx, node } = audioGraph()
-    size()
-    // engine and presets are loaded only when the visualizer opens; they are heavy, and building a preset's shaders can
-    // hold the page for seconds without a graphics card, so the view is on screen first
-    const painted = new Promise<void>((resolve) => {
+
+    function loop() {
+      if (!visible || !vis) return
+      const started = performance.now(),
+        scale = pace.scale
+      vis.render()
       raf = requestAnimationFrame(() => {
-        shown = window.setTimeout(resolve)
+        const wait = pace.frame(performance.now() - started)
+        if (pace.scale !== scale) size()
+        if (wait) rest = window.setTimeout(loop, wait)
+        else loop()
       })
-    })
-    painted
-      .then(() => Promise.all([import('butterchurn'), import('butterchurn-presets')]))
-      .then(([bc, pk]) => {
-        if (disposed) return
-        presets = pk.default.getPresets()
+    }
+
+    async function initialize() {
+      if (loading || vis || !visible) return
+      loading = true
+      error = ''
+      try {
+        const { engine, pack } = await loadVisualizerEngine()
+        if (disposed || !visible) return
+        presets = pack.getPresets()
         names = Object.keys(presets)
-        // the 2.4.7 preset pack is precompiled JS, so onlyUseWASM would reject every preset
-        vis = bc.default.createVisualizer(ctx, canvas, {
+        // The preset pack is precompiled JS, so onlyUseWASM would reject every preset.
+        vis = engine.createVisualizer(ctx, canvas, {
           width: canvas.width,
           height: canvas.height,
           pixelRatio: 1,
@@ -111,21 +126,41 @@
         })
         vis.connectAudio(node)
         next(0)
-        setCycling(true)
-        const loop = () => {
-          const started = performance.now(),
-            scale = pace.scale
-          vis!.render()
-          raf = requestAnimationFrame(() => {
-            const wait = pace.frame(performance.now() - started)
-            if (pace.scale !== scale) size()
-            if (wait) rest = window.setTimeout(loop, wait)
-            else loop()
-          })
-        }
+        setCycling(cycling)
         loop()
-      })
-      .catch((e) => (error = String(e)))
+      } catch (e) {
+        if (!disposed) error = String(e)
+      } finally {
+        loading = false
+      }
+    }
+
+    function setVisible(show: boolean) {
+      if (disposed || visible === show) return
+      visible = show
+      if (!visible) {
+        cancelAnimationFrame(raf)
+        clearTimeout(rest)
+        clearInterval(cycleTimer)
+        return
+      }
+      size()
+      if (vis) {
+        scheduleCycle()
+        raf = requestAnimationFrame(loop)
+      } else if (!loading) {
+        // Paint the view before importing the engine and building shaders.
+        raf = requestAnimationFrame(() => {
+          rest = window.setTimeout(initialize)
+        })
+      }
+    }
+    const unsubscribe = window.desktop?.onWindowVisibility?.(setVisible)
+    const pageVisibility = () => setVisible(!document.hidden)
+    if (!unsubscribe) {
+      document.addEventListener('visibilitychange', pageVisibility)
+      pageVisibility()
+    }
     const ro = new ResizeObserver(size)
     ro.observe(host)
     const onfs = () => {
@@ -133,11 +168,10 @@
     }
     document.addEventListener('fullscreenchange', onfs)
     return () => {
+      setVisible(false)
       disposed = true
-      cancelAnimationFrame(raf)
-      clearTimeout(shown)
-      clearTimeout(rest)
-      clearInterval(cycleTimer)
+      unsubscribe?.()
+      document.removeEventListener('visibilitychange', pageVisibility)
       clearTimeout(nameTimer)
       ro.disconnect()
       document.removeEventListener('fullscreenchange', onfs)
