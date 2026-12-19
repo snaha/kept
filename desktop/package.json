@@ -21,6 +21,7 @@
     "pack:portable": "node scripts/package-portable.mjs",
     "dev:app": "pnpm validate && node scripts/repo-app.mjs",
     "validate": "node ../frontend/tests/validate.mjs",
+    "test:pi": "sh tests/pi/validate.sh",
     "test:integration": "node --test tests/sharing-integration.test.mjs",
     "dist:package": "pnpm prepare:build && pnpm navidrome && pnpm ffmpeg && pnpm fpcalc && pnpm models --strict && pnpm build:preload && pnpm build:frontend && electron-builder --config builder-config.json --linux --publish never && pnpm pack:portable",
     "dist:mac:package": "node scripts/check-mac-distribution.mjs && pnpm navidrome && pnpm ffmpeg && pnpm fpcalc && pnpm models --strict && pnpm build:frontend && pnpm pack:mac:dir && pnpm pack:mac && pnpm pack:portable",
