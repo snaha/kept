@@ -86,5 +86,5 @@ requires one write and no reads, including discovery counts.
 
 When a change exposes a missing contract, add that feature's detailed behavior rows
 here and link the maintained check/gap in the ledger. Historical PR-only features,
-future providers and embedding schema scaffolding are not delivered user journeys
+future providers and reserved history embeddings are not delivered user journeys
 in this map; check [integration boundaries](core-reliability.md) before changing scope.

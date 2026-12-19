@@ -156,7 +156,7 @@ Component cases below live in
 - Generic provider interfaces and unsupported saved-source guards remain integration
   boundaries. Spotify-only transport fields and unused Side component were removed.
   Review consumers/branch ancestry before removing more.
-- Embeddings/entity/schema scaffolding is intentionally retained. Scope/theme/
+- History retains observed entities and reserves metadata embeddings. Scope/theme/
   toolchain/distribution choices are discussions, not runtime test failures.
   Review dense operations for readability without arbitrary size quotas.
 - Agent fixture contract tests validate their own fixture/bridge, not actual

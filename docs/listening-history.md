@@ -20,10 +20,14 @@ Production history is not exposed through the LAN frontend server.
   matching, and return bounded pages (50 by default).
 - `music_entities`: provider-qualified track and source metadata observed during
   playback. IDs are not assumed to identify the same recording across providers.
-- `embeddings`: reserved storage for model-qualified float vectors and dimensions.
-  No model, vector index, semantic search or embedding generation is enabled yet.
-  That later step needs a model choice, metadata input, versioned embeddings,
-  background backfill and a measured search/index implementation.
+- `embeddings` reserves a vector and dimension count per scope, entity and model.
+  Each row must reference a `music_entities` record in that scope. A future
+  metadata model could backfill these rows for semantic search. The history
+  worker does not populate or query them today. History search uses FTS5.
+- `schema_version` belongs to [the history store](../desktop/music-store.js).
+  On opening music.sqlite the store inserts version 1 only if the marker table
+  is empty. This database marker is independent of the history write payload
+  version and of audio analysis methods.
 - `imports`: idempotent legacy-history migration markers.
 
 History is partitioned by the desktop Navidrome user, with a stable scope that
@@ -49,6 +53,23 @@ localStorage fallback; they do not write the desktop journal.
 Clear history removes plays, search entries and queue contexts for the active
 scope. Observed metadata and reserved embeddings are separate from listening
 history and are retained.
+
+## Audio vectors live separately
+
+The [audio analyzer](kept/b1.md) can rebuild `features.sqlite` by analyzing
+eligible audio again. Clearing the journal leaves this cache alone. Rebuilding
+features cannot recover listening events.
+
+[Feature storage](../desktop/feature-store.js) keys track rows by asset and
+album means by album anchor. Both include the method ID and method version
+in their keys. Rows contain OpenL3 embeddings and signal processing features.
+The database schema has its own SQLite `user_version`. Changing a method
+version keeps earlier results out of the current reads.
+
+[Feature consumers](../desktop/feature-source.js) request that current pair.
+`createFeatureSource` supplies album and track vectors to tools, while
+`createSoundSimilarity` looks up related albums for More like this.
+Neither needs the reserved history vectors.
 
 ## Validation
 
