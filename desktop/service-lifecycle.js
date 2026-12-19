@@ -22,7 +22,9 @@ export function artworkPolicy(platform = process.platform, read = readFileSync) 
     env: {
       // Navidrome precaches square thumbnails. Kept requests the original aspect ratio, a separate cache key.
       ND_ENABLEARTWORKPRECACHE: 'false',
-      ...(limitCoverWarming ? { ND_DEVARTWORKWORKERCONCURRENCY: '1' } : {}),
+      // A single artwork worker still competes with scans and on-demand resizes.
+      // Bound parallel Go execution across the bundled server on Pi. I/O can overlap.
+      ...(limitCoverWarming ? { ND_DEVARTWORKWORKERCONCURRENCY: '1', GOMAXPROCS: '1' } : {}),
     },
   }
 }

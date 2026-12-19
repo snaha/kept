@@ -51,6 +51,12 @@ Warming resumes on recovery, pause or playback failure. Visible tiles can still 
 Other devices and unreadable models keep Navidrome's normal worker settings
 and the six-request grid pool. Browser clients keep their own normal pool.
 
+On Pi, Kept also starts its bundled Navidrome with `GOMAXPROCS=1`. This lets
+one thread execute Go code at a time across scans, cover resizing and serving
+requests. Network and disk operations can still overlap. Imports may take
+longer. The setting is local to the server process and its descendants.
+Kept leaves the system and other platforms' Go settings alone.
+
 On Linux, Kept uses /usr/bin/nice when available to start Navidrome at nice 5
 or keep a lower existing priority. This covers initial artwork processing as
 well as scans. The server also streams audio, so it still needs CPU during playback.
