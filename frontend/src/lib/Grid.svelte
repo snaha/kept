@@ -19,7 +19,7 @@
   import ComponentStyles from './ComponentStyles.svelte'
   import noiseBackground from './noise-background.svg'
   import { Spring } from 'svelte/motion'
-  import { library, playDisplayed, setMode, type Mode, type Tile } from './library.svelte'
+  import { expectScan, library, playDisplayed, setMode, type Mode, type Tile } from './library.svelte'
   import { session } from './api.svelte'
   import CatalogSearch from './CatalogSearch.svelte'
   import { providerName, providers } from './providers.svelte'
@@ -867,6 +867,7 @@
   async function chooseMusicFolder() {
     try {
       await window.desktop!.changeFolder('add')
+      expectScan()
     } catch (error) {
       library.error = (error as Error).message
     }

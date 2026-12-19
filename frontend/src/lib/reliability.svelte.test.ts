@@ -25,6 +25,7 @@ import {
   pick,
   setMode,
   watchScan,
+  expectScan,
   requestScan,
 } from './library.svelte'
 import {
@@ -1909,6 +1910,78 @@ describe('review regressions', () => {
     await settings.unmount()
     await tick()
     expect(document.activeElement).toBe(opener)
+  })
+  it('backs off idle scan requests and wakes for folder changes, indexing, retry and completion', async () => {
+    const SECOND = 1000
+    const STARTUP_POLLS = 5
+    const IDLE = STARTUP_POLLS * SECOND
+    vi.useFakeTimers()
+    const status = (scanning: boolean, lastScan: string) => ok({ scanStatus: { scanning, count: 1, lastScan } })
+    const getScanStatus = vi.fn(async () => status(false, 'first'))
+    session.api = api({ getScanStatus })
+    const stop = watchScan()
+    try {
+      await vi.advanceTimersByTimeAsync(IDLE)
+      expect(getScanStatus).toHaveBeenCalledTimes(STARTUP_POLLS)
+      getScanStatus.mockClear()
+      await vi.advanceTimersByTimeAsync(IDLE - 1)
+      expect(getScanStatus).not.toHaveBeenCalled()
+      const revision = library.revision
+      getScanStatus.mockResolvedValueOnce(status(false, 'short'))
+      await vi.advanceTimersByTimeAsync(1)
+      expect(getScanStatus).toHaveBeenCalledOnce()
+      expect(library.revision).toBeGreaterThan(revision)
+      expectScan()
+      getScanStatus.mockResolvedValueOnce(status(false, 'short')).mockResolvedValueOnce(status(true, 'short'))
+      await vi.advanceTimersByTimeAsync(2 * SECOND)
+      expect(library.scan.scanning).toBe(true)
+      getScanStatus.mockResolvedValue(status(true, 'short'))
+      await vi.advanceTimersByTimeAsync(IDLE)
+      getScanStatus.mockRejectedValueOnce(new Error('offline'))
+      await vi.advanceTimersByTimeAsync(SECOND)
+      expect(library.scan.error).toContain('offline')
+      getScanStatus.mockResolvedValue(status(false, 'done'))
+      await vi.advanceTimersByTimeAsync(SECOND)
+      expect(library.scan.scanning).toBe(false)
+      expect(library.scan.error).toBe('')
+      getScanStatus.mockClear()
+      await vi.advanceTimersByTimeAsync(IDLE)
+      expect(getScanStatus).toHaveBeenCalledOnce()
+      stop()
+      await vi.advanceTimersByTimeAsync(IDLE)
+      expect(getScanStatus).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+      vi.useRealTimers()
+    }
+  })
+  it('checks a new idle account on the next tick and waits for a slow scan start before backing off', async () => {
+    const SECOND = 1000
+    const STARTUP = 5 * SECOND
+    const SLOW_START = 7 * SECOND
+    vi.useFakeTimers()
+    const idle = () => ok({ scanStatus: { scanning: false, count: 0, lastScan: '1' } })
+    const start = deferred<ReturnType<typeof ok>>()
+    const getScanStatus = vi.fn(async () => idle())
+    session.api = api({ getScanStatus: vi.fn(async () => idle()) })
+    const stop = watchScan()
+    try {
+      await vi.advanceTimersByTimeAsync(STARTUP)
+      session.api = api({ getScanStatus, startScan: vi.fn(() => start.promise) })
+      await vi.advanceTimersByTimeAsync(SECOND)
+      expect(getScanStatus).toHaveBeenCalledOnce()
+      const request = requestScan(false)
+      await vi.advanceTimersByTimeAsync(SLOW_START)
+      expect(library.scan.pending).toBe(true)
+      start.resolve(ok({}))
+      await request
+      getScanStatus.mockClear()
+      await vi.advanceTimersByTimeAsync(2 * SECOND)
+      expect(getScanStatus).toHaveBeenCalledTimes(2)
+    } finally {
+      stop()
+      vi.useRealTimers()
+    }
   })
   it('keeps the scan buttons owned by a pending start until a poll that began after it answers, and a failed start releases them', async () => {
     vi.useFakeTimers()
