@@ -43,6 +43,7 @@ interface Window {
     cancel(id?: string): Promise<void>
   }
   desktop?: {
+    onWindowVisibility?(listener: (visible: boolean) => void): () => void
     readonly limitCoverWarming?: boolean
     cancelDiscovery?(): Promise<void>
     discoverAlbums?(albumId: string): Promise<string[]>

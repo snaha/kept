@@ -15,6 +15,37 @@ const HTTP_SERVER_ERROR = 500
 const LINK_DEADLINE_MS = 2000
 const SPOTIFY_CLIENT_ID_LENGTH = 32
 
+test('window visibility follows minimize, restore and reload while playback timers stay active', async (t) => {
+  const { state, dispose } = await mainHarness()
+  t.after(dispose)
+  state.finishMigration()
+  await until(() => state.windows[0].url === 'app://music/', 'Library document did not load')
+  const win = state.windows[0]
+  assert.equal(win.options.webPreferences.backgroundThrottling, false)
+  const seen = []
+  let minimized = false
+  win.isMinimized = () => minimized
+  win.webContents.isDestroyed = () => false
+  win.webContents.send = (name, value) => {
+    if (name === 'desktop:visibility') seen.push(value)
+  }
+  win.webContents.emit('dom-ready')
+  win.emit('blur')
+  minimized = true
+  win.emit('minimize')
+  win.webContents.emit('dom-ready')
+  minimized = false
+  win.emit('restore')
+  win.visible = false
+  win.emit('hide')
+  win.visible = true
+  win.emit('show')
+  win.emit('closed')
+  win.webContents.emit('dom-ready')
+  win.emit('show')
+  assert.deepEqual(seen, [true, false, false, true, false, true])
+})
+
 test('the renderer’s first Spotify status waits for the profile client ID', async () => {
   const clientId = 'a'.repeat(SPOTIFY_CLIENT_ID_LENGTH)
   const { state, dispose } = await mainHarness({ spotifyClientId: clientId })

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import test from 'node:test'
+import { EventEmitter } from 'node:events'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -29,7 +30,7 @@ test('a window learns exactly the features that are on', () => {
 })
 
 // The preload as it ships: bundled, with Electron replaced by a recorder of what it exposes to the window.
-async function exposedBy(argv) {
+async function exposedBy(argv, ipc = new EventEmitter()) {
   const { outputFiles } = await build({
     entryPoints: [fileURLToPath(new URL('./preload.js', import.meta.url))],
     bundle: true,
@@ -41,7 +42,7 @@ async function exposedBy(argv) {
   const exposed = new Map()
   const electron = {
     contextBridge: { exposeInMainWorld: (name, bridge) => exposed.set(name, bridge) },
-    ipcRenderer: { invoke: async () => ({}), on() {}, removeListener() {}, send() {} },
+    ipcRenderer: Object.assign(ipc, { invoke: async () => ({}), send() {} }),
   }
   vm.runInNewContext(outputFiles[0].text, {
     require: () => electron,
@@ -52,6 +53,18 @@ async function exposedBy(argv) {
   })
   return exposed
 }
+
+test('the visualizer receives the current window visibility on mount and stops listening on disposal', async () => {
+  const ipc = new EventEmitter()
+  const desktop = (await exposedBy(['electron'], ipc)).get('desktop')
+  ipc.emit('desktop:visibility', {}, true)
+  const seen = []
+  const stop = desktop.onWindowVisibility((visible) => seen.push(visible))
+  ipc.emit('desktop:visibility', {}, false)
+  stop()
+  ipc.emit('desktop:visibility', {}, true)
+  assert.deepEqual(seen, [true, false])
+})
 
 test('the preload forwards the cover warming limit independently of provider bridges', async () => {
   for (const limitCoverWarming of [false, true]) {
