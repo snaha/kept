@@ -43,6 +43,7 @@ interface Window {
     cancel(id?: string): Promise<void>
   }
   desktop?: {
+    readonly limitCoverWarming?: boolean
     cancelDiscovery?(): Promise<void>
     discoverAlbums?(albumId: string): Promise<string[]>
     status: () => Promise<DesktopStatus>

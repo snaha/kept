@@ -1,9 +1,31 @@
 import { spawn } from 'node:child_process'
-import { accessSync, constants } from 'node:fs'
+import { accessSync, constants, readFileSync } from 'node:fs'
 import { getPriority } from 'node:os'
 
 const NICE = '/usr/bin/nice'
 const SERVER_PRIORITY = 5
+
+// Check the board, not the CPU architecture. Other ARM machines keep normal concurrency.
+function isRaspberryPi(platform, read) {
+  if (platform !== 'linux') return false
+  try {
+    return /^Raspberry Pi\b/.test(read('/proc/device-tree/model', 'utf8'))
+  } catch {
+    return false
+  }
+}
+
+export function artworkPolicy(platform = process.platform, read = readFileSync) {
+  const limitCoverWarming = isRaspberryPi(platform, read)
+  return {
+    limitCoverWarming,
+    env: {
+      // Navidrome precaches square thumbnails. Kept requests the original aspect ratio, a separate cache key.
+      ND_ENABLEARTWORKPRECACHE: 'false',
+      ...(limitCoverWarming ? { ND_DEVARTWORKWORKERCONCURRENCY: '1' } : {}),
+    },
+  }
+}
 
 // Apply the priority before Go starts its worker threads. nice execs the server
 // in place, so the child we stop on retry still owns the listening socket.

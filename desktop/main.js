@@ -16,6 +16,7 @@ import {
 import { MusicDatabase } from './music-database.js'
 import { attachControl } from './control-relay.js'
 import {
+  artworkPolicy,
   closeFrontend,
   isMusicDocument,
   listenFrontend,
@@ -126,7 +127,8 @@ const build = readJSON(path.join(here, 'build-info.json'), {
   runUrl: '',
 })
 app.setName(build.channel === 'preview' ? 'Kept Preview' : 'Kept')
-const trialFeatures = {}
+const artwork = artworkPolicy()
+const trialFeatures = { limitCoverWarming: artwork.limitCoverWarming }
 const PROVIDER_SHUTDOWN_MS = 2000
 const providers = []
 let adapters = new Map()
@@ -957,6 +959,7 @@ app
               ND_DEVAUTOCREATEADMINPASSWORD: st.password,
               ND_ENABLEINSIGHTSCOLLECTOR: 'false',
               ...OFFLINE_ENV,
+              ...artwork.env,
               ND_SCANNER_SCHEDULE: '1h',
               ND_SCANNER_FOLLOWSYMLINKS: 'true',
               ND_SUBSONIC_DEFAULTREPORTREALPATH: 'true',

@@ -9,6 +9,7 @@ services:
     environment:
       ND_SCANSCHEDULE: 1h
       ND_LOGLEVEL: info
+      ND_ENABLEARTWORKPRECACHE: "false"
       ND_SESSIONTIMEOUT: 24h
     volumes:
       - ./data:/data

@@ -38,6 +38,17 @@ Create a new fresh profile from Settings instead of deleting an existing databas
 
 ## Playback on Raspberry Pi
 
+Kept disables Navidrome's square artwork precache on all platforms. The grid
+requests original-aspect thumbnails, which use a separate cache entry.
+On-demand resizing and caching stay enabled.
+
+On Linux, a Raspberry Pi model in `/proc/device-tree/model` selects one local
+artwork worker in bundled Navidrome and one background cover request in the
+desktop grid. During a local audio stall the current request can finish.
+Warming resumes on recovery, pause or playback failure. Visible tiles can still load.
+Other devices and unreadable models keep Navidrome's normal worker settings
+and the six-request grid pool. Browser clients keep their own normal pool.
+
 On Linux, Kept uses /usr/bin/nice when available to start Navidrome at nice 5
 or keep a lower existing priority. This covers initial artwork processing as
 well as scans. The server also streams audio, so it still needs CPU during playback.

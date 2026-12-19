@@ -103,6 +103,7 @@ test('frontend contains malformed paths and file errors without stopping the des
       'the phone can reach the shared library on the home network',
     )
     const { env } = state.children[0].options
+    assert.equal(env.ND_ENABLEARTWORKPRECACHE, 'false')
     assert.equal(env.ND_ENABLEEXTERNALSERVICES, 'false', 'the bundled server never calls out')
     for (const key of [
       'ND_LASTFM_ENABLED',
