@@ -536,12 +536,15 @@
   const visibleTiles = $derived(shown.slice(firstRow * effectiveCols, lastRow * effectiveCols))
   // Covers near the viewport load at once; the rest get their src only once warmed into the cache,
   // nearest to the current scroll position first, so a fling meets loaded images instead of a queue.
-  const NEAR_VIEWPORTS = 1,
-    WARM_PARALLEL = 6
+  const NEAR_VIEWPORTS = 1
+  const WARM_PARALLEL = 6
+  const limited = window.desktop?.limitCoverWarming
+  const warmLimit = limited ? 1 : WARM_PARALLEL
+  const warmingPaused = $derived(limited && player.audioWaiting)
   const centerRow = $derived((scrollTop - filterHeight + viewportHeight / 2) / rowStep)
   const near = (index: number) =>
     index < 0 || Math.abs(Math.floor(index / effectiveCols) - centerRow) <= (NEAR_VIEWPORTS * viewportHeight) / rowStep
-  // One pool of WARM_PARALLEL loads outlives list changes: a new list only replaces the queue, a load already in flight
+  // One pool of background loads outlives list changes: a new list only replaces the queue, a load already in flight
   // finishes and counts for every list (a cover is the same cover), and no URL is loaded twice. Unmount releases them:
   // clearing src drops the reference, Chromium still finishes the request
   const warmed = new SvelteSet<string>(),
@@ -581,7 +584,7 @@
     return queue.splice(best, 1)[0].u
   }
   async function warmer() {
-    while (queue.length && !disposed) {
+    while (queue.length && !disposed && !warmingPaused) {
       const u = nearest()
       if (!u || warmed.has(u) || loading.has(u)) continue
       await preload(u)
@@ -589,16 +592,23 @@
     }
     workers--
   }
-  function warmCovers(tiles: Tile[]) {
-    queue = tiles.flatMap((t, i) => (t.cover && !warmed.has(t.cover) ? [{ i, u: t.cover }] : []))
-    while (workers < WARM_PARALLEL && queue.length) {
+  function startWarmers() {
+    if (warmingPaused) return
+    while (workers < warmLimit && queue.length) {
       workers++
       void warmer()
     }
   }
   $effect(() => {
     const tiles = browseLayout === 'grid' ? shown : []
-    untrack(() => warmCovers(tiles))
+    untrack(() => {
+      queue = tiles.flatMap((t, i) => (t.cover && !warmed.has(t.cover) ? [{ i, u: t.cover }] : []))
+      startWarmers()
+    })
+  })
+  // Finish an in-flight image during a stall. Resume from the latest list and scroll position.
+  $effect(() => {
+    if (limited && !warmingPaused) untrack(startWarmers)
   })
   onDestroy(() => {
     disposed = true

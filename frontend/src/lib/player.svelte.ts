@@ -33,6 +33,7 @@ export const player = $state({
   index: -1,
   blockedIndex: -1,
   playing: false,
+  audioWaiting: false,
   pending: false,
   collectionOperations: [] as { id: string; kind: 'play' | 'add'; collectionId: string }[],
   get requesting() {
@@ -897,6 +898,8 @@ export function initPlayback() {
     }
   })
   listen('error', () => {
+    // A fatal media error can end an underrun without a pause or playing event.
+    player.audioWaiting = false
     if (controller.active === 'local')
       fail(new Error('Local audio could not be loaded. Check the file and retry or skip.'))
   })
@@ -909,7 +912,22 @@ export function initPlayback() {
   listen('play', syncPlaying)
   // Background work on the desktop yields to this element.
   const jobsBridge = window.musicJobs
-  if (jobsBridge) watchPlaybackActivity(audio, (report) => jobsBridge.reportPlayback(report), playbackListeners.signal)
+  const limitCoverWarming = window.desktop?.limitCoverWarming
+  if (jobsBridge || limitCoverWarming) {
+    watchPlaybackActivity(
+      audio,
+      (report) => {
+        if (limitCoverWarming) {
+          // A network stall with buffered audio may never fire another playing event.
+          // Check every stall because state reports deduplicate consecutive waits.
+          if (report.kind === 'stall') player.audioWaiting = audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA
+          if (report.kind === 'state' && !report.waiting) player.audioWaiting = false
+        }
+        jobsBridge?.reportPlayback(report)
+      },
+      playbackListeners.signal,
+    )
+  }
 
   initMediaSession()
 }

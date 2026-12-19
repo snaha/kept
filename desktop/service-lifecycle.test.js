@@ -5,7 +5,13 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { build } from 'esbuild'
-import { closeFrontend, isMusicDocument, listenFrontend, musicServerCommand } from './service-lifecycle.js'
+import {
+  artworkPolicy,
+  closeFrontend,
+  isMusicDocument,
+  listenFrontend,
+  musicServerCommand,
+} from './service-lifecycle.js'
 import { MusicDatabase } from './music-database.js'
 
 test('trusted music document permits in-document navigation and rejects other origins and paths', () => {
@@ -142,4 +148,29 @@ test('Linux server launch offsets inherited priority and keeps a direct fallback
     [binary, []],
   )
   assert.equal(access.mock.callCount(), 0)
+})
+
+test('skip square precaching everywhere and limit acquisition only on a Raspberry Pi', () => {
+  const ordinary = { limitCoverWarming: false, env: { ND_ENABLEARTWORKPRECACHE: 'false' } }
+  const pi = test.mock.fn((file, encoding) => {
+    assert.equal(file, '/proc/device-tree/model')
+    assert.equal(encoding, 'utf8')
+    return 'Raspberry Pi 4 Model B Rev 1.4\0'
+  })
+  for (const platform of ['darwin', 'win32']) assert.deepEqual(artworkPolicy(platform, pi), ordinary)
+  assert.equal(pi.mock.callCount(), 0)
+  assert.deepEqual(artworkPolicy('linux', pi), {
+    limitCoverWarming: true,
+    env: { ...ordinary.env, ND_DEVARTWORKWORKERCONCURRENCY: '1' },
+  })
+  assert.deepEqual(
+    artworkPolicy('linux', () => 'Other ARM board'),
+    ordinary,
+  )
+  assert.deepEqual(
+    artworkPolicy('linux', () => {
+      throw new Error('device tree unavailable')
+    }),
+    ordinary,
+  )
 })

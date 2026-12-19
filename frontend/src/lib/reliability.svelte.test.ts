@@ -48,6 +48,7 @@ import {
   moveQueue,
   enqueue,
   disposePlayback,
+  initPlayback,
   beginCollectionOperation,
 } from './player.svelte'
 import { readJsonPreference, writePreference, retryPreferences, subscribePreferences } from './preferences'
@@ -1484,11 +1485,11 @@ describe('review regressions', () => {
       }
     },
   )
-  it('mounts a bounded window of a large library and warms covers through one deduplicated pool', async () => {
+  function coverFixture() {
     class TestImage extends EventTarget {
       static started: TestImage[] = []
-      onload: (() => void) | null = null
-      onerror: (() => void) | null = null
+      onload?: () => void
+      onerror?: () => void
       #src = ''
       get src() {
         return this.#src
@@ -1507,6 +1508,62 @@ describe('review regressions', () => {
         title: `Album ${i}`,
         cover: `/cover-${i}.png`,
       }))
+    return { TestImage, many }
+  }
+  it.each(['pause', 'error'])('on a Pi, one cover warmer yields during underruns and resumes after %s', async (end) => {
+    const { TestImage, many } = coverFixture()
+    const COUNT = 240
+    const outputs: PlaybackAudio[] = []
+    class PlaybackAudio extends TestAudio {
+      readyState: number = HTMLMediaElement.HAVE_FUTURE_DATA
+      constructor() {
+        super()
+        outputs.push(this)
+      }
+    }
+    vi.stubGlobal('desktop', { limitCoverWarming: true })
+    vi.stubGlobal('Audio', PlaybackAudio)
+    initPlayback()
+    const audio = outputs[0]
+    await audio.play()
+    const view = render(Grid, { tiles: many(COUNT), onpick: () => {}, hidden: false })
+    await tick()
+    expect(TestImage.started).toHaveLength(1)
+    // A buffered network stall can be followed by a real underrun without a new playing event.
+    audio.dispatchEvent(new Event('stalled'))
+    TestImage.started[0].onload!()
+    await tick()
+    expect(TestImage.started).toHaveLength(2)
+    audio.readyState = HTMLMediaElement.HAVE_CURRENT_DATA
+    audio.dispatchEvent(new Event('waiting'))
+    TestImage.started[1].onload!()
+    await tick()
+    expect(TestImage.started).toHaveLength(2)
+    const replacement = many(COUNT).map((item) => ({ ...item, cover: '/new' + item.cover }))
+    await view.rerender({ tiles: replacement })
+    await tick()
+    expect(TestImage.started).toHaveLength(2)
+    expect(document.querySelector<HTMLImageElement>('.tile img')?.src).toContain('/new/cover-')
+    audio.readyState = HTMLMediaElement.HAVE_FUTURE_DATA
+    audio.dispatchEvent(new Event('playing'))
+    await tick()
+    const AFTER_RECOVERY = 3
+    expect(TestImage.started).toHaveLength(AFTER_RECOVERY)
+    expect(TestImage.started[2].src).toContain('/new/cover-')
+    audio.readyState = HTMLMediaElement.HAVE_CURRENT_DATA
+    audio.dispatchEvent(new Event('stalled'))
+    TestImage.started[2].onerror!()
+    await tick()
+    expect(TestImage.started).toHaveLength(AFTER_RECOVERY)
+    if (end === 'pause') audio.pause()
+    else audio.dispatchEvent(new Event('error'))
+    await tick()
+    expect(TestImage.started).toHaveLength(AFTER_RECOVERY + 1)
+    await view.unmount()
+    expect(TestImage.started.at(-1)?.src).toBe('')
+  })
+  it('mounts a bounded window of a large library and warms covers through one deduplicated pool', async () => {
+    const { TestImage, many } = coverFixture()
     const view = render(Grid, { tiles: many(5000), onpick: () => {}, hidden: false })
     await tick()
     expect(document.querySelectorAll('.tile-wrap').length).toBeGreaterThan(0)

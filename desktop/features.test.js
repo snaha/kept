@@ -53,6 +53,14 @@ async function exposedBy(argv) {
   return exposed
 }
 
+test('the preload forwards the cover warming limit independently of provider bridges', async () => {
+  for (const limitCoverWarming of [false, true]) {
+    const bridges = await exposedBy(['electron', featureArgument({ limitCoverWarming })])
+    assert.equal(bridges.get('desktop').limitCoverWarming, limitCoverWarming)
+    assert.equal(bridges.has('musicProviders'), false)
+  }
+})
+
 test('the preload gives the window a Spotify bridge only when the main process says Spotify is on', async () => {
   const off = await exposedBy(['electron', featureArgument({ spotify: false })])
   assert.equal(off.has('musicSpotify'), false)

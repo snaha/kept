@@ -1,12 +1,14 @@
 // Credentials and startup state are read after the selected profile is ready.
 import { contextBridge, ipcRenderer } from 'electron'
 import { featuresFromArgv } from './feature-argument.js'
+const features = featuresFromArgv(process.argv)
 const desktopCall = async (name, ...args) => {
   const reply = await ipcRenderer.invoke(`desktop:${name}`, ...args)
   if (reply.error) throw new Error(reply.error)
   return reply.value
 }
 contextBridge.exposeInMainWorld('desktop', {
+  limitCoverWarming: features.has('limitCoverWarming'),
   cancelDiscovery: () => desktopCall('cancel-discovery'),
   discoverAlbums: (albumId) => desktopCall('discover-albums', albumId),
   status: () => desktopCall('status'),
@@ -189,7 +191,6 @@ function providerBridge(channel) {
   }
 }
 
-const features = featuresFromArgv(process.argv)
 if (features.has('spotify')) contextBridge.exposeInMainWorld('musicSpotify', providerBridge('spotify'))
 const channels = [...features].filter((key) => key.startsWith('provider-'))
 if (channels.length)
