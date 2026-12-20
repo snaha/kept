@@ -1137,6 +1137,25 @@ describe('review regressions', () => {
     expect(document.querySelector('.song-row')).toBeTruthy()
     expect(document.activeElement).toBe(original)
   })
+  it('shows the Spotify retry deadline beside album matches and disables a premature retry', async () => {
+    const previous = { connected: spotify.connected, account: spotify.account }
+    const retryAfterMs = 60_000
+    try {
+      Object.assign(spotify, { connected: true, account: 'fixture' })
+      vi.stubGlobal('musicProviders', { spotify: { search: async () => ({ retryAfterMs }) } })
+      render(Grid, { tiles: [tile], onpick: pick, hidden: false })
+      const search = document.querySelector<HTMLInputElement>('[aria-label="Search library"]')!
+      search.value = 'Album'
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+      await vi.waitFor(() =>
+        expect(document.querySelector('.search-error')?.textContent).toMatch(/Spotify live search paused.*Retry after/),
+      )
+      expect(document.querySelector<HTMLButtonElement>('.search-error button')?.disabled).toBe(true)
+      expect(document.querySelector('[data-collection-id]')).toBeTruthy()
+    } finally {
+      Object.assign(spotify, previous)
+    }
+  })
   it('retries a failed inline song search without losing the matching album', async () => {
     const search3 = vi
       .fn()

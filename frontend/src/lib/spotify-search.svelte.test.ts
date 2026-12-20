@@ -215,3 +215,20 @@ test('offline live search explains why there are no results', async () => {
   await expect.element(ui.getByText(/Offline. Showing loaded library tracks/)).toBeVisible()
   expect(search).not.toHaveBeenCalled()
 })
+
+test('a provider cooldown survives edits and enables retry when its deadline expires', async () => {
+  const delay = 2 * SEARCH_SETTLED_MS
+  search.mockResolvedValueOnce({ retryAfterMs: delay })
+  startCatalogSearch('moon', 'spotify')
+  const results = renderSearch()
+  const retry = results.getByRole('button', { name: 'Retry search' })
+  await expect.element(results.getByRole('alert')).toHaveTextContent(/Spotify live search paused.*Retry after/)
+  await expect.element(retry).toBeDisabled()
+  startCatalogSearch('moon song', 'spotify')
+  await settle()
+  expect(search).toHaveBeenCalledTimes(1)
+  await expect.element(retry).toBeEnabled()
+  await retry.click()
+  await vi.waitFor(() => expect(search).toHaveBeenLastCalledWith('moon song', undefined))
+  await expect.element(results.getByRole('alert')).not.toBeInTheDocument()
+})

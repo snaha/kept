@@ -585,8 +585,9 @@
     searching && !view.collections.length && (!searchTracks.length || previewKey === searchKey),
   )
   const failedProviders = $derived(catalogSearch.providerResults.filter((result) => result.error))
+  const localFailure = $derived(Object.keys(catalogSearch.errors).length > 0)
   function retrySearch() {
-    if (Object.keys(catalogSearch.errors).length) startCatalogSearch(catalogSearch.query, catalogSearch.source)
+    if (localFailure) startCatalogSearch(catalogSearch.query, catalogSearch.source)
     for (const result of failedProviders) result.retry()
   }
   const showingCatalog = $derived(extended || inlineResults)
@@ -1313,10 +1314,16 @@
         </button>
       </div>
     {/if}
-    {#if searching && !showingCatalog && (Object.keys(catalogSearch.errors).length || failedProviders.length)}
+    {#if searching && !showingCatalog && (localFailure || failedProviders.length)}
       <div class="matches search-error" role="alert">
-        <span>Some results couldn’t load.</span>
-        <button onclick={retrySearch}>Retry search</button>
+        <span>
+          {localFailure ? 'Some library results couldn’t load. ' : ''}{failedProviders
+            .map((result) => result.failure)
+            .join(' ')}
+        </span>
+        <button disabled={!localFailure && failedProviders.every((result) => result.cooling)} onclick={retrySearch}>
+          Retry search
+        </button>
       </div>
     {/if}
     {#if toolbar.mode !== 'library'}

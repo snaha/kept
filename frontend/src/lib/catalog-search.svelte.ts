@@ -84,13 +84,35 @@ const trackMatches = (track: Track, words: string[]) =>
 
 // Query, retry and cancellation belong to one provider. A local scan or another
 // provider's response must never spend this provider's quota again.
+const LIMITED_SEARCH = 'Live search was rate limited. You can retry now.'
 const SEARCH_DELAY_MS = 400
 class ProviderSearch {
   live = $state.raw<Track[]>([])
   loading = $state(false)
   error = $state('')
   skipped = $state('')
-  cooling = $state(false)
+  private retryAt = $state(0)
+  private limitedAccount = ''
+  get cooling() {
+    return this.retryAt > 0 && this.limitedAccount === this.provider.state.account
+  }
+  get failure() {
+    const name = this.provider.state.info.name
+    if (!this.cooling) return name + ' could not be searched: ' + this.error
+    const time = new Date(this.retryAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' })
+    return name + ' live search paused. Showing available results. Retry after ' + time + '.'
+  }
+  private updateDeadline = () => {
+    clearTimeout(this.cooldown)
+    const remaining = this.retryAt - Date.now()
+    if (remaining > 0) this.cooldown = setTimeout(this.updateDeadline, Math.min(remaining, MAX_TIMER_MS))
+    else this.retryAt = 0
+  }
+  dispose() {
+    this.stop()
+    clearTimeout(this.cooldown)
+    this.retryAt = 0
+  }
   next = $state<number>()
   key = ''
   account = $state('')
@@ -118,8 +140,6 @@ class ProviderSearch {
   stop() {
     this.owner++
     clearTimeout(this.timer)
-    clearTimeout(this.cooldown)
-    this.cooling = false
     this.key = ''
     this.loading = false
     this.error = ''
@@ -130,6 +150,10 @@ class ProviderSearch {
 
   run(query: string, words: string[], retry = false) {
     const { state, source, bridge } = this.provider
+    if (!state.connected || state.signingOut || this.limitedAccount !== state.account) {
+      this.dispose()
+      this.limitedAccount = state.account
+    }
     if (!bridge() || !words.length || !state.connected || state.signingOut) return this.stop()
     const key = JSON.stringify([state.account, query])
     if (!includes(source)) {
@@ -155,6 +179,10 @@ class ProviderSearch {
     this.live = previous
     this.key = key
     this.account = state.account
+    if (this.cooling) {
+      this.error = LIMITED_SEARCH
+      return
+    }
     this.loading = true
     this.timer = setTimeout(() => void this.fetchPage(query), SEARCH_DELAY_MS)
   }
@@ -171,14 +199,10 @@ class ProviderSearch {
       const result = await api.search(query, offset)
       if (!current()) return
       if ('retryAfterMs' in result) {
-        this.cooling = true
-        this.cooldown = setTimeout(
-          () => {
-            if (current()) this.cooling = false
-          },
-          Math.min(result.retryAfterMs, MAX_TIMER_MS),
-        )
-        throw new Error('Search is temporarily rate limited.')
+        this.retryAt = Date.now() + result.retryAfterMs
+        this.updateDeadline()
+        this.error = LIMITED_SEARCH
+        return
       }
       const page = merge([], result.tracks.map(toTrack))
       this.live = offset === undefined ? reconcile(this.live, page) : merge(this.live, page)
@@ -410,7 +434,7 @@ export function moreCatalogSearch() {
 export function disposeCatalogSearch() {
   generation++
   clearTimeout(timer)
-  stopProviderSearch()
+  for (const search of searches) search.dispose()
   catalogSearch.loading = false
   localSearch = undefined
   playlistApi = undefined

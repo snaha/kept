@@ -184,7 +184,7 @@
       <p class="search-status">{result.provider.state.info.name} · {result.skipped}</p>
     {/if}
     {#if result.error}<p class="notice" role="alert">
-        {result.provider.state.info.name} could not be searched: {result.error}
+        {result.failure}
         <button disabled={result.cooling} onclick={() => result.retry()}>Retry search</button>
       </p>{/if}
   {/each}
