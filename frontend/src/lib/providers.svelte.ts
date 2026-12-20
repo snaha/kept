@@ -437,15 +437,20 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     const available = visibleTiles.filter((tile) => tile.available && tile.kind !== 'artist')
     const targets = available.filter((tile) => !lists.has(tile.id))
     const candidates = targets.length ? targets : available
-    const ordered = [...candidates.filter((tile) => !tile.revision), ...candidates.filter((tile) => tile.revision)]
+    // Durable lists first so a short-lived list cannot monopolize every batch.
+    const ordered = [...candidates.filter((tile) => tile.revision), ...candidates.filter((tile) => !tile.revision)]
     let total = 0
     let remaining = MAX_INDEX_PAGES
     try {
       for (const tile of ordered.slice(0, owner.maxLists)) {
+        if (remaining <= 0) break
         const songs: Song[] = []
         let offset = 0
+        let pages = 0
         do {
-          if (!remaining--) throw new Error('Reached the background page limit. Open a collection to load its tracks.')
+          // Finish the last collection in a batch without publishing partial lists.
+          if (++pages > MAX_INDEX_PAGES) throw new Error('Open this large collection directly to load its tracks.')
+          remaining--
           await new Promise<void>((resolve) => setTimeout(resolve, INDEX_PAGE_DELAY_MS))
           if (!current()) return
           if (tile.kind === 'artist') break

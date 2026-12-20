@@ -8,8 +8,10 @@ type Payload = { pages: Listing; visibility?: string } | { songs: Song[]; revisi
 type RecentKey = [source: string, saved: number, account: string, expires: number, count: number, version: string]
 type Entry = Payload & { source: ProviderSource; account: string; saved: number; expires: number }
 const STORE = 'metadata'
-const MAX_LISTS = 40
-const MAX_TRACKS = 5000
+// Shared by collection browsing and the searchable library. A loading batch
+// is a network budget, independent of how much completed work we retain.
+const MAX_LISTS = 2_000
+const MAX_TRACKS = 50_000
 const SESSION_MS = 600_000
 const NEVER = Number.MAX_SAFE_INTEGER
 const deadline = (saved: number, limit?: Retention) => (limit === 'persistent' ? NEVER : saved + (limit ?? 0))

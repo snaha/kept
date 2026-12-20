@@ -116,7 +116,7 @@
         <SettingRow
           label="Library search"
           state={provider.coverage.loaded + ' of ' + provider.coverage.total + ' collections loaded'}
-          help="Loaded tracks are searchable until their cache expires. Loading stops when this window is hidden."
+          help="Load tracks in batches until all collections are searchable. Tracks expire according to the provider’s cache policy. Hiding this window stops loading."
         >
           {#snippet control()}
             <Button

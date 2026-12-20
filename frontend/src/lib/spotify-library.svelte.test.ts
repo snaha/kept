@@ -462,3 +462,34 @@ test('manual indexing publishes only complete pages and revokes coverage on canc
     vi.unstubAllGlobals()
   }
 })
+
+const LARGE_LIBRARY_SIZE = 520
+const TRACKS_PER_ALBUM = 10
+const LARGE_LIBRARY_TIMEOUT_MS = 30_000
+test(
+  'a large versioned library retains early and recent tracks across cache instances',
+  async () => {
+    const account = 'fixture-large'
+    const cache = providerCache('spotify', account, info.cache)
+    const restored = new Map<string, number>()
+    try {
+      for (let i = 0; i < LARGE_LIBRARY_SIZE; i++) {
+        const tile = { ...album, id: album.id + i, revision: 'v1', count: TRACKS_PER_ALBUM }
+        await cache.save(
+          tile,
+          Array.from({ length: TRACKS_PER_ALBUM }, (_, n) => ({ ...song, id: tile.id + '-' + n })),
+        )
+      }
+      const reopened = providerCache('spotify', account, info.cache, [], (id, list) => {
+        if (list) restored.set(id, list.songs.length)
+      })
+      await reopened.hydrate()
+      expect(restored.size).toBe(LARGE_LIBRARY_SIZE)
+      expect(restored.get(album.id + 0)).toBe(TRACKS_PER_ALBUM)
+      expect(restored.get(album.id + (LARGE_LIBRARY_SIZE - 1))).toBe(TRACKS_PER_ALBUM)
+    } finally {
+      await forgetCollections('spotify')
+    }
+  },
+  LARGE_LIBRARY_TIMEOUT_MS,
+)

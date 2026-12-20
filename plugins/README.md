@@ -117,7 +117,7 @@ const capabilities = {
 
 - Kept restores the last successful listing for the same profile, plugin and account. It checks for changes on startup, manual refresh and optionally at the configured interval (minimum one minute while visible and online). Sign-out and removal clear the cache. Expired entries are ignored and pruned on startup and periodically.
 - A collection page can return an opaque `validator`. On the next request for that kind and offset, Kept supplies it to the plugin. Return `{ unchanged: true }` only if the entire page including pagination is still valid. Otherwise return the complete replacement page. A failed sync retains the previous complete listing.
-- Supply a collection `revision` that changes on track edits, including reorders. Completed versioned lists persist within the policy limits, up to 40 lists and 5,000 tracks per provider. Unversioned lists share a separate in-memory budget of the same size until refresh or ten minutes, whichever comes first, subject to the provider limit.
+- Supply a collection `revision` that changes on track edits, including reorders. Completed versioned lists persist within the policy limits, up to 2,000 lists and 50,000 tracks per provider. Unversioned lists share a separate in-memory budget of the same size until refresh or ten minutes, whichever comes first, subject to the provider limit.
 - `maxSyncPages` opts into refreshing previously opened lists whose revisions changed. Kept fetches at most that many track pages per sync (hard cap ten). Larger lists reload on demand. Omit it to invalidate changed lists without fetching tracks. A partial list never enters the cache.
 
 ## Check a contribution
