@@ -493,3 +493,31 @@ test(
   },
   LARGE_LIBRARY_TIMEOUT_MS,
 )
+
+test('a long listing cooldown releases refresh controls and retains track loading', async () => {
+  const account = 'fixture-listing-delay'
+  const status = { info, connected: true, account, deviceId: '', deviceName: '', clientId: '', error: '' }
+  let limited = false
+  const listing = { ...album, revision: 'v1' }
+  const page = vi.fn(async ({ kind }: { kind: string }) => {
+    if (kind === 'album') return { tracks: [song] }
+    if (limited) return { retryAfterMs: interval }
+    return { collections: kind === 'albums' ? [listing] : [] }
+  })
+  vi.stubGlobal('musicProviders', { spotify: { status: async () => status, library: page, onChange: () => () => {} } })
+  const dispose = initSpotify(mountCollections)
+  try {
+    await vi.waitFor(() => expect(spotify.account === account && !spotify.refreshing).toBe(true))
+    limited = true
+    await refreshSpotifyLibrary()
+    expect(spotify.refreshing).toBe(false)
+    expect(spotify.libraryError).toContain('library refresh. Retry after')
+    expect(spotifyProvider.coverage).toEqual({ loaded: 0, total: 1 })
+    await spotifyProvider.indexLibrary()
+    expect(spotifyProvider.coverage).toEqual({ loaded: 1, total: 1 })
+  } finally {
+    dispose()
+    await forgetCollections('spotify')
+    vi.unstubAllGlobals()
+  }
+})

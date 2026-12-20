@@ -57,6 +57,7 @@ async function bounded<T>(read: Promise<T> | undefined) {
 
 const TRACE_LIMIT = 50
 const CHECK_OWNER_MS = 1000
+const MAX_LIBRARY_WAIT_MS = 15_000
 type LibraryPage = {
   unchanged?: boolean
   validator?: string
@@ -130,12 +131,17 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
   async function readPage(request: LibraryRequest, current: () => boolean, wait = true) {
     const bridge = bridgeFor()
     if (!bridge?.library) return
+    const deadline = Date.now() + MAX_LIBRARY_WAIT_MS
     while (current()) {
       const page = await bridge.library(request)
       if (!current()) return
       if (!page.retryAfterMs) return page
-      if (!wait) throw new Error(`${state.info.name} is rate-limiting requests. Try again later.`)
       const until = Date.now() + Math.max(CHECK_OWNER_MS, page.retryAfterMs)
+      if (!wait || until > deadline) {
+        const when = new Date(until).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' })
+        const action = request.kind === 'albums' || request.kind === 'playlists' ? 'library refresh' : 'track loading'
+        throw new Error(`${state.info.name} is rate-limiting ${action}. Retry after ${when}.`)
+      }
       while (current() && Date.now() < until) {
         await new Promise<void>((resolve) => {
           const wake = () => {
