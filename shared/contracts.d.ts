@@ -9,6 +9,9 @@ export type ListeningContext = {
 }
 export type HistoryEntry = { id: string; context: ListeningContext; index: number; cursor: number; playedAt: number }
 export type DesktopProfile = { name: string; label: string; directory: string; existing: boolean; portable: boolean }
+export const APP_ICONS: Readonly<Record<string, string>>
+export function appIconPath(id: string): string
+export function isAppIcon(id: unknown): id is string
 export type DesktopStatus = {
   phase: 'setup' | 'starting' | 'ready' | 'error'
   error: string
@@ -18,6 +21,7 @@ export type DesktopStatus = {
   username: string
   password: string
   frame: boolean
+  appIcon?: string
   share?: { webPort: number; port: number; password: string; controlSecret?: string }
   build: {
     dirty?: boolean

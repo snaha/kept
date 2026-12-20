@@ -64,6 +64,7 @@ interface Window {
     onChange: (callback: (status: DesktopStatus) => void) => () => void
     lanIp: () => Promise<string>
     lanShare?: () => Promise<import('./lib/lan-catalog').LanShare | undefined>
+    setIcon?(id: string): Promise<void>
     setFrame: (on: boolean) => Promise<void> // reopens the window with or without it
   }
 }

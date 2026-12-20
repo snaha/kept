@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+<title>Bookmark</title>
+<defs>
+<linearGradient id="coal" x2="0.35" y2="1"><stop offset="0.000" stop-color="#424144"/><stop offset="0.333" stop-color="#1c1b1f"/><stop offset="0.667" stop-color="#09090b"/><stop offset="1.000" stop-color="#18171a"/></linearGradient>
+<linearGradient id="rim" x2="0.6" y2="1"><stop offset="0.000" stop-color="#fafafa"/><stop offset="0.250" stop-color="#676569"/><stop offset="0.500" stop-color="#252429"/><stop offset="0.750" stop-color="#101013"/><stop offset="1.000" stop-color="#5b595e"/></linearGradient>
+<linearGradient id="milk" x2="0.45" y2="1"><stop offset="0.000" stop-color="#ffffff"/><stop offset="0.333" stop-color="#f7f6f1"/><stop offset="0.667" stop-color="#d8d6d3"/><stop offset="1.000" stop-color="#b6b5b8"/></linearGradient>
+<linearGradient id="edge" x2="0.6" y2="1"><stop offset="0.000" stop-color="#ffffff"/><stop offset="0.250" stop-color="#ffffff"/><stop offset="0.500" stop-color="#77757a"/><stop offset="0.750" stop-color="#47464d"/><stop offset="1.000" stop-color="#d7d5d9"/></linearGradient>
+</defs>
+<path d="M128 5 C183 5 211 5 231 25 S251 73 251 128 S251 211 231 231 S183 251 128 251 S45 251 25 231 S5 183 5 128 S5 45 25 25 S73 5 128 5Z" fill="url(#coal)" stroke="url(#rim)" stroke-width="2" opacity="1"/>
+<path d="M73 40H183Q194 40 194 51V212Q194 221 185 216L128 180L71 216Q62 221 62 212V51Q62 40 73 40Z" fill="url(#milk)" stroke="url(#edge)" stroke-width="2" opacity="1"/>
+<rect x="82" y="98.0" width="12" height="28" rx="6" fill="#141316" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="102" y="83.5" width="12" height="57" rx="6" fill="#141316" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="122" y="67.5" width="12" height="89" rx="6" fill="#141316" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="142" y="90.0" width="12" height="44" rx="6" fill="#141316" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="162" y="100.5" width="12" height="23" rx="6" fill="#141316" stroke="none" stroke-width="1" opacity="1"/>
+</svg>

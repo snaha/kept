@@ -1,11 +1,12 @@
 import { albumDiscovery } from './musicbrainz.js'
-import { validateDesktopRequest, validateHistoryEnvelope } from '../shared/contracts.js'
+import { appIconPath, isAppIcon, validateDesktopRequest, validateHistoryEnvelope } from '../shared/contracts.js'
 import {
   app,
   BrowserWindow,
   dialog,
   ipcMain,
   Menu,
+  nativeImage,
   net,
   protocol,
   safeStorage,
@@ -337,6 +338,16 @@ function shareAddresses() {
   const ip = lanIp()
   return { origin: new URL(`http://${ip}:${st.webPort}`).origin, server: new URL(`http://${ip}:${st.port}`).origin }
 }
+// The displayed icon can differ from the saved choice if an asset is missing at launch.
+let activeIcon = 'default'
+function applyIcon(id) {
+  const root = devServer ? path.resolve(here, '..', 'frontend', 'public') : dist
+  const image = nativeImage.createFromPath(path.join(root, appIconPath(id)))
+  if (image.isEmpty()) throw new Error('The app icon could not be loaded.')
+  if (process.platform === 'darwin') app.dock.setIcon(image)
+  // During a frame change both the outgoing and replacement windows can be live.
+  else for (const win of BrowserWindow.getAllWindows()) win.setIcon(image)
+}
 const desktopStatus = () => ({
   phase,
   error: startupError,
@@ -346,6 +357,7 @@ const desktopStatus = () => ({
   username: st?.username || '',
   password: st?.password || '',
   frame: st?.frame ?? true,
+  appIcon: activeIcon,
   share: st
     ? { webPort: st.webPort, port: st.port, password: st.sharePassword, controlSecret: st.controlSecret }
     : undefined,
@@ -738,6 +750,14 @@ app
           additionalArguments: [featureArgument(trialFeatures)],
         },
       })
+      if (isAppIcon(config.appIcon)) {
+        try {
+          applyIcon(config.appIcon)
+          activeIcon = config.appIcon
+        } catch (error) {
+          console.warn('Kept icon:', error.message)
+        }
+      }
       const contents = win.webContents
       // Playback keeps Chromium timers active, so document.hidden cannot tell the
       // visualizer when this window is minimized. Replay on each document load.
@@ -914,6 +934,18 @@ app
       } finally {
         switchingProfile = false
       }
+    })
+    handleDesktop('set-icon', (_event, id) => {
+      applyIcon(id)
+      try {
+        saveProfile(profile, { ...config, appIcon: id })
+      } catch (error) {
+        applyIcon(activeIcon)
+        throw error
+      }
+      activeIcon = id
+      config.appIcon = id
+      changed()
     })
     handleDesktop('set-frame', async (event, on) => {
       if (!st) return

@@ -6,6 +6,7 @@
   import ProfileSettings from './ProfileSettings.svelte'
   import LibraryFolders from './library-folders.svelte'
   import { MediaQuery } from 'svelte/reactivity'
+  import AppIconPicker from './app-icon-picker.svelte'
   import SettingGroup from './setting-group.svelte'
   import SettingRow from './setting-row.svelte'
   import LookupToggle from './lookup-toggle.svelte'
@@ -339,6 +340,9 @@
                 onchange={(checked) => void window.desktop!.setFrame(checked)}
               />{/if}
           </SettingGroup>
+          {#if window.desktop?.setIcon}
+            <AppIconPicker selected={desktop.status?.appIcon ?? 'default'} choose={window.desktop.setIcon} />
+          {/if}
           <SettingGroup title="Background">
             <SettingRow
               label="Custom image"

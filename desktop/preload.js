@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('desktop', {
   restart: () => desktopCall('restart'),
   plugin: (action, value) => desktopCall('plugin', action, value),
   lanIp: () => desktopCall('lan-ip'),
+  setIcon: (id) => desktopCall('set-icon', id),
   setFrame: (on) => desktopCall('set-frame', on),
   lanShare: () => desktopCall('lan-share'),
   onChange: (callback) => {

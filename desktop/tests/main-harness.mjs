@@ -20,6 +20,10 @@ export async function until(predicate, message) {
 // and credential files. Keep every file and resource inside this temporary fixture.
 export async function mainHarness({
   setupComplete = false,
+  appIcon,
+  missingIcon = false,
+  platform = process.platform,
+  devServer = '',
   musicFolders = [],
   migrationError,
   launchFailure,
@@ -45,7 +49,7 @@ export async function mainHarness({
     children: [],
     databases: [],
     catalogs: [],
-    config: { setupComplete, musicFolders, musicFolder: '', source: 'empty' },
+    config: { setupComplete, appIcon, musicFolders, musicFolder: '', source: 'empty' },
     listeners: new Map(),
     songSources: {},
     profile: {
@@ -59,6 +63,7 @@ export async function mainHarness({
     app: new EventEmitter(),
     migrationError,
     saveError: undefined,
+    missingIcon,
     paths: {},
     launchFailure,
     pauses: [],
@@ -69,6 +74,11 @@ export async function mainHarness({
     state.finishMigration = resolve
   })
   Object.assign(state.app, {
+    dock: {
+      setIcon(image) {
+        state.icon = image.file
+      },
+    },
     setName(name) {
       state.appName = name
     },
@@ -120,7 +130,10 @@ export async function mainHarness({
     electron: `${access}
       import { EventEmitter } from 'node:events';
       export const app = state.app;
+      export const nativeImage = { createFromPath: file => ({ file, isEmpty: () => !!state.missingIcon }) }
       export class BrowserWindow extends EventEmitter {
+        setIcon(image) { this.icon = image.file
+          state.icon = image.file }
         webContents = Object.assign(new EventEmitter(), {
           send(_channel, status) { state.status = status; },
           setWindowOpenHandler() {}, executeJavaScript: async () => {},
@@ -232,6 +245,10 @@ export async function mainHarness({
       entryPoints: [new URL('../main.js', import.meta.url).pathname],
       outfile,
       bundle: true,
+      define: {
+        'process.env.MUSIC_DEV_SERVER': JSON.stringify(devServer),
+        'process.platform': JSON.stringify(platform),
+      },
       platform: 'node',
       format: 'esm',
       logLevel: 'silent',

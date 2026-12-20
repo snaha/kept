@@ -82,6 +82,23 @@ export function validateHistoryRequest(method, args) {
   } else if (!['clear', 'stats'].includes(method)) throw new Error('Unknown history operation')
   return args
 }
+export const APP_ICONS = {
+  default: 'Original',
+  stamp: 'Kept Stamp',
+  'triple-track': 'Triple Track',
+  lacquer: 'Lacquer',
+  'mood-map': 'Mood Map',
+  sapphire: 'Sapphire Duet',
+  geode: 'Geode',
+  'first-pressing': 'First Pressing',
+  'red-sleeve': 'Red Sleeve',
+}
+export const isAppIcon = (id) => text(id) && Object.hasOwn(APP_ICONS, id)
+export function appIconPath(id) {
+  if (!isAppIcon(id)) throw new Error('Unknown app icon')
+  return id === 'default' ? 'icon-512.png' : `app-icons/${id}.png`
+}
+
 export function validateDesktopRequest(name, args) {
   if (name === 'start' && args[0] !== undefined) {
     const options = args[0]
@@ -105,5 +122,6 @@ export function validateDesktopRequest(name, args) {
       (args[1] !== undefined && !text(args[1])))
   )
     throw new Error('Invalid folder change')
+  if (name === 'set-icon' && !isAppIcon(args[0])) throw new Error('Unknown app icon')
   if (name === 'set-frame' && typeof args[0] !== 'boolean') throw new Error('Invalid window preference')
 }

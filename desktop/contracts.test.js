@@ -1,6 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { validateHistoryEnvelope, validateHistoryRequest, validateDesktopRequest } from '../shared/contracts.js'
+import {
+  APP_ICONS,
+  appIconPath,
+  validateHistoryEnvelope,
+  validateHistoryRequest,
+  validateDesktopRequest,
+} from '../shared/contracts.js'
 test('versioned history boundary rejects malformed snapshots and supports legacy batches', () => {
   const context = {
     id: 'context',
@@ -46,4 +52,15 @@ test('desktop command boundary accepts valid setup and rejects invalid profile/f
   assert.throws(() => validateDesktopRequest('switch-profile', ['invalid']))
   assert.throws(() => validateDesktopRequest('change-folder', ['erase', '/Music']))
   assert.throws(() => validateDesktopRequest('set-frame', ['yes']))
+})
+
+test('desktop icon choices resolve only bundled artwork', () => {
+  for (const id of Object.keys(APP_ICONS)) {
+    validateDesktopRequest('set-icon', [id])
+    assert.match(appIconPath(id), /^(icon-512|app-icons\/[a-z-]+)\.png$/)
+  }
+  for (const id of ['../other', 'constructor', ['stamp'], undefined]) {
+    assert.throws(() => validateDesktopRequest('set-icon', [id]), /Unknown app icon/)
+    assert.throws(() => appIconPath(id), /Unknown app icon/)
+  }
 })
