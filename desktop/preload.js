@@ -179,6 +179,7 @@ contextBridge.exposeInMainWorld('musicSound', {
 })
 
 function providerBridge(channel) {
+  let session
   const call = async (operation, request) => {
     const reply = await ipcRenderer.invoke(`${channel}:${operation}`, request)
     if (reply.error) throw new Error(reply.error)
@@ -193,9 +194,13 @@ function providerBridge(channel) {
     selectDevice: (id) => call('select-device', id),
     open: (ref) => call('open', ref),
     library: (page) => call('library', page),
-    search: (query) => call('search', query),
-    command: (action, value) => call('command', { action, value }),
-    playback: () => call('playback'),
+    search: (query, offset = 0) => call('search', { query, offset }),
+    command: (action, value) => {
+      if (action === 'play') session = crypto.randomUUID()
+      return call('command', { action, value, session })
+    },
+    playback: () => call('playback', session),
+    release: () => call('release', session),
     onChange: (callback) => {
       const listener = (_event, status) => callback(status)
       ipcRenderer.on(`${channel}:changed`, listener)
@@ -204,7 +209,6 @@ function providerBridge(channel) {
   }
 }
 
-if (features.has('spotify')) contextBridge.exposeInMainWorld('musicSpotify', providerBridge('spotify'))
 const channels = [...features].filter((key) => key.startsWith('provider-'))
 if (channels.length)
   contextBridge.exposeInMainWorld(

@@ -4,6 +4,7 @@ import type { PlaybackRef } from './playback-ref'
 
 // What the main process offers (the installed provider through preload.js). The adapter never sees a token.
 export type ProviderRemoteState = {
+  uncertain?: boolean
   ended?: boolean
   deviceId: string
   playing: boolean
@@ -14,11 +15,14 @@ export type ProviderRemoteState = {
 export type ProviderPlayback = ProviderRemoteState | { retryAfterMs: number } | undefined
 export type ProviderCommands = {
   command(action: 'play' | 'pause' | 'resume' | 'seek', value?: string | number): Promise<string | undefined>
+  release?(): Promise<void>
   playback(): Promise<ProviderPlayback>
 }
 export type ProviderObserver = {
+  checking?(value: boolean): void
+  confirmed?(trackId: string): void
   progress(trackId: string, seconds: number, duration: number): void
-  ended(trackId: string, devicePlaying: boolean): void
+  ended(trackId: string): void
   // The provider is playing something else, or the device went away: playback is no longer ours to report.
   lost(message: string): void
   // The device paused or resumed this track without Kept: the controls follow.
@@ -26,6 +30,8 @@ export type ProviderObserver = {
   resumed(trackId: string): void
 }
 export type PlaybackEvent =
+  | 'unverified'
+  | 'mismatch'
   | 'play'
   | 'pause'
   | 'resume'
@@ -44,6 +50,7 @@ export type ProviderAdapterOptions = {
   commands: ProviderCommands
   observer: ProviderObserver
   ready(): boolean
+  replaceOn?(device: string): boolean
   connected?(): boolean
   // Synchronous: play and skip never wait on a lookup.
   resolve(track: Track): PlaybackRef | undefined
@@ -55,6 +62,10 @@ export type ProviderAdapterOptions = {
 
 const PAUSE_TIMEOUT_MS = 1000
 export const PROVIDER_POLL_MS = 1000
+const CONFIRM_SAMPLES = 3
+const PAUSED_POLL_MS = 10_000
+const MAX_BACKOFF_MS = 15_000
+const MAX_OBSERVATION_GAP_MS = 3500
 const SETTLE_MS = 4500
 const POSITION_TOLERANCE_SECONDS = 3
 const END_WINDOW_SECONDS = 2
@@ -68,6 +79,7 @@ export function createProviderAdapter({
   commands,
   observer,
   ready,
+  replaceOn,
   connected = ready,
   resolve,
   pollMs = PROVIDER_POLL_MS,
@@ -75,29 +87,36 @@ export function createProviderAdapter({
   clearTimer = (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
   trace,
   clock = () => performance.now(),
-}: ProviderAdapterOptions): PlaybackAdapter & { stop(): void } {
+}: ProviderAdapterOptions): PlaybackAdapter & { stop(): void; recheck(): void } {
   let owner = 0
   let reconciling = false
   let settlingUntil = 0
   let awaitingPosition = false
-  let inconclusive = false
-  let competing = false
+  let candidate = ''
+  let samples = 0
+  let backoff = 0
   let confirmed = false
   const record = (event: PlaybackEvent) => trace?.(event, owner)
   let timer: unknown
+  let retryAt = 0
+  let polling = false
   let current: { trackId: string; duration: number; deviceId: string } | undefined
   let last: { progress: number; playing: boolean; at: number } | undefined
 
   function stopPolling() {
     owner++
-    competing = false
-    inconclusive = false
+    candidate = ''
+    samples = 0
+    backoff = 0
+    polling = false
     reconciling = false
     clearTimer(timer)
     timer = undefined
     last = undefined
   }
   const stop = () => {
+    if (current) void commands.release?.().catch(() => {})
+    observer.checking?.(false)
     stopPolling()
     current = undefined
     confirmed = false
@@ -118,7 +137,7 @@ export function createProviderAdapter({
     last = { progress, playing, at }
     settlingUntil = at + SETTLE_MS
     awaitingPosition = checkPosition
-    if (playing) schedule(owner)
+    schedule(owner, playing ? 0 : PAUSED_POLL_MS)
   }
   const idOf = (track: Track) => {
     const ref = resolve(track)
@@ -127,9 +146,13 @@ export function createProviderAdapter({
 
   // One poll at a time, owned by a generation: a poll that outlives a pause, a skip or a sign-out is dropped.
   function schedule(mine: number, retryAfterMs = 0) {
+    retryAt = clock() + retryAfterMs
     timer = setTimer(
       () => {
-        void poll(mine)
+        polling = true
+        void poll(mine).finally(() => {
+          if (mine === owner) polling = false
+        })
       },
       Math.min(MAX_TIMER_MS, Math.max(pollMs, retryAfterMs)),
     )
@@ -148,20 +171,33 @@ export function createProviderAdapter({
     } catch {
       if (mine === owner) {
         record('error')
-        schedule(mine)
+        samples = 0
+        observer.checking?.(true)
+        backoff = Math.min(MAX_BACKOFF_MS, backoff ? backoff * 2 : pollMs)
+        schedule(mine, backoff)
+        retryAt = 0
       }
       return
     }
     if (mine !== owner) return
     if (state && 'retryAfterMs' in state) {
+      samples = 0
+      observer.checking?.(true)
       record('retry')
       schedule(mine, state.retryAfterMs)
       return
     }
+    backoff = 0
     // A prediction can explain a terminal snapshot, never validate stale progress.
     const position = estimate()
     const atEnd =
-      !reconciling && last?.playing && expected.duration > 0 && position >= expected.duration - END_JITTER_SECONDS
+      !reconciling &&
+      confirmed &&
+      last?.playing &&
+      expected.duration > 0 &&
+      last.progress >= expected.duration - END_WINDOW_SECONDS &&
+      clock() - last.at <= MAX_OBSERVATION_GAP_MS &&
+      position >= expected.duration - END_JITTER_SECONDS
     const matches = state && state.deviceId === expected.deviceId && state.trackId === expected.trackId
     const duration = matches && state?.duration ? state.duration : expected.duration
     const terminal =
@@ -183,50 +219,45 @@ export function createProviderAdapter({
       schedule(mine)
       return
     }
-    // Require two observations of other playback on this device, even after a
-    // failed pause. The listener may skip between the two observations.
-    const takeover = other && competing
-    competing = other
-    // Give an ambiguous reply one recheck. Failed pauses still reconcile a
-    // missing or stopped device immediately, without inferring an ending.
-    const ambiguous = !state || (!matches && state.deviceId === expected.deviceId)
-    if (ambiguous && !atEnd && (!reconciling || other) && !inconclusive) {
-      inconclusive = true
-      record(other ? 'stale' : 'missing')
-      schedule(mine)
+    // A successful HTTP command isn't a playback observation. Reconcile
+    // uncertainty without pausing, starting or advancing someone else's audio.
+    if (!state || !matches) {
+      const transfer = state && state.deviceId !== expected.deviceId
+      const key = !state || state.uncertain ? 'unknown' : JSON.stringify([state.deviceId, state.trackId, state.playing])
+      samples = candidate === key ? samples + 1 : 1
+      candidate = key
+      record(!state ? 'missing' : state.uncertain ? 'unverified' : 'mismatch')
+      observer.checking?.(true)
+      if (!state && atEnd) {
+        record('ended')
+        stop()
+        observer.ended(expected.trackId)
+        return
+      }
+      if (samples < CONFIRM_SAMPLES || (state?.uncertain && state.playing)) {
+        schedule(mine, samples >= CONFIRM_SAMPLES ? MAX_BACKOFF_MS : 0)
+        retryAt = 0
+        return
+      }
+      const started = confirmed
+      record(transfer || other ? 'transfer' : 'missing')
+      stop()
+      if (transfer) observer.lost(name() + ' moved to another device.')
+      else if (!started) observer.lost(name() + ' could not start this track. Check the playback device.')
+      else if (other) observer.lost(name() + ' is playing something else. Playback was left alone.')
+      else observer.lost(name() + ' stopped reporting this track. Check the playback device.')
       return
     }
-    inconclusive = false
+    candidate = ''
+    samples = 0
     settlingUntil = 0
     awaitingPosition = false
-    if (state && state.deviceId !== expected.deviceId) {
-      record('transfer')
-      stop()
-      observer.lost(`${name()} moved to another device. Press play to take it back.`)
-      return
-    }
-    if (!state || state.trackId !== expected.trackId) {
-      const finished = atEnd
-      record(finished ? 'ended' : takeover ? 'transfer' : 'missing')
-      if (finished && state?.playing) {
-        // The provider autoplayed on the same device. Keep control so the queue can pause it.
-        stopPolling()
-        observer.ended(expected.trackId, true)
-      } else {
-        const started = confirmed
-        stop()
-        if (finished) observer.ended(expected.trackId, false)
-        else if (takeover) observer.lost(`${name()} is playing something else. Press play to take it back.`)
-        else if (started)
-          observer.lost(`${name()} stopped reporting this track. Check the device or press play to retry.`)
-        else observer.lost(`${name()} could not start this track. Try another track or check the playback device.`)
-      }
-      return
-    }
+    observer.checking?.(false)
     if (state.duration > 0) expected.duration = state.duration
     const recovering = reconciling
     reconciling = false
     if (state.playing) {
+      if (!confirmed) observer.confirmed?.(state.trackId)
       confirmed = true
       record('confirmed')
       if (recovering || (last && !last.playing)) observer.resumed(state.trackId)
@@ -234,14 +265,20 @@ export function createProviderAdapter({
     } else if (!recovering && last?.playing && terminal) {
       record('ended')
       stop()
-      observer.ended(expected.trackId, false)
+      observer.ended(expected.trackId)
       return
     } else if (last?.playing) observer.paused(state.trackId)
     last = { progress: state.progress, playing: state.playing, at: clock() }
-    schedule(mine)
+    schedule(mine, state.playing ? 0 : PAUSED_POLL_MS)
   }
 
   return {
+    recheck() {
+      if (!current || polling || retryAt > clock()) return
+      clearTimer(timer)
+      schedule(owner)
+    },
+    canReplace: () => !!current && !!replaceOn?.(current.deviceId),
     available(track) {
       if (!ready()) throw new Error(`Sign in to ${name()} in Settings to play this track.`)
       if (!idOf(track)) throw new Error(`This ${name()} track cannot be played.`)
@@ -251,7 +288,9 @@ export function createProviderAdapter({
       if (!ready()) throw new Error(`Sign in to ${name()} in Settings to play this track.`)
       const trackId = idOf(track)
       if (!trackId) throw new Error(`This ${name()} track cannot be played.`)
-      stop()
+      stopPolling()
+      confirmed = false
+      current = undefined
       const mine = owner
       record('play')
       const deviceId = await commands.command('play', trackId)
@@ -275,7 +314,7 @@ export function createProviderAdapter({
             deadline = setTimeout(() => reject(new Error(`${name()} did not confirm the pause.`)), PAUSE_TIMEOUT_MS)
           }),
         ])
-        if (mine === owner && previous) last = { progress, at: clock(), playing: false }
+        if (mine === owner && previous) follow(progress, false, false)
       } catch (error) {
         if (mine === owner && current && connected()) {
           last = previous
@@ -294,7 +333,7 @@ export function createProviderAdapter({
       const mine = owner
       record('resume')
       try {
-        await commands.command('resume')
+        await commands.command('resume', progress)
         if (mine === owner) follow(progress, true, true)
       } catch (error) {
         if (mine === owner) follow(progress, false, false)

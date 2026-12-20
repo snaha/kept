@@ -34,7 +34,15 @@
   const tracks = $derived(kind === 'all' ? catalogSearch.tracks.slice(0, 5) : catalogSearch.tracks)
   const PREVIEW_SONGS = 5
   const remote = $derived(
-    catalogSearch.providerResults.filter((result) => result.loading || result.tracks.length || result.error),
+    catalogSearch.providerResults.filter(
+      (result) =>
+        result.loading ||
+        result.tracks.length ||
+        result.error ||
+        result.skipped ||
+        result.next !== undefined ||
+        result.provider.coverage.total > result.provider.coverage.loaded,
+    ),
   )
   const sourceLabel = $derived(
     catalogSearch.source === 'all' && remote.length
@@ -166,16 +174,25 @@
     </p>
   {/each}
   {#each remote as result (result.provider.source)}
+    {#if result.provider.coverage.total > result.provider.coverage.loaded && !inline}
+      <p class="search-status">
+        {result.provider.state.info.name} library · {result.provider.coverage.loaded} of {result.provider.coverage
+          .total} collections loaded. Load tracks in Online settings.
+      </p>
+    {/if}
+    {#if result.skipped}
+      <p class="search-status">{result.provider.state.info.name} · {result.skipped}</p>
+    {/if}
     {#if result.error}<p class="notice" role="alert">
         {result.provider.state.info.name} could not be searched: {result.error}
-        <button onclick={() => result.retry()}>Retry search</button>
+        <button disabled={result.cooling} onclick={() => result.retry()}>Retry search</button>
       </p>{/if}
   {/each}
   {#each groupOrder as group (group)}
     {#if group === 'song'}{@render songResults()}
     {:else if group === 'spotify' || group.startsWith('plugin:')}
       {@const result = remote.find((item) => item.provider.source === group)}
-      {#if result}{@render providerResults(result.provider.state.info.name, result.tracks)}{/if}
+      {#if result}{@render providerResults(result.provider.state.info.name, result.tracks, result.known.length)}{/if}
     {:else if group === 'artist'}{@render artistResults()}
     {:else}{@const category = groups.find((item) => item.type === group)!}{@render collectionResults(
         category.type,
@@ -183,7 +200,21 @@
         category.items,
       )}{/if}
   {/each}
-  {#if !count && !searching && !Object.keys(catalogSearch.errors).length && !remote.some((result) => result.error)}
+  {#each remote as result (result.provider.source)}
+    {#if result.next !== undefined && !result.error && (kind === 'song' || kind === 'all')}
+      <button
+        class="more"
+        disabled={result.loading}
+        onclick={() => {
+          if (kind !== 'song') changeKind('song')
+          result.more()
+        }}
+      >
+        More from {result.provider.state.info.name}
+      </button>
+    {/if}
+  {/each}
+  {#if !count && !searching && !Object.keys(catalogSearch.errors).length && !remote.some((result) => result.error || result.skipped || result.next !== undefined)}
     <div class="notice">
       {#if kind !== 'all'}
         <p>
@@ -227,7 +258,7 @@
     {/if}
   {/if}
 {/snippet}
-{#snippet songRow(track: Track, source: string)}
+{#snippet songRow(track: Track, source: string, saved = false)}
   {@const current = player.song?.id === track.id}
   {@const listening = current && player.playing && !player.pending}
   <div class="song-row" class:current>
@@ -271,7 +302,8 @@
       </span>
       <span class="song-name">
         {track.title}<small>
-          {track.artist || 'Unknown artist'}{#if track.album}
+          {#if saved}<strong>In library</strong> ·
+          {/if}{track.artist || 'Unknown artist'}{#if track.album}
             · {track.album}{/if}{#if !track.available}
             · Unavailable{/if}
         </small>
@@ -289,11 +321,11 @@
     </button>
   </div>
 {/snippet}
-{#snippet providerResults(name: string, items: Track[])}
+{#snippet providerResults(name: string, items: Track[], known: number)}
   <section aria-label="{name} song results">
     <h2>On {name} <span>{items.length}</span>{@render browse('song', `${name} songs`)}</h2>
     <div class="songs">
-      {#each providerTracks(items) as track (track.id)}{@render songRow(track, name)}{/each}
+      {#each providerTracks(items) as track, i (track.id)}{@render songRow(track, name, i < known)}{/each}
     </div>
   </section>
 {/snippet}

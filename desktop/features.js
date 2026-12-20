@@ -64,7 +64,7 @@ function track(row) {
 }
 
 function collection(source, kind, row) {
-  const rawId = required(source === 'spotify' ? row.rawId : row.id)
+  const rawId = required(row.id)
   return {
     ...(validKey(row.hiddenBy) ? { hiddenBy: row.hiddenBy } : {}),
     ...(text(row.revision) ? { revision: row.revision } : {}),
@@ -139,12 +139,15 @@ function cachePolicy(policy) {
 // Each service owns its initialization, subscription and teardown. A broken plugin
 // cannot block the window or the registration of another provider.
 export function startAdapter(id, load, context) {
-  const legacy = id === 'spotify'
-  const source = legacy ? id : `plugin:${id}`
+  let session
+  let account
+  const source = id === 'spotify' ? id : `plugin:${id}`
   const abort = new AbortController()
   let instance
   let info
   function status(value) {
+    if (!value.connected || account !== value.account) session = undefined
+    account = value.account
     // Optional controls must never prevent a session change reaching Kept.
     let settings = []
     let error = text(value.error)
@@ -168,7 +171,7 @@ export function startAdapter(id, load, context) {
     .then(load)
     .then(async ({ manifest, createAdapter }) => {
       abort.signal.throwIfAborted()
-      if (manifest?.apiVersion !== 1 || manifest.id !== id || !text(manifest.name).trim()) {
+      if (manifest?.apiVersion !== 2 || manifest.id !== id || !text(manifest.name).trim()) {
         throw new Error('Invalid library plugin manifest or unsupported API version')
       }
       const provider = createAdapter({
@@ -185,7 +188,7 @@ export function startAdapter(id, load, context) {
         !!provider.devices !== !!provider.selectDevice
       )
         throw new Error('Incomplete library plugin')
-      const capabilities = { albums: true, playlists: true, seek: true, reportsEnd: false }
+      const capabilities = { albums: true, playlists: true, seek: true, reportsEnd: false, replace: false }
       for (const key of Object.keys(capabilities)) {
         const value = provider.capabilities?.[key]
         if (value === undefined) continue
@@ -197,9 +200,12 @@ export function startAdapter(id, load, context) {
       info = {
         ...capabilities,
         ...(cache ? { cache } : {}),
-        name: legacy ? 'Spotify' : manifest.name,
+        name: manifest.name,
         devices: !!provider.devices && !!provider.selectDevice,
         search: !!provider.search,
+        ...(Number.isSafeInteger(provider.capabilities?.queryLimit) && provider.capabilities.queryLimit > 0
+          ? { queryLimit: provider.capabilities.queryLimit }
+          : {}),
         open: !!provider.open,
       }
       await provider.init?.()
@@ -209,8 +215,11 @@ export function startAdapter(id, load, context) {
     })
   const operations = {
     status: async (provider) => status(await provider.status()),
-    connect: async (provider, clientId) => status(await (legacy ? provider.connect(clientId) : provider.connect())),
-    disconnect: async (provider) => status(await provider.disconnect()),
+    connect: async (provider, clientId) => status(await provider.connect(clientId)),
+    disconnect: async (provider) => {
+      session = undefined
+      return status(await provider.disconnect())
+    },
     devices: async (provider) =>
       (await provider.devices()).map((device) => ({
         id: required(device.id),
@@ -224,7 +233,25 @@ export function startAdapter(id, load, context) {
       return status(await provider.setSetting(key, value))
     },
     'select-device': async (provider, device) => status(await provider.selectDevice(device)),
-    search: async (provider, query) => (await provider.search(query)).map(track),
+    search: async (provider, { query, offset }) => {
+      if (
+        !info.search ||
+        !text(query).trim() ||
+        (info.queryLimit && query.length > info.queryLimit) ||
+        !Number.isSafeInteger(offset) ||
+        offset < 0
+      )
+        throw new Error('Invalid search request')
+      try {
+        const { tracks, next } = await provider.search(query, offset)
+        if (next !== undefined && (!Number.isSafeInteger(next) || next <= offset))
+          throw new Error('Invalid search offset')
+        return { tracks: tracks.map(track), next }
+      } catch (error) {
+        if (Number.isFinite(error?.retryAfterMs) && error.retryAfterMs > 0) return { retryAfterMs: error.retryAfterMs }
+        throw error
+      }
+    },
     open: async (provider, ref) => {
       await provider.open(ref)
     },
@@ -257,16 +284,28 @@ export function startAdapter(id, load, context) {
       }
       return { next, tracks: page.tracks.map(track) }
     },
-    command: async (provider, { action, value }) => {
+    command: async (provider, { action, value, session: token }) => {
       if (!['play', 'pause', 'resume', 'seek'].includes(action)) throw new Error('Invalid playback action')
       if (action === 'seek' && !info.seek) throw new Error('This plugin cannot seek')
       if (action === 'play') required(value)
-      if (action === 'seek' && (!Number.isFinite(value) || value < 0)) throw new Error('Invalid seek time')
+      if ((action === 'seek' || action === 'resume') && (!Number.isFinite(value) || value < 0))
+        throw new Error('Invalid playback position')
+      required(token)
+      if (action === 'play') session = token
+      if (session !== token) throw new Error('Playback session changed')
       const device = await provider.command(action, value)
+      if (session !== token) throw new Error('Playback session changed')
       if (action === 'play') return info.devices ? required(device) : source
     },
-    playback: async (provider) => {
+    release: async (provider, token) => {
+      if (!session || token !== session) return
+      session = undefined
+      await provider.release?.()
+    },
+    playback: async (provider, token) => {
+      if (!session || token !== session) return
       const state = await provider.playback()
+      if (token !== session) return
       if (!state) return undefined
       if (Number.isFinite(state.retryAfterMs)) return { retryAfterMs: state.retryAfterMs }
       if (info.devices && !text(state.deviceId).trim()) return undefined
@@ -280,6 +319,7 @@ export function startAdapter(id, load, context) {
       )
         return undefined
       return {
+        uncertain: state.uncertain === true,
         ended: info.reportsEnd && state.ended === true && !state.playing,
         deviceId: info.devices ? state.deviceId : source,
         playing: state.playing === true,

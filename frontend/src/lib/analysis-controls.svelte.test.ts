@@ -100,12 +100,12 @@ test('the analysis settings mention Spotify only when this profile has it', asyn
   await vi.waitFor(() => expect(text()).toContain('30 of 40 tracks analyzed'))
   expect(text()).not.toMatch(/spotify/i)
   cleanup()
-  window.musicSpotify = {} as NonNullable<typeof window.musicSpotify>
+  window.musicProviders = { spotify: {} as import('./providers.svelte').ProviderBridge }
   try {
     render(AnalysisSettings)
     await vi.waitFor(() => expect(text()).toContain('Spotify tracks are never analyzed.'))
   } finally {
-    delete window.musicSpotify
+    delete window.musicProviders
   }
 })
 

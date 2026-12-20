@@ -50,9 +50,8 @@ adapters produce collections and tracks from [shared/music.ts](../shared/music.t
 
 Installed providers enter through a separate bridge. [Desktop main](../desktop/main.js)
 starts the adapters and registers their IPC operations. The [preload](../desktop/preload.js)
-exposes Spotify on `window.musicSpotify` when enabled. Other enabled channels
-named `provider-<id>` appear under `window.musicProviders[id]`. With no providers
-neither global is exposed. [Provider registration](../frontend/src/lib/providers.svelte.ts)
+exposes all enabled channels, including Spotify, under `window.musicProviders[id]`.
+With no providers the registry is absent. [Provider registration](../frontend/src/lib/providers.svelte.ts)
 reserves a Spotify entry even without its bridge. `installedProviders()` filters
 out missing and removed bridges. `initProviders` subscribes to installed providers
 and publishes their collections to the library. Grid and Queue consume domain

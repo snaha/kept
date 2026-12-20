@@ -78,6 +78,7 @@ test('one missing reply after confirmation is inconclusive, repeated absence rel
   assert.ok(trace.includes('missing'))
   await poll(undefined)
   await poll(undefined)
+  await poll(undefined)
   assert.deepEqual(events, [1, 3, 'lost'])
 })
 
@@ -133,7 +134,8 @@ test('confirmed end reports and genuine device transfers are distinct', async ()
     const { poll, events } = await fixture()
     await poll(sample(1))
     await poll(ended ? sample(2, { playing: false, ended }) : sample(2, { deviceId: 'other' }))
-    await poll(undefined)
+    await poll(sample(2, { deviceId: 'other' }))
+    await poll(sample(2, { deviceId: 'other' }))
     assert.deepEqual(events, [1, ended ? 'ended' : 'lost'])
   }
 })

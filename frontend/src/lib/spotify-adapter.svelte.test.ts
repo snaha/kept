@@ -116,10 +116,10 @@ test('a lost pause reply and delayed poll do not infer queue advance', async () 
   await expect(adapter.pause()).rejects.toThrow()
   await vi.advanceTimersByTimeAsync((TRACK_DURATION + 1) * PROVIDER_POLL_MS)
   expect(observer.ended).not.toHaveBeenCalled()
-  expect(observer.lost).toHaveBeenCalledOnce()
+  expect(observer.lost).not.toHaveBeenCalled()
 })
 
-test('explicit resume clears pause recovery before the next genuine track ending', async () => {
+test('elapsed time alone after throttled resume cannot end a track', async () => {
   const { adapter, playback, observer } = setup(true)
   playback.mockResolvedValueOnce({ retryAfterMs: TRACK_DURATION * PROVIDER_POLL_MS })
   playback.mockResolvedValue(undefined)
@@ -127,7 +127,7 @@ test('explicit resume clears pause recovery before the next genuine track ending
   await expect(adapter.pause()).rejects.toThrow()
   await adapter.resume()
   await vi.advanceTimersByTimeAsync((TRACK_DURATION + 1) * PROVIDER_POLL_MS)
-  expect(observer.ended).toHaveBeenCalledWith(TRACK_ID, false)
+  expect(observer.ended).not.toHaveBeenCalled()
   expect(observer.lost).not.toHaveBeenCalled()
 })
 
@@ -174,7 +174,7 @@ test('seek drops old polls and keeps the paused position through resume and a te
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
   expect(observer.progress).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * 2)
-  expect(observer.ended).toHaveBeenCalledExactlyOnceWith(TRACK_ID, false)
+  expect(observer.ended).toHaveBeenCalledExactlyOnceWith(TRACK_ID)
   expect(observer.lost).not.toHaveBeenCalled()
 })
 
@@ -217,7 +217,7 @@ test('a transient mismatch after confirmation recovers, a sustained takeover rel
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * recoveryPolls)
   expect(observer.lost).not.toHaveBeenCalled()
   expect(observer.progress).toHaveBeenCalledTimes(2)
-  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * 2)
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * recoveryPolls)
   expect(observer.lost).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('playing something else'))
 })
 
@@ -233,7 +233,7 @@ test('a device that stops reporting a confirmed track is distinct from a failed 
     })
     .mockResolvedValue(undefined)
   await adapter.start(track)
-  const lostAfter = 3
+  const lostAfter = 4
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * lostAfter)
   expect(observer.lost).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('stopped reporting'))
 })
@@ -259,7 +259,7 @@ test('old playback during startup does not count toward a takeover after settlin
 })
 
 test.each([false, true])(
-  'competing playback can change tracks while confirming a takeover after failed pause %s',
+  'two unrelated mismatches recover without a takeover after failed pause %s',
   async (rejectPause) => {
     const { adapter, playback, observer } = setup(rejectPause)
     const state = { deviceId: 'test-device', playing: true, trackId: TRACK_ID, progress: 1, duration: TRACK_DURATION }
@@ -273,7 +273,10 @@ test.each([false, true])(
     await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
     expect(observer.lost).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
-    expect(observer.lost).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('playing something else'))
+    playback.mockResolvedValue(state)
+    await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+    expect(observer.lost).not.toHaveBeenCalled()
+    expect(observer.progress).toHaveBeenCalledTimes(2)
     expect(observer.ended).not.toHaveBeenCalled()
   },
 )

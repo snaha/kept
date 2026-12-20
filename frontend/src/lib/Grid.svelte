@@ -299,6 +299,9 @@
     }
     return untrack(() => startCatalogSearch(term, source))
   })
+  function refreshConnectivity() {
+    if (query.trim()) startCatalogSearch(query.trim(), library.source)
+  }
   const DEFAULT_SORT = 'artist'
   const nextDirection = { ascending: 'descending', descending: 'random', random: 'ascending' } as const
   let sort = $state(DEFAULT_SORT)
@@ -1581,6 +1584,8 @@
 
 <!-- an image dropped anywhere becomes the custom background -->
 <svelte:window
+  ononline={refreshConnectivity}
+  onoffline={refreshConnectivity}
   bind:innerWidth={windowWidth}
   onkeydown={(e) => {
     const target = e.target

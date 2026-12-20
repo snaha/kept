@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 
 /** @type {import('../library-plugin.js').Manifest} */
-export const manifest = { apiVersion: 1, id: 'tone-demo', name: 'Tone demo' }
+export const manifest = { apiVersion: 2, id: 'tone-demo', name: 'Tone demo' }
 const DURATION = 12
 const MS_PER_SECOND = 1000
 const FREQUENCIES = [330, 440]
@@ -67,8 +67,8 @@ export function createAdapter({ signal }, launch = spawn) {
       if (kind === 'playlists') return { collections: [{ id: 'repeat', title: 'Repeating tones', count: songs.length * 2 }] }
       return { tracks: kind === 'playlist' ? [...songs, ...songs] : songs }
     },
-    search(query) {
-      return songs.filter(item => item.title.toLowerCase().includes(query.toLowerCase()))
+    search(query, offset) {
+      return { tracks: songs.filter(item => item.title.toLowerCase().includes(query.toLowerCase())).slice(offset) }
     },
     async command(...args) {
       const [action, value] = args

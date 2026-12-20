@@ -3,6 +3,7 @@ import type { Collection, ProviderSource } from './music'
 
 export type ListingPage = { collections: Collection[]; next?: number; validator?: string }
 export type Listing = Record<string, ListingPage>
+export type CachedList = { id: string; revision?: string; songs: Song[]; expires: number }
 type Payload = { pages: Listing; visibility?: string } | { songs: Song[]; revision?: string }
 type RecentKey = [source: string, saved: number, account: string, expires: number, count: number, version: string]
 type Entry = Payload & { source: ProviderSource; account: string; saved: number; expires: number }
@@ -87,6 +88,7 @@ export function providerCache(
   account: string,
   policy: CachePolicy,
   settingKeys: string[] = [],
+  changed?: (id: string, list?: CachedList) => void,
 ) {
   const visibility = settingKeys.length ? JSON.stringify([...settingKeys].sort()) : undefined
   const readable = (entry: Entry, limit?: Retention) =>
@@ -133,9 +135,10 @@ export function providerCache(
 
   // Collections without a reliable revision may be reused only in this
   // session, until the next sync. Never restore them across app launches.
-  let recent: { id: string; expires: number; songs: Song[] } | undefined
+  const recent = new Map<string, CachedList>()
   function commit(pages: Listing, items: Map<string, Collection>) {
-    recent = undefined
+    for (const id of recent.keys()) changed?.(id)
+    recent.clear()
     if (!account) return
     return access((store) => {
       const changed: Collection[] = []
@@ -160,15 +163,18 @@ export function providerCache(
 
   function read(tile: Collection) {
     if (!account || !policy.tracksMs) return
-    if (!tile.revision)
-      return Promise.resolve(recent?.id === tile.id && recent.expires > Date.now() ? recent.songs : undefined)
+    if (!tile.revision) {
+      const entry = recent.get(tile.id)
+      return Promise.resolve(entry && entry.expires > Date.now() ? entry.songs : undefined)
+    }
     return access((store) => {
       const request = store.get([source, tile.id])
       let songs: Song[] | undefined
       request.onsuccess = () => {
         const entry: Entry | undefined = request.result
         if (!entry || !('songs' in entry)) return
-        if (readable(entry, policy.tracksMs) && entry.revision === tile.revision) songs = entry.songs
+        if (readable(entry, policy.tracksMs) && entry.revision === tile.revision && (entry.songs.length || !tile.count))
+          songs = entry.songs
         else store.delete([source, tile.id])
       }
       return () => songs
@@ -178,12 +184,34 @@ export function providerCache(
   function save(tile: Collection, songs: Song[]) {
     const limit = policy.tracksMs
     if (!account || !limit || songs.length > MAX_TRACKS) return
+    if (!songs.length && tile.count) {
+      changed?.(tile.id)
+      recent.delete(tile.id)
+      return access((store) => {
+        store.delete([source, tile.id])
+        return () => undefined
+      })
+    }
     if (!tile.revision) {
       const now = Date.now()
-      recent = { id: tile.id, songs, expires: Math.min(now + SESSION_MS, deadline(now, limit)) }
+      const entry = { id: tile.id, songs, expires: Math.min(now + SESSION_MS, deadline(now, limit)) }
+      recent.delete(tile.id)
+      recent.set(tile.id, entry)
+      let total = 0
+      let count = 0
+      for (const [id, list] of [...recent].reverse()) {
+        total += list.songs.length
+        if (++count > MAX_LISTS || total > MAX_TRACKS || list.expires <= now) {
+          recent.delete(id)
+          changed?.(id)
+        }
+      }
+      changed?.(tile.id, entry)
       return
     }
+    const expires = deadline(Date.now(), limit)
     return access((store) => {
+      const evicted: string[] = []
       write(store, tile.id, { songs, revision: tile.revision }, limit)
       const request = store.index('recent').openKeyCursor(keys(source), 'prev')
       let count = 0
@@ -195,13 +223,46 @@ export function providerCache(
         if (Array.isArray(key) && key[1] && Array.isArray(cursor.key)) {
           const [, , , , size] = cursor.key as RecentKey
           total += size
-          if (++count > MAX_LISTS || total > MAX_TRACKS) store.delete(key)
+          if (++count > MAX_LISTS || total > MAX_TRACKS) {
+            store.delete(key)
+            evicted.push(String(key[1]))
+          }
         }
         cursor.continue()
       }
-      return () => undefined
+      return () => {
+        changed?.(tile.id, { id: tile.id, revision: tile.revision, songs, expires })
+        for (const id of evicted) changed?.(id)
+      }
     })
   }
 
-  return { restore, commit, read, save, maxTracks: MAX_TRACKS }
+  // Read once on account activation, never issue a transaction per keystroke.
+  function hydrate() {
+    if (!account || !policy.tracksMs) return
+    return access((store) => {
+      const request = store.openCursor(keys(source))
+      const lists: CachedList[] = []
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor) return
+        const entry: Entry = cursor.value
+        const [, id] = cursor.key as [string, string]
+        if ('songs' in entry && entry.revision && entry.songs.length && readable(entry, policy.tracksMs)) {
+          lists.push({
+            id,
+            revision: entry.revision,
+            songs: entry.songs,
+            expires: Math.min(entry.expires, deadline(entry.saved, policy.tracksMs)),
+          })
+        }
+        cursor.continue()
+      }
+      return () => {
+        for (const list of lists) changed?.(list.id, list)
+      }
+    })
+  }
+
+  return { restore, hydrate, commit, read, save, maxTracks: MAX_TRACKS, maxLists: MAX_LISTS }
 }

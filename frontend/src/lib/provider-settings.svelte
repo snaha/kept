@@ -112,6 +112,28 @@
         {/snippet}
         {#if session.libraryError}<p class="setting-error" role="alert">{session.libraryError}</p>{/if}
       </SettingRow>
+      {#if session.info.cache?.tracksMs && session.account && provider.coverage.total}
+        <SettingRow
+          label="Library search"
+          state={provider.coverage.loaded + ' of ' + provider.coverage.total + ' collections loaded'}
+          help="Loaded tracks are searchable until their cache expires. Loading stops when this window is hidden."
+        >
+          {#snippet control()}
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={session.refreshing || session.signingOut}
+              onclick={() => (session.indexing ? provider.stopIndexing() : provider.indexLibrary())}
+            >
+              {session.indexing
+                ? 'Stop loading'
+                : provider.coverage.loaded === provider.coverage.total
+                  ? 'Refresh tracks'
+                  : 'Load tracks'}
+            </Button>
+          {/snippet}
+        </SettingRow>
+      {/if}
       {#if session.info.devices}
         <SettingRow
           label="Play on"

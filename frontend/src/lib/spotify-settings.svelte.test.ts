@@ -59,7 +59,7 @@ beforeEach(() => {
     account: 'fixture-account',
     clientId,
   }))
-  vi.stubGlobal('musicSpotify', { connect, devices: async () => [] })
+  vi.stubGlobal('musicProviders', { spotify: { connect, devices: async () => [] } })
 })
 afterEach(() => {
   cleanup()
@@ -111,7 +111,7 @@ test('signed in, the device picker is filled before it is opened and stays usabl
   const answer = deferred<SpotifyDevice[]>()
   const devices = vi.fn(() => answer.promise)
   const selectDevice = vi.fn(async (id: string) => ({ ...SIGNED_IN, deviceId: id, deviceName: LAPTOP.name }))
-  vi.stubGlobal('musicSpotify', { connect, devices, selectDevice })
+  vi.stubGlobal('musicProviders', { spotify: { connect, devices, selectDevice } })
   render(SpotifySettings)
   await tick()
   expect(devices).toHaveBeenCalledTimes(1)
@@ -130,7 +130,7 @@ test('Find devices picks up a device that started later, and a late answer after
   const answers = [deferred<SpotifyDevice[]>(), deferred<SpotifyDevice[]>(), deferred<SpotifyDevice[]>()]
   let call = 0
   const devices = vi.fn(() => answers[call++].promise)
-  vi.stubGlobal('musicSpotify', { connect, devices, disconnect: async () => SIGNED_OUT })
+  vi.stubGlobal('musicProviders', { spotify: { connect, devices, disconnect: async () => SIGNED_OUT } })
   render(SpotifySettings)
   await tick()
   answers[0].resolve([LAPTOP])
@@ -156,7 +156,7 @@ test('Find devices clears its own alert after a successful retry', async () => {
     .mockResolvedValueOnce([LAPTOP])
     .mockRejectedValueOnce(new Error('Fixture device search failed'))
     .mockResolvedValueOnce([LAPTOP, SPEAKER])
-  vi.stubGlobal('musicSpotify', { devices })
+  vi.stubGlobal('musicProviders', { spotify: { devices } })
   const settings = render(SpotifySettings)
   await vi.waitFor(() => expect(pickerOptions()).toEqual([LAPTOP.id]))
 
@@ -170,10 +170,12 @@ test('Find devices clears its own alert after a successful retry', async () => {
 test('Connect uses the current default after signing out of an older bundled client ID', async () => {
   const rotatedClientId = 'd'.repeat(KEPT_CLIENT_ID.length)
   Object.assign(spotify, SIGNED_IN)
-  vi.stubGlobal('musicSpotify', {
-    connect,
-    devices: async () => [],
-    disconnect: async () => ({ ...SIGNED_OUT, clientId: rotatedClientId }),
+  vi.stubGlobal('musicProviders', {
+    spotify: {
+      connect,
+      devices: async () => [],
+      disconnect: async () => ({ ...SIGNED_OUT, clientId: rotatedClientId }),
+    },
   })
   const settings = render(SpotifySettings)
   await settings.getByRole('button', { name: 'Sign out' }).click()
@@ -183,10 +185,12 @@ test('Connect uses the current default after signing out of an older bundled cli
 
 test('a library refresh failure shows the provider error and keeps retry available', async () => {
   Object.assign(spotify, SIGNED_IN)
-  vi.stubGlobal('musicSpotify', {
-    devices: async () => [],
-    library: async () => {
-      throw new Error('Incomplete library page')
+  vi.stubGlobal('musicProviders', {
+    spotify: {
+      devices: async () => [],
+      library: async () => {
+        throw new Error('Incomplete library page')
+      },
     },
   })
   render(SpotifySettings)
@@ -224,7 +228,9 @@ test('a plugin toggle restores hidden albums without a request and retains its v
     ...status,
     settings: [{ ...setting, key, value }],
   }))
-  vi.stubGlobal('musicSpotify', { status: async () => status, onChange: () => () => {}, library: page, setSetting })
+  vi.stubGlobal('musicProviders', {
+    spotify: { status: async () => status, onChange: () => () => {}, library: page, setSetting },
+  })
   const dispose = initSpotify(mountCollections)
   try {
     render(SpotifySettings)

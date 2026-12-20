@@ -1,5 +1,7 @@
+import { catalogSearch, disposeCatalogSearch, startCatalogSearch } from './catalog-search.svelte'
 import { expect, test, vi } from 'vitest'
 import { library, mountCollections, setMode, songsOf, trackPages } from './library.svelte'
+import { spotifyProvider } from './providers.svelte'
 import { initSpotify, refreshSpotifyLibrary, spotify, type SpotifyStatus } from './spotify.svelte'
 import { forgetCollections, providerCache, purgeExpired } from './provider-cache'
 import type { Collection } from './music'
@@ -34,12 +36,14 @@ test('a mounted library pages tracks, retains a failed refresh and drops late re
       return { collections: [{ ...album, id: 'spotify:playlist:liked', kind: 'playlist', title: 'Liked Songs' }] }
     return { collections: kind === 'albums' ? [album] : [] }
   })
-  vi.stubGlobal('musicSpotify', {
-    status: async () => status,
-    library: page,
-    onChange: (listener: typeof change) => {
-      change = listener
-      return () => {}
+  vi.stubGlobal('musicProviders', {
+    spotify: {
+      status: async () => status,
+      library: page,
+      onChange: (listener: typeof change) => {
+        change = listener
+        return () => {}
+      },
     },
   })
   const dispose = initSpotify(mountCollections)
@@ -93,7 +97,7 @@ test('retry the exact provider page after cooldown unless the queue changed', as
     }): Promise<{ tracks?: (typeof song)[]; collections?: Collection[]; retryAfterMs?: number }> =>
       kind === 'album' ? { tracks: [song] } : { collections: [] },
   )
-  vi.stubGlobal('musicSpotify', { status: async () => status, library: page, onChange: () => () => {} })
+  vi.stubGlobal('musicProviders', { spotify: { status: async () => status, library: page, onChange: () => () => {} } })
   const dispose = initSpotify()
   try {
     await vi.waitFor(() => expect(spotify.connected && !spotify.refreshing).toBe(true))
@@ -139,12 +143,14 @@ test('restores only connected account collections, replaces equal counts and pur
     release = resolve
   })
   const page = vi.fn(async ({ kind }: { kind: string }) => ({ collections: kind === 'albums' ? [album] : [] }))
-  vi.stubGlobal('musicSpotify', {
-    status: async () => status,
-    library: page,
-    onChange: (listener: typeof change) => {
-      change = listener
-      return () => {}
+  vi.stubGlobal('musicProviders', {
+    spotify: {
+      status: async () => status,
+      library: page,
+      onChange: (listener: typeof change) => {
+        change = listener
+        return () => {}
+      },
     },
   })
   let dispose = initSpotify(mountCollections)
@@ -230,7 +236,7 @@ test('background sync reuses unchanged pages across restarts and invalidates onl
     }
     return { collections: [first], next: 1, validator: 'page-one' }
   })
-  vi.stubGlobal('musicSpotify', { status: async () => status, library: page, onChange: () => () => {} })
+  vi.stubGlobal('musicProviders', { spotify: { status: async () => status, library: page, onChange: () => () => {} } })
   let dispose = initSpotify(mountCollections)
   try {
     await vi.waitFor(() => expect(spotify.collectionCount === 2 && !spotify.refreshing).toBe(true))
@@ -334,12 +340,14 @@ test('new visibility keys retire stale validators without clearing the last succ
   }
   let change!: (next: SpotifyStatus) => void
   const page = vi.fn(async () => ({ collections: [album], validator: 'previous' }))
-  vi.stubGlobal('musicSpotify', {
-    status: async () => status,
-    library: page,
-    onChange: (listener: typeof change) => {
-      change = listener
-      return () => {}
+  vi.stubGlobal('musicProviders', {
+    spotify: {
+      status: async () => status,
+      library: page,
+      onChange: (listener: typeof change) => {
+        change = listener
+        return () => {}
+      },
     },
   })
   const dispose = initSpotify(mountCollections)
@@ -357,6 +365,98 @@ test('new visibility keys retire stale validators without clearing the last succ
     const saved = await providerCache('spotify', account, info.cache, ['hide']).restore()
     expect(saved?.['albums/0'].validator).toBe('current')
   } finally {
+    dispose()
+    await forgetCollections('spotify')
+    vi.unstubAllGlobals()
+  }
+})
+
+test('a filtered empty list does not mask recovery and cached songs survive a live search miss', async () => {
+  await forgetCollections('spotify')
+  const tile = { ...album, revision: 'stable' }
+  const status = {
+    info,
+    connected: true,
+    account: 'fixture-index',
+    deviceId: '',
+    deviceName: '',
+    clientId: '',
+    error: '',
+  }
+  const read = vi.fn(async () => ({ tracks: [song, song] })).mockResolvedValueOnce({ tracks: [] })
+  const search = vi.fn(async () => ({ tracks: [] }))
+  vi.stubGlobal('musicProviders', {
+    spotify: {
+      status: async () => status,
+      search,
+      library: ({ kind }: { kind: string }) =>
+        kind === 'album' ? read() : { collections: kind === 'albums' ? [tile] : [] },
+      onChange: () => () => {},
+    },
+  })
+  let dispose = initSpotify(mountCollections)
+  try {
+    await vi.waitFor(() => expect(spotify.collectionCount).toBe(1))
+    expect(await songsOf(tile)).toEqual([])
+    expect(await songsOf(tile)).toHaveLength(2)
+    expect(read).toHaveBeenCalledTimes(2)
+    startCatalogSearch(song.title, 'spotify')
+    await vi.waitFor(() => expect(search).toHaveBeenCalledOnce())
+    const result = catalogSearch.providerResults[0]
+    expect(result.tracks.map((track) => track.albumId)).toEqual([tile.id])
+    expect(result.tracks[0].origins).toHaveLength(1)
+    dispose()
+    expect(result.tracks).toHaveLength(0)
+    dispose = initSpotify(mountCollections)
+    await vi.waitFor(() => expect(result.tracks).toHaveLength(1))
+    expect(read).toHaveBeenCalledTimes(2)
+  } finally {
+    disposeCatalogSearch()
+    dispose()
+    await forgetCollections('spotify')
+    vi.unstubAllGlobals()
+  }
+})
+
+test('manual indexing publishes only complete pages and revokes coverage on cancellation', async () => {
+  const status = {
+    info: { ...info, search: false },
+    connected: true,
+    account: 'fixture-coverage',
+    deviceId: '',
+    deviceName: '',
+    clientId: '',
+    error: '',
+  }
+  type Reply = { tracks: (typeof song)[] }
+  let finish!: (value: Reply) => void
+  const pending = new Promise<Reply>((resolve) => {
+    finish = resolve
+  })
+  const read = vi.fn(async () => pending)
+  vi.stubGlobal('musicProviders', {
+    spotify: {
+      status: async () => status,
+      library: ({ kind }: { kind: string }) =>
+        kind === 'album' ? read() : { collections: kind === 'albums' ? [album] : [] },
+      onChange: () => () => {},
+    },
+  })
+  const dispose = initSpotify(mountCollections)
+  try {
+    await vi.waitFor(() => expect(spotify.collectionCount === 1 && !spotify.refreshing).toBe(true))
+    const canceled = spotifyProvider.indexLibrary()
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+    spotifyProvider.stopIndexing()
+    finish({ tracks: [song, song] })
+    await canceled
+    expect(spotifyProvider.coverage.loaded).toBe(0)
+    await spotifyProvider.indexLibrary()
+    expect(spotifyProvider.coverage.loaded).toBe(1)
+    startCatalogSearch(song.title, 'spotify')
+    expect(catalogSearch.providerCount).toBe(1)
+  } finally {
+    disposeCatalogSearch()
     dispose()
     await forgetCollections('spotify')
     vi.unstubAllGlobals()

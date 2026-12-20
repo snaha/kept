@@ -1,5 +1,5 @@
-import { forgetCollections, providerCache, purgeExpired, type Listing } from './provider-cache'
-import type { Capabilities, PluginSetting, Song } from '../../../plugins/library-plugin'
+import { forgetCollections, providerCache, purgeExpired, type CachedList, type Listing } from './provider-cache'
+import type { Capabilities, PluginSetting, Song, SearchPage } from '../../../plugins/library-plugin'
 import type { Collection, ProviderSource, Source, Track } from './music'
 import type { PlaybackEvent, ProviderCommands } from './provider-adapter'
 
@@ -23,7 +23,7 @@ export type ProviderBridge = ProviderCommands & {
   devices(): Promise<ProviderDevice[]>
   setSetting?(key: string, value: boolean): Promise<ProviderStatus>
   selectDevice(id: string): Promise<ProviderStatus>
-  search(query: string): Promise<Song[]>
+  search(query: string, offset?: number): Promise<SearchPage | { retryAfterMs: number }>
   onChange(callback: (status: ProviderStatus) => void): () => void
 }
 
@@ -37,6 +37,8 @@ type ProviderInfo = Capabilities & { name: string; devices: boolean; search: boo
 const MAX_SYNC_PAGES = 10
 const MIN_SYNC_MS = 60_000
 const MAX_TIMER_MS = 2_147_483_647
+const INDEX_PAGE_DELAY_MS = 250
+const MAX_INDEX_PAGES = 100
 const STORAGE_WAIT_MS = 250
 async function bounded<T>(read: Promise<T> | undefined) {
   if (!read) return
@@ -79,6 +81,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     timeline: [] as string[],
     settings: [] as PluginSetting[],
     refreshing: false,
+    indexing: false,
     collectionCount: 0,
     libraryError: '',
     devicesError: '',
@@ -148,6 +151,44 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
   }
 
   let cache: ReturnType<typeof providerCache> | undefined
+  // Keep the search projection tied to cache lifetime, never to the live discovery response.
+  const lists = new Map<string, CachedList>()
+  let visibleTiles = $state.raw<Collection[]>([])
+  let listVersion = $state(0)
+  let expiry: ReturnType<typeof setTimeout> | undefined
+  function prune() {
+    clearTimeout(expiry)
+    const now = Date.now()
+    let next = Infinity
+    for (const [id, list] of lists) {
+      if (list.expires <= now) lists.delete(id)
+      else next = Math.min(next, list.expires)
+    }
+    listVersion++
+    if (next < Infinity) expiry = setTimeout(prune, Math.min(MAX_TIMER_MS, next - now))
+  }
+  function mapSong(tile: Collection, item: Song) {
+    const track = toTrack(item)
+    return tile.kind === 'album'
+      ? { ...track, album: tile.title, albumId: tile.id, cover: track.cover || tile.cover }
+      : track
+  }
+  const known = $derived.by(() => {
+    listVersion
+    const songs = new Map<string, Track>()
+    for (const tile of visibleTiles) {
+      const list = lists.get(tile.id)
+      if (!tile.available || !list || list.expires <= Date.now() || list.revision !== tile.revision) continue
+      for (const item of list.songs) {
+        const track = mapSong(tile, item)
+        const previous = songs.get(track.id)
+        const origins = previous?.origins ?? []
+        if (origins.at(-1)?.id !== tile.id) origins.push({ id: tile.id, title: tile.title, kind: tile.kind })
+        songs.set(track.id, { ...(previous?.albumId ? previous : track), origins })
+      }
+    }
+    return [...songs.values()]
+  })
   let listing: Listing = {}
   let index = new Map<string, Collection>()
   let revision = 0
@@ -186,7 +227,13 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     await bounded(clearing)
   }
 
+  let indexingGeneration = 0
+  function stopIndexing() {
+    indexingGeneration++
+    state.indexing = false
+  }
   function stopReads() {
+    stopIndexing()
     clearTimeout(timer)
     accountGeneration++
     refreshGeneration++
@@ -198,9 +245,11 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
   // invalidate a queue, a conditional page, or another provider's tiles.
   let presented: Collection[] = []
   function publishVisible(items = presented) {
+    stopIndexing()
     presented = items
     const enabled = new Set(state.settings.filter((item) => item.value).map((item) => item.key))
     const visible = items.filter((tile) => !tile.hiddenBy || !enabled.has(tile.hiddenBy))
+    visibleTiles = visible
     state.collectionCount = visible.length
     publish?.(visible)
   }
@@ -211,6 +260,9 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     listing = {}
     presented = []
     index.clear()
+    clearTimeout(expiry)
+    lists.clear()
+    visibleTiles = []
     cache = undefined
     state.collectionCount = 0
     state.libraryError = ''
@@ -221,6 +273,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     const bridge = bridgeFor()
     if (!bridge?.library || !state.connected || state.signingOut || removed) return
     clearTimeout(timer)
+    stopIndexing()
     const mine = ++refreshGeneration
     state.refreshing = true
     state.libraryError = ''
@@ -286,6 +339,8 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
       )
         publishVisible([...items.values()])
       index = items
+      for (const [id, list] of lists) if (!items.has(id) || items.get(id)?.revision !== list.revision) lists.delete(id)
+      prune()
       const budget = Math.min(MAX_SYNC_PAGES, state.info.cache?.maxSyncPages ?? 0)
       if (budget && state.info.cache?.tracksMs && committed) {
         const changedLists = await bounded(committed)
@@ -338,19 +393,13 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     const mine = accountGeneration
     const version = revision
     const owner = cache
-    const mapSong = (item: Song) => {
-      const track = toTrack(item)
-      if (tile.kind === 'album')
-        return { ...track, album: tile.title, albumId: tile.id, cover: track.cover || tile.cover }
-      return track
-    }
     const selected = index.get(tile.id) ?? tile
     const valid = () =>
       version === revision || (!!selected.revision && selected.revision === index.get(tile.id)?.revision)
     const cached = owner && (await bounded(owner.read(selected)))
     if (mine !== accountGeneration || !current()) return
     if (cached && valid() && owner === cache) {
-      if (cached.length) yield cached.map(mapSong)
+      if (cached.length) yield cached.map((song) => mapSong(selected, song))
       return
     }
     const collected: Song[] = []
@@ -364,11 +413,60 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
       if (!page || mine !== accountGeneration || !current()) return
       const songs = page.tracks ?? []
       if (owner && collected.length <= owner.maxTracks) collected.push(...songs)
-      if (songs.length) yield songs.map(mapSong)
+      if (songs.length) yield songs.map((song) => mapSong(selected, song))
       if (page.next === undefined) break
       offset = page.next
     }
     if (mine === accountGeneration && valid() && owner === cache && current()) void owner?.save(selected, collected)
+  }
+
+  // A deliberate refresh reads past the cache, preserving the previous list
+  // until the replacement has been fully read. Yield between provider pages.
+  async function indexLibrary() {
+    const owner = cache
+    if (!owner || !state.info.cache?.tracksMs || state.refreshing || state.signingOut || !state.connected) return
+    const mine = ++indexingGeneration
+    const current = () =>
+      mine === indexingGeneration &&
+      owner === cache &&
+      !state.signingOut &&
+      !document.hidden &&
+      navigator.onLine !== false
+    state.indexing = true
+    state.libraryError = ''
+    const available = visibleTiles.filter((tile) => tile.available && tile.kind !== 'artist')
+    const targets = available.filter((tile) => !lists.has(tile.id))
+    const candidates = targets.length ? targets : available
+    const ordered = [...candidates.filter((tile) => !tile.revision), ...candidates.filter((tile) => tile.revision)]
+    let total = 0
+    let remaining = MAX_INDEX_PAGES
+    try {
+      for (const tile of ordered.slice(0, owner.maxLists)) {
+        const songs: Song[] = []
+        let offset = 0
+        do {
+          if (!remaining--) throw new Error('Reached the background page limit. Open a collection to load its tracks.')
+          await new Promise<void>((resolve) => setTimeout(resolve, INDEX_PAGE_DELAY_MS))
+          if (!current()) return
+          if (tile.kind === 'artist') break
+          const page = await readPage({ kind: tile.kind, id: tile.rawId, offset }, current, false)
+          if (!page?.tracks || !current()) return
+          songs.push(...page.tracks)
+          total += page.tracks.length
+          if (total > owner.maxTracks)
+            throw new Error('Track cache limit reached. Open a collection to load it directly.')
+          if (page.next === undefined) {
+            await owner.save(tile, songs)
+            break
+          }
+          offset = page.next
+        } while (current())
+      }
+    } catch (error) {
+      if (current()) state.libraryError = errorMessage(error)
+    } finally {
+      if (mine === indexingGeneration) state.indexing = false
+    }
   }
 
   let deviceSearch = 0
@@ -408,9 +506,21 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
       // A new setting can change the meaning of every cached page. Keep the
       // current view during revalidation, but never reuse its old validators.
       listing = {}
-      if (!removed && status.account && state.info.cache)
-        cache = providerCache(source, status.account, { ...state.info.cache }, keys)
-      else void forgetCollections(source)
+      lists.clear()
+      prune()
+      if (!removed && status.account && state.info.cache) {
+        const owner = providerCache(source, status.account, { ...state.info.cache }, keys, (id, list) => {
+          if (owner !== cache) return
+          if (list) lists.set(id, list)
+          else lists.delete(id)
+          prune()
+        })
+        cache = owner
+        void owner.hydrate()
+      } else {
+        cache = undefined
+        void forgetCollections(source)
+      }
       void refresh(reset)
     }
   }
@@ -533,7 +643,8 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     return run(
       (bridge) => bridge.search(query),
       (results) => {
-        if (mine === accountGeneration) state.results = results.map(toTrack)
+        if ('retryAfterMs' in results) throw new Error('Search is temporarily rate limited.')
+        if (mine === accountGeneration) state.results = results.tracks.map(toTrack)
       },
     )
   }
@@ -541,6 +652,20 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
   return {
     source,
     state,
+    indexLibrary,
+    stopIndexing,
+    get coverage() {
+      listVersion
+      const available = visibleTiles.filter((tile) => tile.available && tile.kind !== 'artist')
+      const loaded = available.filter((tile) => {
+        const list = lists.get(tile.id)
+        return list && list.revision === tile.revision && list.expires > Date.now()
+      }).length
+      return { loaded, total: available.length }
+    },
+    get known() {
+      return known
+    },
     get removed() {
       return removed
     },
@@ -565,12 +690,12 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
 }
 
 export type Provider = ReturnType<typeof createProvider>
-export const spotifyProvider = createProvider('spotify', 'Spotify', () => window.musicSpotify)
+export const spotifyProvider = createProvider('spotify', 'Spotify', () => window.musicProviders?.spotify)
 export const providers: Provider[] = [
   spotifyProvider,
-  ...Object.entries(globalThis.window?.musicProviders ?? {}).map(([id, bridge]) =>
-    createProvider(`plugin:${id}`, id, () => bridge),
-  ),
+  ...Object.entries(globalThis.window?.musicProviders ?? {})
+    .filter(([id]) => id !== 'spotify')
+    .map(([id, bridge]) => createProvider(`plugin:${id}`, id, () => bridge)),
 ]
 export const providerFor = (source: Source) => providers.find((provider) => provider.source === source)
 export const providerName = (source: Source) => providerFor(source)?.state.info.name ?? source

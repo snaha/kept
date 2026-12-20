@@ -48,8 +48,9 @@ let search: ReturnType<typeof vi.fn<SpotifyBridge['search']>>
 beforeEach(() => {
   expect(session.api, 'no local server is signed in, so only Spotify answers').toBeFalsy()
   Object.assign(spotify, { connected: true, account: 'fixture-account', signingOut: false })
-  search = vi.fn(async () => [FIRST, SECOND])
-  vi.stubGlobal('musicSpotify', { search })
+  spotify.info.queryLimit = SPOTIFY_QUERY_LIMIT
+  search = vi.fn(async () => ({ tracks: [FIRST, SECOND] }))
+  vi.stubGlobal('musicProviders', { spotify: { search } })
 })
 afterEach(() => {
   cleanup()
@@ -65,7 +66,7 @@ test('signed in and online, the library search also asks Spotify once typing set
   await vi.waitFor(() =>
     expect(catalogSearch.providerResults[0].tracks.map((track) => track.rawId)).toEqual([FIRST.id, SECOND.id]),
   )
-  expect(search.mock.calls).toEqual([['moon']])
+  expect(search.mock.calls).toEqual([['moon', undefined]])
   expect(
     catalogSearch.providerResults[0].tracks.every(
       (track) => track.source === 'spotify' && track.catalogRef?.kind === 'spotify',
@@ -75,12 +76,12 @@ test('signed in and online, the library search also asks Spotify once typing set
 })
 
 test('a local refresh of the same query neither cancels nor repeats the Spotify request', async () => {
-  const answer = deferred<SpotifySearchResult[]>()
+  const answer = deferred<{ tracks: SpotifySearchResult[] }>()
   search.mockImplementation(() => answer.promise)
   startCatalogSearch('moon', 'all')
   await vi.waitFor(() => expect(search).toHaveBeenCalledTimes(1))
   startCatalogSearch('moon', 'all') // a scan bumped the library revision
-  answer.resolve([FIRST])
+  answer.resolve({ tracks: [FIRST] })
   await vi.waitFor(() =>
     expect(catalogSearch.providerResults[0].tracks.map((track) => track.rawId)).toEqual([FIRST.id]),
   )
@@ -89,15 +90,15 @@ test('a local refresh of the same query neither cancels nor repeats the Spotify 
 })
 
 test('a late answer for an abandoned query never replaces the current one', async () => {
-  const old = deferred<SpotifySearchResult[]>()
-  search.mockImplementationOnce(() => old.promise).mockImplementationOnce(async () => [SECOND])
+  const old = deferred<{ tracks: SpotifySearchResult[] }>()
+  search.mockImplementationOnce(() => old.promise).mockImplementationOnce(async () => ({ tracks: [SECOND] }))
   startCatalogSearch('moon', 'all')
   await vi.waitFor(() => expect(search).toHaveBeenCalledTimes(1))
   startCatalogSearch('moon dance', 'all')
   await vi.waitFor(() =>
     expect(catalogSearch.providerResults[0].tracks.map((track) => track.rawId)).toEqual([SECOND.id]),
   )
-  old.resolve([FIRST])
+  old.resolve({ tracks: [FIRST] })
   await settle()
   expect(catalogSearch.providerResults[0].tracks.map((track) => track.rawId)).toEqual([SECOND.id])
 })
@@ -142,7 +143,10 @@ test('changing the Spotify account retries the same query after a failure', asyn
   spotify.account = 'fixture-other-account'
   startCatalogSearch('moon', 'all')
   await vi.waitFor(() => expect(catalogSearch.providerResults[0].tracks).toHaveLength(2))
-  expect(search.mock.calls).toEqual([['moon'], ['moon']])
+  expect(search.mock.calls).toEqual([
+    ['moon', undefined],
+    ['moon', undefined],
+  ])
   expect(catalogSearch.providerResults[0].error).toBe('')
 })
 
@@ -179,5 +183,35 @@ test('switching to Kept cancels a pending provider search', async () => {
   startCatalogSearch('moon', 'all')
   startCatalogSearch('moon', 'local')
   await settle()
+  expect(search).not.toHaveBeenCalled()
+})
+
+test('filtered discovery pages remain traversable and retry preserves earlier songs', async () => {
+  const offset = 10
+  search
+    .mockResolvedValueOnce({ tracks: [], next: offset })
+    .mockResolvedValueOnce({ tracks: [FIRST], next: offset * 2 })
+    .mockRejectedValueOnce(new Error('page offline'))
+    .mockResolvedValueOnce({ tracks: [FIRST, SECOND] })
+  startCatalogSearch('moon', 'spotify')
+  const result = catalogSearch.providerResults[0]
+  await vi.waitFor(() => expect(result.next).toBe(offset))
+  const ui = renderSearch()
+  await ui.getByRole('button', { name: 'More from Spotify' }).click()
+  await vi.waitFor(() => expect(result.tracks).toHaveLength(1))
+  result.more()
+  await vi.waitFor(() => expect(result.error).toContain('page offline'))
+  expect(result.tracks[0].rawId).toBe(FIRST.id)
+  result.retry()
+  await vi.waitFor(() => expect(result.tracks).toHaveLength(2))
+  expect(search.mock.calls.map(([, cursor]) => cursor)).toEqual([undefined, offset, offset * 2, offset * 2])
+  expect(result.next).toBeUndefined()
+})
+
+test('offline live search explains why there are no results', async () => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  startCatalogSearch('moon', 'spotify')
+  const ui = renderSearch()
+  await expect.element(ui.getByText(/Offline. Showing loaded library tracks/)).toBeVisible()
   expect(search).not.toHaveBeenCalled()
 })

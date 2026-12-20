@@ -1,5 +1,5 @@
 // Public contract for a bundled, single-file ESM library plugin.
-export type Manifest = { apiVersion: 1; id: string; name: string }
+export type Manifest = { apiVersion: 2; id: string; name: string }
 type Result<T> = T | Promise<T>
 export type PluginSetting = { type: 'toggle'; key: string; label: string; help?: string; value: boolean }
 export type Status = { settings?: PluginSetting[]; connected: boolean; account?: string; error?: string; deviceId?: string; deviceName?: string }
@@ -27,20 +27,22 @@ export type PageRequest =
 export type Page = { next?: number } & ({ collections: Collection[]; validator?: string } | { unchanged: true } | { tracks: Song[] })
 export type Retention = number | 'persistent'
 export type CachePolicy = { collectionsMs?: Retention; tracksMs?: Retention; syncIntervalMs?: number; maxSyncPages?: number }
-export type Capabilities = { cache?: CachePolicy; albums?: boolean; playlists?: boolean; seek?: boolean; reportsEnd?: boolean }
-export type Playback = { ended?: boolean; trackId: string; playing: boolean; progress: number; duration: number; deviceId?: string }
-export type Command = ['play', string] | ['pause' | 'resume'] | ['seek', number]
+export type Capabilities = { cache?: CachePolicy; albums?: boolean; playlists?: boolean; seek?: boolean; queryLimit?: number; replace?: boolean; reportsEnd?: boolean }
+export type SearchPage = { tracks: Song[]; next?: number }
+export type Playback = { uncertain?: boolean; ended?: boolean; trackId: string; playing: boolean; progress: number; duration: number; deviceId?: string }
+export type Command = ['play', string] | ['pause'] | ['resume', number] | ['seek', number]
 export type LibraryPlugin = {
   capabilities?: Capabilities
   init?(): Result<void>
   status(): Result<Status>
   setSetting?(key: string, value: boolean): Result<Status>
-  connect(): Result<Status>
+  connect(clientId?: string): Result<Status>
   disconnect(): Result<Status>
   library(request: PageRequest): Result<Page>
   command(...args: Command): Result<string | void>
-  search?(query: string): Result<Song[]>
+  search?(query: string, offset: number): Result<SearchPage>
   open?(ref: { kind: 'album' | 'playlist' | 'track'; id: string }): Result<void>
+  release?(): Result<void>
   dispose?(): Result<void>
 } & ({
   playback(): Result<(Playback & { deviceId: string }) | { retryAfterMs: number } | undefined>

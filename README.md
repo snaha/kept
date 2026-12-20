@@ -53,7 +53,7 @@ If you used the earlier Spotify trial, the old feature flag no longer enables pl
 
 ### Build a plugin
 
-Start with the [plugin author guide](plugins/README.md), the [API v1 contract](plugins/library-plugin.d.ts) and the [Tone demo](plugins/tone-demo/). The example provides an album, a playlist with repeated tracks and a player. You can exercise it without a streaming account.
+Start with the [plugin author guide](plugins/README.md), the [API v2 contract](plugins/library-plugin.d.ts) and the [Tone demo](plugins/tone-demo/). The example provides an album, a playlist with repeated tracks and a player. You can exercise it without a streaming account.
 
 From a Kept checkout with Node.js 22.13+ and pnpm, run the offline kit against the example or a trusted plugin checkout.
 
