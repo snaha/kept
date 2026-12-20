@@ -294,7 +294,7 @@ test('plugin cache policy and conditional library responses cross the bridge exp
   const invalid = start({ collectionsMs: -1 })
   await assert.rejects(invalid.ready, /Invalid cache policy/)
   await invalid.dispose()
-  const policy = { collectionsMs: 'persistent', tracksMs: 0 }
+  const policy = { collectionsMs: 'persistent', tracksMs: 0, indexIntervalMs: 1 }
   const host = start(policy)
   try {
     const service = await host.ready
@@ -302,6 +302,23 @@ test('plugin cache policy and conditional library responses cross the bridge exp
     const request = { kind: 'playlists', offset: 0 }
     const page = await host.operations.library(service, request)
     assert.equal(page.collections[0].revision, 'v1')
+    const bundled = await host.operations.library(
+      {
+        library: () => ({
+          collections: [{ id: 'list', revision: 'v1', title: 'List', tracks: [{ id: 'entry', title: 'Entry' }] }],
+        }),
+      },
+      request,
+    )
+    assert.equal(bundled.collections[0].tracks, undefined)
+    assert.equal(bundled.included[0].id, bundled.collections[0].id)
+    assert.equal(bundled.included[0].songs[0].id, 'entry')
+    const limited = {
+      library() {
+        throw Object.assign(new Error('limited'), { retryAfterMs: 1, code: 'quota' })
+      },
+    }
+    assert.deepEqual(await host.operations.library(limited, request), { retryAfterMs: 1, quota: true })
     assert.equal(page.validator, 'token')
     assert.deepEqual(await host.operations.library(service, { ...request, validator: page.validator }), {
       unchanged: true,

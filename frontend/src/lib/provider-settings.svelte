@@ -116,21 +116,29 @@
         <SettingRow
           label="Library search"
           state={provider.coverage.loaded + ' of ' + provider.coverage.total + ' collections loaded'}
-          help="Load tracks in batches until all collections are searchable. Tracks expire according to the provider’s cache policy. Hiding this window stops loading."
+          help={session.info.cache?.indexIntervalMs
+            ? session.indexStatus || 'Tracks load automatically while Kept is open.'
+            : 'Load tracks in batches. Hiding this window stops loading.'}
         >
           {#snippet control()}
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={session.refreshing || session.signingOut}
-              onclick={() => (session.indexing ? provider.stopIndexing() : provider.indexLibrary())}
-            >
-              {session.indexing
-                ? 'Stop loading'
-                : provider.coverage.loaded === provider.coverage.total
-                  ? 'Refresh tracks'
-                  : 'Load tracks'}
-            </Button>
+            {#if session.info.cache?.indexIntervalMs}
+              <Button variant="outline" size="sm" disabled={session.signingOut} onclick={provider.toggleIndex}>
+                {session.indexPaused ? 'Resume loading' : 'Pause loading'}
+              </Button>
+            {:else}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={session.refreshing || session.signingOut}
+                onclick={() => (session.indexing ? provider.stopIndexing() : provider.indexLibrary())}
+              >
+                {session.indexing
+                  ? 'Stop loading'
+                  : provider.coverage.loaded === provider.coverage.total
+                    ? 'Refresh tracks'
+                    : 'Load tracks'}
+              </Button>
+            {/if}
           {/snippet}
         </SettingRow>
       {/if}

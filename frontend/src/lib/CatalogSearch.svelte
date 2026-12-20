@@ -177,7 +177,10 @@
     {#if result.provider.coverage.total > result.provider.coverage.loaded && !inline}
       <p class="search-status">
         {result.provider.state.info.name} library · {result.provider.coverage.loaded} of {result.provider.coverage
-          .total} collections loaded. Load tracks in Online settings.
+          .total} collections loaded.
+        {result.provider.state.info.cache?.indexIntervalMs
+          ? result.provider.state.indexStatus
+          : 'Load tracks in Online settings.'}
       </p>
     {/if}
     {#if result.skipped}

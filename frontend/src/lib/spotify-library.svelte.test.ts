@@ -521,3 +521,67 @@ test('a long listing cooldown releases refresh controls and retains track loadin
     vi.unstubAllGlobals()
   }
 })
+
+const INDEX_INTERVAL = 2_000
+const INDEX_COOLDOWN = 8_000
+test('automatic indexing uses bundled tracks, waits for the blocked page and resumes only missing work after restart', async () => {
+  const account = 'fixture-background'
+  const policy = { ...info.cache, indexIntervalMs: INDEX_INTERVAL }
+  const status = {
+    info: { ...info, search: false, cache: policy },
+    connected: true,
+    account,
+    deviceId: '',
+    deviceName: '',
+    clientId: '',
+    error: '',
+  }
+  const first = { ...album, revision: 'v1' }
+  const second = { ...first, rawId: 'b', id: 'spotify:album:b' }
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({ tracks: [song], next: 1 })
+    .mockResolvedValueOnce({ retryAfterMs: INDEX_COOLDOWN })
+    .mockResolvedValueOnce({ tracks: [{ ...song, id: 'second' }] })
+  const page = async ({ kind, id, offset }: { kind: string; id?: string; offset: number }) => {
+    if (kind === 'albums') return { collections: [first, second], included: [{ id: first.id, songs: [song, song] }] }
+    if (kind === 'playlists') return { collections: [] }
+    return read(id, offset)
+  }
+  vi.stubGlobal('musicProviders', { spotify: { status: async () => status, library: page, onChange: () => () => {} } })
+  let dispose = initSpotify(mountCollections)
+  try {
+    await vi.waitFor(() =>
+      expect(spotify.account === account && !spotify.refreshing && spotifyProvider.coverage.loaded === 1).toBe(true),
+    )
+    vi.useFakeTimers()
+    // Start the timer under the test clock.
+    spotifyProvider.toggleIndex()
+    spotifyProvider.toggleIndex()
+    await vi.advanceTimersByTimeAsync(INDEX_INTERVAL * 2)
+    expect(read.mock.calls).toEqual([
+      ['b', 0],
+      ['b', 1],
+    ])
+    expect(spotifyProvider.coverage.loaded).toBe(1)
+    expect(spotify.indexStatus).toContain('rate limit')
+    await vi.advanceTimersByTimeAsync(INDEX_COOLDOWN - 1)
+    expect(read).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(read).toHaveBeenLastCalledWith('b', 1)
+    vi.useRealTimers()
+    await vi.waitFor(() => expect(spotifyProvider.coverage.loaded).toBe(2))
+    dispose()
+    dispose = initSpotify(mountCollections)
+    await vi.waitFor(() =>
+      expect(spotify.account === account && !spotify.refreshing && spotifyProvider.coverage.loaded === 2).toBe(true),
+    )
+    expect(spotifyProvider.known.map((t) => t.rawId)).toEqual(['a', 'second'])
+    expect(read).toHaveBeenCalledTimes(3)
+  } finally {
+    dispose()
+    vi.useRealTimers()
+    await forgetCollections('spotify')
+    vi.unstubAllGlobals()
+  }
+})

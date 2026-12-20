@@ -73,7 +73,7 @@ Copy [Tone demo](tone-demo/adapter.mjs) and implement the [typed contract](libra
 
 Each Play creates a fresh session in preload. The main process discards superseded observations and rejects stale commands. The renderer reconciles observations, keeps queue order and writes history on first confirmation. Set `replace` to true only when Play replaces the previous track on the same device without an intervening Pause. Return `uncertain: true` for unverified identity mismatches. While checking, Kept can observe without reissuing Play. Implement `release()` to relinquish external ownership without sending transport commands. A later disposal must respect that release.
 
-Library search also uses visible, complete track lists retained under the connected account's cache policy. The Online settings can load tracks in bounded batches. Discovery results alone never add library membership. Update the host and adapter together. Kept rejects API v1 modules.
+Library search also uses visible, complete track lists retained under the connected account's cache policy. Providers can opt into automatic track loading with pause and resume controls in Online settings. Other providers use manual batches. Discovery results alone never add library membership. Update the host and adapter together. Kept rejects API v1 modules.
 
 ### Declare capabilities
 
@@ -118,7 +118,9 @@ const capabilities = {
 - Kept restores the last successful listing for the same profile, plugin and account. It checks for changes on startup, manual refresh and optionally at the configured interval (minimum one minute while visible and online). Sign-out and removal clear the cache. Expired entries are ignored and pruned on startup and periodically.
 - A collection page can return an opaque `validator`. On the next request for that kind and offset, Kept supplies it to the plugin. Return `{ unchanged: true }` only if the entire page including pagination is still valid. Otherwise return the complete replacement page. A failed sync retains the previous complete listing.
 - Supply a collection `revision` that changes on track edits, including reorders. Completed versioned lists persist within the policy limits, up to 2,000 lists and 50,000 tracks per provider. Unversioned lists share a separate in-memory budget of the same size until refresh or ten minutes, whichever comes first, subject to the provider limit.
-- `maxSyncPages` opts into refreshing previously opened lists whose revisions changed. Kept fetches at most that many track pages per sync (hard cap ten). Larger lists reload on demand. Omit it to invalidate changed lists without fetching tracks. A partial list never enters the cache.
+- Set `cache.indexIntervalMs` with `tracksMs` for automatic indexing while Kept is open. Kept reads one missing page at a time with a minimum two-second interval, honors `retryAfterMs` and distinguishes exhausted quota via `error.code === 'quota'`. Keep deadlines in the adapter across restarts. Completed versioned lists are the restart checkpoints. Incomplete pages stay private to the running job.
+- A versioned collection may include `tracks: Song[]` only when the listing contains its entire track list. Kept applies the track retention policy separately from the collection snapshot.
+- For providers without automatic indexing, `maxSyncPages` opts into refreshing previously opened lists whose revisions changed. Kept fetches at most that many track pages per sync (hard cap ten). Larger lists reload on demand. Omit it to invalidate changed lists without fetching tracks. A partial list never enters the cache.
 
 ## Check a contribution
 

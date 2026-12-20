@@ -17,7 +17,7 @@ export type Context = {
   }
 }
 export type Collection = {
-  hiddenBy?: string; revision?: string; id: string; title: string; sub?: string; count?: number; available?: boolean
+  tracks?: Song[]; hiddenBy?: string; revision?: string; id: string; title: string; sub?: string; count?: number; available?: boolean
   year?: number; addedAt?: string; cover?: string; genres?: string[]; favorite?: boolean
 }
 export type Song = { cover?: string; coverVariants?: string[]; id: string; title: string; artist?: string; album?: string; albumId?: string; track?: number; disc?: number; duration: number }
@@ -26,7 +26,7 @@ export type PageRequest =
   | { kind: 'album' | 'playlist'; id: string; offset: number }
 export type Page = { next?: number } & ({ collections: Collection[]; validator?: string } | { unchanged: true } | { tracks: Song[] })
 export type Retention = number | 'persistent'
-export type CachePolicy = { collectionsMs?: Retention; tracksMs?: Retention; syncIntervalMs?: number; maxSyncPages?: number }
+export type CachePolicy = { collectionsMs?: Retention; tracksMs?: Retention; syncIntervalMs?: number; maxSyncPages?: number; indexIntervalMs?: number }
 export type Capabilities = { cache?: CachePolicy; albums?: boolean; playlists?: boolean; seek?: boolean; queryLimit?: number; replace?: boolean; reportsEnd?: boolean }
 export type SearchPage = { tracks: Song[]; next?: number }
 export type Playback = { uncertain?: boolean; ended?: boolean; trackId: string; playing: boolean; progress: number; duration: number; deviceId?: string }

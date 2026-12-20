@@ -123,7 +123,7 @@ function cachePolicy(policy) {
   if (policy === undefined) return
   if (!policy || typeof policy !== 'object' || Array.isArray(policy)) throw new Error('Invalid cache policy')
   const result = {}
-  for (const key of ['collectionsMs', 'tracksMs', 'syncIntervalMs', 'maxSyncPages']) {
+  for (const key of ['collectionsMs', 'tracksMs', 'syncIntervalMs', 'maxSyncPages', 'indexIntervalMs']) {
     const value = policy[key]
     if (value === undefined) continue
     if (
@@ -265,7 +265,8 @@ export function startAdapter(id, load, context) {
         page = await provider.library(request)
       } catch (error) {
         // Electron strips custom Error fields. Preserve the retry deadline as a plain result.
-        if (Number.isFinite(error?.retryAfterMs) && error.retryAfterMs > 0) return { retryAfterMs: error.retryAfterMs }
+        if (Number.isFinite(error?.retryAfterMs) && error.retryAfterMs > 0)
+          return { retryAfterMs: error.retryAfterMs, ...(error.code === 'quota' ? { quota: true } : {}) }
         throw error
       }
       const next = page.next
@@ -276,10 +277,18 @@ export function startAdapter(id, load, context) {
           if (!text(request.validator)) throw new Error('Missing library validator')
           return { unchanged: true }
         }
+        const collections = page.collections.map((row) => collection(source, kind.slice(0, -1), row))
+        // Keep complete track lists out of the collection snapshot and its longer retention policy.
+        const included = page.collections.flatMap((row, i) =>
+          collections[i].revision && Array.isArray(row.tracks) && row.tracks.length
+            ? [{ id: collections[i].id, songs: row.tracks.map(track) }]
+            : [],
+        )
         return {
           next,
+          ...(included.length ? { included } : {}),
           ...(text(page.validator) ? { validator: page.validator } : {}),
-          collections: page.collections.map((row) => collection(source, kind.slice(0, -1), row)),
+          collections,
         }
       }
       return { next, tracks: page.tracks.map(track) }
