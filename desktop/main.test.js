@@ -419,3 +419,55 @@ test('music folders are added and removed while the app keeps running', async ()
     await rm(base, { recursive: true, force: true })
   }
 })
+
+test('switching icons preserves the window and rolls back a failed profile save', async (t) => {
+  const { state, dispose } = await mainHarness()
+  t.after(dispose)
+  state.finishMigration()
+  const win = state.windows[0]
+  assert.equal((await state.invoke('set-icon', 'stamp')).error, undefined)
+  assert.equal(path.basename(state.icon), 'stamp.png')
+  assert.equal(state.config.appIcon, 'stamp')
+  state.saveError = new Error('disk full')
+  assert.equal((await state.invoke('set-icon', 'first-pressing')).error, 'disk full')
+  assert.equal(path.basename(state.icon), 'stamp.png')
+  assert.equal((await state.invoke('status')).value.appIcon, 'stamp')
+  state.missingIcon = true
+  assert.match((await state.invoke('set-icon', 'red-sleeve')).error, /could not be loaded/)
+  state.missingIcon = false
+  await state.invoke('set-icon', 'default')
+  assert.equal(path.basename(state.icon), 'icon-512.png')
+  assert.deepEqual(state.windows, [win])
+})
+
+test('hot reload restores and switches icons from the same public artwork as Vite', async (t) => {
+  const { state, dispose } = await mainHarness({ appIcon: 'stamp', devServer: 'http://localhost:5183' })
+  t.after(dispose)
+  const icons = path.resolve(realpathSync(state.directory), '..', 'frontend', 'public', 'app-icons')
+  assert.equal(state.icon, path.join(icons, 'stamp.png'))
+  await state.invoke('set-icon', 'geode')
+  assert.equal(state.icon, path.join(icons, 'geode.png'))
+})
+
+test('unavailable startup artwork falls back without erasing the saved preference', async (t) => {
+  const { state, dispose } = await mainHarness({ appIcon: 'stamp', missingIcon: true })
+  t.after(dispose)
+  assert.equal((await state.invoke('status')).value.appIcon, 'default')
+  assert.equal(state.config.appIcon, 'stamp')
+  state.missingIcon = false
+  await state.invoke('set-icon', 'stamp')
+  assert.equal((await state.invoke('status')).value.appIcon, 'stamp')
+})
+
+test('Linux icon changes and rollback include the replacement window loading behind the current one', async (t) => {
+  const { state, dispose } = await mainHarness({ platform: 'linux' })
+  t.after(dispose)
+  const [current] = state.windows
+  const replacement = new current.constructor(current.options)
+  await state.invoke('set-icon', 'stamp')
+  assert.equal(path.basename(replacement.icon), 'stamp.png')
+  state.saveError = new Error('disk full')
+  assert.equal((await state.invoke('set-icon', 'geode')).error, 'disk full')
+  assert.equal(replacement.icon, current.icon)
+  assert.equal(path.basename(replacement.icon), 'stamp.png')
+})
