@@ -8,17 +8,32 @@ interaction assertions do not establish a comparison pass against approved art.
 ## Library and discovery
 
 - [ ] On a phone, the compact header stays visible after idle and scrolling.
-      Search, Sort and Filters open on request. Each cover has one Play target.
+      Search is visible in Albums and Playlists. All music stays beside search. Sort and Display open on request.
+      Each cover has one Play target.
       Open album options to play only that album.
 - [ ] Artwork leads; hover and keyboard focus reveal usable play actions.
 - [ ] Cover opens the album without playing. The separate play button starts
       its included tracks and displays the listening icon only while playing.
-- [ ] Album/playlist switching, searching, filters and sorting preserve playback.
+- [ ] Albums, Playlists and Dig switch without changing playback. Select a mood,
+      return to Albums and check that all albums are available. Reopen Dig and
+      check that the mood is still selected.
+- [ ] On desktop, Dig slides in from the left and leaves the player accessible.
+      With reduced motion enabled it opens immediately.
+- [ ] On a phone, drag the sheet handle up and down and tap it to toggle.
+      Mood map, Fine-tune and Tag albums leave the transport accessible.
+      Dragging the map changes both axes without dragging the sheet.
+- [ ] Searching, filters and sorting preserve playback.
+- [ ] Search for a query matching both albums and songs. Verify square sleeves and
+      round records share a grid. Hover, focus or tap to reveal details. Open a
+      record and verify the corresponding track is highlighted. Play separately.
+- [ ] Drag Mix from Albums through the midpoint to Songs. Confirm the results,
+      scroll several pages, and check playback follows the displayed mix.
+      On mobile use the Mix tab in the bottom sheet.
 - [ ] Search finds albums, songs, artists and playlists. Song Play starts music;
       Add extends the queue without starting it. Clearing search restores the wall.
-- [ ] Artist dropdown opens on typing, handles no matches and restores its label
+- [ ] Display → Advanced → All artists opens on typing, handles no matches and restores its label
       on Escape. Selection and reset work with mouse and keyboard.
-- [ ] Dig Random pick reveals an album without playing. Mood/sound presets use
+- [ ] Dig Random pick reveals a sleeve or record without playing. Mood/sound presets use
       explicit user tags; unfamiliarity uses listening history. Do not imply
       automatic audio analysis. An empty tagged selection offers Clear Dig.
 - [ ] Album favorite and mood/sound tags persist within the selected profile.

@@ -9,6 +9,9 @@
   import ArtistPortrait from './artist-portrait.svelte'
   import Icon from './ui/icon.svelte'
   let {
+    inline = false,
+    scope,
+    broaderSearch,
     searchResults = $bindable([]),
     kind = $bindable('all'),
     top,
@@ -16,6 +19,9 @@
     onartist,
     onclear,
   }: {
+    inline?: boolean
+    scope: string
+    broaderSearch: boolean
     searchResults?: BrowseItem[]
     kind: string
     top: number
@@ -30,7 +36,11 @@
   const remote = $derived(
     catalogSearch.providerResults.filter((result) => result.loading || result.tracks.length || result.error),
   )
-  const names = $derived(remote.map((result) => result.provider.state.info.name).join(', '))
+  const sourceLabel = $derived(
+    catalogSearch.source === 'all' && remote.length
+      ? 'Your music and ' + remote.map((result) => result.provider.state.info.name).join(', ')
+      : scope,
+  )
   const providerTracks = (items: Track[]) => (kind === 'all' ? items.slice(0, PREVIEW_SONGS) : items)
   const artists = $derived(kind === 'all' ? catalogSearch.artists.slice(0, 6) : catalogSearch.artists)
   const groups = $derived([
@@ -48,7 +58,7 @@
     resultsElement.focus({ preventScroll: true })
   }
   $effect.pre(() => {
-    const key = JSON.stringify([catalogSearch.query, catalogSearch.source, kind])
+    const key = JSON.stringify([catalogSearch.query, catalogSearch.source, kind, inline])
     const available = [
       ...((kind === 'all' || kind === 'album') && albums.length ? ['album'] : []),
       ...((kind === 'all' || kind === 'playlist') && playlists.length ? ['playlist'] : []),
@@ -132,21 +142,24 @@
 <section
   tabindex="-1"
   class="results"
-  class:overview={kind === 'all'}
+  class:overview={!inline && kind === 'all'}
   bind:this={resultsElement}
   style:--toolbar-height="{top}px"
   aria-label="Catalog search results"
 >
-  <header>
-    <p class="search-status" role="status">
-      {searching
-        ? names
-          ? `Searching your catalog and ${names}…`
-          : 'Searching your catalog…'
-        : `${count} ${count === 1 ? 'result' : 'results'}${catalogSearch.moreLocal ? ' loaded' : ''}${names ? ` · Your music and ${names}` : ''}`}
-    </p>
-    <button class="clear" onclick={onclear}>Clear search</button>
-  </header>
+  {#if !inline}
+    <header>
+      <p class="search-status" role="status">
+        {searching
+          ? `Searching ${sourceLabel}…`
+          : `${count} ${count === 1 ? 'result' : 'results'}${catalogSearch.moreLocal ? ' loaded' : ''} · ${sourceLabel}`}
+        {broaderSearch ? ' · Ignoring collection filters' : ''}
+      </p>
+      <button class="clear" onclick={onclear}>Clear search</button>
+    </header>
+  {:else if searching}
+    <p class="search-status" role="status">Searching…</p>
+  {/if}
   {#each Object.entries(catalogSearch.errors) as [source, message]}
     <p class="notice" role="alert">
       {source} could not be searched: {message} <button onclick={retry}>Retry search</button>
@@ -183,13 +196,17 @@
       {/if}
     </div>
   {/if}
-  {#if catalogSearch.moreLocal}<button class="more" onclick={moreCatalogSearch} disabled={catalogSearch.loading}>
+  {#if !inline && catalogSearch.moreLocal}<button
+      class="more"
+      onclick={moreCatalogSearch}
+      disabled={catalogSearch.loading}
+    >
       {catalogSearch.loading ? 'Loading results…' : 'Load more results'}
     </button>{/if}
 </section>
 
 {#snippet browse(type: string, label: string)}
-  {#if kind === 'all'}
+  {#if !inline && kind === 'all'}
     <button class="browse-all" onclick={() => changeKind(type)}>Browse {label} <Icon name="back" /></button>
   {/if}
 {/snippet}

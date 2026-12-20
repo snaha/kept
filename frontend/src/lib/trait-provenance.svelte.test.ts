@@ -73,11 +73,11 @@ describe('trait provenance', () => {
   })
 
   it('Dig explains the mix of hand and estimated tags', async () => {
-    render(DigPanel, { matches: 1, total: 3, tagged: 1, estimated: 2, onrandom: () => {} })
+    render(DigPanel, { mobile: false, sheetOpen: true, fineTune: false, tagged: 1, estimated: 2 })
     await tick()
     expect(document.querySelector('.legend')?.textContent).toMatch(/1 tagged by you\s+2 estimated/)
     cleanup()
-    render(DigPanel, { matches: 1, total: 3, tagged: 1, onrandom: () => {} })
+    render(DigPanel, { mobile: false, sheetOpen: true, fineTune: false, tagged: 1 })
     await tick()
     expect(document.querySelector('.legend')).toBeNull()
   })

@@ -138,6 +138,15 @@ function readCollection(value: unknown): Tile | undefined {
     indexing: c.indexing === true,
   }
 }
+function readBrowseItem(value: unknown): BrowseItem | undefined {
+  if (!value || typeof value !== 'object') return
+  const item = 'kind' in value ? readCollection(value) : readTrack(value)
+  if (!item || !('samplePosition' in value) || value.samplePosition === undefined) return item
+  const position = optionalNumber(value.samplePosition)
+  const origin = 'kind' in item ? item : item.playbackOrigin
+  if (origin?.kind !== 'album' || position === undefined || position < 0 || position >= 1) return
+  return { ...item, samplePosition: position }
+}
 function readTrack(value: unknown): Track | undefined {
   const t = value as Track
   if (
@@ -191,7 +200,7 @@ function readItems<T>(value: unknown, readItem: (item: unknown) => T | undefined
 function playableScope(collections: BrowseItem[]) {
   const count = collections
     .filter((tile) => tile.available)
-    .reduce((sum, tile) => sum + ('kind' in tile ? Math.max(1, tile.count) : 1), 0)
+    .reduce((sum, tile) => sum + ('kind' in tile && tile.samplePosition === undefined ? Math.max(1, tile.count) : 1), 0)
   if (!count) {
     player.error = 'No playable music matches the phone’s view.'
     return false
@@ -373,9 +382,7 @@ export function applyCommand(command: unknown) {
     case 'order':
     case 'random': {
       if (c.name === 'order' && !isOrder(c.order)) return
-      const collections = readItems<BrowseItem>(c.collections, (value) =>
-        value && typeof value === 'object' && 'kind' in value ? readCollection(value) : readTrack(value),
-      )
+      const collections = readItems(c.collections, readBrowseItem)
       if (!collections) return
       if (c.name === 'displayed' && (!Number.isInteger(c.index) || !collections[c.index])) return
       if ((c.name !== 'order' || c.order === 'random') && !playableScope(collections)) return

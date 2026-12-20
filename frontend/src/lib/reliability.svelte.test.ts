@@ -61,6 +61,7 @@ import { ui, toolbar } from './ui-style.svelte'
 import { dig, coverRevision } from './discovery.svelte'
 import { artworkFocusScope, restoreFocusOnClose, wrapArtworkTab } from './artwork-focus'
 import DigPanel from './DigPanel.svelte'
+import { digWall, FULL_MIX } from './mixed-grid.svelte'
 import Queue from './Queue.svelte'
 import CollectionDetails from './CollectionDetails.svelte'
 import Settings from './Settings.svelte'
@@ -222,6 +223,14 @@ describe('catalog generations and asynchronous intent', () => {
     await playDisplayed()
     await vi.waitFor(() => expect(player.playing).toBe(true))
     expect(player.song?.playbackOrigin?.id).toBe(tile.id)
+    await vi.waitFor(() => expect(browseItems()).toHaveLength(TOTAL + 1))
+    expect(browseItems().map((item) => item.rawId)).toEqual([tile.rawId, ...songs.map((item) => item.id)])
+    search.value = 'Song'
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+    await vi.waitFor(() => expect(document.querySelector('.grid .record-play')).toBeTruthy())
+    await vi.waitFor(() => expect(grid().count).toBe(TOTAL))
+    expect(player.song?.playbackOrigin?.id).toBe(tile.id)
+    expect(document.querySelector('[aria-label="View all results"]')).toBeTruthy()
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await vi.waitFor(() => expect(document.querySelectorAll('.song-row')).toHaveLength(PREVIEW))
     // All results also shows the songs’ parent album.
@@ -231,7 +240,7 @@ describe('catalog generations and asynchronous intent', () => {
     await vi.waitFor(() => expect(player.queue.map((song) => song.rawId)).toEqual(previewOrder))
     document.querySelector<HTMLButtonElement>('[aria-label="Song results"] .browse-all')!.click()
     await tick()
-    expect(grid().count).toBe(TOTAL)
+    await vi.waitFor(() => expect(grid().count).toBe(TOTAL))
     expect(player.queue).toHaveLength(PREVIEW + 1)
   })
 
@@ -1113,11 +1122,230 @@ describe('review regressions', () => {
       coverRevision({ ...tile, cover: 'https://example.com/cover-v2.png' }),
     )
   })
+  it('appends late songs without removing an inline artist or stealing focus', async () => {
+    session.api = api({ search3: async () => ok({ searchResult3: { artist: [{ id: 'one', name: 'Artist' }] } }) })
+    render(Grid, { tiles: [], onpick: pick, hidden: false })
+    const search = document.querySelector<HTMLInputElement>('[aria-label="Search library"]')!
+    search.value = 'Artist'
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+    const artist = () => document.querySelector<HTMLButtonElement>('[aria-label="Artist results"] button')
+    await vi.waitFor(() => expect(artist()).toBeTruthy())
+    const original = artist()!
+    original.focus()
+    catalogSearch.tracks = [track]
+    await tick()
+    expect(document.querySelector('.song-row')).toBeTruthy()
+    expect(document.activeElement).toBe(original)
+  })
+  it('retries a failed inline song search without losing the matching album', async () => {
+    const search3 = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValue(ok({ searchResult3: { song: [child()] } }))
+    session.api = api({ search3 })
+    render(Grid, { tiles: [tile], onpick: pick, hidden: false })
+    const search = document.querySelector<HTMLInputElement>('[aria-label="Search library"]')!
+    search.value = 'Album'
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+    const retry = () => document.querySelector<HTMLButtonElement>('.search-error button')
+    await vi.waitFor(() => expect(retry()).toBeTruthy())
+    const cover = document.querySelector('[data-collection-id]')
+    expect(cover).toBeTruthy()
+    retry()!.click()
+    await vi.waitFor(() => expect(document.querySelector('[data-track-id]')).toBeTruthy())
+    expect(document.querySelector('[data-collection-id]')).toBe(cover)
+    expect(retry()).toBeFalsy()
+  })
+  it('finishes a slow Dig read when scan progress republishes the same albums', async () => {
+    const pending = deferred<ReturnType<typeof ok>>()
+    const getAlbum = vi.fn().mockReturnValueOnce(pending.promise).mockRejectedValue(new Error('Restarted'))
+    session.api = api({ getAlbum })
+    const scanning = library.scan.scanning
+    library.scan.scanning = true
+    let albums = $state.raw([tile])
+    let wall!: ReturnType<typeof digWall>
+    const stop = $effect.root(() => {
+      wall = digWall(() => ({ albums, mix: FULL_MIX }))
+    })
+    try {
+      await vi.waitFor(() => expect(getAlbum).toHaveBeenCalledOnce())
+      library.revision++
+      albums = [{ ...tile }]
+      await tick()
+      pending.resolve(ok({ album: { song: [child()] } }))
+      await vi.waitFor(() => expect(wall.items[0]?.id).toBe(track.id))
+      expect(getAlbum).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+      library.scan.scanning = scanning
+    }
+  })
+  it('keeps Dig records playable and random scope stable through loading and failed refresh', async () => {
+    const getAlbum = vi
+      .fn()
+      .mockResolvedValueOnce(ok({ album: { song: [child()] } }))
+      .mockRejectedValue(new Error('Offline'))
+    session.api = api({ getAlbum })
+    let wall!: ReturnType<typeof digWall>
+    const stop = $effect.root(() => {
+      wall = digWall(() => ({ albums: [tile], mix: FULL_MIX }))
+    })
+    try {
+      const key = gridFor(wall.items).key
+      await vi.waitFor(() => expect(wall.items[0]?.id).toBe(track.id))
+      expect(gridFor(wall.items).key).toBe(key)
+      library.revision++
+      await tick()
+      expect(wall.items[0]?.id).toBe(track.id)
+      await vi.waitFor(() => expect(wall.failed).toBe(true))
+      expect(wall.items[0]?.id).toBe(track.id)
+    } finally {
+      stop()
+    }
+  })
+  it('loads an entire wide Dig viewport and follows a jump without scrolling through earlier pages', async () => {
+    const TOTAL = 160
+    const VISIBLE = 48
+    const albums = Array.from({ length: TOTAL }, (_, index) => ({
+      ...tile,
+      id: 'local:album:' + index,
+      rawId: String(index),
+    }))
+    session.api = api({ getAlbum: async ({ id }: { id: string }) => ok({ album: { song: [child(id)] } }) })
+    let wall!: ReturnType<typeof digWall>
+    let mix = $state(0)
+    const stop = $effect.root(() => {
+      wall = digWall(() => ({ albums, mix }))
+      wall.visit(0, VISIBLE)
+    })
+    try {
+      await tick()
+      mix = FULL_MIX
+      await vi.waitFor(() => expect(wall.items[VISIBLE - 1]?.id).toBe('local:track:' + (VISIBLE - 1)))
+      wall.visit(TOTAL - 1, TOTAL)
+      await vi.waitFor(() => expect(wall.items.at(-1)?.id).toBe('local:track:' + (TOTAL - 1)))
+      expect(wall.items[TOTAL / 2]?.id).toBe(albums[TOTAL / 2].id)
+    } finally {
+      stop()
+    }
+  })
+  it('loads the visible Dig song after unavailable albums are omitted from a songs-only grid', async () => {
+    const UNAVAILABLE = 80
+    const albums = Array.from({ length: UNAVAILABLE }, (_, index) => ({
+      ...tile,
+      id: 'unavailable:' + index,
+      available: false,
+    }))
+    albums.push(tile)
+    session.api = api()
+    let wall!: ReturnType<typeof digWall>
+    const stop = $effect.root(() => {
+      wall = digWall(() => ({ albums, mix: FULL_MIX }))
+      wall.visit(0, 1)
+    })
+    try {
+      await vi.waitFor(() => expect(wall.items.map((item) => item.id)).toEqual([track.id]))
+    } finally {
+      stop()
+    }
+  })
+  it('keeps failed records in place without reading the whole library during an outage', async () => {
+    const TOTAL = 120
+    const albums = Array.from({ length: TOTAL }, (_, index) => ({
+      ...tile,
+      id: 'local:album:' + index,
+      rawId: String(index),
+    }))
+    const getAlbum = vi.fn().mockRejectedValue(new Error('Offline'))
+    session.api = api({ getAlbum })
+    let wall!: ReturnType<typeof digWall>
+    const stop = $effect.root(() => {
+      wall = digWall(() => ({ albums, mix: FULL_MIX }))
+      wall.visit(0, 1)
+    })
+    try {
+      await vi.waitFor(() => expect(wall.failed).toBe(true))
+      expect(wall.cells).toHaveLength(TOTAL)
+      expect(wall.items).toHaveLength(TOTAL - getAlbum.mock.calls.length)
+      expect(getAlbum.mock.calls.length).toBeLessThan(TOTAL)
+      expect(wall.loading).toBe(false)
+      getAlbum.mockImplementation(async ({ id }: { id: string }) => ok({ album: { song: [child(id)] } }))
+      wall.retry()
+      await vi.waitFor(() => expect(wall.items[0]?.id).toBe('local:track:0'))
+      expect(wall.failed).toBe(false)
+    } finally {
+      stop()
+    }
+  })
+  it('drops a delayed Dig song after leaving and retries a failed sample without starting playback', async () => {
+    const saved = { ...dig }
+    library.mode = 'albums'
+    library.source = 'all'
+    const second = { ...tile, id: 'local:album:b', rawId: 'b', title: 'Second' }
+    const delayed = deferred<ReturnType<typeof ok>>()
+    const getAlbum = vi
+      .fn()
+      .mockReturnValueOnce(delayed.promise)
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValue(ok({ album: { song: [child('fresh')] } }))
+    session.api = api({ getAlbum })
+    try {
+      dig.open = false
+      render(Grid, { tiles: [tile, second], onpick: pick, hidden: false })
+      const change = async (name: string) => {
+        document.querySelector<HTMLButtonElement>(`.library-modes button[aria-label="${name}"]`)!.click()
+        await tick()
+      }
+      await change('Dig into your music')
+      await vi.waitFor(() => expect(getAlbum).toHaveBeenCalledOnce())
+      await change('Albums')
+      delayed.resolve(ok({ album: { song: [child('stale')] } }))
+      await tick()
+      expect(browseItems()).toEqual([tile, second])
+      await change('Dig into your music')
+      await vi.waitFor(() => expect(document.querySelector('.dig-count button')).toBeTruthy())
+      expect(browseItems()).toEqual([tile, second])
+      document.querySelector<HTMLButtonElement>('.dig-count button')!.click()
+      await vi.waitFor(() => expect(browseItems().map((item) => item.rawId)).toEqual(['a', 'fresh']))
+      expect(player.queue).toHaveLength(0)
+    } finally {
+      Object.assign(dig, saved)
+    }
+  })
+  it('limits mood matching to Dig and restores the chosen mood when returning', async () => {
+    const saved = { ...dig }
+    library.mode = 'albums'
+    library.source = 'all'
+    library.loading = false
+    dig.open = false
+    try {
+      render(Grid, { tiles: [tile], onpick: () => {}, hidden: false })
+      await tick()
+      const mode = async (label: string) => {
+        document.querySelector<HTMLButtonElement>(`.library-modes [aria-label="${label}"]`)!.click()
+        await tick()
+      }
+      await mode('Dig into your music')
+      const select = document.querySelector<HTMLSelectElement>('.presets select')!
+      select.selectedIndex = 1
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+      await tick()
+      expect(browseItems()).toHaveLength(0)
+      await mode('Albums')
+      expect(document.querySelector('.dig-panel')).toBeNull()
+      expect(browseItems()).toEqual([tile])
+      await mode('Dig into your music')
+      expect(document.querySelector<HTMLSelectElement>('.presets select')!.value).toBe(select.value)
+      expect(browseItems()).toHaveLength(0)
+    } finally {
+      Object.assign(dig, saved)
+    }
+  })
   it('owns one Dig pointer, commits cancellation and discards an unmounted draft', async () => {
     dig.mood = 50
     dig.energy = 50
     dig.moodOn = false
-    const view = render(DigPanel, { matches: 1, total: 1, tagged: 1, onrandom: () => {} })
+    const view = render(DigPanel, { mobile: false, sheetOpen: true, fineTune: false, tagged: 1 })
     await tick()
     const map = document.querySelector<HTMLButtonElement>('.mood-map')!
     vi.spyOn(map, 'setPointerCapture').mockImplementation(() => {})
@@ -2209,7 +2437,7 @@ describe('review regressions', () => {
     dig.mood = 50
     dig.energy = 50
     dig.moodOn = false
-    render(DigPanel, { matches: 1, total: 1, tagged: 1, onrandom: () => {} })
+    render(DigPanel, { mobile: false, sheetOpen: true, fineTune: false, tagged: 1 })
     await tick()
     const map = document.querySelector<HTMLButtonElement>('.mood-map')!
     vi.spyOn(map, 'setPointerCapture').mockImplementation(() => {})
@@ -2428,7 +2656,7 @@ it('unifies playlists and scopes the wall by source until disconnect', async () 
     await vi.waitFor(() => expect(options().length).toBeGreaterThan(0))
   }
   async function choose(label: string) {
-    await open('Source')
+    await open('Show music')
     const option = options().find((item) => item.textContent?.includes(label))!
     option.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }))
     await vi.waitFor(() => expect(options()).toHaveLength(0))
@@ -2436,21 +2664,22 @@ it('unifies playlists and scopes the wall by source until disconnect', async () 
   try {
     render(Grid, { tiles: [local, remote], onpick: () => {}, hidden: false })
     await tick()
-    await open('Collection type')
-    expect(options()).toHaveLength(2)
-    expect(
-      options()
-        .map((item) => item.textContent)
-        .join(' '),
-    ).not.toContain('Spotify')
-    document
-      .querySelector<HTMLInputElement>('[aria-label="Collection type"]')!
-      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    toolbar.mode = 'filters'
-    await vi.waitFor(() => expect(options()).toHaveLength(0))
+    const modes = [...document.querySelectorAll<HTMLButtonElement>('.library-modes button')]
+    expect(modes.map((button) => button.textContent?.trim())).toEqual(['Albums', 'Playlists', 'Dig'])
+    expect(modes.find((button) => button.ariaPressed === 'true')?.textContent?.trim()).toBe('Playlists')
+    const summary = () => document.querySelector<HTMLInputElement>('[aria-label="Show music"]')!.value
     const ids = () => browseItems().map((item) => item.id)
     await choose('Spotify')
     expect(ids()).toEqual([remote.id])
+    expect(summary()).toBe('Spotify')
+    await choose('Favorites')
+    expect(summary()).toBe('Spotify · Favorites')
+    await choose('All music')
+    expect(ids()).toEqual([remote.id])
+    await choose('Kept')
+    expect(ids()).toEqual([local.id])
+    library.source = 'all'
+    await tick()
     await choose('Kept')
     expect(ids()).toEqual([local.id])
     await choose('All sources')

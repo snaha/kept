@@ -18,7 +18,7 @@ import { isVirtualCollection } from './virtual-catalog'
 import { localCatalog } from './local-catalog'
 export { album, playlist, localTrack } from './local-catalog'
 import { providerFor } from './providers.svelte'
-import { browseItems, wallAtRest, type BrowseItem } from './browse-source'
+import { browseItems, wallAtRest, type BrowseCollection, type BrowseItem } from './browse-source'
 import {
   albumPages,
   artistAlbumsOf,
@@ -47,6 +47,8 @@ function indexAlbums(items: Tile[]) {
 
 export const MODES = ['albums', 'playlists'] as const
 export type Mode = (typeof MODES)[number]
+// Dig is an album browser, never a separate provider catalog.
+export const BROWSE_MODES = [...MODES, 'dig'] as const
 class LibraryState {
   mode = $state<Mode>('albums')
   tiles = $state.raw<Tile[]>([])
@@ -384,6 +386,21 @@ export async function* trackPages(t: Tile, current = () => true, wait = false): 
   if (!api) throw new Error('Your library is not connected.')
   yield* trackPagesOf(api, t)
 }
+export async function albumSample(album: Collection, position: number, current: () => boolean, wait = false) {
+  for await (const page of trackPages(album, current, wait)) {
+    if (!current()) return
+    const playable = page.filter((track) => track.available)
+    if (!playable.length) continue
+    const song = playable[Math.floor(position * playable.length)]
+    return {
+      ...song,
+      playbackOriginIndex: undefined,
+      playbackOrigin: album,
+      albumInfo: album,
+      cover: song.cover || album.cover,
+    }
+  }
+}
 const playable = (item: BrowseItem) =>
   item.available &&
   (!('kind' in item) || !item.indexing) &&
@@ -398,6 +415,11 @@ async function* displayedPages(items: BrowseItem[], current: () => boolean) {
     }
     let started = false
     try {
+      if (item.samplePosition !== undefined) {
+        const track = await albumSample(item, item.samplePosition, current, true)
+        if (track && current()) yield [track]
+        continue
+      }
       for await (const page of trackPages(item, current, true)) {
         if (!current()) return
         const included = page.filter((track) => track.available).map((track) => ({ ...track, playbackOrigin: item }))
@@ -539,14 +561,21 @@ export function canDiscoverMusic() {
 export function grid(): Grid {
   return gridFor(browseItems(library.tiles))
 }
+const itemCount = (item: BrowseCollection) => (item.samplePosition === undefined ? Math.max(1, item.count) : 1)
 export function gridFor(collections: BrowseItem[]): Grid {
   const tiles = collections.filter(playable)
   const cum = new Float64Array(tiles.length + 1)
-  tiles.forEach((t, i) => (cum[i + 1] = cum[i] + ('kind' in t ? Math.max(1, t.count) : 1)))
+  tiles.forEach((t, i) => (cum[i + 1] = cum[i] + ('kind' in t ? itemCount(t) : 1)))
   return {
     collections: tiles,
     count: cum[tiles.length],
-    key: JSON.stringify(tiles.map((item) => ('kind' in item ? [item.id, item.count] : item.id))),
+    key: JSON.stringify(
+      tiles.map((item) => {
+        if (item.samplePosition !== undefined)
+          return ['sample', 'kind' in item ? item.id : item.playbackOrigin?.id, item.samplePosition]
+        return 'kind' in item ? [item.id, item.count] : item.id
+      }),
+    ),
     find: (albumId) => {
       const id = tileIdOf(albumId),
         i = tiles.findIndex((t) => 'kind' in t && t.kind === 'album' && t.id === id)
@@ -555,11 +584,13 @@ export function gridFor(collections: BrowseItem[]): Grid {
     occurrence(track) {
       const index = tiles.findIndex((item) =>
         'kind' in item
-          ? track.playbackOriginIndex !== undefined && item.id === track.playbackOrigin?.id
+          ? (item.samplePosition !== undefined || track.playbackOriginIndex !== undefined) &&
+            item.id === track.playbackOrigin?.id
           : item.id === track.id,
       )
       if (index < 0) return -1
-      const position = 'kind' in tiles[index] ? track.playbackOriginIndex : 0
+      const item = tiles[index]
+      const position = 'kind' in item && item.samplePosition === undefined ? track.playbackOriginIndex : 0
       return position !== undefined && cum[index] + position < cum[index + 1] ? cum[index] + position : -1
     },
     async song(n) {
@@ -572,6 +603,7 @@ export function gridFor(collections: BrowseItem[]): Grid {
       }
       const t = tiles[lo]
       if (!t || !('kind' in t)) return t
+      if (t.samplePosition !== undefined) return albumSample(t, t.samplePosition, () => true)
       const songs = await songsOf(t)
       if (!songs?.length) return
       const track = t.kind === 'artist' ? rnd(songs.filter((song) => song.available)) : songs[n - cum[lo]]

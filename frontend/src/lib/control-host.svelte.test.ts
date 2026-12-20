@@ -338,6 +338,37 @@ describe('control host', () => {
     expect(getAlbum).toHaveBeenCalledOnce()
   })
 
+  it('accepts a resolved Dig song from a phone without loading the album again', async () => {
+    const getAlbum = vi.fn()
+    session.api = { getAlbum, scrobble: vi.fn(async () => {}) } as never
+    const record = { ...track, playbackOrigin: album, samplePosition: 0 }
+    applyCommand({ type: 'command', name: 'displayed', collections: [record], index: 0 })
+    await vi.waitFor(() => expect(player.queue.map((entry) => entry.rawId)).toEqual([track.rawId]))
+    expect(player.song?.playbackOrigin?.id).toBe(album.id)
+    expect(getAlbum).not.toHaveBeenCalled()
+  })
+
+  it('resolves a deferred Dig record as one song on the phone and host', async () => {
+    const LAST_HALF = 0.75
+    const getAlbum = vi.fn(async () => ({
+      status: 'ok',
+      album: {
+        song: [
+          { id: 'one', title: 'First' },
+          { id: 'two', title: 'Second' },
+        ],
+      },
+    }))
+    session.api = { getAlbum, scrobble: vi.fn(async () => {}) } as never
+    const record = { ...album, count: 2, samplePosition: LAST_HALF }
+    const view = gridFor([record])
+    expect(view.count).toBe(1)
+    const song = await view.song(0)
+    expect(song?.rawId).toBe('two')
+    applyCommand({ type: 'command', name: 'displayed', collections: [record], index: 0 })
+    await vi.waitFor(() => expect(player.queue.map((entry) => entry.rawId)).toEqual(['two']))
+  })
+
   it('uses the phone’s new Random scope even when a desktop draw is still pending', async () => {
     const phoneAlbum = { ...album, id: 'local:album:orbit', rawId: 'orbit', title: 'Paper Orbit' }
     let finishOldLookup!: (value: unknown) => void

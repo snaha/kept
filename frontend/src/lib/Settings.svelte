@@ -129,7 +129,7 @@
       const target =
         previous?.isConnected && !previous.closest('[inert]')
           ? previous
-          : document.querySelector<HTMLElement>('[aria-label="Choose toolbar mode"]')
+          : document.querySelector<HTMLElement>('[aria-label="Display"]')
       target?.focus({ preventScroll: true })
     }
   })

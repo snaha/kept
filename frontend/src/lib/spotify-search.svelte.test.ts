@@ -33,7 +33,15 @@ function deferred<T>() {
 const settle = () => new Promise((resolve) => setTimeout(resolve, SEARCH_SETTLED_MS))
 const renderSearch = () => {
   const card = createRawSnippet((tile: () => Collection) => ({ render: () => `<div>${tile().title}</div>` }))
-  return render(CatalogSearch, { kind: 'all', top: 0, card, onartist: () => {}, onclear: () => {} })
+  return render(CatalogSearch, {
+    scope: 'All sources',
+    broaderSearch: false,
+    kind: 'all',
+    top: 0,
+    card,
+    onartist: () => {},
+    onclear: () => {},
+  })
 }
 
 let search: ReturnType<typeof vi.fn<SpotifyBridge['search']>>

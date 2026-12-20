@@ -3,7 +3,7 @@
   import Notification from './lib/notification.svelte'
   import { onMount, tick, untrack } from 'svelte'
   import { connectLocalServer, restore, session } from './lib/api.svelte'
-  import { mountCollections, library, MODES, pick, setMode, tileIdOf } from './lib/library.svelte'
+  import { mountCollections, library, BROWSE_MODES, pick, setMode, tileIdOf } from './lib/library.svelte'
   import { next, player, prev, toggle } from './lib/player.svelte'
   import { initProviders } from './lib/providers.svelte'
   import { phone, mobileLibrary } from './lib/mobile.svelte'
@@ -88,7 +88,7 @@
     node.focus({ preventScroll: true })
     return { destroy: restore }
   }
-  let grid = $state.raw<{ showPlayingAlbum: () => void }>()
+  let grid = $state.raw<Grid>()
   let searchReturn: HTMLElement | null = null
   async function focusSearch() {
     library.details = undefined
@@ -98,6 +98,7 @@
     wake()
     toolbar.mode = 'library'
     toolbar.selecting = false
+    grid?.leaveDig()
     mobileLibrary.searching = phone.current
     await tick()
     // closing details has restored focus to its opener by now
@@ -177,7 +178,7 @@
         'Home',
         'End',
         ' ',
-        ...MODES.map((_, i) => String(i + 1)),
+        ...BROWSE_MODES.map((_, i) => String(i + 1)),
       ].includes(e.key)
     )
       return
@@ -193,7 +194,8 @@
     else if (e.key === ' ' && !target.closest('button, summary, a')) toggle()
     else {
       const n = Number(e.key)
-      if (n >= 1 && n <= MODES.length && !target.closest('button, summary, a')) setMode(MODES[n - 1])
+      if (n >= 1 && n <= BROWSE_MODES.length && !target.closest('button, summary, a'))
+        grid?.chooseMode(BROWSE_MODES[n - 1])
       else return
     }
     e.preventDefault()
@@ -297,7 +299,7 @@
           <dt><kbd>←</kbd> <kbd>→</kbd> on seek</dt>
           <dd>Seek 10 seconds</dd>
         </div>
-        {#each MODES as m, i (m)}<div>
+        {#each BROWSE_MODES as m, i (m)}<div>
             <dt><kbd>{i + 1}</kbd></dt>
             <dd>{m}</dd>
           </div>{/each}

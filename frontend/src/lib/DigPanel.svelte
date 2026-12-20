@@ -1,23 +1,26 @@
 <script lang="ts">
   import { onDestroy, type Snippet } from 'svelte'
   import { dig, digActive, resetDig, choosePreset, presets } from './discovery.svelte'
+  import { HALF_MIX, FULL_MIX } from './mixed-grid.svelte'
   import Slider from './ui/slider.svelte'
   import Icon from './ui/icon.svelte'
   import TraitMarker from './trait-marker.svelte'
   let {
-    matches,
-    total,
+    mobile,
+    sheetOpen = $bindable(true),
+    fineTune = $bindable(false),
+    mix = $bindable(HALF_MIX),
     tagged,
     estimated = 0,
-    onrandom,
     children,
   }: {
     children?: Snippet
-    matches: number
-    total: number
+    mobile: boolean
+    sheetOpen: boolean
+    fineTune: boolean
+    mix?: number
     tagged: number
     estimated?: number
-    onrandom: () => void
   } = $props()
   // The marker follows the pointer without publishing a library-wide filter change.
   let dragging = $state(false)
@@ -86,28 +89,77 @@
       dig.mood = Math.max(0, Math.min(100, dig.mood + (event.key === 'ArrowLeft' ? -5 : 5)))
     else dig.energy = Math.max(0, Math.min(100, dig.energy + (event.key === 'ArrowDown' ? -5 : 5)))
   }
+
+  const SWIPE_THRESHOLD = 24
+  let swipeStart: { id: number; y: number } | undefined
+  let swiped = false
+  let mixing = $state(false)
+  let tagging = $state(false)
+  const presetLabel = $derived(dig.preset || (digActive() ? 'Custom' : 'All moods'))
+  function changePreset(label: string) {
+    finishDrag()
+    const preset = presets.find(([name]) => name === label)
+    if (preset) choosePreset(preset)
+    else resetDig()
+  }
 </script>
 
-<section id="dig-controls" class="dig-panel" aria-label="Dig into your music">
-  <div class="presets" aria-label="Mood presets">
-    <button onclick={onrandom} disabled={!matches}>Random pick</button>
-    {#each presets as preset (preset[0])}<button
-        class:selected={dig.preset === preset[0]}
-        aria-pressed={dig.preset === preset[0]}
+<section id="dig-controls" class="dig-panel" class:mobile aria-label="Dig into your music">
+  {#if mobile}
+    <button
+      class="handle"
+      aria-expanded={sheetOpen}
+      aria-controls="mood-controls"
+      onpointerdown={(e) => {
+        if (swipeStart || e.button !== 0) return
+        swipeStart = { id: e.pointerId, y: e.clientY }
+        swiped = false
+        e.currentTarget.setPointerCapture(e.pointerId)
+      }}
+      onpointerup={(e) => {
+        if (swipeStart?.id !== e.pointerId) return
+        if (Math.abs(e.clientY - swipeStart.y) > SWIPE_THRESHOLD) {
+          sheetOpen = e.clientY < swipeStart.y
+          swiped = true
+        }
+        swipeStart = undefined
+      }}
+      onlostpointercapture={(event) => {
+        if (swipeStart?.id === event.pointerId) swipeStart = undefined
+      }}
+      onclick={(e) => {
+        if (!swiped || !e.detail) sheetOpen = !sheetOpen
+        swiped = false
+      }}
+    >
+      <strong>Mood & energy</strong><span>{sheetOpen ? 'Close' : presetLabel}</span><Icon name="back" />
+    </button>
+  {:else}
+    <h2>Mood & energy</h2>
+  {/if}
+  <div id="mood-controls" hidden={mobile && !sheetOpen}>
+    <div class="presets">
+      <select
+        aria-label="Mood preset"
+        value={dig.preset || (digActive() ? 'custom' : '')}
+        onchange={(event) => changePreset(event.currentTarget.value)}
+      >
+        <option value="">All moods</option>
+        {#if !dig.preset && digActive()}<option value="custom" disabled>Custom</option>{/if}
+        {#each presets as preset (preset[0])}<option value={preset[0]}>{preset[0]}</option>{/each}
+      </select>
+      <button
         onclick={() => {
           finishDrag()
-          choosePreset(preset)
+          mix = HALF_MIX
+          resetDig()
         }}
+        disabled={!digActive() && mix === HALF_MIX}
       >
-        {preset[0]}
-      </button>{/each}
-  </div>
-  <div class="guide">
-    <span>Click or drag to explore a mood.</span>
-    {@render children?.()}
-  </div>
-  <div class="dig-body">
-    <div class="mood-control">
+        Reset
+      </button>
+    </div>
+    <div class="mood-control" hidden={mobile && (fineTune || tagging || mixing)}>
       <button
         class="mood-map"
         class:active={dig.moodOn || dragging}
@@ -121,9 +173,6 @@
         onpointercancel={endDrag}
         onlostpointercapture={endDrag}
       >
-        <span class="corner tl">Angry, dark</span><span class="corner tr">Party, euphoric</span><span class="corner bl">
-          Melancholic
-        </span><span class="corner br">Peaceful, chill</span>
         <span class="axis left">Sad</span><span class="axis right">Happy</span><span class="axis top">
           Intense
         </span><span class="axis bottom">Calm</span>
@@ -131,7 +180,26 @@
         <span class="point" style:left="{mood}%" style:top="{100 - energy}%"></span>
       </button>
     </div>
-    <div class="preferences">
+    {#if !mobile}<p class="hint">Drag the dot to explore mood and energy.</p>{/if}
+    <div class="mix" hidden={mobile && !mixing}>
+      <strong>Mix</strong>
+      <div class="preference">
+        <span>Albums</span><Slider
+          type="single"
+          min={0}
+          max={FULL_MIX}
+          step={1}
+          bind:value={mix}
+          aria-label="Album and song mix"
+        /><span>Songs</span>
+      </div>
+      {#if mobile}<p class="hint">Songs follow the mood and energy of their albums.</p>{/if}
+    </div>
+    {#if !mobile}
+      <button class="toggle" aria-expanded={fineTune} onclick={() => (fineTune = !fineTune)}>
+        Fine-tune <span>{fineTune ? '−' : '+'}</span>
+      </button>{/if}
+    <div class="preferences" hidden={!fineTune || (mobile && (tagging || mixing))}>
       {#each [['familiarity', 'Familiar', 'Forgotten'], ['acoustic', 'Acoustic', 'Electric'], ['vocal', 'Vocal', 'Instrumental']] as [key, left, right] (key)}
         <div class="preference">
           <span>{left}</span><Slider
@@ -148,19 +216,9 @@
           /><span>{right}</span>
         </div>
       {/each}
-      <div class="dig-footer">
-        <span role="status">
-          {digActive() ? `${matches} matching` : total}{' '}{matches === 1 ? 'album' : 'albums'}
-        </span><button
-          onclick={() => {
-            finishDrag()
-            resetDig()
-          }}
-          disabled={!digActive()}
-        >
-          <Icon name="reset" /> Reset
-        </button>
-      </div>
+    </div>
+    <div class="guide" hidden={mobile && (!tagging || mixing)}>
+      {@render children?.()}
       {#if estimated}<p class="legend">
           <span><TraitMarker source="hand" /> {tagged} tagged by you</span>
           <span><TraitMarker source="estimated" /> {estimated} estimated</span>
@@ -171,98 +229,167 @@
           : ''}. Familiarity uses your listening history.
       </p>
     </div>
+    {#if mobile}
+      <div class="tabs" role="group" aria-label="Dig adjustments">
+        <button
+          aria-pressed={!fineTune && !tagging && !mixing}
+          onclick={() => {
+            mixing = false
+            tagging = false
+            fineTune = false
+          }}
+        >
+          Mood map
+        </button>
+        <button
+          aria-pressed={fineTune && !tagging && !mixing}
+          onclick={() => {
+            mixing = false
+            tagging = false
+            fineTune = true
+          }}
+        >
+          Fine-tune
+        </button>
+        <button
+          aria-pressed={mixing}
+          onclick={() => {
+            mixing = true
+            tagging = false
+          }}
+        >
+          Mix
+        </button>
+        <button
+          aria-pressed={tagging}
+          onclick={() => {
+            mixing = false
+            tagging = true
+          }}
+        >
+          Tag albums
+        </button>
+      </div>
+    {/if}
   </div>
 </section>
 
 <style>
   section {
-    padding: 8px 16px 16px;
     color: var(--ui-text);
-    border-top: 1px solid var(--ui-border);
-    font: 12px/1.5 var(--ui-font);
+    font: 14px/1.4 var(--ui-font);
+    padding: 20px;
   }
-  button {
+  .mobile {
+    padding: 0 16px 10px;
+  }
+  h2,
+  strong {
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.3px;
+    margin: 0;
+  }
+  button,
+  select {
     font: inherit;
     color: inherit;
     cursor: pointer;
+    background: transparent;
+    border: none;
   }
-  .guide {
+  button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  button:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--ui-text);
+    outline-offset: 2px;
+  }
+  .handle,
+  .presets,
+  .toggle,
+  .tabs {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
+    width: 100%;
     gap: 8px;
-    margin: 0 auto 12px;
-    max-width: 1200px;
-    font-size: 14px;
   }
-  .guide :global(.library-select-field) {
-    box-sizing: border-box;
-    width: min(100%, 280px);
-    min-height: 40px;
-    border: 1px solid var(--ui-text-muted);
-    border-radius: var(--ui-radius);
+  .handle {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--ui-surface);
+    touch-action: none;
+    padding: 14px 0 0;
+    height: 58px;
+  }
+  .handle::before {
+    content: '';
+    position: absolute;
+    top: 7px;
+    left: calc(50% - 18px);
+    width: 36px;
+    height: 4px;
+    background: var(--ui-text-muted);
+    border-radius: 3px;
+  }
+  .handle strong {
+    flex: none;
+  }
+  .handle span {
+    margin-left: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ui-text-muted);
+  }
+  .handle :global(svg) {
+    transform: rotate(90deg);
+  }
+  .handle[aria-expanded='true'] :global(svg) {
+    transform: rotate(-90deg);
   }
   .presets {
-    display: flex;
-    gap: 6px;
-    overflow-x: auto;
-    padding: 6px 0 12px;
-    scrollbar-width: thin;
-    scrollbar-color: var(--ui-border) transparent;
+    margin: 12px 0;
   }
-  .presets button {
-    white-space: nowrap;
-    border: 0;
+  .mobile .presets {
+    margin-top: 4px;
+  }
+  select {
+    flex: 1;
+    min-width: 0;
     background: var(--ui-muted);
-    padding: 6px 9px;
-    border-radius: 4px;
-    min-height: 32px;
+    padding: 8px 10px;
+    border: 1px solid var(--ui-border);
+    border-radius: 7px;
+    min-height: 42px;
   }
-  .presets .selected {
-    background: var(--ui-text);
-    color: var(--ui-surface);
+  .mobile select {
+    min-height: 44px;
+    font-size: 16px;
   }
-  .dig-body {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 24px;
-    max-width: 1200px;
-    margin: auto;
+  .mobile button:not(.mood-map) {
+    min-height: 44px;
   }
   .mood-map {
-    display: block;
-    position: relative;
     width: 100%;
-    height: 190px;
-    padding: 0;
-    border: 0;
-    background: linear-gradient(0deg, #164047a6, transparent), linear-gradient(90deg, #493351, #53512f);
+    position: relative;
+    display: block;
+    aspect-ratio: 1.04;
     touch-action: none;
     cursor: crosshair;
-    color: #fff;
+    border: 1px solid var(--ui-border);
+    border-radius: 9px;
+    background:
+      radial-gradient(#ffffff26 1px, transparent 1px) center/14px 14px,
+      var(--ui-muted);
   }
-  .corner,
   .axis {
     position: absolute;
-    font-size: 12px;
+    font-weight: 500;
     pointer-events: none;
-  }
-  .tl {
-    top: 10px;
-    left: 12px;
-  }
-  .tr {
-    top: 10px;
-    right: 12px;
-  }
-  .bl {
-    bottom: 10px;
-    left: 12px;
-  }
-  .br {
-    bottom: 10px;
-    right: 12px;
   }
   .axis.left {
     left: 12px;
@@ -301,90 +428,106 @@
   }
   .point {
     position: absolute;
-    width: 12px;
-    height: 12px;
+    width: 16px;
+    height: 16px;
     border-radius: 50%;
     background: #fff;
     transform: translate(-50%, -50%);
-    box-shadow: 0 2px 7px #0005;
+    box-shadow:
+      0 0 0 5px #ffffff30,
+      0 2px 7px #0008;
     pointer-events: none;
   }
   .mood-map:not(.active) .point {
     opacity: 0.6;
   }
-  .preferences {
+
+  .hint,
+  .guide {
+    font-size: 13px;
+    color: var(--ui-text-muted);
+  }
+  .toggle {
+    border-top: 1px solid var(--ui-border);
+    padding: 12px 0;
+    justify-content: space-between;
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .preferences:not([hidden]) {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    justify-content: center;
+    justify-content: space-evenly;
+    gap: 14px;
   }
   .preference {
     display: grid;
-    grid-template-columns: 80px minmax(60px, 1fr) 90px;
-    align-items: center;
-    gap: 12px;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
   }
   .preference > span:last-child {
     text-align: right;
   }
   .preference :global([data-slot='slider']) {
+    grid-column: 1/-1;
+    grid-row: 2;
     width: 100%;
   }
-  .dig-footer {
+  .mobile .guide {
+    margin: 0;
+    box-sizing: border-box;
+    overflow: auto;
+  }
+  .mix:not([hidden]) {
     display: flex;
-    justify-content: space-between;
-    align-items: center;
+    flex-direction: column;
     gap: 12px;
+    justify-content: center;
+    padding: 12px 0;
+    border-top: 1px solid var(--ui-border);
+    box-sizing: border-box;
   }
-  .dig-footer button {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    background: transparent;
-    border: 0;
-    min-height: 32px;
+  .mobile .mix,
+  .mobile .guide,
+  .mobile .preferences,
+  .mobile .mood-map {
+    height: clamp(145px, 21dvh, 210px);
   }
-  button:disabled {
-    opacity: 0.45;
-    cursor: default;
+  .tabs {
+    margin-top: 12px;
+    gap: 2px;
+    padding: 3px;
+    box-sizing: border-box;
+    border-radius: 8px;
+    background: var(--ui-muted);
   }
-  button:focus-visible {
-    outline: 2px solid var(--ui-text);
-    outline-offset: 3px;
+  .tabs button {
+    padding: 0 3px;
+    font-size: 13px;
+    min-height: 44px;
+    flex: 1;
+    border-radius: 6px;
+  }
+  .tabs [aria-pressed='true'] {
+    background: color-mix(in srgb, var(--ui-text) 20%, var(--ui-muted));
+  }
+  .guide {
+    margin-top: 16px;
+    border-top: 1px solid var(--ui-border);
+    padding-top: 12px;
+  }
+  .guide :global(.library-select-field) {
+    width: 100%;
+    box-sizing: border-box;
   }
   .legend {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 14px;
-    color: var(--ui-text);
+    gap: 8px;
   }
   .legend span {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-  }
-  p {
-    margin: 0;
-    color: var(--ui-text-muted);
-    max-width: 65ch;
-    font-size: 13px;
-  }
-  @media (max-width: 700px) {
-    section {
-      padding: 8px 12px 12px;
-      max-height: calc(100dvh - 170px);
-      overflow-y: auto;
-    }
-    .dig-body {
-      grid-template-columns: 1fr;
-      gap: 16px;
-    }
-    .mood-map {
-      height: 170px;
-    }
-    .presets button,
-    .dig-footer button {
-      min-height: 44px;
-    }
   }
 </style>
