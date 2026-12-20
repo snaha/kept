@@ -1,6 +1,9 @@
 import type { Collection, Track } from './music'
 
-export type BrowseItem = Collection | Track
+// A Dig record outside the loaded window still occupies one queue position.
+// Keep the draw with its album so both the wall and player choose the same track.
+export type BrowseCollection = Collection & { samplePosition?: number }
+export type BrowseItem = BrowseCollection | (Track & { samplePosition?: number })
 let source: (() => BrowseItem[]) | undefined
 
 export function registerBrowseSource(read: () => BrowseItem[]): () => void {

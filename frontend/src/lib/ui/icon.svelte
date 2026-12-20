@@ -10,6 +10,7 @@
       | 'reset'
       | 'info'
       | 'filter'
+      | 'dice'
       | 'shuffle'
       | 'play'
       | 'pause'
@@ -30,6 +31,7 @@
   } = $props()
   const paths = {
     filter: 'M4 7h16M4 17h16M8 4v6M16 14v6',
+    dice: 'M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3ZM8 8h.1M16 8h.1M12 12h.1M8 16h.1M16 16h.1',
     shuffle: 'm18 3 3 3-3 3M3 18 15 6h6M3 6h3l3 3m6 6 3 3h3m-3-3 3 3-3 3',
     display: 'M4 4h16v5H4zM4 13h6v7H4zM14 13h6v7h-6z',
     star: 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z',

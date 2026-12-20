@@ -13,7 +13,7 @@ const args = ['--session', process.env.MUSIC_AUDIT_SESSION || 'music-regressions
 let started = false
 let mobile = false
 const PHONE_WIDTH = 390
-const PHONE_TOOLBAR_MAX_HEIGHT = 56
+const PHONE_TOOLBAR_MAX_HEIGHT = 108
 const PHONE_TOUCH_TARGET = 44
 const PHONE_INPUT_FONT = 16
 const run = (...command) => {
@@ -22,14 +22,9 @@ const run = (...command) => {
   started = true
   if (
     ['click', 'focus'].includes(command[0]) &&
-    [
-      'Library',
-      'Library filters',
-      'Layout',
-      'Background',
-      'Theme',
-      ...(mobile ? ['Settings', 'Dig into your music'] : []),
-    ].some((label) => command[1] === `button[aria-label="${label}"]`)
+    ['Library', 'Advanced', 'Layout', 'Background', 'Theme', ...(mobile ? ['Settings'] : [])].some(
+      (label) => command[1] === `button[aria-label="${label}"]`,
+    )
   ) {
     const expanded = execFileSync(
       cli,
@@ -37,7 +32,7 @@ const run = (...command) => {
       { encoding: 'utf8', timeout: 30000, env },
     ).trim()
     if (!expanded.includes('true'))
-      execFileSync(cli, [...args, 'click', 'button[aria-label="Choose toolbar mode"]'], {
+      execFileSync(cli, [...args, 'click', 'button[aria-label="Display"]'], {
         encoding: 'utf8',
         timeout: 30000,
         env,
@@ -111,6 +106,7 @@ const checkSearchLayout = () => {
   assert(
     `(() => {
     const rect = selector => document.querySelector(selector).getBoundingClientRect()
+    const modes = rect('.library-modes')
     const field = rect('.browse-search')
     const type = rect('.collection-filter .library-select-field')
     const close = rect('.close-search')
@@ -121,7 +117,7 @@ const checkSearchLayout = () => {
       && field.height === type.height && field.height === close.height
       && field.top === close.top && (field.top === type.top || type.top > field.bottom)
       && rect('.close-search svg').left > field.right && close.right <= innerWidth
-      && field.left === header.left && close.right === header.right && header.top >= bar.bottom
+      && modes.left === header.left && modes.width > 0 && close.right === header.right && header.top >= bar.bottom
       && getComputedStyle(document.querySelector('.browse-search')).borderRadius === getComputedStyle(document.querySelector('.collection-filter .library-select-field')).borderRadius
   })()`,
     'Search controls and results must share edges, field heights and corner radii without covering the count',
@@ -160,7 +156,7 @@ try {
     if (mobile) {
       assert(
         `document.querySelector('.browse').offsetHeight <= ${PHONE_TOOLBAR_MAX_HEIGHT} && !document.querySelector('.tile-play .only')`,
-        'The phone wall needs one row and one play target per cover',
+        'The phone wall needs two compact rows and one play target per cover',
       )
       evaluate('document.querySelector(".browse").scrollTop = innerHeight')
       assert(
@@ -191,8 +187,8 @@ try {
         `Clicking ${label} must open the list ready to type`,
       )
     }
-    for (const label of ['Show music', 'Collection type', 'Sort library']) {
-      const options = label === 'Show music' ? 'Filter options' : label === 'Sort library' ? 'Sort options' : undefined
+    for (const label of ['Show music', 'Sort library']) {
+      const options = label === 'Sort library' ? 'Sort options' : undefined
       if (mobile && options) run('click', button(options))
       openField(label)
       run('press', 'Escape')
@@ -550,19 +546,48 @@ try {
       'Approaching the top edge must reveal the toolbar before reaching the edge',
     )
     run('click', button('Dig into your music'))
-    run('click', '.presets button:first-child')
+    run('wait', '.mixed .record-play')
+    assert(
+      `document.querySelector('.mixed [data-collection-id]') && !document.querySelector('.mixed.captions')`,
+      'Dig mixes records and sleeves without captions by default',
+    )
+    capture(size, 'mixed-dig')
+    if (mobile) run('click', '.tabs button:nth-child(3)')
+    run('focus', '.mix [role=slider]')
+    run('press', 'End')
+    run(
+      'wait',
+      '--fn',
+      `!!document.querySelector('.record-play') && !document.querySelector('.grid [data-collection-id]')`,
+    )
+    run('press', 'Home')
+    run('wait', '--fn', `!document.querySelector('.record') && !!document.querySelector('.grid [data-collection-id]')`)
+    run('click', '.presets button')
+    run('wait', '.mixed .record-play')
+    if (mobile) run('click', '.tabs button:first-child')
+    run('hover', '.random-pick')
+    run('mouse', 'down')
+    try {
+      assert(
+        `(() => {
+          const pick = document.querySelector('.random-pick')
+          return pick.matches(':active') && getComputedStyle(pick).color === getComputedStyle(pick.parentElement).color
+        })()`,
+        'Pressed Random pick must retain the toolbar foreground',
+      )
+    } finally {
+      run('mouse', 'up')
+    }
     assert(
       `document.querySelector('.discovered') !== null && window.__auditCommands.length === ${commandsBeforeDiscovery}`,
       'Discovery must reveal a cover without starting playback',
     )
-    run('click', button('Dig into your music'))
+    run('click', button('Albums'))
     const playingBeforeViews = run('eval', 'document.querySelector(".bar .meta").innerText').trim()
-    run('fill', '[aria-label="Collection type"]', 'Playlists')
-    run('wait', '--fn', 'document.querySelectorAll("[role=option]").length === 1')
-    run('click', '[role="option"]')
+    run('click', button('Playlists'))
     run('wait', '.tile[aria-label^="Open Quiet evenings"]')
     assert(
-      `document.querySelector('[aria-label="Collection type"]').value==='Playlists' && document.querySelector('.bar .meta').innerText===${playingBeforeViews}`,
+      `document.querySelector('.library-modes [aria-pressed=true]').textContent.trim()==='Playlists' && document.querySelector('.bar .meta').innerText===${playingBeforeViews}`,
       'Switching to playlists must preserve playback',
     )
     run('focus', '.playlist .tile')
@@ -587,22 +612,20 @@ try {
         'Play only must clear the title',
       )
     capture(size, 'playlists')
-    run('fill', '[aria-label="Collection type"]', 'Albums')
-    run('wait', '--fn', 'document.querySelectorAll("[role=option]").length === 1')
-    run('click', '[role="option"]')
+    run('click', button('Albums'))
     run('wait', '--fn', 'document.querySelectorAll(".tile-wrap").length>10')
 
     assert(
       `document.querySelector('.compact-bar').getBoundingClientRect().right<=innerWidth && document.querySelectorAll('[aria-label="Search library"]').length===1`,
       'The compact toolbar must fit the viewport and keep one search field',
     )
-    run('click', button('Choose toolbar mode'))
+    run('click', button('Display'))
     assert(
-      `document.querySelector('[aria-label="Choose toolbar mode"]').getAttribute('aria-expanded')==='true' && !document.querySelector('.mode-options').inert`,
+      `document.querySelector('[aria-label="Display"]').getAttribute('aria-expanded')==='true' && !document.querySelector('.mode-options').inert`,
       'Selector must expose its mode choices',
     )
     assert(
-      `(() => { const menu=document.querySelector('.mode-options').getBoundingClientRect(); const trigger=document.querySelector('[aria-label="Choose toolbar mode"]').getBoundingClientRect(); return menu.left>=0 && menu.right<=innerWidth && menu.top>=trigger.bottom && menu.bottom<=innerHeight; })()`,
+      `(() => { const menu=document.querySelector('.mode-options').getBoundingClientRect(); const trigger=document.querySelector('[aria-label="Display"]').getBoundingClientRect(); return menu.left>=0 && menu.right<=innerWidth && menu.top>=trigger.bottom && menu.bottom<=innerHeight; })()`,
       'Mode choices must open below the trigger within the viewport',
     )
     run('mouse', 'move', String(width / 2), String(height / 2))
@@ -611,9 +634,9 @@ try {
       `!document.querySelector('.browse').classList.contains('hidden')`,
       'Open selector must pin the toolbar after pointer departure',
     )
-    run('click', button('Choose toolbar mode'))
+    run('click', button('Display'))
     assert(`!document.querySelector('[aria-label="Filter by artist"]')`, 'Secondary filters must be hidden initially')
-    run('click', button('Library filters'))
+    run('click', button('Advanced'))
     if (mobile) {
       const artist = `document.querySelector('[aria-label="Filter by artist"]')`
       assert(
@@ -646,7 +669,7 @@ try {
     run('wait', '--fn', 'document.querySelectorAll("[role=option]").length === 1')
     run('click', '[role="option"]')
     assert(`document.querySelector('[aria-label="Sort library"]').value==='Album title'`, 'Sort selection must apply')
-    if (mobile) run('click', button('Filter options'))
+    if (mobile) run('click', button('Advanced'))
     run('click', '.filter-tray [data-slot="button"]')
     assert(
       `document.querySelector('[aria-label="Sort library"]').value==='Artist name' && document.querySelector('[aria-label="Filter by artist"]').value==='All artists'`,
@@ -757,7 +780,7 @@ try {
     assert(`!document.querySelector('.now-playing')`, 'Settings keys must not open the player behind the modal')
     run('click', button('Close settings'))
     assert(
-      `!document.querySelector('.settings-dialog[open]') && document.activeElement.getAttribute('aria-label')===${JSON.stringify(mobile ? 'Choose toolbar mode' : 'Settings')}`,
+      `!document.querySelector('.settings-dialog[open]') && document.activeElement.getAttribute('aria-label')===${JSON.stringify(mobile ? 'Display' : 'Settings')}`,
       'X must close Settings and restore its visible trigger',
     )
     run('click', button('Layout'))
@@ -852,11 +875,11 @@ try {
       'Reset must restore all artists',
     )
     run('click', button('Back to library'))
-    if (mobile) run('click', button('Search music'))
+    if (mobile) run('click', '[aria-label="Search library"]')
     run('fill', librarySearch, 'Album 010')
-    run('wait', '--fn', `document.querySelector('.matches strong')?.textContent==='1 album matching'`)
+    run('wait', '--fn', `document.querySelectorAll('.record-play').length===2`)
     assert(
-      `!document.querySelector('.results') && document.querySelectorAll('.tile').length===1 && document.querySelector('.tile').ariaLabel.includes('Album 010')`,
+      `!document.querySelector('.results') && document.querySelectorAll('[data-collection-id]').length===1 && document.querySelector('.tile').ariaLabel.includes('Album 010')`,
       'Typing must filter the current wall in place',
     )
     capture(size, 'filtered-wall')
@@ -869,7 +892,22 @@ try {
       'Closing extended search must return to the filtered wall with focus',
     )
     run('fill', librarySearch, 'Included song 1')
-    run('click', button('Search all music'))
+    run('wait', '.mixed .record-play')
+    const record = '.record:first-child .tile'
+    if (mobile) run('click', record)
+    else run('hover', record)
+    run('wait', '--fn', `getComputedStyle(document.querySelector('.record .tile-info')).opacity==='1'`)
+    assert(`!document.querySelector('#album-view')`, 'Revealing the song must not open the album')
+    run('click', record)
+    run('wait', '.track-row.highlighted')
+    run('click', button('Back to music'))
+    run('wait', '.mixed .record-play')
+    assert(
+      `document.querySelector('.library-modes').offsetWidth && document.querySelector('.show-filter').offsetWidth && !document.querySelector('.collection-filter') && !document.querySelector('.results .tile')`,
+      'Song matches must be playable inline with modes and source still visible',
+    )
+    capture(size, 'inline-songs')
+    run('click', button('View all results'))
     // The synthetic server's search also matches other songs once it answers: name the row instead of taking the first.
     const addSearched = button('Add Included song 1 with a longer title to queue')
     run('wait', addSearched)
@@ -999,7 +1037,7 @@ try {
       }
       run('click', button('Dig into your music'))
       checkAnchor('Opening Dig')
-      run('click', button('Dig into your music'))
+      run('click', button('Albums'))
       checkAnchor('Closing Dig')
       run('press', 'q')
       run('wait', '.now-playing.docked')
@@ -1066,7 +1104,7 @@ try {
     const commandsBeforeModes = run('eval', 'window.__auditCommands.length').trim()
     run('press', 'Tab')
     assert(
-      `document.activeElement.getAttribute('aria-label')==='Library filters' && window.__auditCommands.length===${commandsBeforeModes}`,
+      `document.activeElement.getAttribute('aria-label')==='Advanced' && window.__auditCommands.length===${commandsBeforeModes}`,
       'Tab must navigate toolbar choices without changing playback',
     )
     run('press', 'Enter')
@@ -1074,9 +1112,7 @@ try {
     run('press', 'Escape')
     run('press', 'Escape')
     run('mouse', 'move', String(width / 2), '4')
-    run('fill', '[aria-label="Collection type"]', 'Playlists')
-    run('wait', '--fn', 'document.querySelectorAll("[role=option]").length === 1')
-    run('click', '[role="option"]')
+    run('click', button('Playlists'))
     openCover('.tile[aria-label^="Open Quiet evenings"]')
     run('wait', '--fn', 'document.querySelectorAll(".album-view .track-row").length===3')
     run('click', '.album-view [aria-label="Shuffle"]')
@@ -1182,7 +1218,7 @@ try {
       // Check touch-event ownership as well as narrow geometry. The physical Safari gesture remains a device check.
       run('open', process.env.MUSIC_AUDIT_URL || `http://127.0.0.1:${process.env.MUSIC_AUDIT_PORT || 4178}`)
       run('wait', '.tile-wrap')
-      run('click', button('Search music'))
+      run('click', '[aria-label="Search library"]')
       assert(`document.activeElement.ariaLabel === 'Search library'`, 'Opening mobile search focuses the field')
       run('click', button('Close search'))
       run('mouse', 'move', String(width / 2), String(height / 2))
@@ -1226,8 +1262,27 @@ try {
     run('open', `${baseUrl}/?catalog=bridge&activity`)
     run('wait', '.tile-wrap')
     run('click', button('Dig into your music'))
-    run('click', '.presets button:nth-child(2)')
-    const mood = evaluate("document.querySelector('.presets .selected').textContent")
+    evaluate(`(() => {
+      const preset = document.querySelector('.presets select')
+      preset.value = 'Rainy afternoon'
+      preset.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
+    assert(
+      "document.querySelector('.presets select').value === 'Rainy afternoon' && document.querySelector('.mood-map').classList.contains('active')",
+      'A preset activates the mood map',
+    )
+    if (mobile) {
+      run('click', '.tabs button:nth-child(2)')
+      assert(
+        "document.querySelector('.preferences').offsetHeight>0 && !document.querySelector('.mood-map').offsetHeight",
+        'Fine-tuning replaces the map',
+      )
+      run('click', '.handle')
+      assert("!document.querySelector('.preferences').offsetHeight", 'Collapsing keeps the grid available')
+      run('click', '.handle')
+      run('click', '.tabs button:last-child')
+    }
+    const mood = evaluate("document.querySelector('.presets select').value")
     run('click', 'input[aria-label="Tag an album"]')
     run('press', 'ArrowDown')
     run('press', 'Enter')
@@ -1237,15 +1292,12 @@ try {
     run(
       'wait',
       '--fn',
-      `document.activeElement.ariaLabel === 'Tag an album' && document.querySelector('.preferences').textContent.includes('1 tagged')`,
+      `document.activeElement.ariaLabel === 'Tag an album' && document.querySelector('.guide').textContent.includes('1 tagged')`,
     )
-    assert(
-      `document.querySelector('.presets .selected').textContent === ${mood}`,
-      'Tagging must restore the selected mood',
-    )
+    assert(`document.querySelector('.presets select').value === ${mood}`, 'Tagging must restore the selected mood')
     capture(size, 'dig-after-tagging')
-    run('click', '.dig-footer button')
-    run('click', button('Dig into your music'))
+    run('click', '.presets button')
+    run('click', button('Albums'))
     run('click', button('Settings'))
     run('click', '#settings-tab-library')
     capture(size, 'settings-library')

@@ -24,7 +24,12 @@
   import Icon from './ui/icon.svelte'
   import AlbumView from './album-view.svelte'
   import type { Track } from './music'
-  let { tile, onclose, startTagging = false }: { startTagging?: boolean; tile: Tile; onclose: () => void } = $props()
+  let {
+    tile,
+    onclose,
+    selectedTrack = '',
+    startTagging = false,
+  }: { selectedTrack?: string; startTagging?: boolean; tile: Tile; onclose: () => void } = $props()
   const playlist = $derived(tile.kind === 'playlist')
   let tagPanel = $state<HTMLDivElement>()
   $effect(() => {
@@ -155,6 +160,13 @@
       canceled = true
     }
   })
+  let highlighted = false
+  function highlight(row: HTMLElement) {
+    if (highlighted) return
+    highlighted = true
+    const frame = requestAnimationFrame(() => row.scrollIntoView({ block: 'nearest' }))
+    return () => cancelAnimationFrame(frame)
+  }
   function listen(index: number) {
     const track = tracks[index]
     if (!track?.available) return
@@ -557,7 +569,14 @@
       {@const identity = playlist
         ? `${track.title} — ${track.artist || 'Unknown artist'}, track ${index + 1}`
         : track.title}
-      <div class="track-row" class:playlist class:current class:editing-track={reviewedTrack?.id === track.id}>
+      <div
+        class="track-row"
+        class:highlighted={track.id === selectedTrack}
+        {@attach track.id === selectedTrack ? highlight : undefined}
+        class:playlist
+        class:current
+        class:editing-track={reviewedTrack?.id === track.id}
+      >
         <button
           class="track"
           disabled={!track.available}
@@ -823,6 +842,7 @@
   .track-row:first-child {
     border-top: 1px solid var(--play-line);
   }
+  .track-row.highlighted,
   .track-row.editing-track,
   .track-row:hover,
   .track-row:focus-within,

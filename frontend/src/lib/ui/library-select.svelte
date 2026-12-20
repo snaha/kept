@@ -4,13 +4,15 @@
     value = $bindable(''),
     options,
     label,
+    summary,
     covered = false,
     onchange,
     portalTarget,
   }: {
     covered?: boolean
     value?: string
-    options: { value: string; label: string; disabled?: boolean }[]
+    options: { value: string; label: string; disabled?: boolean; group?: string; checked?: boolean }[]
+    summary?: string
     label: string
     onchange?: () => void
     portalTarget?: Element
@@ -20,7 +22,7 @@
     query = $state('')
   const items = $derived(options.map((item) => ({ ...item, value: item.value || '__all__' })))
   const selected = $derived(value || '__all__')
-  const selectedLabel = $derived(options.find((item) => item.value === value)?.label ?? label)
+  const selectedLabel = $derived(summary ?? options.find((item) => item.value === value)?.label ?? label)
   const matches = $derived(items.filter((item) => item.label.toLocaleLowerCase().includes(query.toLocaleLowerCase())))
   const PAGE_SIZE = 60
   let limit = $state(PAGE_SIZE)
@@ -41,7 +43,6 @@
   disabled={covered}
   type="single"
   allowDeselect={false}
-  value={selected}
   {items}
   bind:open
   {inputValue}
@@ -49,15 +50,19 @@
     query = ''
     limit = PAGE_SIZE
   }}
-  onValueChange={(next) => {
-    value = next === '__all__' ? '' : next
-    onchange?.()
-  }}
+  bind:value={
+    () => selected,
+    (next) => {
+      value = next === '__all__' ? '' : next
+      onchange?.()
+    }
+  }
 >
   <div class="library-select-field" bind:this={field}>
     <Combobox.Input
       aria-label={label}
       placeholder={selectedLabel}
+      title={summary}
       onclick={() => {
         open = true
       }}
@@ -83,9 +88,20 @@
   <Combobox.Portal to={portalTarget}>
     <Combobox.Content customAnchor={field} class="library-select-menu" sideOffset={6} align="start">
       <Combobox.Viewport>
-        {#each matches.slice(0, limit) as item (item.value)}
-          <Combobox.Item disabled={item.disabled} value={item.value} label={item.label} class="library-select-item">
-            <span>{item.label}</span><span aria-hidden="true">{selected === item.value ? '✓' : ''}</span>
+        {#each matches.slice(0, limit) as item, index (item.value)}
+          {#if item.group && item.group !== matches[index - 1]?.group}
+            <div class="group-title" aria-hidden="true">{item.group}</div>
+          {/if}
+          <Combobox.Item
+            aria-label={item.group && `${item.label}, ${item.group}${item.checked ? ', selected' : ''}`}
+            disabled={item.disabled}
+            value={item.value}
+            label={item.label}
+            class="library-select-item"
+          >
+            <span>{item.label}</span><span aria-hidden="true">
+              {item.checked || selected === item.value ? '✓' : ''}
+            </span>
           </Combobox.Item>
         {/each}
         {#if !matches.length}<p class="library-select-note">No matches</p>{/if}
@@ -100,3 +116,17 @@
     </Combobox.Content>
   </Combobox.Portal>
 </Combobox.Root>
+
+<style>
+  .group-title {
+    font-size: 12px;
+    color: var(--ui-text-muted);
+    font-weight: 600;
+    padding: 6px 10px 3px;
+  }
+  .group-title:not(:first-child) {
+    border-top: 1px solid var(--ui-border);
+    margin-top: 4px;
+    padding-top: 10px;
+  }
+</style>
