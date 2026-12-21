@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unavailableLabel } from './music'
   import { canAdoptFavorite, favoriteStatus, setFavorite, useServerFavorite } from './server-favorites.svelte'
   import { canGenerate, generatedCover } from './sleeves.svelte'
   import { coverEditions, regenerateCover, selectEdition, canSaveCover } from './sleeve-preferences.svelte'
@@ -174,9 +175,12 @@
       void toggle()
       return
     }
+    const queue = tracks.flatMap((song, position) =>
+      song.available ? [{ ...song, playbackOrigin: tile, playbackOriginIndex: position }] : [],
+    )
     play(
-      tracks.map((track) => ({ ...track, playbackOrigin: tile })),
-      index,
+      queue,
+      queue.findIndex((song) => song.playbackOriginIndex === index),
     )
   }
   async function toggleActions() {
@@ -580,7 +584,9 @@
         <button
           class="track"
           disabled={!track.available}
-          aria-label="{current && player.playing ? 'Pause' : 'Play'} {identity}"
+          aria-label={track.available
+            ? (current && player.playing ? 'Pause ' : 'Play ') + identity
+            : identity + ' · ' + unavailableLabel(track)}
           onclick={() => listen(index)}
         >
           <span class="number">
@@ -593,7 +599,7 @@
                 class="track-artist"
               >
                 {playlist ? '' : ' · '}{track.artist}
-              </span>{/if}{#if !track.available}<span class="unavailable"> · Unavailable</span>{/if}
+              </span>{/if}{#if !track.available}<span class="unavailable">{unavailableLabel(track)}</span>{/if}
           </span>
           <span class="duration">{fmt(track.duration)}</span>
         </button>
@@ -880,6 +886,16 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .track:disabled {
+    opacity: 0.75;
+  }
+  .unavailable {
+    display: block;
+    font-size: 13px;
+    line-height: 18px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .track-artist,
   .unavailable {

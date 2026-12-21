@@ -153,7 +153,7 @@ try {
   })
   mkdirSync(profile.directory, { recursive: true, mode: 0o700 })
   adapters = installedAdapters(profile.directory)
-  for (const id of adapters.keys()) trialFeatures[id === 'spotify' ? id : `provider-${id}`] = true
+  for (const id of adapters.keys()) trialFeatures[`provider-${id}`] = true
   app.setPath('userData', profile.directory)
   app.setPath('sessionData', profile.directory)
   hasInstanceLock = app.requestSingleInstanceLock()
@@ -709,7 +709,7 @@ app
         }
       })
     for (const [id, load] of adapters) {
-      const channel = id === 'spotify' ? id : `provider-${id}`
+      const channel = `provider-${id}`
       const provider = startAdapter(id, load, {
         directory: providerDirectory(profile.directory, id),
         safeStorage,

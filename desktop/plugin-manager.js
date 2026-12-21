@@ -83,7 +83,7 @@ async function download(repo, request) {
   }
   const { id, name, apiVersion } = manifest ?? {}
   if (
-    apiVersion !== 1 ||
+    apiVersion !== 2 ||
     !validAdapterId(id) ||
     typeof name !== 'string' ||
     !name.trim() ||

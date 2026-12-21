@@ -26,7 +26,7 @@ async function fixture(t) {
     assert.ok(endpoint.endsWith('?ref=' + sha))
     const bytes = Buffer.from(
       endpoint.includes('/kept-plugin.json?')
-        ? JSON.stringify({ apiVersion: 1, id: source.id, name: 'Synth' })
+        ? JSON.stringify({ apiVersion: 2, id: source.id, name: 'Synth' })
         : (source.code ?? `throw new Error("must never evaluate ${source.revision}")`),
     )
     return { type: 'file', encoding: 'base64', size: bytes.length, content: bytes.toString('base64') }
@@ -161,7 +161,7 @@ test('returning to Plugins lists installations while a GitHub check is pending',
 })
 
 const workingCode = `
-  export const manifest = { apiVersion: 1, id: 'synth', name: 'Synth' }
+  export const manifest = { apiVersion: 2, id: 'synth', name: 'Synth' }
   export function createAdapter() {
     return { status() {}, connect() {}, disconnect() {}, library() {}, command() {}, playback() {} }
   }`

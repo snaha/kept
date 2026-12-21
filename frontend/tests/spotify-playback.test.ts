@@ -191,8 +191,9 @@ test('another track playing on the device is reported as lost, not as a finished
   await tick(afterStartup)
   assert.deepEqual(remote.lost, [], 'the settling reply cannot confirm a takeover')
   await tick()
+  await tick()
   assert.equal(remote.lost.length, 1)
-  assert.match(remote.lost[0], /playing something else/)
+  assert.match(remote.lost[0], /could not start/)
   assert.deepEqual(remote.ended, [])
 })
 
@@ -217,6 +218,8 @@ test('the same track handed to another device is reported as lost', async () => 
   await tick()
   assert.equal(remote.lost.length, 0)
   remote.state = { deviceId: 'phone', playing: true, progress: 6, trackId: SPOTIFY_ID, duration: DURATION }
+  await tick()
+  await tick()
   await tick()
   assert.equal(remote.lost.length, 1)
   assert.deepEqual(remote.progress, [4])

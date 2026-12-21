@@ -5,6 +5,7 @@ export type PlaybackAdapter = {
   prepare(track: Track): Promise<void>
   start(track: Track): Promise<void>
   pause(): Promise<void>
+  canReplace?(): boolean
   stop?(): void
   resume(): Promise<void>
   seek(seconds: number): Promise<void>
@@ -18,7 +19,9 @@ export class PlaybackController {
   active: Source | undefined
   current: Track | undefined
   private adapters: Partial<Record<Source, PlaybackAdapter>>
-  constructor(adapters: Partial<Record<Source, PlaybackAdapter>>) {
+  private readonly onUnverifiedPause?: (source: Source) => void
+  constructor(adapters: Partial<Record<Source, PlaybackAdapter>>, onUnverifiedPause?: (source: Source) => void) {
+    this.onUnverifiedPause = onUnverifiedPause
     this.adapters = adapters
   }
 
@@ -51,12 +54,14 @@ export class PlaybackController {
       if (!next) throw new Error('This music source is not supported by this build.')
       next.available(track)
       const outgoing = this.active
-      if (outgoing) {
+      if (outgoing && !(outgoing === track.source && next.canReplace?.())) {
         try {
           await this.adapters[outgoing]?.pause()
+          if (current() && outgoing !== track.source) this.releaseSource(outgoing)
         } catch (error) {
           if (outgoing === 'local' || track.source !== 'local') throw error
           if (!current()) return
+          this.onUnverifiedPause?.(outgoing)
           this.releaseSource(outgoing)
         }
       }

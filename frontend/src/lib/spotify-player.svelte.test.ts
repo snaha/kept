@@ -7,13 +7,12 @@ import { session } from './api.svelte'
 import { disposeHistory } from './listening-history.svelte'
 import type { Track } from './music'
 import { disposePlayback, pause, play, player, seek, toggle } from './player.svelte'
-import { PROVIDER_POLL_MS } from './provider-adapter'
+import { PROVIDER_POLL_MS, STABLE_MS } from './provider-adapter'
 import { disconnectSpotify, spotify, type SpotifyBridge, type SpotifyStatus } from './spotify.svelte'
 import { spotifyTrack } from './spotify-track'
 
 const DURATION = 120
 const PROGRESS = 1
-const PAUSE_BUDGET_MS = 1000
 const REMOTE = spotifyTrack({
   id: 'keptSpotifyTestTrack01',
   title: 'Fixture remote track',
@@ -81,7 +80,7 @@ beforeEach(() => {
     if (action === 'pause' && !spotify.connected) throw new Error('The Spotify account is gone')
     return action === 'play' ? 'fixture-device' : undefined
   })
-  vi.stubGlobal('musicSpotify', { command, disconnect: async () => SIGNED_OUT })
+  vi.stubGlobal('musicProviders', { spotify: { command, disconnect: async () => SIGNED_OUT } })
 })
 afterEach(() => {
   cleanup()
@@ -146,90 +145,68 @@ test('Spotify progress still follows the playing device after Settings selects a
     progress: PROGRESS,
     duration: DURATION,
   })
-  vi.stubGlobal('musicSpotify', { command, playback })
+  vi.stubGlobal('musicProviders', { spotify: { command, playback } })
   play([REMOTE])
   await vi.waitFor(() => expect(player.playing).toBe(true))
 
   spotify.deviceId = 'fixture-next-device'
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
   expect(player.playing).toBe(true)
-  expect(player.time).toBe(PROGRESS)
+  expect(player.time).toBeGreaterThan(PROGRESS)
+  expect(player.time).toBeLessThan(PROGRESS + 1)
 })
 
-test('automatic queue advance pauses Spotify autoplay before starting local audio', async () => {
+test('unexpected playback near the end is never paused and a matching observation recovers', async () => {
   vi.useFakeTimers()
-  const deviceId = spotify.deviceId
-  const state = { deviceId, trackId: REMOTE.rawId, playing: true, progress: PROGRESS, duration: DURATION }
-  vi.stubGlobal('musicSpotify', { command, playback: async () => ({ ...state }) })
-  const localPlay = vi.spyOn(TestAudio.prototype, 'play')
+  const state = {
+    deviceId: spotify.deviceId,
+    trackId: REMOTE.rawId,
+    playing: true,
+    progress: PROGRESS,
+    duration: DURATION,
+  }
+  vi.stubGlobal('musicProviders', { spotify: { command, playback: async () => ({ ...state }) } })
   play([REMOTE, LOCAL])
   await vi.waitFor(() => expect(player.playing).toBe(true))
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
-  state.progress = DURATION
+  state.progress = DURATION - 1
+  await vi.advanceTimersByTimeAsync(STABLE_MS)
+  state.trackId = 'external'
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
-  expect(player.time).toBe(state.progress)
-
-  state.trackId = 'keptSpotifyTestTrack02'
-  state.progress = 0
-  const pauseReply = deferred<undefined>()
-  command.mockImplementationOnce(() => pauseReply.promise)
+  expect(player.checking).toContain('Checking')
+  state.trackId = 'different'
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
-  expect(command.mock.calls.map(([action]) => action)).toEqual(['play', 'pause'])
-  expect(localPlay).not.toHaveBeenCalled()
-  expect(player.pending).toBe(true)
-
-  pauseReply.resolve(undefined)
-  await vi.waitFor(() => expect(player.playing).toBe(true))
-  expect(localPlay).toHaveBeenCalledOnce()
-  expect(player.song?.id).toBe(LOCAL.id)
+  state.trackId = REMOTE.rawId
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  expect(player.checking).toBe('')
+  expect(player.error).toBe('')
+  expect(player.song?.id).toBe(REMOTE.id)
+  expect(command.mock.calls.map(([action]) => action)).toEqual(['play'])
 })
 
-for (const failure of ['lost device', 'missing reply']) {
-  test(`blocked autoplay attempts a pause and a ${failure} cannot block local Play`, async () => {
-    vi.useFakeTimers()
-    const state = {
-      deviceId: spotify.deviceId,
-      trackId: REMOTE.rawId,
-      playing: true,
-      progress: PROGRESS,
-      duration: DURATION,
-    }
-    vi.stubGlobal('musicSpotify', { command, playback: async () => ({ ...state }) })
-    const localPlay = vi.spyOn(TestAudio.prototype, 'play')
-    const pauseReply = deferred<undefined>()
-    play([REMOTE, { ...LOCAL, available: false }])
-    await vi.waitFor(() => expect(player.playing).toBe(true))
-    await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
-
-    state.progress = DURATION
-    await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
-    state.trackId = 'keptSpotifyTestTrack02'
-    state.progress = 0
-    command.mockImplementation((action) => {
-      if (action !== 'pause') throw new Error('Unexpected Spotify command')
-      if (failure === 'lost device') return Promise.reject(new Error('No Spotify device is active'))
-      return pauseReply.promise
-    })
-    await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
-    expect(player.blockedIndex).toBe(1)
-    expect(player.song?.id).toBe(REMOTE.id)
-    expect(player.playing).toBe(false)
-    expect(player.error).toContain('unavailable')
-    expect(command.mock.calls.map(([action]) => action)).toEqual(['play', 'pause'])
-
-    state.deviceId = 'fixture-foreign-device'
-    play([LOCAL])
-    await vi.advanceTimersByTimeAsync(PAUSE_BUDGET_MS)
-    expect(localPlay).toHaveBeenCalledOnce()
-    expect(player.song?.id).toBe(LOCAL.id)
-    expect(player.playing).toBe(true)
-    expect(player.pending).toBe(false)
-    pauseReply.resolve(undefined)
-    await vi.advanceTimersByTimeAsync(0)
-    expect(player.playing).toBe(true)
-    expect(command.mock.calls.map(([action]) => action)).toEqual(['play', 'pause'])
-  })
-}
+test('rejected seek restores progress and leaves playback running', async () => {
+  vi.useFakeTimers()
+  const state = {
+    deviceId: spotify.deviceId,
+    trackId: REMOTE.rawId,
+    playing: true,
+    progress: PROGRESS,
+    duration: DURATION,
+  }
+  vi.stubGlobal('musicProviders', { spotify: { command, playback: async () => ({ ...state }) } })
+  play([REMOTE])
+  await vi.waitFor(() => expect(player.playing).toBe(true))
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  const beforeSeek = player.time
+  command.mockRejectedValueOnce(new Error('seek rejected'))
+  await seek(1 / 2)
+  expect(player.time).toBe(beforeSeek)
+  state.progress++
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  expect(player.time).toBe(state.progress)
+  expect(player.suspended).toBe(false)
+  expect(player.playing).toBe(true)
+})
 
 test('local Play starts when Spotify moves devices before the next poll and the outgoing pause fails', async () => {
   vi.useFakeTimers()
@@ -240,6 +217,7 @@ test('local Play starts when Spotify moves devices before the next poll and the 
   await vi.advanceTimersByTimeAsync(0)
   expect(player.playing).toBe(true)
   expect(player.song?.id).toBe(LOCAL.id)
+  expect(player.transportNotice).toContain('may still be playing')
   expect(command.mock.calls.map(([action]) => action)).toEqual(['play', 'pause'])
 })
 
@@ -256,7 +234,7 @@ test('rejected pause follows the actual device and abandons recovery on local ha
     if (action === 'pause') throw new Error('Pause rejected')
     return spotify.deviceId
   })
-  vi.stubGlobal('musicSpotify', { command, playback })
+  vi.stubGlobal('musicProviders', { spotify: { command, playback } })
   play([REMOTE])
   await vi.waitFor(() => expect(player.playing).toBe(true))
   await pause()
@@ -304,14 +282,14 @@ test('a delayed startup snapshot and a stop at full duration advance to the next
     .mockResolvedValueOnce({ ...state, progress: PROGRESS })
     .mockResolvedValueOnce(state)
     .mockResolvedValue({ ...state, progress: DURATION, playing: false })
-  vi.stubGlobal('musicSpotify', { command, playback })
+  vi.stubGlobal('musicProviders', { spotify: { command, playback } })
   const localPlay = vi.spyOn(TestAudio.prototype, 'play')
   play([REMOTE, LOCAL])
   await vi.waitFor(() => expect(player.playing).toBe(true))
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
   expect(player.error).toBe('')
   expect(player.song?.id).toBe(REMOTE.id)
-  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * 3)
+  await vi.advanceTimersByTimeAsync(STABLE_MS + PROVIDER_POLL_MS * 2)
   expect(player.song?.id).toBe(LOCAL.id)
   expect(localPlay).toHaveBeenCalledOnce()
 })
@@ -358,7 +336,7 @@ test('automatic advance and pause show progress on the button without flashing a
     .mockResolvedValueOnce(state)
     .mockResolvedValueOnce({ ...state, progress: DURATION, playing: false })
     .mockResolvedValue({ ...state, trackId: successor.rawId })
-  vi.stubGlobal('musicSpotify', { ...window.musicSpotify, command, playback })
+  vi.stubGlobal('musicProviders', { spotify: { ...window.musicProviders?.spotify, command, playback } })
   play([REMOTE, successor])
   await vi.waitFor(() => expect(player.playing).toBe(true))
   render(Bar, { hidden: false })
@@ -369,7 +347,7 @@ test('automatic advance and pause show progress on the button without flashing a
   })
   const startReply = deferred<string>()
   command.mockImplementationOnce(() => startReply.promise)
-  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * 2)
+  await vi.advanceTimersByTimeAsync(STABLE_MS + PROVIDER_POLL_MS / 2)
   const starting = status()
   const immediate = document.querySelector('.playback-wait')?.textContent
   const ANNOUNCE_DELAY_MS = 1500
@@ -417,4 +395,31 @@ test('a rejected resume immediately replaces progress with an actionable playbac
   document.querySelector<HTMLButtonElement>('[aria-label="Dismiss playback message"]')!.click()
   await tick()
   expect(document.querySelector('.playback-status')).toBeFalsy()
+})
+
+test('same-device replace skips the pause round trip and a paused session follows an external resume', async () => {
+  vi.useFakeTimers()
+  spotify.info.replace = true
+  const state = {
+    deviceId: spotify.deviceId,
+    trackId: REMOTE.rawId,
+    playing: true,
+    progress: PROGRESS,
+    duration: DURATION,
+  }
+  vi.stubGlobal('musicProviders', { spotify: { command, playback: async () => ({ ...state }) } })
+  try {
+    play([REMOTE])
+    await vi.waitFor(() => expect(player.playing).toBe(true))
+    play([REMOTE])
+    await vi.waitFor(() => expect(command).toHaveBeenCalledTimes(2))
+    expect(command.mock.calls.map(([action]) => action)).toEqual(['play', 'play'])
+    await pause()
+    expect(player.playing).toBe(false)
+    const pausedInterval = 10_000
+    await vi.advanceTimersByTimeAsync(pausedInterval)
+    expect(player.playing).toBe(true)
+  } finally {
+    spotify.info.replace = false
+  }
 })

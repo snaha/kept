@@ -34,6 +34,8 @@ export const player = $state({
   blockedIndex: -1,
   playing: false,
   audioWaiting: false,
+  checking: '',
+  transportNotice: '',
   pending: false,
   collectionOperations: [] as { id: string; kind: 'play' | 'add'; collectionId: string }[],
   get requesting() {
@@ -238,15 +240,53 @@ function playbackFor(provider: Provider) {
       player.song.rawId !== trackId
     )
       return
+    if (player.suspended) player.error = ''
     player.suspended = false
     playing(value)
   }
+  // Only an active remote session needs a display clock. Wall time detects sleep
+  // even where the monotonic clock stops while the machine is suspended.
+  const DISPLAY_MS = 250
+  const WAKE_GAP_MS = 4000
+  let displaySession: AbortController | undefined
+  function display(active: boolean) {
+    if (!active) {
+      displaySession?.abort()
+      displaySession = undefined
+    } else if (!displaySession) {
+      displaySession = new AbortController()
+      const { signal } = displaySession
+      const refreshRemote = () => adapter.recheck(true)
+      window.addEventListener('focus', refreshRemote, { signal })
+      window.addEventListener('online', refreshRemote, { signal })
+      window.addEventListener('pageshow', refreshRemote, { signal })
+      document.addEventListener('visibilitychange', refreshRemote, { signal })
+      let previous = Date.now()
+      const displayTimer = setInterval(() => {
+        const now = Date.now()
+        if (now - previous > WAKE_GAP_MS) adapter.recheck()
+        else adapter.tick()
+        previous = now
+      }, DISPLAY_MS)
+      signal.addEventListener('abort', () => clearInterval(displayTimer), { once: true })
+    }
+  }
   const adapter = createProviderAdapter({
+    requestId: () => intent,
     trace: provider.trace,
+    hidden: () => document.hidden,
+    report: (stats) => {
+      display(stats.mode !== 'Idle')
+      state.playbackStats = stats
+    },
+    replaceOn: (device) => !!state.info.replace && (!state.info.devices || state.deviceId === device),
     name: () => state.info.name,
     commands: {
       command: (action, value) => bridge().command(action, value),
-      playback: () => bridge().playback(),
+      playback: (purpose) => bridge().playback(purpose),
+      deviceAvailable: async (id) =>
+        state.info.devices ? (await bridge().devices(true)).some((device) => device.id === id) : undefined,
+      release: async () => provider.bridge()?.release?.(),
     },
     ready,
     connected: () => state.connected,
@@ -255,26 +295,30 @@ function playbackFor(provider: Provider) {
         ? resolveTrackPlayback(track)
         : undefined,
     observer: {
+      notice(message) {
+        if (controller.active === source && !player.pending) player.transportNotice = message
+      },
+      checking(value) {
+        if (controller.active === source && !player.pending)
+          player.checking = value ? 'Checking ' + state.info.name + ' playback…' : ''
+      },
+      confirmed(trackId) {
+        if (controller.active !== source || player.pending || player.song?.rawId !== trackId) return
+        logPlayback('start-confirmed', { source, trackId: player.song.id, intent })
+        remember(player.index)
+      },
       progress(trackId, seconds, duration) {
         if (controller.active === source && !player.pending && player.song?.rawId === trackId) {
           player.time = seconds
           if (duration) player.duration = duration
         }
       },
-      ended(trackId, devicePlaying) {
+      ended(trackId) {
         if (controller.active !== source) return
-        if (!devicePlaying) controller.releaseSource(source)
+        controller.releaseSource(source)
         if (!player.pending && player.song?.rawId === trackId) {
-          // Autoplay needs to stop even if the queue cannot start a successor.
-          const retiring = devicePlaying ? controller.retire(source) : undefined
           playing(false)
           next()
-          const mine = intent
-          void retiring?.catch((error) => {
-            if (mine !== intent || player.song?.source !== source || player.song.rawId !== trackId) return
-            const reason = error instanceof Error ? error.message : String(error)
-            player.error = [player.error, reason].filter(Boolean).join(' ')
-          })
         }
       },
       lost(message) {
@@ -299,19 +343,38 @@ function playbackFor(provider: Provider) {
     if (mine === undefined || mine !== intent) return
     player.pending = false
     player.suspended = true
+    player.checking = ''
     playing(false)
   })
   return adapter
 }
 
 const remoteAdapters = new Map(providers.map((provider) => [provider.source, playbackFor(provider)]))
-const controller = new PlaybackController({ local: localAdapter, ...Object.fromEntries(remoteAdapters) })
+export function checkPlayback() {
+  const source = player.song?.source
+  if (source && source !== 'local' && controller.active === source) remoteAdapters.get(source)?.recheck()
+}
+
+export function leavePlayback() {
+  const source = player.song?.source
+  if (!player.checking || player.pending || !source || source === 'local' || controller.active !== source) return
+  controller.releaseSource(source)
+  player.checking = ''
+  player.suspended = true
+  playing(false)
+}
+
+const controller = new PlaybackController({ local: localAdapter, ...Object.fromEntries(remoteAdapters) }, (source) => {
+  const name = providerFor(source)?.state.info.name ?? 'The previous device'
+  player.transportNotice = name + ' may still be playing. Check the device before turning up the volume.'
+})
 
 function playing(value: boolean) {
   player.playing = value
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = value ? 'playing' : 'paused'
 }
 function fail(error: unknown) {
+  player.checking = ''
   player.error = error instanceof Error ? error.message : String(error)
   player.pending = false
   player.suspended = true
@@ -400,6 +463,8 @@ async function start(index: number) {
   player.index = index
   player.pending = true
   player.suspended = false
+  player.checking = ''
+  player.transportNotice = ''
   player.error = ''
   player.time = 0
   player.duration = track.duration ?? 0
@@ -411,10 +476,12 @@ async function start(index: number) {
       logPlayback('start-superseded', { intent: mine })
       return
     }
-    logPlayback('start-confirmed', { source: track.source, trackId: track.id, intent: mine })
+    if (track.source === 'local') {
+      logPlayback('start-confirmed', { source: track.source, trackId: track.id, intent: mine })
+      remember(player.index)
+    }
     player.pending = false
     playing(true)
-    remember(player.index)
     metadata(track)
     prepareNext()
     performance.measure('music-playback-handoff', {
@@ -813,6 +880,7 @@ export async function pause() {
   try {
     await controller.pause()
     if (mine === intent) {
+      player.checking = ''
       playing(false)
       player.pending = false
     }
@@ -833,6 +901,7 @@ export async function toggle() {
   if (player.suspended || controller.current?.id !== player.song.id || player.time >= player.duration - 0.2)
     return start(player.index)
   const mine = ++intent
+  player.transportNotice = ''
   player.pending = true
   try {
     await controller.resume()
@@ -861,13 +930,17 @@ export async function seek(fraction: number) {
     return remote.send({ type: 'command', name: 'seek', value: fraction, entryId: player.song?.queueEntryId ?? '' })
   if (!canSeek() || !Number.isFinite(fraction)) return
   const seconds = Math.max(0, Math.min(1, fraction)) * player.duration
+  const previous = player.time
+  player.transportNotice = ''
   player.time = seconds
   const mine = ++intent
 
   try {
     await controller.seek(seconds)
   } catch (error) {
-    if (mine === intent) fail(error)
+    if (mine !== intent) return
+    if (player.time === seconds) player.time = previous
+    player.transportNotice = error instanceof Error ? error.message : 'Could not seek.'
   }
 }
 
@@ -940,6 +1013,8 @@ export function disposePlayback() {
   cancelPlayOperations()
   for (const adapter of remoteAdapters.values()) adapter.stop()
   controller.release()
+  player.checking = ''
+  player.transportNotice = ''
   playbackListeners?.abort()
   playbackListeners = undefined
   if (audio) {

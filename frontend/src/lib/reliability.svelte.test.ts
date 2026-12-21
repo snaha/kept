@@ -950,7 +950,7 @@ describe('component integration and occurrence identity', () => {
     const account = crypto.randomUUID()
     spotify.account = account
     spotify.connected = true
-    vi.stubGlobal('musicSpotify', { library: async () => ({ tracks: [] }) })
+    vi.stubGlobal('musicProviders', { spotify: { library: async () => ({ tracks: [] }) } })
     try {
       const song = {
         ...track,
@@ -1136,6 +1136,25 @@ describe('review regressions', () => {
     await tick()
     expect(document.querySelector('.song-row')).toBeTruthy()
     expect(document.activeElement).toBe(original)
+  })
+  it('shows the Spotify retry deadline beside album matches and disables a premature retry', async () => {
+    const previous = { connected: spotify.connected, account: spotify.account }
+    const retryAfterMs = 60_000
+    try {
+      Object.assign(spotify, { connected: true, account: 'fixture' })
+      vi.stubGlobal('musicProviders', { spotify: { search: async () => ({ retryAfterMs }) } })
+      render(Grid, { tiles: [tile], onpick: pick, hidden: false })
+      const search = document.querySelector<HTMLInputElement>('[aria-label="Search library"]')!
+      search.value = 'Album'
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+      await vi.waitFor(() =>
+        expect(document.querySelector('.search-error')?.textContent).toMatch(/Spotify live search paused.*Retry after/),
+      )
+      expect(document.querySelector<HTMLButtonElement>('.search-error button')?.disabled).toBe(true)
+      expect(document.querySelector('[data-collection-id]')).toBeTruthy()
+    } finally {
+      Object.assign(spotify, previous)
+    }
   })
   it('retries a failed inline song search without losing the matching album', async () => {
     const search3 = vi
@@ -2728,7 +2747,7 @@ it('scopes a generated Spotify playlist sleeve to the connected account and shar
   const previous = spotify.account
   spotify.connected = true
   spotify.account = account
-  vi.stubGlobal('musicSpotify', { library: async () => ({ tracks: [] }) })
+  vi.stubGlobal('musicProviders', { spotify: { library: async () => ({ tracks: [] }) } })
   try {
     player.queue = [{ ...track, source: 'spotify', playbackOrigin: playlist }]
     player.index = 0
@@ -2771,7 +2790,9 @@ it('restores the upgraded Spotify image after a failed remix', async () => {
   const previous = spotify.account
   spotify.account = crypto.randomUUID()
   spotify.connected = true
-  vi.stubGlobal('musicSpotify', { library: async () => ({ tracks: [{ ...track, cover, coverVariants: [thumb] }] }) })
+  vi.stubGlobal('musicProviders', {
+    spotify: { library: async () => ({ tracks: [{ ...track, cover, coverVariants: [thumb] }] }) },
+  })
   try {
     render(CollectionDetails, { tile: playlist, onclose: () => {} })
     await vi.waitFor(() => expect(document.querySelector<HTMLImageElement>('img.detail-cover')?.src).toBe(cover))
@@ -2804,7 +2825,7 @@ it('upgrades only matching playlist art and shows the playing album in the mini 
   }
   const song = { ...track, album: 'Fixture album', cover, coverVariants: [thumb] }
   spotify.connected = true
-  vi.stubGlobal('musicSpotify', { library: async () => ({ tracks: [song] }) })
+  vi.stubGlobal('musicProviders', { spotify: { library: async () => ({ tracks: [song] }) } })
   try {
     const view = render(CollectionDetails, { tile: playlist, onclose: () => {} })
     const art = () => document.querySelector<HTMLImageElement>('img.detail-cover')

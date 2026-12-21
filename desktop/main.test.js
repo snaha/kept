@@ -52,7 +52,7 @@ test('the renderer’s first Spotify status waits for the profile client ID', as
   try {
     state.finishMigration()
     await until(() => state.windows[0].url === 'app://music/', 'Library document did not load')
-    const request = state.handlers.get('spotify:status')(state.event())
+    const request = state.handlers.get('provider-spotify:status')(state.event())
     let response
     void request.then((result) => {
       response = result
@@ -62,9 +62,12 @@ test('the renderer’s first Spotify status waits for the profile client ID', as
     state.spotifyConfig.resolve()
     const { value } = await request
     assert.equal(value.clientId, clientId)
-    assert.equal(featuresFromArgv(state.windows[0].options.webPreferences.additionalArguments).has('spotify'), true)
+    assert.equal(
+      featuresFromArgv(state.windows[0].options.webPreferences.additionalArguments).has('provider-spotify'),
+      true,
+    )
     const page = { kind: 'albums', offset: 0 }
-    assert.deepEqual(await state.handlers.get('spotify:library')(state.event(), page), {
+    assert.deepEqual(await state.handlers.get('provider-spotify:library')(state.event(), page), {
       value: { collections: [], next: undefined },
     })
     assert.equal(value.connected, false)
@@ -83,9 +86,9 @@ test('Spotify stays out of a profile that has not turned it on', async () => {
     try {
       state.finishMigration()
       await until(() => state.windows[0]?.url === 'app://music/', 'Library document did not load')
-      assert.equal(state.handlers.has('spotify:status'), enabled, JSON.stringify(features))
+      assert.equal(state.handlers.has('provider-spotify:status'), enabled, JSON.stringify(features))
       assert.equal(
-        featuresFromArgv(state.windows[0].options.webPreferences.additionalArguments).has('spotify'),
+        featuresFromArgv(state.windows[0].options.webPreferences.additionalArguments).has('provider-spotify'),
         enabled,
       )
     } finally {

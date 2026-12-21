@@ -22,7 +22,7 @@ const read = async file => {
 test('load the distribution and exercise a synthetic account through the desktop bridge', async t => {
   const manifest = JSON.parse(await read('kept-plugin.json'))
   const { id, name, apiVersion } = manifest
-  assert.equal(apiVersion, 1)
+  assert.equal(apiVersion, 2)
   assert.ok(validAdapterId(id))
   assert.ok(typeof name === 'string' && name.trim() && name.length <= MAX_NAME && !/[\p{Cc}\p{Cf}]/u.test(name))
   const bytes = await read('adapter.mjs')
@@ -63,6 +63,10 @@ test('load the distribution and exercise a synthetic account through the desktop
         }
       }
     }
+    if (info.search) {
+      const result = await api.search(service, {query: 'a', offset: 0})
+      assert.ok(Array.isArray(result.tracks))
+    }
     if (info.devices) {
       const [device] = await api.devices(service)
       assert.ok(device, 'Supply a synthetic device')
@@ -87,10 +91,10 @@ test('load the distribution and exercise a synthetic account through the desktop
       const tracks = await pages(kind.slice(0, -1), collections[0].rawId)
       const [track] = tracks
       assert.ok(track?.duration > 2, 'Supply a synthetic song longer than two seconds')
-      const command = (action, value) => api.command(service, { action, value })
+      const command = (action, value) => api.command(service, { action, value, session: kind })
       const device = await command('play', track.id)
       async function check(playing) {
-        const state = await api.playback(service)
+        const state = await api.playback(service, { session: kind, purpose: 'control' })
         assert.equal(state?.deviceId, device, 'Fixture must settle immediately on the commanded device')
         assert.equal(state.trackId, track.id)
         assert.equal(state.playing, playing)
@@ -103,9 +107,12 @@ test('load the distribution and exercise a synthetic account through the desktop
         await command('seek', 2)
         assert.equal((await check(false)).progress, 2)
       } else await assert.rejects(command('seek', 2), /cannot seek/)
-      await command('resume')
+      await command('resume', 2)
       await check(true)
       await command('pause')
+      await api.release(service, kind)
+      assert.equal(await api.playback(service, { session: kind, purpose: 'control' }), undefined)
+      await assert.rejects(command('resume', 2), /session changed/)
     }
     assert.equal((await api.disconnect(service)).connected, false)
     assert.equal((await api.status(service)).connected, false)

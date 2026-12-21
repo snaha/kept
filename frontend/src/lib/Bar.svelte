@@ -11,6 +11,8 @@
   import { session } from './api.svelte'
   import {
     canSeek,
+    checkPlayback,
+    leavePlayback,
     jumpRandom,
     next,
     prev,
@@ -450,6 +452,20 @@
             </button>
           {/if}
           <button onclick={() => (player.error = '')} aria-label="Dismiss playback message">Close</button>
+        {/snippet}
+      </Notification>
+    {:else if player.transportNotice}
+      <Notification title="Playback control" state="failed" expanded>
+        <p role="status">{player.transportNotice}</p>
+        {#snippet actions()}
+          <button onclick={() => (player.transportNotice = '')}>Close</button>
+        {/snippet}
+      </Notification>
+    {:else if player.checking}
+      <Notification className="playback-status" state="running" title={player.checking} expanded>
+        {#snippet actions()}
+          <button class="primary" onclick={checkPlayback}>Check again</button>
+          <button onclick={leavePlayback}>Leave playback alone</button>
         {/snippet}
       </Notification>
     {:else if player.requesting || player.randomRequesting}

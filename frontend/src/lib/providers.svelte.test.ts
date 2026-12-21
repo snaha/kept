@@ -36,7 +36,7 @@ const fixtures = vi.hoisted(() => {
       onChange: () => () => {},
       library: async ({ kind }: { kind: string }) =>
         kind === 'album' ? { tracks: [song] } : { collections: kind === 'albums' ? [album] : [] },
-      search: vi.fn(async () => [song]),
+      search: vi.fn(async () => ({ tracks: [song] })),
       command: async (action: string) => {
         events.push(`${id}:${action}`)
         return id

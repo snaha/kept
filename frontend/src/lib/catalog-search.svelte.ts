@@ -5,7 +5,6 @@ import { localCatalog } from './local-catalog'
 import { catalogSearchFor, type SearchCatalog } from './catalog-source.svelte'
 import { player } from './player.svelte'
 import { providers, type Provider } from './providers.svelte'
-import { SPOTIFY_SEARCH_MAX_QUERY } from '../../../shared/spotify-source.js'
 import { type Collection, type Track, type Source } from './music'
 
 export const normalizeSearch = (value: string) =>
@@ -76,27 +75,84 @@ function publish() {
 }
 let generation = 0,
   timer: ReturnType<typeof setTimeout> | undefined
-const trackMatches = (track: Track, words: string[]) =>
-  words.every((word) =>
-    normalizeSearch(
-      [track.title, track.artist, track.album, ...(track.origins ?? []).map((origin) => origin.title)].join(' '),
-    ).includes(word),
+// Provider projections are immutable. Rebuild only when the library changes.
+function searchText(track: Track) {
+  return normalizeSearch(
+    [track.title, track.artist, track.album, ...(track.origins ?? []).map((origin) => origin.title)].join(' '),
   )
+}
+const matchesWords = (text: string, words: string[]) => words.every((word) => text.includes(word))
+const trackMatches = (track: Track, words: string[]) => matchesWords(searchText(track), words)
 
 // Query, retry and cancellation belong to one provider. A local scan or another
 // provider's response must never spend this provider's quota again.
+const LIMITED_SEARCH = 'Live search was rate limited. You can retry now.'
 const SEARCH_DELAY_MS = 400
 class ProviderSearch {
-  tracks = $state.raw<Track[]>([])
+  live = $state.raw<Track[]>([])
   loading = $state(false)
   error = $state('')
+  skipped = $state('')
+  offered = $state(false)
+  requestCatalog() {
+    if (this.offered && !this.skipped) this.run(catalogSearch.query, searchWords(catalogSearch.query), true)
+  }
+  private retryAt = $state(0)
+  private limitedAccount = ''
+  get cooling() {
+    return this.retryAt > 0 && this.limitedAccount === this.provider.state.account
+  }
+  get failure() {
+    const name = this.provider.state.info.name
+    if (!this.cooling) return name + ' could not be searched: ' + this.error
+    const time = new Date(this.retryAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' })
+    return name + ' live search paused. Showing available results. Retry after ' + time + '.'
+  }
+  private updateDeadline = () => {
+    clearTimeout(this.cooldown)
+    const remaining = this.retryAt - Date.now()
+    if (remaining > 0) this.cooldown = setTimeout(this.updateDeadline, Math.min(remaining, MAX_TIMER_MS))
+    else this.retryAt = 0
+  }
+  private lifetime = 0
+  dispose() {
+    this.lifetime++
+    this.stop()
+    clearTimeout(this.cooldown)
+    this.retryAt = 0
+  }
+  next = $state<number>()
   key = ''
+  account = $state('')
   private owner = 0
   private timer?: ReturnType<typeof setTimeout>
+  private cooldown?: ReturnType<typeof setTimeout>
   readonly provider: Provider
   constructor(provider: Provider) {
     this.provider = provider
   }
+
+  private searchable = $derived.by(() => this.provider.known.map(searchText))
+  known = $derived.by(() => {
+    const { state } = this.provider
+    if (!state.connected || state.signingOut || !catalogSearch.query || !includes(this.provider.source)) return []
+    const words = searchWords(catalogSearch.query)
+    const index = this.searchable
+    return this.provider.known.filter((_, position) => matchesWords(index[position], words))
+  })
+  tracks = $derived.by(() => {
+    if (!this.provider.state.connected || this.provider.state.signingOut) return []
+    if (this.account !== this.provider.state.account) return this.known
+    if (!this.live.length) return this.known
+    const saved = new Set(this.known.map((track) => track.id))
+    // A user-requested live result can carry newer availability than the cached list.
+    const live = new Map(this.live.map((track) => [track.id, track]))
+    const library = this.known.map((track) => {
+      const match = live.get(track.id)
+      return match ? { ...track, available: match.available, unavailableReason: match.unavailableReason } : track
+    })
+    return [...library, ...this.live.filter((track) => !saved.has(track.id))]
+  })
 
   stop() {
     this.owner++
@@ -104,55 +160,125 @@ class ProviderSearch {
     this.key = ''
     this.loading = false
     this.error = ''
-    this.tracks = []
+    this.skipped = ''
+    this.offered = false
+    this.live = []
+    this.next = undefined
   }
 
   run(query: string, words: string[], retry = false) {
-    const { state, source, bridge, toTrack } = this.provider
-    const api = bridge()
-    if (
-      !api ||
-      !words.length ||
-      !state.info.search ||
-      !state.connected ||
-      state.signingOut ||
-      (source === 'spotify' && query.length > SPOTIFY_SEARCH_MAX_QUERY)
-    )
-      return this.stop()
+    const { state, source, bridge } = this.provider
+    if (!state.connected || state.signingOut || this.limitedAccount !== state.account) {
+      this.dispose()
+      this.limitedAccount = state.account
+    }
+    if (!bridge() || !words.length || !state.connected || state.signingOut) return this.stop()
     const key = JSON.stringify([state.account, query])
-    if (!includes(source) && this.loading) return this.stop()
-    if (key === this.key && !retry) return
-    if (!includes(source) || navigator.onLine === false) {
-      if (key !== this.key) this.stop()
+    if (!includes(source)) {
+      if (this.loading || key !== this.key) this.stop()
       return
     }
-    const account = state.account
-    const previous = this.tracks.filter((track) => trackMatches(track, words))
-    const sameAccount = this.account === account
-    this.stop()
-    if (sameAccount) this.tracks = previous
-    this.key = key
-    this.account = account
-    const mine = this.owner
-    const current = () => mine === this.owner && state.connected && state.account === account
-    this.loading = true
-    this.timer = setTimeout(async () => {
-      if (!current()) return
-      try {
-        const results = await api.search(query)
-        if (current()) this.tracks = reconcile(this.tracks, merge([], results.map(toTrack)))
-      } catch (error) {
-        if (current()) this.error = (error as Error).message
-      } finally {
-        if (current()) this.loading = false
+    const limit = state.info.queryLimit
+    const skip = !state.info.search
+      ? 'Only loaded library tracks are searchable.'
+      : limit && query.length > limit
+        ? 'Use up to ' + limit + ' characters for live search.'
+        : navigator.onLine === false
+          ? 'Offline. Showing loaded library tracks.'
+          : ''
+    if (key === this.key && navigator.onLine === false) {
+      this.owner++
+      clearTimeout(this.timer)
+      this.loading = false
+      this.skipped = skip
+      return
+    }
+    if (this.skipped && key === this.key) {
+      this.skipped = ''
+      if (state.info.manualSearch) {
+        this.offered = !this.live.length && this.next === undefined
+        return
       }
-    }, SEARCH_DELAY_MS)
+      if (this.live.length || this.next !== undefined) return
+      this.key = ''
+    }
+    if (skip) {
+      this.stop()
+      this.skipped = skip
+      return
+    }
+    if (key === this.key && !retry) return
+    const same = key === this.key
+    const next = same ? this.next : undefined
+    const previous = same
+      ? this.live
+      : this.account === state.account
+        ? this.live.filter((track) => trackMatches(track, words))
+        : []
+    this.stop()
+    this.live = previous
+    this.next = next
+    this.key = key
+    this.account = state.account
+    if (state.info.manualSearch && !retry) this.live = []
+    if (this.cooling) {
+      this.error = LIMITED_SEARCH
+      return
+    }
+    if (state.info.manualSearch && !retry) {
+      this.offered = true
+      return
+    }
+    this.loading = true
+    if (state.info.manualSearch) void this.fetchPage(query)
+    else this.timer = setTimeout(() => void this.fetchPage(query), SEARCH_DELAY_MS)
   }
-  account = ''
+
+  private async fetchPage(query: string, offset?: number) {
+    const { state, bridge, toTrack } = this.provider
+    const lifetime = this.lifetime
+    const account = this.account
+    const mine = ++this.owner
+    const current = () => mine === this.owner && state.connected && !state.signingOut && state.account === this.account
+    this.loading = true
+    try {
+      const api = bridge()
+      if (!api || !current() || this.cooling || navigator.onLine === false) return
+      this.error = ''
+      const result = await api.search(query, offset)
+      if ('retryAfterMs' in result) {
+        if (lifetime !== this.lifetime || !state.connected || state.signingOut || account !== state.account) return
+        this.retryAt = Math.max(this.retryAt, Date.now() + result.retryAfterMs)
+        this.updateDeadline()
+        if (this.key && (current() || this.loading || this.offered || this.next !== undefined)) {
+          this.error = LIMITED_SEARCH
+          this.offered = false
+        }
+        return
+      }
+      if (!current()) return
+      this.error = ''
+      const page = merge([], result.tracks.map(toTrack))
+      this.live = offset === undefined ? reconcile(this.live, page) : merge(this.live, page)
+      this.next = result.next
+    } catch (error) {
+      if (current()) this.error = (error as Error).message
+    } finally {
+      if (mine === this.owner) this.loading = false
+    }
+  }
+
+  more() {
+    if (!this.skipped && this.next !== undefined && !this.loading && !this.cooling)
+      void this.fetchPage(catalogSearch.query, this.next)
+  }
   retry() {
+    if (this.cooling || this.loading || this.skipped) return
+    if (this.next !== undefined) return this.more()
     this.run(catalogSearch.query, searchWords(catalogSearch.query), true)
   }
 }
+const MAX_TIMER_MS = 2_147_483_647
 const searches = providers.map((provider) => new ProviderSearch(provider))
 function stopProviderSearch() {
   for (const search of searches) search.stop()
@@ -363,7 +489,7 @@ export function moreCatalogSearch() {
 export function disposeCatalogSearch() {
   generation++
   clearTimeout(timer)
-  stopProviderSearch()
+  for (const search of searches) search.dispose()
   catalogSearch.loading = false
   localSearch = undefined
   playlistApi = undefined
@@ -382,7 +508,9 @@ export function captureCatalogSearch() {
     tracks: catalogSearch.tracks,
     providers: searches.map((result) => ({
       account: result.provider.state.account,
-      tracks: result.tracks,
+      live: result.live,
+      next: result.next,
+      offered: result.offered || (result.loading && !!result.provider.state.info.manualSearch),
       key: result.loading ? '' : result.key,
       error: result.error,
     })),
@@ -407,7 +535,9 @@ export function restoreCatalogSearch(saved: ReturnType<typeof captureCatalogSear
     const snapshot = saved.providers[index]
     const { state } = result.provider
     if (state.connected && state.account === snapshot.account) {
-      result.tracks = snapshot.tracks
+      result.offered = snapshot.offered
+      result.live = snapshot.live
+      result.next = snapshot.next
       result.key = snapshot.key
       result.account = snapshot.account
       result.error = snapshot.error

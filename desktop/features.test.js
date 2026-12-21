@@ -79,7 +79,10 @@ test('the preload gives the window a Spotify bridge only when the main process s
   assert.equal(off.has('musicSpotify'), false)
   assert.equal(off.has('desktop'), true, 'the rest of the bridge is still there')
   assert.equal((await exposedBy(['electron'])).has('musicSpotify'), false)
-  assert.equal((await exposedBy(['electron', featureArgument({ spotify: true })])).has('musicSpotify'), true)
+  assert.deepEqual(
+    Object.keys((await exposedBy(['electron', featureArgument({ 'provider-spotify': true })])).get('musicProviders')),
+    ['spotify'],
+  )
 })
 
 test('the preload exposes the plugin registry only for enabled provider channels', async () => {
@@ -98,7 +101,7 @@ test('two plugins own separate IDs and shutdown even when a sibling fails initia
     const folder = path.join(directory, 'adapters', id)
     await mkdir(folder, { recursive: true })
     const code = `
-      export const manifest = { apiVersion: 1, id: '${id}', name: 'Test ${id}' }
+      export const manifest = { apiVersion: 2, id: '${id}', name: 'Test ${id}' }
       export const createAdapter = ({ onChange, signal }) => ({
         init() { if (manifest.id === 'broken') throw new Error('test failure') },
         status() { return { connected: true, secret: 'private' } },
@@ -122,7 +125,7 @@ test('two plugins own separate IDs and shutdown even when a sibling fails initia
     assert.equal(status.info.name, 'Test ' + id)
     const { collections } = await operations.library(service, { kind: 'albums', offset: 0 })
     assert.equal(collections[0].id, `plugin:${id}:album:same`)
-    assert.equal(await operations.command(service, { action: 'play', value: 'same' }), `plugin:${id}`)
+    assert.equal(await operations.command(service, { session: 'one', action: 'play', value: 'same' }), `plugin:${id}`)
     await assert.rejects(operations.library(service, { kind: 'albums', offset: 1 }), /offset/)
     const limited = {
       library() {
@@ -153,7 +156,7 @@ test('capabilities restrict dispatch and multi-device playback needs an identity
   const host = startAdapter(
     'sample',
     async () => ({
-      manifest: { apiVersion: 1, id: 'sample', name: 'Sample' },
+      manifest: { apiVersion: 2, id: 'sample', name: 'Sample' },
       createAdapter: () => service,
     }),
     {},
@@ -167,10 +170,22 @@ test('capabilities restrict dispatch and multi-device playback needs an identity
     assert.equal(info.seek, false)
     await assert.rejects(operations.command(plugin, { action: 'seek', value: 1 }), /cannot seek/)
     await assert.rejects(operations.library(plugin, { kind: 'album', offset: 0 }), /Unsupported/)
-    assert.equal(await operations.playback(plugin), undefined)
+    await operations.command(plugin, { action: 'play', value: 'same', session: 'one' })
+    assert.equal(await operations.playback(plugin, { session: 'one', purpose: 'active' }), undefined)
+    await assert.rejects(operations.playback(plugin, { session: 'one', purpose: 'invalid' }), /purpose/)
     const snapshot = plugin.playback()
     plugin.playback = () => ({ ...snapshot, deviceId: 'device' })
-    assert.equal((await operations.playback(plugin)).ended, true)
+    assert.equal((await operations.playback(plugin, { session: 'one', purpose: 'active' })).ended, true)
+    const delayed = Promise.withResolvers()
+    plugin.playback = () => delayed.promise
+    const stale = operations.playback(plugin, { session: 'one', purpose: 'active' })
+    await operations.command(plugin, { action: 'play', value: 'same', session: 'two' })
+    delayed.resolve({ ...snapshot, deviceId: 'device' })
+    assert.equal(await stale, undefined)
+    await operations.release(plugin, 'one')
+    assert.equal((await operations.playback(plugin, { session: 'two', purpose: 'active' })).ended, true)
+    await operations.release(plugin, 'two')
+    await assert.rejects(operations.command(plugin, { action: 'pause', session: 'two' }), /session changed/)
   } finally {
     await host.dispose()
   }
@@ -181,7 +196,7 @@ test('disposal while initialization is pending cannot publish a ready or failed 
   const release = Promise.withResolvers()
   let disposals = 0
   const load = async () => ({
-    manifest: { apiVersion: 1, id: 'pending', name: 'Pending' },
+    manifest: { apiVersion: 2, id: 'pending', name: 'Pending' },
     createAdapter: () => ({
       async init() {
         started.resolve()
@@ -224,7 +239,7 @@ test('plugin track artwork crosses the bridge only as HTTPS URLs', async () => {
   const host = startAdapter(
     'sample',
     async () => ({
-      manifest: { apiVersion: 1, id: 'sample', name: 'Sample' },
+      manifest: { apiVersion: 2, id: 'sample', name: 'Sample' },
       createAdapter: () => ({
         status() {},
         connect() {},
@@ -234,7 +249,7 @@ test('plugin track artwork crosses the bridge only as HTTPS URLs', async () => {
         library: ({ kind }) =>
           kind === 'albums'
             ? { collections: [{ id: 'record', title: 'Record', genres: [' Genre ', 'Genre', ''], favorite: true }] }
-            : { tracks: [song, { ...song, track: -1, cover: 'file:///private' }] },
+            : { tracks: [song, { ...song, unavailableReason: 'market', track: -1, cover: 'file:///private' }] },
       }),
     }),
     {},
@@ -248,6 +263,8 @@ test('plugin track artwork crosses the bridge only as HTTPS URLs', async () => {
     assert.equal(tracks[0].track, 2)
     assert.equal(tracks[0].disc, 1)
     assert.equal(tracks[1].track, undefined)
+    assert.equal(tracks[1].unavailableReason, 'market')
+    assert.equal(tracks[0].unavailableReason, undefined)
     const { collections } = await host.operations.library(await host.ready, { kind: 'albums', offset: 0 })
     assert.deepEqual(collections[0].genres, ['Genre'])
     assert.equal(collections[0].favorite, true)
@@ -261,10 +278,21 @@ test('plugin cache policy and conditional library responses cross the bridge exp
     startAdapter(
       'sample',
       async () => ({
-        manifest: { apiVersion: 1, id: 'sample', name: 'Sample' },
+        manifest: { apiVersion: 2, id: 'sample', name: 'Sample' },
         createAdapter: () => ({
-          capabilities: { cache },
-          status: () => ({ connected: true }),
+          capabilities: { cache, manualSearch: true },
+          status: () => ({
+            connected: true,
+            usage: {
+              search: 2,
+              inventory: -1,
+              stateReads: 2,
+              sessionActiveReads: 1,
+              sessionIdleReads: -1,
+              commands: -1,
+              unknown: 'ignored',
+            },
+          }),
           connect() {},
           disconnect() {},
           command() {},
@@ -280,14 +308,56 @@ test('plugin cache policy and conditional library responses cross the bridge exp
   const invalid = start({ collectionsMs: -1 })
   await assert.rejects(invalid.ready, /Invalid cache policy/)
   await invalid.dispose()
-  const policy = { collectionsMs: 'persistent', tracksMs: 0 }
+  const policy = { collectionsMs: 'persistent', tracksMs: 0, indexIntervalMs: 1 }
   const host = start(policy)
   try {
     const service = await host.ready
-    assert.deepEqual((await host.operations.status(service)).info.cache, policy)
+    const status = await host.operations.status(service)
+    assert.deepEqual(status.info.cache, policy)
+    assert.equal(status.info.manualSearch, true)
+    assert.equal(status.usage.search, 2)
+    assert.equal(status.usage.stateReads, 2)
+    assert.equal(status.usage.sessionActiveReads, 1)
+    assert.equal(status.usage.sessionIdleReads, 0)
+    assert.equal(status.usage.commands, 0)
+    const refreshes = []
+    const picker = {
+      devices: (refresh) => {
+        refreshes.push(refresh)
+        return []
+      },
+    }
+    await host.operations.devices(picker)
+    await host.operations.devices(picker, true)
+    assert.deepEqual(refreshes, [false, true])
+    assert.equal(status.usage.inventory, 0)
+    assert.equal(status.usage.unknown, undefined)
     const request = { kind: 'playlists', offset: 0 }
     const page = await host.operations.library(service, request)
     assert.equal(page.collections[0].revision, 'v1')
+    const bundled = await host.operations.library(
+      {
+        library: () => ({
+          collections: [
+            { id: 'list', revision: 'v1', title: 'List', tracks: [{ id: 'entry', title: 'Entry' }] },
+            { id: 'session', title: 'Session', tracks: [{ id: 'saved', title: 'Saved' }] },
+          ],
+        }),
+      },
+      request,
+    )
+    assert.equal(bundled.collections[0].tracks, undefined)
+    assert.equal(bundled.included[0].id, bundled.collections[0].id)
+    assert.equal(bundled.included[0].songs[0].id, 'entry')
+    assert.equal(bundled.collections[1].tracks, undefined)
+    assert.equal(bundled.collections[1].revision, undefined)
+    assert.equal(bundled.included[1].songs[0].id, 'saved')
+    const limited = {
+      library() {
+        throw Object.assign(new Error('limited'), { retryAfterMs: 1, code: 'quota' })
+      },
+    }
+    assert.deepEqual(await host.operations.library(limited, request), { retryAfterMs: 1, quota: true })
     assert.equal(page.validator, 'token')
     assert.deepEqual(await host.operations.library(service, { ...request, validator: page.validator }), {
       unchanged: true,
@@ -300,7 +370,7 @@ test('plugin cache policy and conditional library responses cross the bridge exp
 
 test('the Spotify compatibility path also requires the plugin contract', async () => {
   const createAdapter = () => ({})
-  const manifest = { id: 'spotify', name: 'Spotify', apiVersion: 1 }
+  const manifest = { id: 'spotify', name: 'Spotify', apiVersion: 2 }
   await assert.rejects(startAdapter('spotify', async () => ({ createAdapter }), {}).ready, /manifest/)
   await assert.rejects(startAdapter('spotify', async () => ({ manifest, createAdapter }), {}).ready, /Incomplete/)
 })
@@ -324,7 +394,7 @@ test('settings are scoped to declared toggles and collection visibility survives
   const host = startAdapter(
     'sample',
     async () => ({
-      manifest: { apiVersion: 1, id: 'sample', name: 'Sample' },
+      manifest: { apiVersion: 2, id: 'sample', name: 'Sample' },
       createAdapter(context) {
         assert.equal(context.supportsSettings, true)
         return service

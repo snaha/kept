@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unavailableLabel } from './music'
   import Notification from './notification.svelte'
   import { trackSleeve, canGenerate, hasRemix, generatedCover, noteCoverScroll } from './sleeves.svelte'
   import { phone, mobileLibrary } from './mobile.svelte'
@@ -285,10 +286,12 @@
       else updateQuery('')
     }
   }
+  const QUERY_LIMIT = 500
+  const searchTerm = $derived(query.trim().slice(0, QUERY_LIMIT))
   const searchAccount = $derived(JSON.stringify([session.base, session.username]))
   const catalogRevision = $derived(library.revision)
   $effect(() => {
-    const term = query.trim().slice(0, 500),
+    const term = searchTerm,
       source = library.source
     session.api
     searchAccount
@@ -299,6 +302,9 @@
     }
     return untrack(() => startCatalogSearch(term, source))
   })
+  function refreshConnectivity() {
+    if (searchTerm) startCatalogSearch(searchTerm, library.source)
+  }
   const DEFAULT_SORT = 'artist'
   const nextDirection = { ascending: 'descending', descending: 'random', random: 'ascending' } as const
   let sort = $state(DEFAULT_SORT)
@@ -527,7 +533,7 @@
   }))
   const digResults = digWall(() => ({ albums: digging ? view.collections : [], mix }))
   const searchTracks = $derived.by(() => {
-    if (!searching || catalogSearch.query !== query.trim() || catalogSearch.source !== library.source) return []
+    if (!searching || catalogSearch.query !== searchTerm || catalogSearch.source !== library.source) return []
     const results = [...catalogSearch.tracks, ...catalogSearch.providerResults.flatMap((provider) => provider.tracks)]
     return [...new Map(results.map((track) => [track.id, track])).values()]
   })
@@ -570,7 +576,7 @@
   $effect.pre(() => {
     if (
       !searching ||
-      catalogSearch.query !== query.trim() ||
+      catalogSearch.query !== searchTerm ||
       catalogSearch.source !== library.source ||
       view.collections.length
     )
@@ -582,8 +588,9 @@
     searching && !view.collections.length && (!searchTracks.length || previewKey === searchKey),
   )
   const failedProviders = $derived(catalogSearch.providerResults.filter((result) => result.error))
+  const localFailure = $derived(Object.keys(catalogSearch.errors).length > 0)
   function retrySearch() {
-    if (Object.keys(catalogSearch.errors).length) startCatalogSearch(catalogSearch.query, catalogSearch.source)
+    if (localFailure) startCatalogSearch(catalogSearch.query, catalogSearch.source)
     for (const result of failedProviders) result.retry()
   }
   const showingCatalog = $derived(extended || inlineResults)
@@ -1127,7 +1134,7 @@
             }
           }}
           placeholder="Search music"
-          maxlength="500"
+          maxlength={QUERY_LIMIT}
           bind:this={searchInput}
           value={query}
           oninput={(event) => updateQuery(event.currentTarget.value)}
@@ -1305,15 +1312,34 @@
                     : ''}
           </span>
         {/if}
+        {#if !showingCatalog}
+          {#each catalogSearch.providerResults.filter((result) => result.offered) as result (result.provider.source)}
+            <button
+              class="catalog-action"
+              onclick={() => {
+                result.requestCatalog()
+                extendSearch()
+              }}
+            >
+              Search all of {result.provider.state.info.name}
+            </button>
+          {/each}
+        {/if}
         <button onclick={extendSearch} aria-label="View all results" aria-keyshortcuts="Enter">
           View all results <kbd aria-hidden="true">↵</kbd>
         </button>
       </div>
     {/if}
-    {#if searching && !showingCatalog && (Object.keys(catalogSearch.errors).length || failedProviders.length)}
+    {#if searching && !showingCatalog && (localFailure || failedProviders.length)}
       <div class="matches search-error" role="alert">
-        <span>Some results couldn’t load.</span>
-        <button onclick={retrySearch}>Retry search</button>
+        <span>
+          {localFailure ? 'Some library results couldn’t load. ' : ''}{failedProviders
+            .map((result) => result.failure)
+            .join(' ')}
+        </span>
+        <button disabled={!localFailure && failedProviders.every((result) => result.cooling)} onclick={retrySearch}>
+          Retry search
+        </button>
       </div>
     {/if}
     {#if toolbar.mode !== 'library'}
@@ -1441,6 +1467,7 @@
 </div>
 
 {#snippet songCard(track: Track)}
+  {@const restriction = track.available ? undefined : unavailableLabel(track)}
   {@const sleeve = trackSleeve(track)}
   {@const current = player.song?.id === track.id}
   {@const listening = current && player.playing}
@@ -1457,8 +1484,8 @@
     <button
       class="tile"
       data-track-id={track.id}
-      aria-label="{album ? 'Open' : 'Show'} song {track.title} — {artist}"
-      title="{track.title} — {artist}"
+      aria-label="{album ? 'Open' : 'Show'} song {track.title} — {artist}{restriction ? ' · ' + restriction : ''}"
+      title="{track.title} — {artist}{restriction ? ' · ' + restriction : ''}"
       onclick={(event) => {
         if (revealDetails(event, track.id)) return
         if (!album) {
@@ -1494,6 +1521,7 @@
         <Icon name={listening ? 'pause' : 'play'} />
       </button>
     </div>
+    {#if restriction}<span class="record-restriction">{restriction}</span>{/if}
     <span class="tile-info">
       <span class="tile-title">
         {track.title}<small>{artist}{track.source === 'local' ? '' : ' · ' + providerName(track.source)}</small>
@@ -1581,6 +1609,8 @@
 
 <!-- an image dropped anywhere becomes the custom background -->
 <svelte:window
+  ononline={refreshConnectivity}
+  onoffline={refreshConnectivity}
   bind:innerWidth={windowWidth}
   onkeydown={(e) => {
     const target = e.target
@@ -2481,6 +2511,24 @@
     display: flex;
     gap: 4px;
   }
+  .record-restriction {
+    position: absolute;
+    top: 46cqw;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 3;
+    width: max-content;
+    max-width: 90%;
+    box-sizing: border-box;
+    background: #101010ed;
+    color: #fff;
+    padding: 3px 6px;
+    border-radius: var(--ui-radius);
+    text-align: center;
+    font: 600 clamp(10px, 6cqw, 13px)/1.2 var(--ui-font);
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
   .record-play {
     display: grid;
     place-items: center;
@@ -2674,6 +2722,11 @@
       min-height: 44px;
     }
 
+    .browse .matches .catalog-action {
+      grid-column: 1 / -1;
+      grid-row: auto;
+      justify-content: center;
+    }
     .collection-filter {
       flex: 0.9;
     }

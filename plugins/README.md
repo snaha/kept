@@ -1,8 +1,8 @@
 # Kept library plugins
 
-A plugin connects a library **and** plays its tracks. It lives in its own GitHub repository and installs into a desktop profile. Users can add it to an existing Kept build that supports API v1.
+A plugin connects a library **and** plays its tracks. It lives in its own GitHub repository and installs into a desktop profile. Users can add it to an existing Kept build that supports API v2.
 
-[Install a plugin](#install-and-manage-from-github) · [Build your first plugin](#build-your-first-plugin) · [API v1](#version-1) · [Caching](#shared-library-and-caching) · [Validation](#check-a-contribution) · [Publishing](#publish-a-plugin)
+[Install a plugin](#install-and-manage-from-github) · [Build your first plugin](#build-your-first-plugin) · [API v2](#version-2) · [Caching](#shared-library-and-caching) · [Validation](#check-a-contribution) · [Publishing](#publish-a-plugin)
 
 | Kept handles | Your plugin handles |
 | --- | --- |
@@ -57,23 +57,29 @@ The demo’s **Repeating tones** playlist illustrates the difference between a c
 3. Selecting the third entry sends `command('play', '330')`. Kept remembers which occurrence is playing. The adapter receives the original track ID.
 4. The plugin reports progress in seconds through `playback()`. Kept chooses the successor when playback ends. A second plugin can use the same raw IDs without colliding.
 
-## Version 1
+## Version 2
 
-Copy [Tone demo](tone-demo/adapter.mjs) and implement the [typed contract](library-plugin.d.ts). Export a manifest such as `export const manifest = { apiVersion: 1, id: 'my-library', name: 'My Library' }` and a synchronous `createAdapter(context)` returning a service. Keep the ID stable across updates. It must match the installation folder.
+Copy [Tone demo](tone-demo/adapter.mjs) and implement the [typed contract](library-plugin.d.ts). Export a manifest such as `export const manifest = { apiVersion: 2, id: 'my-library', name: 'My Library' }` and a synchronous `createAdapter(context)` returning a service. Keep the ID stable across updates. It must match the installation folder.
 
 - Use optional asynchronous `init()` for local setup. `status()`, `connect()` and `disconnect()` return a status. Call `context.onChange(status)` for changes outside those calls, including a revoked grant. Keep startup and module evaluation lightweight. Never perform synchronous network or long CPU work in the main process.
 - Keep secrets out of the renderer, error messages, logs and Git. Create `context.directory` as needed, encrypt tokens with `context.safeStorage` and refuse insecure storage. Open only validated authorization URLs. Limit network access to connected accounts. Disconnect must invalidate pending requests, clear grants and release playback resources.
 - `library({ kind, offset })` returns `{ collections }` for `albums` and `playlists`. For `album` and `playlist` the request also contains the provider's original `id`. Return `{ tracks }` in occurrence order, including repeats. Start at offset zero. Supply a strictly increasing integer `next` only when more pages exist. For a library rate limit, throw an error with a positive `retryAfterMs` property. Use stable nonempty IDs and titles. Supply HTTPS covers only when permitted. For each song, put the largest available album image in `cover` and optional smaller versions of the same artwork in `coverVariants`. Kept can then match a playlist thumbnail to a larger rendition. Kept namespaces IDs and keeps provider content out of audio analysis.
-- `command('play', trackId)`, `command('pause')`, `command('resume')` and `command('seek', seconds)` control playback. Resolve after the action takes effect. Keep pause under one second. A provider with device selection implements both `devices()` and `selectDevice(id)`, reports a selected device in status and returns the actual device ID from Play. Single-output plugins can omit these and return nothing from Play.
-- `playback()` reports the current track ID, state, elapsed time and duration in seconds. Kept polls during playback, normally once per second. Return `undefined` when no playback state is available or `{ retryAfterMs }` when rate limited. Disable autonomous next-track playback where possible. Kept advances the queue.
-- Optional `search(query)` returns matching tracks. Optional `open({kind, id})` opens a provider page for the collection. Kept shows the matching controls only when implemented.
+- `command('play', trackId)`, `command('pause')`, `command('resume', seconds)` and `command('seek', seconds)` control playback. Play acknowledges acceptance. A matching playing observation confirms history. Resume must target the selected recording and use the supplied position when necessary. Keep pause under one second. A provider with device selection implements both `devices()` and `selectDevice(id)`, reports a selected device in status and returns the actual device ID from Play. Single-output plugins can omit these and return nothing from Play.
+- `playback()` reports the current track ID, state, elapsed time and duration in seconds. Kept owns the local display clock and poll timer. Stable playback uses five seconds when visible and ten when hidden. The host checks rapidly after a command, on inconsistent replies, near track boundaries and when duration is unknown. Paused checks run every three seconds for 30 seconds, then every ten seconds. A hidden paused player slows to 30 seconds after two minutes and one minute after 15 minutes. After a seek, missing reports get a 15-second recovery window before a fresh device lookup. An unconfirmed seek position alone cannot turn missing state into a queue advance. Do not start a second polling loop. Return `undefined` when no playback state is available or `{ retryAfterMs }` when rate limited. Disable autonomous next-track playback where possible. Kept advances the queue.
+- Set `capabilities.manualSearch` to offer live search only on explicit request. Optional `search(query, offset)` returns `{ tracks, next? }`. Advance by raw upstream rows even when filtering removes every track. Reject malformed pages. Declare a positive integer queryLimit and use retryAfterMs for cooldowns. Optional `open({kind, id})` opens a provider page for the collection. Kept shows the matching controls only when implemented.
 - Observe `context.signal` and release workers, listeners, timers, sockets and child processes in `dispose()`. Shutdown gives providers two seconds together. Avoid sending a pause to a different device following a handoff.
+
+### Playback sessions
+
+Each Play creates a fresh session in preload. The main process discards superseded observations and rejects stale commands. The renderer reconciles observations, keeps queue order and writes history on first confirmation. Set `replace` to true only when Play replaces the previous track on the same device without an intervening Pause. Return `uncertain: true` for unverified identity mismatches. While checking, Kept can observe without reissuing Play. Implement `release()` to relinquish external ownership without sending transport commands. A later disposal must respect that release.
+
+Library search also uses visible, complete track lists retained under the connected account's cache policy. Providers can opt into automatic track loading with pause and resume controls in Online settings. Other providers use manual batches. Discovery results alone never add library membership. Update the host and adapter together. Kept rejects API v1 modules.
 
 ### Declare capabilities
 
-Set the optional service property `capabilities` on the object returned by `createAdapter`. API v1 defaults to `{ albums: true, playlists: true, seek: true, reportsEnd: false }`. Set unsupported features to false. At least one collection type is required. The host discovers device selection, search and external links from the implemented methods.
+Set the optional service property `capabilities` on the object returned by `createAdapter`. API v2 defaults to `{ albums: true, playlists: true, seek: true, reportsEnd: false }`. Set unsupported features to false. At least one collection type is required. The host discovers device selection, search and external links from the implemented methods.
 
-Single-output services may omit device identity. Services with device selection must return the actual device ID on Play and in every playback snapshot. Always return seconds, including after a seek. For explicit completion, declare `reportsEnd: true` and return the current track with `playing: false, ended: true` until the host observes it. Otherwise Kept estimates completion using elapsed time and terminal state. A missing observation mid-song gets a bounded recheck. A successful command may take several polls to appear. Keep observations free of side effects and verify the device and track again before stopping playback on disposal.
+For device pickers, `devices(true)` requests a fresh list and `devices(false)` permits cached results. Always respect provider retry deadlines. Single-output services may omit device identity. Services with device selection must return the actual device ID on Play and in every playback snapshot. Always return seconds, including after a seek. For explicit completion, declare `reportsEnd: true` and return the current track with `playing: false, ended: true` until the host observes it. Otherwise Kept estimates completion using elapsed time and terminal state. A missing observation mid-song gets a bounded recheck. A successful command may take several polls to appear. Keep observations free of side effects and verify the device and track again before stopping playback on disposal.
 
 ### Add a setting
 
@@ -111,8 +117,15 @@ const capabilities = {
 
 - Kept restores the last successful listing for the same profile, plugin and account. It checks for changes on startup, manual refresh and optionally at the configured interval (minimum one minute while visible and online). Sign-out and removal clear the cache. Expired entries are ignored and pruned on startup and periodically.
 - A collection page can return an opaque `validator`. On the next request for that kind and offset, Kept supplies it to the plugin. Return `{ unchanged: true }` only if the entire page including pagination is still valid. Otherwise return the complete replacement page. A failed sync retains the previous complete listing.
-- Supply a collection `revision` that changes on track edits, including reorders. Completed versioned lists persist within the policy limits, up to 40 lists and 5,000 tracks per provider. Unversioned lists get a single in-memory slot until refresh or ten minutes, whichever comes first, subject to the provider limit.
-- `maxSyncPages` opts into refreshing previously opened lists whose revisions changed. Kept fetches at most that many track pages per sync (hard cap ten). Larger lists reload on demand. Omit it to invalidate changed lists without fetching tracks. A partial list never enters the cache.
+- Supply a collection `revision` that changes on track edits, including reorders. When upgrading old listing pages without fetch timestamps, `legacyListingMaxMs` may declare the longest historical page lifetime so Kept can conservatively bound the original fetch date. A longer finite track policy applies to still-valid versioned lists and checkpoints from their original fetch time. Reading a list or confirming its revision never renews it. Completed versioned lists persist within the policy limits, up to 2,000 lists and 50,000 tracks per provider. Unversioned lists share a separate in-memory budget of the same size until refresh or `sessionTracksMs` (default ten minutes), whichever comes first, subject to the provider limit.
+- Set `cache.indexIntervalMs` with `tracksMs` for automatic indexing while Kept is open. Kept reads one missing page at a time with a default minimum two-second interval, honors `retryAfterMs` and distinguishes exhausted quota via `error.code === 'quota'`. Keep deadlines in the adapter across restarts. Kept checkpoints unfinished versioned pages privately until the track deadline measured from the first page. Only a matching account and revision can resume them. The next position survives expiry as a number without song metadata.
+- With automatic indexing, `fastIndexMs` enables an immediate first read, adaptive spacing (minimum 500 ms) and reuse of recent inventory checks across restarts. `playlistPageSize` helps prioritize lists that fit in a single request. `albumSyncMs` sets the album check interval. `savedSyncMs` adds a separate `saved` inventory returning playlists with distinct IDs. Their track pages use the normal `playlist` request. When supplied, `revision` scopes duplicate track requests to one version.
+- Set `cache.renewalWindowMs` to spread replacement reads across the first 80% of the window before expiry. Missing lists take priority. Successful renewal pages are spaced one minute apart. The previous list remains searchable until replacement or expiry. Supply `albumPageSize`, `playlistPageSize` and `savedPageSize` for estimates of outstanding track requests. Report mutually exclusive `exclusions` counts per track page or complete bundled list. Omit counts when unknown.
+- Return identifiable songs in order, including repeated occurrences. Set `unavailableReason` to `market`, `restricted` or `unavailable` to keep a song searchable with playback disabled. Include these songs in the track array only. Reserve `exclusions` for omitted rows, using `missing` for absent payloads. Kept compares the combined count with the reported total locally. A list made entirely of exclusions can be cached when its counts reconcile.
+- Optional `status().usage` exposes local daily request counters (see `ApiUsage`). Count attempts at the network boundary. The optional breakdown includes state reads, commands, device cache hits, shared observations and throttling. These details overlap the totals. Session counters reset on plugin initialization. For `playback(purpose)`, attribute physical state reads to `sessionActiveReads` for `active` and `sessionIdleReads` for `idle` based on the state before polling. Count a shared request once under its initiating purpose. Include both in `sessionPlayback` alongside commands, verification reads and `control` checks. Kept calculates separate read rates after a minute of listening or paused time and shows control traffic separately. Status must be local and cheap because the settings panel periodically reads these counters.
+- Collection reads share deadlines by kind unless the plugin supplies a separate `indexGroup`. Use stable groups for independent quota pools. Return error code `unavailable` for inaccessible collections. Set `maxSyncIntervalMs` to allow longer intervals after unchanged listings. A throttled listing retains its previous pages within their original lifetime while other kinds refresh.
+- A collection may include `tracks: Song[]` only when the listing contains its entire track list. Without a revision, the included songs stay in memory for the session. Kept applies the track retention policy separately from the collection snapshot.
+- For providers without automatic indexing, `maxSyncPages` opts into refreshing previously opened lists whose revisions changed. Kept fetches at most that many track pages per sync (hard cap ten). Larger lists reload on demand. Omit it to invalidate changed lists without fetching tracks. A partial list never enters the cache.
 
 ## Check a contribution
 
@@ -137,7 +150,7 @@ Keep a [validation.mjs](tone-demo/validation.mjs) beside your module. Export a s
 
 ### Test the desktop integration
 
-Use a desktop build with the version 1 plugin loader. Find your profile with **Settings → About → Show data folder**. Quit that copy of Kept. From the repository root, set `KEPT_PROFILE` to that directory. Use an isolated preview profile for development. Substitute its actual path below.
+Use a desktop build with the version 2 plugin loader. Find your profile with **Settings → About → Show data folder**. Quit that copy of Kept. From the repository root, set `KEPT_PROFILE` to that directory. Use an isolated preview profile for development. Substitute its actual path below.
 
 ```sh
 export KEPT_PROFILE="/path/to/your/preview-profile"
@@ -164,7 +177,7 @@ Put a self-contained `adapter.mjs` and a matching `kept-plugin.json` at the root
 
 ```json
 {
-  "apiVersion": 1,
+  "apiVersion": 2,
   "id": "my-library",
   "name": "My Library"
 }

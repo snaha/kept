@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unavailableLabel } from './music'
   import { canGenerate, hasRemix, generatedCover } from './sleeves.svelte'
   import { tick, untrack, type Snippet } from 'svelte'
   import { catalogSearch, startCatalogSearch, moreCatalogSearch } from './catalog-search.svelte'
@@ -34,7 +35,16 @@
   const tracks = $derived(kind === 'all' ? catalogSearch.tracks.slice(0, 5) : catalogSearch.tracks)
   const PREVIEW_SONGS = 5
   const remote = $derived(
-    catalogSearch.providerResults.filter((result) => result.loading || result.tracks.length || result.error),
+    catalogSearch.providerResults.filter(
+      (result) =>
+        result.offered ||
+        result.loading ||
+        result.tracks.length ||
+        result.error ||
+        result.skipped ||
+        result.next !== undefined ||
+        result.provider.coverage.total > result.provider.coverage.loaded,
+    ),
   )
   const sourceLabel = $derived(
     catalogSearch.source === 'all' && remote.length
@@ -166,16 +176,33 @@
     </p>
   {/each}
   {#each remote as result (result.provider.source)}
+    {#if result.provider.coverage.total > result.provider.coverage.loaded && (!inline || result.offered)}
+      <p class="search-status">
+        {result.provider.state.info.name} library · {result.provider.coverage.loaded} of {result.provider.coverage
+          .total} collections loaded.
+        {result.provider.state.info.cache?.indexIntervalMs
+          ? result.provider.state.indexStatus
+          : 'Load tracks in Online settings.'}
+      </p>
+    {/if}
+    {#if result.offered && !result.skipped}
+      <p class="search-status">
+        <button onclick={() => result.requestCatalog()}>Search all of {result.provider.state.info.name}</button>
+      </p>
+    {/if}
+    {#if result.skipped}
+      <p class="search-status">{result.provider.state.info.name} · {result.skipped}</p>
+    {/if}
     {#if result.error}<p class="notice" role="alert">
-        {result.provider.state.info.name} could not be searched: {result.error}
-        <button onclick={() => result.retry()}>Retry search</button>
+        {result.failure}
+        <button disabled={result.cooling} onclick={() => result.retry()}>Retry search</button>
       </p>{/if}
   {/each}
   {#each groupOrder as group (group)}
     {#if group === 'song'}{@render songResults()}
     {:else if group === 'spotify' || group.startsWith('plugin:')}
       {@const result = remote.find((item) => item.provider.source === group)}
-      {#if result}{@render providerResults(result.provider.state.info.name, result.tracks)}{/if}
+      {#if result}{@render providerResults(result.provider.state.info.name, result.tracks, result.known.length)}{/if}
     {:else if group === 'artist'}{@render artistResults()}
     {:else}{@const category = groups.find((item) => item.type === group)!}{@render collectionResults(
         category.type,
@@ -183,7 +210,21 @@
         category.items,
       )}{/if}
   {/each}
-  {#if !count && !searching && !Object.keys(catalogSearch.errors).length && !remote.some((result) => result.error)}
+  {#each remote as result (result.provider.source)}
+    {#if result.next !== undefined && !result.skipped && !result.error && (kind === 'song' || kind === 'all')}
+      <button
+        class="more"
+        disabled={result.loading}
+        onclick={() => {
+          if (kind !== 'song') changeKind('song')
+          result.more()
+        }}
+      >
+        More from {result.provider.state.info.name}
+      </button>
+    {/if}
+  {/each}
+  {#if !count && !searching && !Object.keys(catalogSearch.errors).length && !remote.some((result) => result.offered || result.error || result.skipped || result.next !== undefined)}
     <div class="notice">
       {#if kind !== 'all'}
         <p>
@@ -227,16 +268,19 @@
     {/if}
   {/if}
 {/snippet}
-{#snippet songRow(track: Track, source: string)}
+{#snippet songRow(track: Track, source: string, saved = false)}
   {@const current = player.song?.id === track.id}
   {@const listening = current && player.playing && !player.pending}
+  {@const restriction = track.available ? undefined : unavailableLabel(track)}
   <div class="song-row" class:current>
     <button
       class="song"
-      title={current ? 'Toggle playback' : 'Play from here and continue through these results'}
+      title={restriction ?? (current ? 'Toggle playback' : 'Play from here and continue through these results')}
       onclick={() => listen(track)}
       disabled={!track.available}
-      aria-label="{current && (player.playing || player.pending) ? 'Pause' : 'Play'} {track.title}"
+      aria-label={restriction
+        ? track.title + ' · ' + restriction
+        : (current && (player.playing || player.pending) ? 'Pause ' : 'Play ') + track.title}
     >
       <span class="song-cover" class:blank={!track.cover}>
         {#if track.cover && (!track.albumId || !hasRemix(track.albumId))}<img
@@ -271,10 +315,11 @@
       </span>
       <span class="song-name">
         {track.title}<small>
-          {track.artist || 'Unknown artist'}{#if track.album}
-            · {track.album}{/if}{#if !track.available}
-            · Unavailable{/if}
+          {#if saved}<strong>In library</strong> ·
+          {/if}{track.artist || 'Unknown artist'}{#if track.album}
+            · {track.album}{/if}
         </small>
+        {#if restriction}<span class="restriction">{restriction}</span>{/if}
       </span>
       <span class="song-source">{source}</span><span class="duration">{fmt(track.duration)}</span>
     </button>
@@ -289,11 +334,11 @@
     </button>
   </div>
 {/snippet}
-{#snippet providerResults(name: string, items: Track[])}
+{#snippet providerResults(name: string, items: Track[], known: number)}
   <section aria-label="{name} song results">
     <h2>On {name} <span>{items.length}</span>{@render browse('song', `${name} songs`)}</h2>
     <div class="songs">
-      {#each providerTracks(items) as track (track.id)}{@render songRow(track, name)}{/each}
+      {#each providerTracks(items) as track, i (track.id)}{@render songRow(track, name, i < known)}{/each}
     </div>
   </section>
 {/snippet}
@@ -422,7 +467,8 @@
   }
   .clear,
   .more,
-  .notice button {
+  .notice button,
+  .search-status button {
     min-height: 40px;
     padding: 8px 12px;
     border: 1px solid var(--ui-border);
@@ -510,6 +556,21 @@
     color: var(--ui-text-muted);
     font-size: 12px;
     margin-top: 3px;
+  }
+  .restriction {
+    display: block;
+    margin-top: 3px;
+    font-size: 12px;
+    line-height: 1.3;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .song:disabled {
+    opacity: 0.75;
+    cursor: not-allowed;
+  }
+  .song:disabled .song-state {
+    display: none;
   }
   .song-source,
   .duration {
