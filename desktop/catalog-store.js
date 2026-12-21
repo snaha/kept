@@ -728,6 +728,7 @@ export class CatalogStore {
       !isTime(snapshot.observedAt) ||
       typeof snapshot.rootAvailable !== 'boolean' ||
       typeof snapshot.complete !== 'boolean' ||
+      !optional(snapshot.preservePaths, (paths) => Array.isArray(paths) && paths.every(isText)) ||
       !Array.isArray(snapshot.files)
     )
       throw invalid('scan snapshot')
@@ -768,7 +769,7 @@ export class CatalogStore {
       if (native && !loose) continue
       const sameAlbum = reId || (native && anchored.size === 1)
       const albumId = linked ?? (sameAlbum ? only : loose ? this.newAlbum(observedAt) : undefined)
-      if (albumId !== undefined && linked === undefined && !(native && anchored.size))
+      if (albumId !== undefined && linked === undefined && !(native && sameAlbum))
         this.putLink(provider, 'album', providerAlbumId, { kind: 'album', id: albumId }, observedAt)
       for (const file of files) {
         const current = this.albumOf(file.assetId)
@@ -831,7 +832,7 @@ export class CatalogStore {
       const known = snapshot.complete
         ? this.all('SELECT path, asset_id FROM locations WHERE source_id=? AND availability<>?', source.id, 'missing')
         : []
-      const seen = new Set(),
+      const seen = new Set(snapshot.preservePaths ?? []),
         groups = new Map(),
         assetIds = [],
         tagged = [],

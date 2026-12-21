@@ -91,40 +91,52 @@ export async function scanNative({ binary, dataDir, folders, catalog, covers, si
       // Preserve known recordings the Rust tag reader doesn't list, regardless
       // of extension. Only a confirmed absence can retire an old location.
       const listed = new Set(files.map((file) => file.path))
-      let uncertain = false
+      const preservePaths = []
+      let replaced = false
       for (const prior of locations) {
         if (listed.has(prior.path)) continue
         signal.throwIfAborted()
         const file = path.resolve(root, prior.path)
         if (!file.startsWith(root + path.sep)) continue
         try {
-          if ((await realpath(file)) !== file) {
-            uncertain = true
+          const resolved = await realpath(file)
+          if (resolved !== file) {
+            // A case-only rename can leave the old spelling resolvable.
+            if (!listed.has(path.relative(root, resolved))) preservePaths.push(prior.path)
             continue
           }
           const version = await audioFileVersion(file)
           const cached = known.get(prior.path)
           const payload = cached?.fileVersion === version.fileVersion ? cached : await hashAudioPayload(file, version)
-          if (payload?.contentHash !== prior.contentHash || payload.size !== prior.size) {
-            uncertain = true
+          if (!payload) {
+            preservePaths.push(prior.path)
+            continue
+          }
+          // An unrecognized replacement must not inherit the previous identity.
+          // Retire only the old location. Kept retains its metadata and edits.
+          if (payload.contentHash !== prior.contentHash || payload.size !== prior.size) {
+            replaced = true
             continue
           }
           files.push(prior)
           hashes.push({ ...prior, ...version })
         } catch (error) {
-          if (error.code !== 'ENOENT') uncertain = true
+          if (error.code !== 'ENOENT') {
+            preservePaths.push(prior.path)
+            skipped++
+          }
         }
       }
-      if (uncertain) skipped++
       if (before !== (await identity(folder))) throw new Error('Drive changed during scan. Reconnect it and try again.')
       signal.throwIfAborted()
       // A protected directory, unreadable tag or empty mount cannot retire any existing recording.
-      const complete = !uncertain && !result.skipped && files.length > 0
+      const complete = !result.skipped && (files.length > 0 || preservePaths.length > 0 || replaced)
       await catalog.ingestScan({
         sourceId,
         providerSourceId: sourceId,
         rootAvailable: true,
         complete,
+        preservePaths,
         observedAt: Date.now(),
         files,
       })
