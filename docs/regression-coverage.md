@@ -8,7 +8,7 @@ and [dated validation](core-validation.md) for earlier results.
 
 ## Automated behavior
 
-The standalone Rust, SSH sender, engine integration and ARM simulation checks are local-only. Run the [engine checks](../engine/README.md#build-and-verify) and [sender tests](../engine/pi-one.md) separately from desktop CI.
+The desktop gate builds the Rust desktop binary and runs the synthetic engine tests. The SSH sender, ARM simulations and hardware playback checks remain separate. Run the [engine checks](../engine/README.md#build-and-verify) and [sender tests](../engine/pi-one.md) separately from desktop CI.
 
 Test names/behaviors are searchable anchors, avoiding drifting line numbers.
 Component cases below live in
@@ -16,6 +16,10 @@ Component cases below live in
 
 | Fixed error / protected invariant | Maintained check | Boundary / remaining check |
 | --- | --- | --- |
+| Standard and compatibility editions start exactly one native server by default | `desktop/main.test.js`, `desktop/packaging.test.js` | Verify each installed bundle on the target OS |
+| Local playlist edits preserve duplicate occurrences and reject stale edits, missing songs and failed writes | `desktop/main.test.js`, `desktop/catalog-store.test.js` | Imported playlists require matching asset links. A disconnected drive can leave the import incomplete |
+| Desktop inventory recovers linked album artwork and isolates invalid paths | `frontend/tests/engine/desktop.mjs`, `desktop/main.test.js` | Ambiguous art and pictures held only by a remote service need a manual transfer |
+| Mono Vorbis survives stereo conversion, Opus seeks, the desktop server exits on parent disconnect | `frontend/tests/engine/standalone.mjs`, `frontend/tests/engine/desktop.mjs` | Test clock exercises decoding. Hardware timing, speaker output and live provider handoffs require separate checks |
 | Desktop icon changes preserve the window and profile selection | desktop/contracts.test.js rejects invalid IDs. desktop/main.test.js checks the Kept Stamp default, explicit Original selection, switching, missing artwork, rollback on save failure, reset, transparent Mac Dock margins, hot reload, saved preference recovery and overlapping Linux windows. app-icon-picker.svelte.test.ts covers real PNG dimensions and visible heights, late errors and failed selection. | On Mac and Linux, check Kept Stamp in a fresh profile, choose Original under Settings → Appearance and verify the violet record survives a restart. Extract the packaged icon with `iconutil -c iconset` and check 1× and 2× Stamp dimensions at 16, 32, 128, 256 and 512 points. Compare Stamp and Triple Track with adjacent Dock tiles. Geode should show the desktop around the record. A pinned launcher may retain the packaged icon. |
 | Class changes must preserve button focus, disabled links and slider input | [Control tests](../frontend/src/lib/ui/controls.svelte.test.ts) exercise live variant and size changes, caller classes, activation and arrow keys. The browser journey checks four styles and scroll position. | [Compare rendering and saved choices](ui-costs.md#regression-checks) across viewport sizes. Physical touch needs a device. |
 | Plugin-free Settings must show local folders without provider setup | Agent fixture tests reject injected musicSpotify, musicProviders and desktop.plugin. The browser journey checks the Plugins tab is absent and Online has no provider sections. | desktop/features.test.js runs the bundled preload with a recording Electron stub for enabled and disabled channels. The shipped preload always exposes plugin management, even without installed providers. The synthetic fixture omits it. Installation and sign-in require a native check. |

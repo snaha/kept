@@ -1,11 +1,14 @@
 import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { musicServerCommand } from './service-lifecycle.js'
 import { promisify } from 'node:util'
 import { MAX_SERVER_COVER_BYTES } from './cover-store.js'
 import { audioFileVersion, hashAudioPayload } from './audio-payload.js'
 import { folderSource, songTags, markUnavailableSources } from './catalog-ingest.js'
 
+const CHECKPOINT_SIZE = 64
+const UPDATE_MS = 1500
 const MAX_INVENTORY_BYTES = 64 * 1024 * 1024
 const inventory = promisify(execFile)
 const identity = async (directory) => {
@@ -14,7 +17,7 @@ const identity = async (directory) => {
 }
 
 // No HTTP endpoints or user-supplied paths. Prepare the complete root before publishing it.
-export async function scanNative({ binary, dataDir, folders, catalog, covers, signal }) {
+export async function scanNative({ binary, dataDir, folders, catalog, covers, scannedArt, onBatch, signal }) {
   const scratch = await mkdtemp(path.join(dataDir, 'inventory-'))
   let skipped = 0
   try {
@@ -22,7 +25,8 @@ export async function scanNative({ binary, dataDir, folders, catalog, covers, si
       const root = await realpath(folder).catch(() => undefined)
       if (!root) continue
       const before = await identity(root)
-      const { stdout } = await inventory(binary, [], {
+      const [command, args] = musicServerCommand(binary)
+      const { stdout } = await inventory(command, args, {
         env: {
           ...process.env,
           KEPT_DESKTOP_FOLDERS: JSON.stringify([root]),
@@ -58,19 +62,65 @@ export async function scanNative({ binary, dataDir, folders, catalog, covers, si
       }
       const files = [],
         hashes = []
+      // Inventory is ordered by album. Publish whole albums, keep each
+      // checkpoint non-destructive and prune only after the final pass.
+      let published = 0
+      let lastUpdate = 0
+      let incomplete = result.skipped > (result.unsupported ?? 0)
+      async function checkpoint() {
+        if (before !== (await identity(folder))) throw new Error('Drive changed during scan.')
+        signal.throwIfAborted()
+        await catalog.ingestScan({
+          sourceId,
+          providerSourceId: sourceId,
+          rootAvailable: true,
+          complete: false,
+          observedAt: Date.now(),
+          files: files.slice(published),
+        })
+        await catalog.storeFileHashes({ sourceId, entries: hashes.slice(published), prune: false })
+        published = files.length
+        signal.throwIfAborted()
+        if (!lastUpdate || Date.now() - lastUpdate >= UPDATE_MS) {
+          await onBatch()
+          lastUpdate = Date.now()
+        }
+      }
       for (const song of result.songs) {
         signal.throwIfAborted()
-        const file = await realpath(song.file)
-        const version = await audioFileVersion(file)
-        if (!file.startsWith(root + path.sep) || file !== song.file || version.fileVersion !== song.version)
-          throw new Error('Music changed during scan. Try again.')
-        const relative = path.relative(root, file)
-        const cached = known.get(relative)
-        const payload = cached?.fileVersion === version.fileVersion ? cached : await hashAudioPayload(file, version)
-        if (!payload) throw new Error('A file changed during indexing. Try again.')
+        if (
+          onBatch &&
+          files.length > published &&
+          files.at(-1)?.providerAlbumId !== song.albumId &&
+          (!published || files.length - published >= CHECKPOINT_SIZE)
+        )
+          await checkpoint()
+        let relative, version, payload
+        try {
+          const file = await realpath(song.file)
+          if (!file.startsWith(root + path.sep) || file !== song.file) throw new Error('File moved')
+          version = await audioFileVersion(file)
+          if (version.fileVersion !== song.version) throw new Error('File changed')
+          relative = path.relative(root, file)
+          const cached = known.get(relative)
+          payload = cached?.fileVersion === version.fileVersion ? cached : await hashAudioPayload(file, version)
+          if (!payload) throw new Error('File changed')
+        } catch {
+          signal.throwIfAborted()
+          incomplete = true
+          skipped++
+          continue
+        }
         const { contentHash, size } = payload
         hashes.push({ path: relative, ...version, contentHash, size })
         const album = albums.get(song.albumId)
+        const picture = pictures.get(song.albumId)
+        if (picture && scannedArt) {
+          const key = `asset:${contentHash}:${size}`
+          // A recording may occur on more than one release.
+          if (!scannedArt.has(key)) scannedArt.set(key, picture)
+          else if (scannedArt.get(key) !== picture) scannedArt.set(key, undefined)
+        }
         files.push({
           path: relative,
           contentHash,
@@ -130,7 +180,7 @@ export async function scanNative({ binary, dataDir, folders, catalog, covers, si
       if (before !== (await identity(folder))) throw new Error('Drive changed during scan. Reconnect it and try again.')
       signal.throwIfAborted()
       // A protected directory, unreadable tag or empty mount cannot retire any existing recording.
-      const complete = !result.skipped && (files.length > 0 || preservePaths.length > 0 || replaced)
+      const complete = !incomplete && (files.length > 0 || preservePaths.length > 0 || replaced)
       await catalog.ingestScan({
         sourceId,
         providerSourceId: sourceId,

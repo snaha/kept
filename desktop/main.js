@@ -32,7 +32,16 @@ import {
   stopMusicServer,
 } from './service-lifecycle.js'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import http from 'node:http'
 import { createServer } from 'node:net'
 import { createInterface } from 'node:readline'
@@ -58,7 +67,14 @@ import { migrateStorage } from './storage-migration.js'
 import { addMusicFolder, normalizeMusicFolders, prepareMusicRoot, profileMusicFolders } from './music-folders.js'
 import { createMusicRoots } from './music-roots.js'
 import { createCoverStore } from './cover-store.js'
-import { collectArtwork, collectPlaylists, playbackSnapshot } from './shared-library.js'
+import {
+  changePlaylists,
+  collectArtwork,
+  collectPlaylists,
+  mergePlaylists,
+  recoverArtwork,
+  playbackSnapshot,
+} from './shared-library.js'
 import { scanNative } from './native-scan.js'
 import { COVER_PATH, isUploadedCover, uploadedCoverPath } from '../shared/covers.js'
 import {
@@ -101,7 +117,8 @@ const navidromeBin = app.isPackaged
   ? path.join(process.resourcesPath, 'navidrome')
   : path.join(here, 'bin', 'navidrome')
 const rustBin = path.join(app.isPackaged ? process.resourcesPath : path.join(here, 'bin'), 'kept-engine')
-const rustAvailable = process.platform === 'darwin' && existsSync(rustBin)
+const rustAvailable = existsSync(rustBin)
+const compatibility = existsSync(navidromeBin) && (app.isPackaged || process.env.KEPT_EDITION === 'compat')
 const page = 'app://music/'
 // Kept is offline by default: Navidrome never calls out; consented lookups are Kept's own.
 const OFFLINE_ENV = {
@@ -176,7 +193,11 @@ try {
     app.setPath('sessionData', scratch)
   }
 }
-const rust = rustAvailable && config?.engine === 'rust'
+const previousServer = profile && path.join(profile.directory, 'navidrome')
+const legacy = Boolean(
+  config?.setupComplete && config.engine !== 'rust' && existsSync(path.join(previousServer, 'credentials.json')),
+)
+const rust = !compatibility || (rustAvailable && !legacy && config?.engine !== 'navidrome')
 trialFeatures.rustEngine = rust
 // A provider can play on another device. Keep one queue owner for local and provider tracks.
 const nativeQueue = rust && !adapters.size
@@ -386,6 +407,11 @@ let bootstrapping = true
 let phase = 'setup',
   startupError = '',
   startupWarning = '',
+  verificationWarning = '',
+  nativeIndexing,
+  scanWarning = '',
+  artworkWarning = '',
+  playlistWarning = '',
   startPromise
 let st,
   local = ''
@@ -419,9 +445,13 @@ const desktopStatus = () => ({
     playlists: true,
   },
   phase,
-  engine: rustAvailable ? (rust ? 'rust' : 'navidrome') : undefined,
+  engine: rust ? 'rust' : 'navidrome',
+  canSwitchEngine: rustAvailable && compatibility,
   error: startupError,
-  warning: startupWarning,
+  nativeIndexing,
+  warning: [startupWarning, verificationWarning, scanWarning, artworkWarning, playlistWarning]
+    .filter(Boolean)
+    .join(' '),
   onboarding: !config.setupComplete,
   url: local,
   username: st?.username || '',
@@ -450,7 +480,11 @@ const desktopStatus = () => ({
   defaultMusicFolder: app.getPath('music'),
   defaultMusicFolderAvailable: existsSync(app.getPath('music')),
   source: config.source,
-  canCopy: !profile.existing && existsSync(path.join(profile.existingDirectory, 'navidrome', 'credentials.json')),
+  canCopy:
+    !profile.existing &&
+    ['rust', 'navidrome'].some((engine) =>
+      existsSync(path.join(profile.existingDirectory, engine, 'credentials.json')),
+    ),
 })
 // Songs of a folder that is not there are hidden, and the work on them stops. One that is back is read again.
 const covers = createCoverStore(path.join(profile?.directory ?? '', 'covers'))
@@ -534,7 +568,9 @@ app
     st = readJSON(path.join(dataDir, 'credentials.json'), null)
     phase = config.setupComplete ? 'starting' : 'setup'
     if (rust) sharedCovers = readJSON(path.join(dataDir, 'artwork.json'), {})
-    const playlists = rust ? readJSON(path.join(dataDir, 'playlists.json'), []) : []
+    const localLists = path.join(dataDir, 'local-playlists.json')
+    let savedLists = rust ? readJSON(localLists, []) : []
+    let playlists = rust ? readJSON(path.join(dataDir, 'playlists.json'), []) : []
     initializeCatalog()
     function initializeCatalog() {
       catalogDatabase = new CatalogDatabase(path.join(profile.directory, 'library.sqlite'))
@@ -997,9 +1033,11 @@ app
     handleDesktop('profiles', () => listProfiles(profile))
     handleDesktop('show-data', () => shell.openPath(profile.directory))
     handleDesktop('switch-engine', async (_event, engine) => {
-      if (!rustAvailable || (engine === 'rust' && !profileMusicFolders(config).length))
+      if (!rustAvailable || !compatibility) throw new Error('This edition has only one music engine.')
+      if (engine === 'rust' && !profileMusicFolders(config).length)
         throw new Error('Choose a music folder before switching engines.')
       if (startPromise || switchingProfile) throw new Error('Wait for the current operation to finish.')
+      const previousImport = config.importPending
       const previous = config.engine
       switchingProfile = true
       try {
@@ -1027,6 +1065,7 @@ app
             throw new Error('Your library changed. Try switching again when the scan finishes.')
           writeJSON(path.join(profile.directory, 'rust', 'artwork.json'), artwork)
           writeJSON(listPath, imported)
+          if (imported !== prior) delete config.importPending
         }
         config.frame ??= st?.frame ?? true
         config.engine = engine
@@ -1036,6 +1075,7 @@ app
         )
       } catch (error) {
         switchingProfile = false
+        config.importPending = previousImport
         config.engine = previous
         saveProfile(profile, config)
         throw error
@@ -1109,17 +1149,20 @@ app
       changed()
     })
     function attachArtwork(snapshot) {
-      snapshot.playlists = playlists
+      const directory = path.join(profile.directory, 'covers')
+      const resolved = existsSync(directory) ? realpathSync(directory) : directory
+      snapshot.playlists = [...playlists, ...savedLists]
       snapshot.pictures = {}
+      artworkWarning = ''
       for (const { coverArt } of snapshot.albums) {
         if (!coverArt) continue
         const key = isUploadedCover(coverArt) ? coverArt : sharedCovers[coverArt]
-        if (isUploadedCover(key))
-          snapshot.pictures[coverArt] = path.join(profile.directory, 'covers', key.slice('kept:'.length))
-        else startupWarning = 'Some album artwork has not been imported.'
+        if (isUploadedCover(key)) snapshot.pictures[coverArt] = path.join(resolved, key.slice('kept:'.length))
+        else artworkWarning = 'Some album artwork has not been imported.'
       }
     }
     const REFRESH_TIMEOUT_MS = 30000
+    const DRIVE_WARNING = 'Some music could not be verified. Check your drives and scan again.'
     const VERIFYING = 'Checking changed music files. Verified tracks are ready to play.'
     const missingTracks = (snapshot) =>
       snapshot.albums.reduce(
@@ -1167,9 +1210,9 @@ app
         })
         if (child === navidrome) {
           verifiedAssets = new Set(snapshot.files.map((file) => file.asset))
-          if (startupWarning === VERIFYING) {
+          if (verificationWarning) {
             const missing = missingTracks(snapshot)
-            startupWarning = missing ? missingWarning(missing) : ''
+            verificationWarning = missing ? missingWarning(missing) : ''
             changed()
           }
         }
@@ -1185,6 +1228,7 @@ app
       let reconnect = false
       const task = (async () => {
         try {
+          if (rust && !rustAvailable) throw new Error('Kept engine missing. Reinstall Kept or run pnpm build:engine.')
           if (options.source && !['folder', 'empty'].includes(options.source))
             throw new Error('Choose your music folders.')
           if (options.source === 'folder') {
@@ -1227,22 +1271,23 @@ app
           const music = rust ? undefined : prepareMusicRoot(profile.directory, folders)
           st = await state(dataDir)
           local = `http://127.0.0.1:${st.port}`
-          let catalog = rust ? await catalogDatabase.store.playbackSnapshot() : undefined
+          const catalog = rust ? await catalogDatabase.store.playbackSnapshot() : undefined
           reconnect =
             rust && folders.some((folder) => catalog.offline?.includes(folderSourceId(folder)) && existsSync(folder))
-          if (rust && (config.scanRust || (folders.length && !catalog.albums.length && !catalog.offline?.length))) {
-            const skipped = await scanNative({
-              binary: rustBin,
-              dataDir,
-              folders,
-              catalog: catalogDatabase.store,
-              covers,
-              signal: scanLifetime.signal,
-            })
-            scanLifetime.signal.throwIfAborted()
-            if (skipped)
-              startupWarning = skipped + ' files or pictures could not be read. The previous library was retained.'
-            catalog = await catalogDatabase.store.playbackSnapshot()
+          if (rust && legacy) {
+            config.frame ??= readJSON(path.join(previousServer, 'credentials.json'), {}).frame
+            config.importPending = true
+          }
+          if (rust && config.importPending === 'manual') playlistWarning = IMPORT_WARNING
+          if (
+            rust &&
+            folders.length &&
+            (config.scanRust || config.importPending === true || (!catalog.albums.length && !catalog.offline?.length))
+          ) {
+            // Persist the pending scan along with setup. Restarting reuses
+            // completed hashes even if the first import was interrupted.
+            config.scanRust = !catalog.albums.length ? 'fresh' : config.scanRust || true
+            reconnect = true
           }
           const snapshot = rust
             ? await playbackSnapshot(catalog, folders, catalogDatabase.store, {
@@ -1258,8 +1303,8 @@ app
           if (snapshot) {
             attachArtwork(snapshot)
             const missing = missingTracks(snapshot)
-            if ((verify || reconnect) && !startupWarning) startupWarning = VERIFYING
-            else if (missing && !verify) startupWarning = missingWarning(missing)
+            if (verify) verificationWarning = VERIFYING
+            else if (missing && !verify) verificationWarning = missingWarning(missing)
           }
           const phonePort = rust && !nativeQueue ? await freePort() : st.webPort
           const child = startMusicServer(rust ? rustBin : navidromeBin, {
@@ -1339,9 +1384,9 @@ app
           }
           phase = 'ready'
           if (rust) {
-            delete config.scanRust
             void library.analyse()
           }
+          config.engine = rust ? 'rust' : 'navidrome'
           if (options.source) config.setupComplete = true
           saveProfile(profile, config)
           changed()
@@ -1369,7 +1414,7 @@ app
               }
             } catch {
               if (shuttingDown || navidrome !== child) return
-              startupWarning = 'Some music could not be verified. Check your drives and scan again.'
+              verificationWarning = DRIVE_WARNING
               changed()
             }
           })
@@ -1475,10 +1520,73 @@ app
       switchingProfile = true
       scheduleRelaunch(profile.existing ? ['--use-existing'] : ['--data-dir', profile.root, '--profile', profile.name])
     })
+    const IMPORT_WARNING =
+      'Some playlists could not be imported. Reconnect your drives and scan again, or open the compatibility edition.'
+    async function recoverLibrary(catalog, scannedArt) {
+      const recovered = recoverArtwork(catalog.albums, scannedArt, sharedCovers)
+      if (Object.keys(recovered).length > Object.keys(sharedCovers).length) {
+        writeJSON(path.join(dataDir, 'artwork.json'), recovered)
+        sharedCovers = recovered
+      }
+      if (!config.importPending) return
+      const file = path.join(previousServer, 'navidrome.db')
+      try {
+        if (existsSync(file)) {
+          const old = readJSON(path.join(previousServer, 'credentials.json'), {})
+          const imported = await catalogDatabase.store.legacyPlaylists({ file, username: old.username || 'admin' })
+          scanLifetime.signal.throwIfAborted()
+          if (switchingProfile) return
+          const result = mergePlaylists(catalog.albums, imported, playlists)
+          writeJSON(path.join(dataDir, 'playlists.json'), result.lists)
+          playlists = result.lists
+          if (result.incomplete) throw new Error('Incomplete import')
+        }
+        delete config.importPending
+        playlistWarning = ''
+      } catch {
+        scanLifetime.signal.throwIfAborted()
+        config.importPending = 'manual'
+        playlistWarning = IMPORT_WARNING
+      }
+    }
     async function scanFolders(next) {
       if (!rust || phase !== 'ready' || switchingProfile || startPromise)
         throw new Error('Wait for your library to open.')
+      const child = navidrome
+      if (next?.musicFolders.length && !profileMusicFolders(config).length && !verifiedAssets.size) {
+        const updated = { ...config, ...next, scanRust: 'fresh' }
+        saveProfile(profile, updated)
+        Object.assign(config, updated)
+      }
+      const progressive = config.scanRust === 'fresh'
+      nativeIndexing = verifiedAssets.size
+      changed()
+      try {
+        const skipped = await indexFolders(next, child, progressive)
+        if (child === navidrome && !switchingProfile && !shuttingDown) {
+          scanWarning = skipped ? skipped + ' files or covers could not be read. Check formats and folder access.' : ''
+        }
+      } finally {
+        if (child === navidrome) {
+          nativeIndexing = undefined
+          changed()
+        }
+      }
+    }
+    async function indexFolders(next, child, progressive) {
+      const scannedArt = new Map()
       const skipped = await scanNative({
+        scannedArt,
+        onBatch: progressive
+          ? async () => {
+              if (switchingProfile || shuttingDown || child !== navidrome) return
+              await refreshNative()
+              if (switchingProfile || shuttingDown || child !== navidrome) return
+              nativeIndexing = verifiedAssets.size
+              changed()
+              sendToWindows('catalog:changed')
+            }
+          : undefined,
         binary: rustBin,
         dataDir,
         folders: profileMusicFolders(next ?? config),
@@ -1487,17 +1595,44 @@ app
         signal: scanLifetime.signal,
       })
       scanLifetime.signal.throwIfAborted()
-      if (switchingProfile) return
-      if (next) {
-        saveProfile(profile, next)
-        Object.assign(config, next)
-        changed()
+      if (switchingProfile || child !== navidrome) return
+      const importing = config.importPending
+      if (importing || artworkWarning) {
+        const snapshot = await catalogDatabase.store.playbackSnapshot()
+        scanLifetime.signal.throwIfAborted()
+        if (switchingProfile || child !== navidrome) return
+        await recoverLibrary(snapshot, scannedArt)
+      }
+      scanLifetime.signal.throwIfAborted()
+      if (switchingProfile || child !== navidrome) return
+      if (next || importing || config.scanRust) {
+        const updated = { ...config, ...next }
+        updated.scanRust = false
+        saveProfile(profile, updated)
+        Object.assign(config, updated)
       }
       await refreshNative()
+      changed()
       sendToWindows('catalog:changed')
       void library.analyse()
-      if (skipped) throw new Error(skipped + ' files or covers were unreadable. Check folder access.')
+      return skipped
     }
+    const playlistSummary = () =>
+      savedLists.map(({ id, name, revision, ids }) => ({ id, name, revision, count: ids.length }))
+    handleDesktop('local-playlists', async (_event, request) => {
+      if (!rust) throw new Error('Local playlists require Kept Native.')
+      if (!request) return { lists: playlistSummary() }
+      if (phase !== 'ready' || switchingProfile || shuttingDown) throw new Error('Wait for your library to open.')
+      const next = changePlaylists(savedLists, request, verifiedAssets)
+      writeJSON(localLists, next)
+      savedLists = next
+      try {
+        await refreshNative()
+        return { lists: playlistSummary() }
+      } catch {
+        return { lists: playlistSummary(), warning: 'Saved. Scan for changes to refresh the player.' }
+      }
+    })
     handleDesktop('scan-native', () => changeFolders(() => scanFolders()))
     handleDesktop('change-folder', async (event, mode = 'replace', folder) => {
       if (switchingProfile) throw new Error('Kept is restarting.')
@@ -1522,14 +1657,13 @@ app
               ? addMusicFolder(before, chosen, profile.directory)
               : normalizeMusicFolders([chosen], profile.directory)
         const next = {
-          ...config,
           musicFolders: folders,
           musicFolder: folders[0] || '',
           source: folders.length ? 'local' : 'empty',
           setupComplete: true,
         }
         if (rust) return scanFolders(next)
-        saveProfile(profile, next)
+        saveProfile(profile, { ...config, ...next })
         Object.assign(config, next)
         changed()
         await applyFolders(mode === 'remove' ? folder : undefined)

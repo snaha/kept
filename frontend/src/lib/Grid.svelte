@@ -1841,7 +1841,7 @@
             ? 'Your music folder could not be loaded.'
             : !library.scan.checked
               ? 'Checking your music folder…'
-              : library.scan.scanning
+              : library.scan.scanning || desktop.status?.nativeIndexing !== undefined
                 ? 'Your collection is being indexed. Albums will appear here as they’re found.'
                 : 'No music was found in this folder.'}
       </p>
@@ -1900,7 +1900,14 @@
     {/snippet}
   </Notification>
 {/if}
-{#if library.scan.scanning || library.scan.pending}
+{#if desktop.status?.nativeIndexing !== undefined}
+  <Notification
+    covered={activityCovered}
+    state="running"
+    title="Indexing music"
+    summary={desktop.status.nativeIndexing.toLocaleString() + ' songs ready.'}
+  />
+{:else if library.scan.scanning || library.scan.pending}
   <Notification
     covered={activityCovered}
     state="running"

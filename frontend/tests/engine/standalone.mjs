@@ -187,7 +187,10 @@ test(
         'album=Queue fixture',
         '-metadata',
         'title=' + name,
-        join(music, name + '.flac'),
+        // A mono Vorbis stream starts with an empty packet. It must play
+        // through the stereo converter both directly and when preloaded.
+        ...(name === 'one' ? ['-c:a', 'libvorbis'] : []),
+        join(music, name + (name === 'one' ? '.ogg' : '.flac')),
       ])
     }
     const LONG = 10
@@ -321,7 +324,7 @@ test(
     const healthy = await resumed.send('state', { mixed: true })
     assert.equal(healthy.error, '')
     assert.equal(healthy.playing, true)
-    await rm(join(music, 'one.flac'))
+    await rm(join(music, 'one.ogg'))
     assert.ok((await resumed.send('next')).error)
     const skipped = await resumed.send('next')
     assert.equal(skipped.index, 2)
@@ -330,8 +333,8 @@ test(
 )
 
 test(
-  'Mac inventory restores known audio outside the scanner formats and retires confirmed deletions',
-  { skip: process.platform !== 'darwin', timeout: TIMEOUT_MS },
+  'Desktop inventory restores known audio outside the scanner formats and retires confirmed deletions',
+  { skip: process.platform !== 'darwin' && !process.env.KEPT_TEST_DESKTOP, timeout: TIMEOUT_MS },
   async (t) => {
     const { scanNative } = await import('../../../desktop/native-scan.js')
     const { CatalogStore } = await import('../../../desktop/catalog-store.js')
@@ -360,6 +363,7 @@ test(
         'lavfi',
         '-i',
         'sine=frequency=' + frequency + ':duration=1',
+        ...(file.endsWith('.fixture') ? ['-f', 'aiff'] : []),
         file,
       ])
     const BASE_HZ = 400
@@ -369,7 +373,7 @@ test(
     }
     assert.equal(await scan(), 0)
     const sourceId = folderSourceId(folders[1])
-    const file = join(folders[1], 'known.aiff')
+    const file = join(folders[1], 'known.fixture')
     tone(file, BASE_HZ * 2)
     const { contentHash, size } = await hashAudioPayload(file)
     catalog.ingestScan({
@@ -378,7 +382,7 @@ test(
       rootAvailable: true,
       complete: false,
       observedAt: Date.now(),
-      files: [{ path: 'known.aiff', contentHash, size, providerAlbumId: 'fixture', tags: { album: 'Fixture' } }],
+      files: [{ path: 'known.fixture', contentHash, size, providerAlbumId: 'fixture', tags: { album: 'Fixture' } }],
     })
     const albums = () => catalog.playbackSnapshot().albums.map((album) => album.id)
     const saved = albums()
@@ -404,7 +408,7 @@ test(
     await rename(old, renamed)
     await rm(spare)
     assert.equal(await scan(), 0)
-    assert.deepEqual(paths(), ['Tone.flac', 'known.aiff'])
+    assert.deepEqual(paths(), ['Tone.flac', 'known.fixture'])
     tone(spare, BASE_HZ + 2)
     assert.equal(await scan(), 0)
     await rm(file)

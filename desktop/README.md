@@ -1,44 +1,53 @@
 # Kept desktop app
 
-Electron shell that runs bundled Navidrome by default and shows the frontend in a
+Electron shell that starts the bundled Rust player and shows the frontend in a
 window with the OS's native frame (switchable to frameless under Settings → Appearance; the
 window is rebuilt, since a frame can't be added to an open one). Fresh startup selects your system Music folder and offers **Add music folder**, **Open my library**, and **Explore first**. It creates an admin account with a
 random password and logs the frontend in silently. Existing installations retain their library and preferences.
-Navidrome and the small static frontend server listen on the network so phones can use the Share QR code.
+The host account is local to this computer. The separate phone listener accepts Library and Control credentials.
 Ports are chosen on first run and reused. HTTP is intended for trusted home networks or Tailscale;
 ordinary Wi-Fi traffic is unencrypted. See [phone sharing](../frontend/README.md#sharing).
 
     pnpm install            # Electron + electron-builder
-    pnpm navidrome          # downloads the navidrome binary for this platform into bin/
+    pnpm navidrome          # optional for compatibility development
     pnpm ffmpeg             # builds the audio-only LGPL ffmpeg into bin/ (a C compiler and make; about a minute)
     pnpm models             # puts the OpenL3 sound model into models/ (KEPT_OPENL3_DIR, or python3 to export it)
-    pnpm build:engine       # Apple Silicon development with Rust 1.88+ and the aarch64-apple-darwin target
+    pnpm build:engine       # Rust 1.88+ for this computer. Linux needs pkg-config and libasound2-dev
     pnpm build:frontend     # builds ../frontend into dist/
     pnpm dev                # runs the app from source
     pnpm dev:hot            # same, with the frontend hot-reloading from a Vite dev server
     pnpm dev:app            # macOS: prepare the repository-local app bundle
     pnpm dist               # all of the above, then AppImage and .deb into release/
 
-### Compare engines on Apple Silicon
+### Desktop engines
 
-Mac packages include both engines. For development from source, run `pnpm build:engine` in
-`desktop` before `pnpm dev`. Use a recent Rust toolchain, for example
-`RUSTUP_TOOLCHAIN=1.92.0 pnpm build:engine` if rustup has that version installed.
+The default desktop package ships only Kept Native on macOS Apple Silicon and Linux
+x64 and ARM64. From a new profile, choose **Open my library** to scan local folders
+or **Explore first** to start empty. All editions start exactly one music server.
 
-Choose **Settings → Library → Music engine** and restart with Rust or Navidrome.
-The choice belongs to the current profile. Switching stops playback. Kept starts one server
-and reads the existing folders in place. To test a copy of the stable profile, quit stable
-Kept and choose **Copy existing profile** on the preview welcome screen.
+| Build from the repository root | Standard | Compatibility |
+| --- | --- | --- |
+| macOS | `pnpm --dir desktop dist:mac` | `KEPT_EDITION=compat pnpm --dir desktop dist:mac` |
+| Linux | `pnpm --dir desktop dist` | `KEPT_EDITION=compat pnpm --dir desktop dist` |
 
-Choose **Open with Rust** on a fresh Mac profile to index folders without starting Navidrome.
-For an existing profile, switching from Navidrome copies server artwork into Kept's cover store
-and retains user-selected covers. Rust uses the same saved album order, metadata and verified
-file locations. The scanner passes its inventory over a private pipe. File paths stay off the network.
+For a preview set `MUSIC_CHANNEL=preview`. Use a separate output directory or move
+artifacts between builds because both editions share the same app identity.
+The desktop workflow also offers a compatibility artifact on manual runs.
+Tagged releases use the native build. For compatibility development run
+`pnpm --dir desktop navidrome` then `KEPT_EDITION=compat pnpm --dir desktop dev`.
+
+The compatibility edition respects a previous Navidrome selection. Choose
+**Settings → Library → Music engine** to switch. Switching restarts Kept.
+For the most complete transfer of server artwork, switch while the original
+folders are connected and the old server has finished indexing.
+The native edition rescans older profiles and uses the old database read-only
+to recover complete playlists through known catalog links. It leaves the old
+database intact. Pair phones again after switching engines. The queues are separate.
 
 In Rust mode, use **Settings → Library → Scan for changes** after adding or removing files.
 Folder changes and scans update the library during playback. An incomplete scan keeps existing
 entries. Reconnect a missing drive and scan again. Edit, lock and undo metadata in Kept.
-Without enabled library plugins, Rust owns the Mac queue and restores it paused.
+Without enabled library plugins, Rust owns the desktop queue and restores it paused.
 
 Install or enable a library plugin in **Settings → Plugins**, restart Kept and connect
 in **Settings → Online**. Both engines use the same profile's plugins and accounts.
@@ -53,10 +62,13 @@ standalone Pi player runs without the desktop plugin host.
 
 Switching from Navidrome imports nonempty playlists when every song can be matched.
 Repeated songs keep their positions. Kept retains the last complete copy if a playlist
-disappears or becomes incomplete. Imports are one-way. Use Navidrome for playlist
-management.
+disappears or becomes incomplete. Imports are one-way.
+Under **Settings → Library → Local playlists**, save the current local queue, rename
+or delete a list, or replace its contents with the queue. Rearrange tracks in the
+queue first. These playlists are separate from imports. A queue containing provider
+tracks cannot be saved as a local playlist.
 
-Open **Share** and scan **Control** to drive this Mac's player or **Library** for independent
+Open **Share** and scan **Control** to drive the desktop player or **Library** for independent
 playback on a phone. Keep Kept running. The Rust host account is restricted to loopback.
 The phone listener serves the app and authenticated media on one port. Each QR code grants
 a different permission and stays valid across restarts. Treat both codes as passwords.
@@ -86,7 +98,7 @@ Create a new fresh profile from Settings instead of deleting an existing databas
 
 ## Playback on Raspberry Pi
 
-Kept disables Navidrome's square artwork precache on all platforms. The grid
+In compatibility mode Kept disables Navidrome's square artwork precache on all platforms. The grid
 requests original-aspect thumbnails, which use a separate cache entry.
 On-demand resizing and caching stay enabled.
 
@@ -213,19 +225,29 @@ PR downloads use the existing **Kept Preview** app identity and profile controls
 gh workflow run desktop.yml --ref main -f channel=preview -f platforms=mac -f publish=true
 ```
 
-The shared `pnpm --dir desktop validate` gate must pass before packaging. It includes typechecks, component/desktop/fixture tests, real Navidrome sharing, production builds and the application journey at all four screen sizes. CI saves logs and screenshots on success or failure. See [build validation](../docs/testing.md) for setup, development shortcuts and the remaining device checks. Only selected platforms must succeed before publication. Stable releases come from `v*` tags matching `desktop/package.json` and build both platforms. Add release highlights to `docs/releases/<version>.md` before tagging; publication includes them with download instructions and checksums. Build metadata is visible in Settings and stamped into preview filenames. Rerunning publication can resume missing assets without replacing downloads already published for that commit/run.
+The shared `pnpm --dir desktop validate` gate must pass before packaging. It includes typechecks, component/desktop/fixture tests, native playback, compatibility sharing when selected, production builds and the application journey at all four screen sizes. CI saves logs and screenshots on success or failure. See [build validation](../docs/testing.md) for setup, development shortcuts and the remaining device checks. Only selected platforms must succeed before publication. Stable releases come from `v*` tags matching `desktop/package.json` and build both platforms. Add release highlights to `docs/releases/<version>.md` before tagging; publication includes them with download instructions and checksums. Build metadata is visible in Settings and stamped into preview filenames. Rerunning publication can resume missing assets without replacing downloads already published for that commit/run.
 
 
 ### Music folders
 
 Settings → Library lists all selected music folders and provides Add, Remove and Scan for changes, with Full rescan and Replace under Advanced. Changing folders keeps the window, the server and the music going. Removing a location does not remove its audio files. Nested locations and aliases are deduplicated so the same root is not scanned twice.
 
-Every profile scans stable directory links in its own `music-folders/` directory; no links are written into the original music folders. Navidrome follows these links to scan and stream the originals. Profiles that still used a single folder directly move to links on their next start.
+The Navidrome adapter scans stable directory links in its own `music-folders/` directory; no links are written into the original music folders. Navidrome follows these links to scan and stream the originals. Profiles that still used a single folder directly move to links on their next start.
 
 Build locally with `MUSIC_CHANNEL=preview pnpm --dir desktop dist:mac` or `MUSIC_CHANNEL=preview pnpm --dir desktop dist` on Linux. The generated `build-info.json` and `builder-config.json` are ignored; source package metadata is not rewritten.
 
-Builds exist for Linux x86_64 and arm64 and macOS on Apple Silicon. The Linux builds are native: each runs on a runner of its own architecture. Other platforms need their navidrome binary
-(`ND_OS` / `ND_ARCH` for `fetch-navidrome.mjs`) and matching `build` targets in `package.json`.
+Linux packages are built on runners matching the target architecture. The player runs
+at ordinary priority and the inventory worker runs at reduced priority when possible.
+
+### Lightweight macOS experiment
+
+On Apple Silicon run `sh desktop/lite/build.sh` after the desktop validation gate.
+Open `desktop/.local-app/Kept Lite.app` and choose a folder. This prototype runs
+the standalone Rust player and the existing web frontend inside the system WebKit
+view. It binds a random loopback port and uses a private, ephemeral browser session.
+The SQLite catalog and queue live in a separate Kept Lite Prototype directory.
+It has no Electron bridge, desktop metadata tools, plugin host or phone listener.
+Closing the last window stops the engine. This is a local ad hoc build.
 
 ## macOS
 
@@ -267,7 +289,7 @@ CSC_NAME='Developer ID Application: Your Name (TEAMID)' APPLE_KEYCHAIN_PROFILE=k
 
 `APPLE_KEYCHAIN` optionally selects the keychain containing that profile. Local packaging also accepts the Apple ID credentials above, or `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` for App Store Connect authentication. Partial credentials fail; a different authentication method is not silently substituted.
 
-For development without distribution credentials, use `pnpm --dir desktop dev:app`. This creates `.local-app/Kept.app` with an ad-hoc signature for this Mac; it is not a download to share. Published builds target Apple Silicon; Intel Macs require a separate Electron target and matching Navidrome binary.
+For development without distribution credentials, use `pnpm --dir desktop dev:app`. This creates `.local-app/Kept.app` with an ad-hoc signature for this Mac; it is not a download to share. Published builds target Apple Silicon; Intel Macs would require a separate Electron and Rust target.
 
 Native release check: download the new DMG through a browser, drag Kept Preview to Applications, and launch it with quarantine intact. An unnotarized preview must show the expected warning and work after the documented Open Anyway approval. Repeat for the stable Kept app. A notarized build should show no “Apple could not verify” warning. Verify the existing preview library/settings remain available. Repeat with the extracted portable launcher using its adjacent Data folder. CI checks Gatekeeper and the staple; Finder's first-launch flow still needs this physical-Mac check.
 

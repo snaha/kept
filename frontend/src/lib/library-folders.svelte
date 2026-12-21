@@ -49,7 +49,9 @@
     if (window.desktop?.rustEngine || !consentStep.ask(from)) void folder('add')
   }
   // the library owns the scan request and its polling; the buttons stay in place and keep focus while they wait
-  const scanBlocked = $derived(!session.api || library.scan.pending || library.scan.scanning)
+  const scanBlocked = $derived(
+    !session.api || status?.nativeIndexing !== undefined || library.scan.pending || library.scan.scanning,
+  )
   // what the scan is doing, or why it could not start or be checked: beside the label, so nothing below it moves
   const scanStatus = $derived(
     !session.api
@@ -61,6 +63,7 @@
     !!library.scan.error || (!library.scan.scanning && !library.scan.pending && !!library.scan.startError),
   )
   async function scan(full: boolean) {
+    if (status?.nativeIndexing !== undefined) return
     if (window.desktop?.scanNative) {
       if (busy) return
       busy = true
@@ -118,7 +121,7 @@
       {#if error}<p class="setting-error" role="alert">{error}</p>{/if}
       <SettingRow
         label="Scan"
-        state={window.desktop?.rustEngine && busy ? 'Indexing…' : scanStatus}
+        state={window.desktop?.rustEngine && (busy || status?.nativeIndexing !== undefined) ? 'Indexing…' : scanStatus}
         stateRole={scanFailed ? 'alert' : 'status'}
         helpId="scan-help"
         help={window.desktop?.rustEngine

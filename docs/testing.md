@@ -6,6 +6,10 @@ Run the same gate locally and in CI:
 pnpm --dir desktop validate
 ```
 
+Use Rust 1.88 or later and FFmpeg with libopus and libvorbis for synthetic audio.
+Linux needs pkg-config and libasound2-dev. Set `KEPT_TEST_COMPAT=1` to include
+the Navidrome fixture. CI and compatibility builds always exercise it.
+
 Install both packages with `pnpm install --frozen-lockfile` in `frontend` and
 `desktop`, then install the browser once:
 
@@ -28,7 +32,8 @@ never a skipped test. Some locally compiled Node distributions omit FTS5.
 | Component tests | DOM behavior, async ownership, playback state, sharing, transport and capability fallbacks |
 | Desktop and helper tests | Main lifecycle, request boundaries, real SQLite/workers, profiles, queue identity and packaging helpers |
 | Fixture contracts | Synthetic desktop bridge and fixture startup/shutdown on signal or parent disconnect |
-| Real Navidrome | Actual SDK login over HTTP, restricted share creation/update/login, administrator collision protection, redirect refusal without `randomUUID` |
+| Real Rust engine | Inventory, Opus decoding and seeking, Vorbis transitions, queue persistence, parent exit and playlist order |
+| Compatibility | Actual SDK login over HTTP, restricted share creation/update/login, administrator collision protection, redirect refusal without `randomUUID` |
 | Production builds | Preload and frontend compile successfully |
 | Application journey | Real built frontend at 1920×1080, 1440×900, 1024×768 and 390×844: library/search, playback, queue/history, focus, Settings, styles, layouts and refresh preservation |
 

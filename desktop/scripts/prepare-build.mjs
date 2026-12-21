@@ -20,9 +20,13 @@ const run = process.env.GITHUB_RUN_NUMBER || '0'
 const version = channel === 'preview' ? `${pkg.version}-preview.${run}.${commit.slice(0, 7)}` : pkg.version
 const configuration = buildConfiguration(pkg, channel, version, process.env)
 const { productName } = configuration
+const edition = process.env.KEPT_EDITION || 'native'
+if (!['native', 'compat'].includes(edition)) throw new Error('Choose native or compat for KEPT_EDITION')
+if (edition === 'compat') execFileSync('pnpm', ['navidrome'], { cwd: root, stdio: 'inherit' })
 const { developerSigned, notarizationConfigured } = signingConfiguration(process.env)
 const info = {
   dirty,
+  edition,
   version,
   channel,
   productName,

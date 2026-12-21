@@ -1,3 +1,4 @@
+import { buildConfiguration } from './scripts/build-configuration.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync } from 'node:fs'
@@ -71,7 +72,7 @@ test('the preload bundle and frontend build are packaged', () => {
 
 test('release builds ship the bundled ffmpeg and models, and never the system ffmpeg', () => {
   const resources = pkg.build.extraResources.map((entry) => entry.to)
-  for (const name of ['navidrome', 'ffmpeg', 'models', 'shared']) assert.ok(resources.includes(name), name)
+  for (const name of ['kept-engine', 'ffmpeg', 'models', 'shared']) assert.ok(resources.includes(name), name)
   const source = readFileSync(path.join(here, 'analysis', 'ffmpeg.js'), 'utf8')
   assert.match(source, /packaged/)
 })
@@ -80,4 +81,15 @@ test('the Tagsmith reader bundle is packaged and its builder produces it', () =>
   assert.ok(pkg.build.files.includes('tagsmith-read.js'))
   assert.match(readFileSync(path.join(here, 'scripts', 'build-preload.mjs'), 'utf8'), /tagsmith-read\.js/)
   assert.match(readFileSync(path.join(here, 'embedded-tags.js'), 'utf8'), /'\.\/tagsmith-read\.js'/)
+})
+
+test('both targets ship Rust and include Navidrome only on explicit compatibility builds', () => {
+  for (const edition of ['compat', 'native', undefined]) {
+    const config = buildConfiguration(pkg, 'preview', pkg.version, { KEPT_EDITION: edition })
+    for (const target of [config.mac, config.linux]) {
+      const binaries = [...config.extraResources, ...(target.extraResources ?? [])].map((resource) => resource.to)
+      assert.equal(binaries.includes('navidrome'), edition === 'compat')
+      assert.equal(binaries.filter((name) => name === 'kept-engine').length, 1)
+    }
+  }
 })

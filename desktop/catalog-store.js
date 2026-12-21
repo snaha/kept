@@ -84,6 +84,7 @@ export const CATALOG_METHODS = Object.freeze([
 export const STORE_METHODS = Object.freeze([
   ...CATALOG_METHODS,
   'playbackSnapshot',
+  'legacyPlaylists',
   'fileHashes',
   'storeFileHashes',
   'songSources',
@@ -1363,6 +1364,34 @@ export class CatalogStore {
 
   // The read model. Rows are written by flush() in the transaction that changed them.
   // Private to the desktop parent. No disk paths cross the renderer bridge.
+  // Read only the previous desktop account's lists. Never send paths or
+  // credentials to the renderer or expose this method on CatalogService.
+  legacyPlaylists({ file, username }) {
+    const source = new DatabaseSync(file, { readOnly: true })
+    try {
+      const lists = new Map()
+      for (const row of source
+        .prepare(
+          `SELECT p.id,p.name,p.song_count,p.updated_at,t.media_file_id FROM playlist p
+        JOIN user u ON u.id=p.owner_id LEFT JOIN playlist_tracks t ON t.playlist_id=p.id
+        WHERE u.user_name=? ORDER BY p.id,t.id`,
+        )
+        .iterate(username)) {
+        if (!lists.has(row.id))
+          lists.set(row.id, {
+            id: row.id,
+            name: row.name,
+            songCount: row.song_count,
+            changed: row.updated_at,
+            entries: [],
+          })
+        if (row.media_file_id) lists.get(row.id).entries.push(row.media_file_id)
+      }
+      return [...lists.values()]
+    } finally {
+      source.close()
+    }
+  }
   playbackSnapshot() {
     const albums = this.all(
       'SELECT body FROM album_projection WHERE playable>0 ORDER BY sort_artist,sort_title,album_id',

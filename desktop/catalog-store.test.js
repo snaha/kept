@@ -381,3 +381,29 @@ test('native inventory keeps an existing album and route intact and indexes new 
   store.ingestScan(native)
   assert.deepEqual(store.playbackSnapshot().offline, [])
 })
+
+test('legacy import reads only the signed-in account and preserves repeated positions', async (t) => {
+  const root = temporary()
+  const file = path.join(root, 'old.db')
+  const source = new DatabaseSync(file)
+  source.exec(`
+    CREATE TABLE user(id TEXT, user_name TEXT);
+    CREATE TABLE playlist(id TEXT, name TEXT, owner_id TEXT, song_count INTEGER, updated_at TEXT);
+    CREATE TABLE playlist_tracks(id INTEGER, playlist_id TEXT, media_file_id TEXT);
+    INSERT INTO user VALUES ('a','admin'), ('b','other');
+    INSERT INTO playlist VALUES ('one','List','a',3,'today'), ('two','Hidden','b',1,'today');
+    INSERT INTO playlist_tracks VALUES (2,'one','y'), (1,'one','x'), (3,'one','x'), (1,'two','z');
+  `)
+  source.close()
+  const catalog = new CatalogDatabase(path.join(root, 'catalog.sqlite'))
+  t.after(async () => {
+    await catalog.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+  assert.equal(catalog.service.legacyPlaylists, undefined)
+  const lists = await catalog.store.legacyPlaylists({ file, username: 'admin' })
+  assert.deepEqual(
+    lists.map((list) => list.entries),
+    [['x', 'y', 'x']],
+  )
+})

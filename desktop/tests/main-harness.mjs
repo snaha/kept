@@ -21,6 +21,8 @@ export async function until(predicate, message) {
 export async function mainHarness({
   setupComplete = false,
   engine,
+  native = Boolean(engine),
+  compatibility = true,
   appIcon,
   missingIcon = false,
   platform = process.platform,
@@ -33,8 +35,9 @@ export async function mainHarness({
   features,
 } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'music-main-'))
-  if (engine) {
-    await mkdir(path.join(directory, 'bin'))
+  await mkdir(path.join(directory, 'bin'))
+  if (compatibility) await writeFile(path.join(directory, 'bin', 'navidrome'), '')
+  if (native) {
     await writeFile(path.join(directory, 'bin', 'kept-engine'), '')
   }
   if (features !== undefined) {
@@ -273,6 +276,7 @@ export async function mainHarness({
       bundle: true,
       define: {
         'process.env.MUSIC_DEV_SERVER': JSON.stringify(devServer),
+        'process.env.KEPT_EDITION': JSON.stringify(compatibility ? 'compat' : 'native'),
         'process.platform': JSON.stringify(platform),
       },
       platform: 'node',

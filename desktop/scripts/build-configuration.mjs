@@ -15,6 +15,10 @@ export function buildConfiguration(pkg, channel, version, env) {
   const unnotarized = !(developerSigned && notarizationConfigured)
   return {
     ...pkg.build,
+    extraResources:
+      env.KEPT_EDITION === 'compat'
+        ? [...pkg.build.extraResources, { from: 'bin/navidrome', to: 'navidrome' }]
+        : pkg.build.extraResources,
     productName,
     // Preserve the installed app identity and its OS permissions across renames.
     appId: channel === 'preview' ? 'dev.musicapp.desktop.preview' : 'dev.musicapp.desktop',

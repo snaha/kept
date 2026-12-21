@@ -1,4 +1,10 @@
-import { collectArtwork, collectPlaylists, playbackSnapshot } from './shared-library.js'
+import {
+  changePlaylists,
+  collectArtwork,
+  collectPlaylists,
+  playbackSnapshot,
+  recoverArtwork,
+} from './shared-library.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mainHarness, until } from './tests/main-harness.mjs'
@@ -559,6 +565,17 @@ test('Rust starts only the native server with connected folders and protects the
   assert.equal(child.options.env.KEPT_AUDIO, 'native')
   assert.equal(value.capabilities.sharedCatalog, true)
   assert.equal(child.snapshot.files[0].asset, 'asset:one')
+  const ids = ['asset:one', 'asset:one']
+  const request = { action: 'create', name: 'Local test', ids }
+  const created = await state.invoke('local-playlists', request)
+  assert.equal(created.error, undefined)
+  assert.deepEqual(child.snapshot.playlists[0].ids, ids)
+  const fileName = path.join(state.profile.directory, 'rust', 'local-playlists.json')
+  assert.deepEqual(JSON.parse(readFileSync(fileName, 'utf8')), child.snapshot.playlists)
+  state.writeError = new Error('Storage unavailable')
+  assert.match((await state.invoke('local-playlists', request)).error, /Storage unavailable/)
+  state.writeError = undefined
+  assert.deepEqual((await state.invoke('local-playlists')).value.lists, created.value.lists)
   assert.equal(child.snapshot.albums[0].tracks[0].title, 'Corrected')
   assert.equal(state.handlers.has('catalog:edit-songs'), true)
   assert.equal(state.handlers.has('catalog:catalog-albums'), true)
@@ -692,4 +709,55 @@ test('Rust with Spotify starts one shared player and keeps its phone backend pri
   assert.deepEqual(page.value.collections, [])
   const response = await fetch(`http://127.0.0.1:${value.share.webPort}/player`, { method: 'POST' })
   assert.equal(response.status, HTTP_BAD_REQUEST)
+})
+
+for (const platform of ['darwin', 'linux']) {
+  for (const compatibility of [false, true]) {
+    test(`${platform} starts native first with compatibility=${compatibility}`, async (t) => {
+      const { state, dispose } = await mainHarness({ platform, native: true, compatibility })
+      t.after(dispose)
+      state.finishMigration()
+      state.snapshot = { albums: [], locations: [] }
+      const { value, error } = await state.invoke('start', { source: 'empty' })
+      assert.equal(error, undefined)
+      assert.equal(value.engine, 'rust')
+      assert.equal(value.canSwitchEngine, compatibility)
+      assert.equal(state.children.length, 1)
+      assert.equal(path.basename(state.children[0].file), 'kept-engine')
+      if (!compatibility) assert.match((await state.invoke('switch-engine', 'navidrome')).error, /only one/)
+    })
+  }
+}
+
+test('local playlists preserve repeats and reject stale edits or missing tracks', () => {
+  const assets = new Set(['a', 'b'])
+  const ids = ['a', 'b', 'a']
+  const first = changePlaylists([], { action: 'create', name: 'Test list', ids }, assets)
+  const original = first[0]
+  assert.deepEqual(original.ids, ids)
+  const renamed = changePlaylists(first, { ...original, action: 'rename', name: 'Renamed' }, new Set())
+  assert.equal(renamed[0].name, 'Renamed')
+  assert.deepEqual(renamed[0].ids, ids)
+  assert.throws(() => changePlaylists(renamed, { ...original, action: 'delete' }, assets), /changed/)
+  const replace = { ...renamed[0], action: 'replace', ids: ['b'] }
+  assert.throws(() => changePlaylists(renamed, replace, new Set()), /available local/)
+  const updated = changePlaylists(renamed, replace, assets)
+  assert.deepEqual(updated[0].ids, ['b'])
+  assert.deepEqual(changePlaylists(updated, { ...updated[0], action: 'delete' }, assets), [])
+})
+
+test('cover recovery leaves custom, ambiguous and previously imported artwork alone', () => {
+  const album = {
+    links: [{ sourceId: 'navidrome', externalId: 'first' }],
+    tracks: [{ assetId: 'a' }, { assetId: 'b' }],
+  }
+  const pictures = new Map([
+    ['a', 'one'],
+    ['b', 'two'],
+  ])
+  assert.deepEqual(recoverArtwork([album], pictures, {}), {})
+  pictures.delete('b')
+  assert.deepEqual(recoverArtwork([{ ...album, cover: 'chosen' }], pictures, {}), {})
+  const prior = { 'al-first': 'imported' }
+  assert.deepEqual(recoverArtwork([album], pictures, prior), prior)
 })

@@ -172,7 +172,7 @@
           Open my library
         </Button><span>Albums appear as your music is indexed.</span>
       </div>
-      {#if status?.engine === 'navidrome'}
+      {#if status?.canSwitchEngine && status.engine === 'navidrome'}
         <div class="finish">
           <Button variant="outline" disabled={!!busy || !folders.length} onclick={() => start('folder', true)}>
             Open with Rust
@@ -210,7 +210,7 @@
         </div>
       {/if}
     {/if}
-    {#if problem && status?.engine === 'rust'}
+    {#if problem && status?.canSwitchEngine && status.engine === 'rust'}
       <Button onclick={() => window.desktop?.switchEngine?.('navidrome').catch((failure) => (error = failure.message))}>
         Restart with Navidrome
       </Button>

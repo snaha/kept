@@ -1,3 +1,6 @@
+#[cfg(feature = "opus")]
+#[path = "opus.rs"]
+mod opus;
 use crate::{catalog::Catalog, store};
 #[cfg(unix)]
 #[path = "copy-status.rs"]
@@ -123,24 +126,52 @@ fn preload_time(
     decoded: Option<Duration>,
     offset: Duration,
 ) -> Duration {
-    let duration = decoded.unwrap_or_default();
     let scanned = catalog
         .songs
         .iter()
         .find(|song| song["id"] == id)
         .and_then(|song| song["duration"].as_u64())
         .map(Duration::from_secs);
+    let duration = decoded.or(scanned).unwrap_or_default();
     duration
         .min(scanned.unwrap_or(duration))
         .saturating_sub(offset)
         .saturating_sub(LOOKAHEAD)
 }
 
+// Vorbis may start with a packet containing no PCM. A zero-length span
+// stops Rodio's rate converter before it asks the decoder for the first
+// sample. Let the decoder advance to audio (or actual EOF) instead.
+struct Decoded(Track);
+
+impl Iterator for Decoded {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        self.0.next()
+    }
+}
+
+impl Source for Decoded {
+    fn current_span_len(&self) -> Option<usize> {
+        self.0.current_span_len().filter(|len| *len > 0)
+    }
+    fn channels(&self) -> u16 {
+        self.0.channels()
+    }
+    fn sample_rate(&self) -> u32 {
+        self.0.sample_rate()
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        self.0.total_duration()
+    }
+}
+
 // A mixer span can straddle two sources. Normalize before appending so the
 // first frames of a new format never use the previous track's conversion.
-fn for_device(source: Track, channels: u16, rate: u32) -> Audio {
+fn for_device(source: Audio, channels: u16, rate: u32) -> Audio {
     if source.channels() == channels && source.sample_rate() == rate {
-        Box::new(source)
+        source
     } else {
         Box::new(rodio::source::UniformSourceIterator::new(
             source, channels, rate,
@@ -207,7 +238,7 @@ impl Player {
         mut library: tokio::sync::watch::Receiver<Arc<Catalog>>,
     ) -> store::Result<Self> {
         let db = store::player_db(path)?;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", feature = "desktop"))]
         if path == Path::new(":memory:") {
             db.execute_batch("CREATE TABLE player(id INTEGER PRIMARY KEY,state TEXT NOT NULL)")?;
         }
@@ -436,7 +467,7 @@ impl Owner {
         // On failure let the existing end-of-track path retry and report the
         // error only after the current track has finished.
         self.preload_at = None;
-        if let Ok(source) = self.decode(id) {
+        if let Ok(source) = self.decode(id, Duration::ZERO) {
             let preload_at =
                 preload_time(&self.catalog, id, source.total_duration(), Duration::ZERO);
             let (channels, rate) = self.format();
@@ -452,13 +483,13 @@ impl Owner {
         }
     }
 
-    fn decode(&self, id: &str) -> Result<Track, &'static str> {
+    fn decode(&self, id: &str, offset: Duration) -> Result<Audio, &'static str> {
         let path = self.catalog.files.get(id).ok_or("Track unavailable")?;
         if path.canonicalize().as_ref().ok() != Some(path) {
             return Err("Track unavailable");
         }
         let file = File::open(path).map_err(|_| "Track unavailable")?;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", feature = "desktop"))]
         if let Some(expected) = self.catalog.versions.get(id)
             && !file
                 .metadata()
@@ -466,17 +497,32 @@ impl Owner {
         {
             return Err("File changed. Rescan the library before playing this track.");
         }
-        Decoder::try_from(file).map_err(|_| "Unable to decode track")
-    }
-
-    fn load(&mut self, id: &str, offset: Duration) -> Result<Sink, &'static str> {
-        let mut source = self.decode(id)?;
-        let preload_at = preload_time(&self.catalog, id, source.total_duration(), offset);
+        #[cfg(feature = "opus")]
+        if path.extension().is_some_and(|ext| {
+            ["opus", "ogg", "oga"]
+                .iter()
+                .any(|name| ext.eq_ignore_ascii_case(name))
+        }) {
+            use std::os::unix::fs::FileExt;
+            let mut header = [0; 8];
+            if file.read_exact_at(&mut header, 28).is_ok() && &header == b"OpusHead" {
+                return opus::Opus::open(file, offset)
+                    .map(|s| Box::new(s) as Audio)
+                    .ok_or("Unable to decode Opus");
+            }
+        }
+        let mut source = Decoder::try_from(file).map_err(|_| "Unable to decode track")?;
         // Sink::try_seek runs decoder work on the output callback. Prepare the
         // replacement here so PCM can keep draining the old source meanwhile.
         if !offset.is_zero() {
             source.try_seek(offset).map_err(|_| "Seek failed")?;
         }
+        Ok(Box::new(Decoded(source)))
+    }
+
+    fn load(&mut self, id: &str, offset: Duration) -> Result<Sink, &'static str> {
+        let source = self.decode(id, offset)?;
+        let preload_at = preload_time(&self.catalog, id, source.total_duration(), offset);
         let sink = if self.simulated {
             // Exercise the real decoder and Sink controls without an audio device.
             let (sink, output) = Sink::new();
@@ -549,7 +595,7 @@ impl Owner {
     }
     // Only the contiguous local portion of the desktop queue crosses this boundary.
     // Occurrence IDs distinguish repeated assets and survive edits to the mixed queue.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", feature = "desktop"))]
     fn local_run(&mut self, cmd: &Value, follow: bool) -> Outcome {
         let mut entries: Vec<(String, String)> =
             serde_json::from_value(cmd["entries"].clone()).map_err(|_| "Invalid local run")?;
@@ -606,9 +652,9 @@ impl Owner {
         let name = cmd["name"].as_str().ok_or("Missing command")?;
         let current = self.queue.index;
         match name {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", feature = "desktop"))]
             "run" | "follow" => self.local_run(cmd, name == "follow")?,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", feature = "desktop"))]
             "resume" => self.sink.as_ref().ok_or("Playback finished")?.play(),
             "pause" => {
                 if let Some(s) = &self.sink {
@@ -873,7 +919,7 @@ impl Owner {
         self.catalog.songs.iter().find(|s| s["id"] == *id)
     }
     fn response(&self, cmd: &Value) -> Value {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", feature = "desktop"))]
         if cmd["mixed"] == true {
             let mut state = self.state(Some(self.revision));
             state["entryId"] = json!(self.queue.entries.get(self.queue.index).map(|e| &e.1));
@@ -946,7 +992,7 @@ mod tests {
         assert_eq!(at(Some(seconds(45)), 20), seconds(10) - LOOKAHEAD);
         assert_eq!(at(Some(seconds(45)), 29), Duration::ZERO);
         assert_eq!(at(Some(seconds(20)), 0), seconds(20) - LOOKAHEAD);
-        assert_eq!(at(None, 0), Duration::ZERO);
+        assert_eq!(at(None, 0), seconds(30) - LOOKAHEAD);
     }
 
     fn queued(samples: Vec<f32>) -> Prepared {
@@ -962,7 +1008,7 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", feature = "desktop"))]
     #[test]
     fn mixed_edits_preserve_the_next_decoder_until_its_occurrence_changes() {
         let first = ("tone".to_owned(), "first".to_owned());

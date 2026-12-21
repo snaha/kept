@@ -74,6 +74,13 @@ interface Window {
     readonly rustEngine?: boolean
     switchEngine?: (engine: 'rust' | 'navidrome') => Promise<void>
     resetPhoneAccess?: () => Promise<void>
+    localPlaylists?: (request?: {
+      action: 'create' | 'rename' | 'replace' | 'delete'
+      id?: string
+      revision?: string
+      name: string
+      ids?: string[]
+    }) => Promise<{ lists: { id: string; name: string; revision: string; count: number }[]; warning?: string }>
     scanNative?: () => Promise<void>
     restart: () => Promise<void>
     plugin?: import('./lib/plugin-manager').PluginManager

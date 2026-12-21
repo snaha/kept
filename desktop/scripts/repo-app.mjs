@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { cp, mkdir, rm, readFile, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 // Resolve the installed official Electron distribution without loading its CommonJS entry point.
@@ -17,7 +17,11 @@ await writeFile(
   JSON.stringify({ name: 'Kept', productName: 'Kept', version: pkg.version, type: 'module', main: 'entry.js' }),
 )
 await writeFile(path.join(resources, 'app/entry.js'), `import ${JSON.stringify(path.join(root, 'main.js'))};\n`)
-await cp(path.join(root, 'bin/navidrome'), path.join(resources, 'navidrome'))
+const server = path.join(resources, 'navidrome')
+if (process.env.KEPT_EDITION === 'compat') {
+  execFileSync('pnpm', ['navidrome'], { cwd: root, stdio: 'inherit' })
+  await cp(path.join(root, 'bin/navidrome'), server)
+} else await rm(server, { force: true })
 await cp(path.join(root, 'bin/kept-engine'), path.join(resources, 'kept-engine'))
 // The analyser's decoder and model, when this checkout has them (pnpm ffmpeg, pnpm models).
 for (const [from, to] of [
