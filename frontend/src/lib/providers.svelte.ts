@@ -255,6 +255,12 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     return counts
   }
   const lists = new Map<string, CachedList>()
+  let cachedTracks = 0
+  function capacity(tile: Collection) {
+    const existing = lists.get(tile.id)
+    if (!cache || (!existing && lists.size >= cache.maxLists)) return 0
+    return cache.maxTracks - cachedTracks + (existing?.songs.length ?? 0)
+  }
   let visibleTiles = $state.raw<Collection[]>([])
   let listVersion = $state(0)
   let expiry: ReturnType<typeof setTimeout> | undefined
@@ -280,11 +286,13 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     clearTimeout(expiry)
     const now = Date.now()
     let next = Infinity
+    cachedTracks = 0
     for (const [id, list] of lists) {
       if (list.expires <= now) {
         expired.add(id)
         lists.delete(id)
       } else {
+        cachedTracks += list.songs.length
         const due = renewTime(list)
         next = Math.min(next, list.expires, due > now ? due : Infinity)
       }
@@ -424,6 +432,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     index.clear()
     clearTimeout(expiry)
     lists.clear()
+    cachedTracks = 0
     visibleTiles = []
     cache = undefined
     background = undefined
@@ -549,6 +558,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
               for (const bundle of page.included ?? []) {
                 const tile = items.get(bundle.id)
                 if (!tile?.revision || !tile.available || loaded(tile) || !visibleTiles.includes(tile)) continue
+                if (bundle.songs.length > capacity(tile)) continue
                 await cache.save(tile, bundle.songs, fetched, bundle.exclusions)
                 if (mine !== refreshGeneration) return
                 included.delete(bundle.id)
@@ -644,6 +654,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
           const bundle = included.get(tile.id)
           if (
             bundle &&
+            bundle.songs.length <= capacity(tile) &&
             tile.available &&
             (tile.revision ? items.get(tile.id)?.revision === tile.revision : items.get(tile.id) === tile) &&
             (!loaded(tile) || (lists.get(tile.id)?.expires ?? 0) <= Date.now() + syncDelay)
@@ -842,6 +853,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
       state.indexPaused = false
       listing = {}
       lists.clear()
+      cachedTracks = 0
       prune()
       if (!removed && status.account && state.info.cache) {
         const owner = providerCache(source, status.account, { ...state.info.cache }, keys, (id, list) => {
@@ -880,6 +892,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
             },
             retention: tracksMs,
             maxTracks: owner.maxTracks,
+            capacity,
             busyUntil: () => busyUntil,
             checkpoint: owner.checkpoint,
             restore: owner.resume,
@@ -1093,7 +1106,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
           const renewal = !!list && renewing(tile)
           const reason = work?.status ?? 'Pending'
           const remaining =
-            (list && !renewal) || reason === 'Unavailable from provider'
+            (list && !renewal) || reason === 'Unavailable from provider' || reason === 'Cache limit reached'
               ? 0
               : size && tile.count
                 ? Math.max(1, Math.ceil((tile.count - offset) / size))

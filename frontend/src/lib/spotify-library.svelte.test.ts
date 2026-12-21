@@ -1088,3 +1088,52 @@ test('compact results keep the entire unavailable reason visible beside long met
     catalogSearch.tracks = previous
   }
 })
+
+test('a full persisted library stays searchable across refreshes without rotating out cached lists', async () => {
+  await forgetCollections('spotify')
+  vi.useFakeTimers()
+  const policy = { ...info.cache, indexIntervalMs: INDEX_INTERVAL }
+  const status = {
+    info: { ...info, playlists: false, cache: policy },
+    connected: true,
+    account: 'fixture-full',
+    deviceId: '',
+    deviceName: '',
+    clientId: '',
+    error: '',
+  }
+  const cache = providerCache('spotify', status.account, policy)
+  const full = { ...album, count: cache.maxTracks, revision: 'one' }
+  const pending = { ...album, rawId: 'b', id: 'spotify:album:b', revision: 'two' }
+  const tracks = vi.fn(async () => ({ tracks: [song, song] }))
+  const inventory = vi.fn(async () => ({ collections: [full, pending] }))
+  vi.stubGlobal('musicProviders', {
+    spotify: {
+      status: async () => status,
+      onChange: () => () => {},
+      library: ({ kind }: { kind: string }) => (kind === 'albums' ? inventory() : tracks()),
+    },
+  })
+  await cache.save(
+    full,
+    Array.from({ length: cache.maxTracks }, () => song),
+  )
+  const dispose = initSpotify(mountCollections)
+  try {
+    await vi.waitFor(() => expect(spotifyProvider.coverage.loaded).toBe(1))
+    await refreshSpotifyLibrary()
+    await vi.advanceTimersByTimeAsync(INDEX_INTERVAL * 2)
+    expect(spotifyProvider.collectionHealth.find((item) => item.id === pending.id)?.status).toBe('Cache limit reached')
+    expect(tracks).not.toHaveBeenCalled()
+    expect(spotifyProvider.collectionHealth.find((item) => item.id === full.id)?.loaded).toBe(cache.maxTracks)
+    inventory.mockResolvedValue({ collections: [pending] })
+    await refreshSpotifyLibrary()
+    await vi.advanceTimersByTimeAsync(INDEX_INTERVAL * 2)
+    await vi.waitFor(() => expect(tracks).toHaveBeenCalledOnce())
+  } finally {
+    dispose()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    await forgetCollections('spotify')
+  }
+})

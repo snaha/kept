@@ -132,7 +132,7 @@ test('fast start prioritizes small lists and slows down after throttling without
     interval,
     fastInterval,
     retention: 'persistent',
-    maxTracks: 10,
+    maxTracks: large.count + tile.count,
     missing: () => [large, tile],
     priority: (item) => item.count,
     read,
@@ -221,5 +221,61 @@ test('missing work wins, renewals are paced and partial exclusions survive a quo
   await vi.advanceTimersByTimeAsync(DAY_MS)
   expect(read).toHaveBeenLastCalledWith(tile, 2)
   expect(save.mock.calls.at(-1)?.[3]).toEqual({ local: 2, restricted: 1 })
+  index.suspend()
+})
+
+test('capacity skips oversized lists across syncs, fills gaps and resumes when space returns', async () => {
+  vi.useFakeTimers()
+  const large = { ...tile, count: 2 }
+  const small = { ...tile, id: 'small' }
+  const pending = new Set([large, small])
+  let space = 1
+  const read = vi.fn(async (item: Collection) => ({ tracks: Array(item.count).fill(page.tracks[0]) }))
+  const status = vi.fn()
+  const index = libraryIndex({
+    interval,
+    retention,
+    maxTracks: 2,
+    capacity: () => space,
+    missing: () => [...pending],
+    read,
+    status,
+    save: async (item, songs) => {
+      space -= songs.length
+      return pending.delete(item)
+    },
+  })
+  index.resume()
+  await vi.advanceTimersByTimeAsync(interval)
+  index.resume(true)
+  await vi.advanceTimersByTimeAsync(retention)
+  expect(read).toHaveBeenCalledOnce()
+  expect(index.inspect(large).status).toBe('Cache limit reached')
+  expect(status).toHaveBeenLastCalledWith(expect.stringContaining('Cache limit'))
+  space = 2
+  index.resume(true)
+  await vi.advanceTimersByTimeAsync(interval)
+  expect(pending.size).toBe(0)
+  index.suspend()
+})
+
+test('a late quota reply delays resumed work without publishing a stale page', async () => {
+  const { index, read, save } = fixture()
+  let finish!: (value: { retryAfterMs: number }) => void
+  read.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve
+    }),
+  )
+  index.resume()
+  await vi.advanceTimersByTimeAsync(interval)
+  index.suspend()
+  index.resume(true)
+  finish({ retryAfterMs: retention })
+  await vi.advanceTimersByTimeAsync(retention - 1)
+  expect(read).toHaveBeenCalledOnce()
+  expect(save).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(save).toHaveBeenCalledOnce()
   index.suspend()
 })

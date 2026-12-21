@@ -28,6 +28,7 @@ type Options = {
   priority?: (tile: Collection) => number
   interval: number
   retention: number | 'persistent'
+  capacity?: (tile: Collection) => number
   maxTracks: number
   missing: () => Collection[]
   read: (tile: Collection, offset: number) => Promise<Page | undefined>
@@ -93,12 +94,21 @@ export function libraryIndex(options: Options) {
     timer = undefined
   }
 
+  // Inventory counts can be missing or stale. Remember observed lower bounds
+  // across syncs, but never apply them to another revision or account.
+  const minimum = new Map<string, { revision: Collection['revision']; count: number }>()
+  function fits(item: Collection, observed = 0) {
+    const room = options.capacity?.(item) ?? options.maxTracks
+    const prior = minimum.get(item.id)
+    const floor = prior && prior.revision === item.revision ? prior.count : 0
+    return room > 0 && Math.max(item.count ?? 0, floor, observed) <= room
+  }
   function inspect(item: Collection) {
     const key = group(item)
     const limit = limits.get(key)
     const partial = work.get(key)?.tile === item ? work.get(key) : options.restore?.(item)
     const status =
-      skipped.get(item.id) ??
+      (!fits(item) ? 'Cache limit reached' : skipped.get(item.id)) ??
       (unavailable.get(item.id) === item
         ? 'Unavailable from provider'
         : active === item
@@ -120,11 +130,16 @@ export function libraryIndex(options: Options) {
     const now = Date.now()
     let blocked: { until: number; quota?: boolean } | undefined
     let tile: Collection | undefined
+    let full = 0
     let best = Infinity
     let wake = Infinity
     for (const item of missing) {
       const key = group(item)
       if (skipped.has(item.id) || completed.has(item.id) || unavailable.get(item.id) === item) continue
+      if (!fits(item)) {
+        full++
+        continue
+      }
       if ((failures.get(key) ?? 0) >= MAX_FAILURES) continue
       const limit = limits.get(key)
       if (limit && limit.until > now) {
@@ -152,15 +167,19 @@ export function libraryIndex(options: Options) {
         tile = item
       }
     }
-    return { tile, blocked, missing, wake }
+    return { tile, blocked, missing, wake, full }
   }
 
   function schedule() {
     if (suspended || running || timer !== undefined) return
-    const { tile, blocked, missing, wake } = plan()
+    const { tile, blocked, missing, wake, full } = plan()
     options.activity?.()
     const denied = missing.filter((item) => unavailable.get(item.id) === item).length
     const messages = []
+    if (full)
+      messages.push(
+        'Cache limit reached. Waiting for space on ' + full + (full === 1 ? ' collection.' : ' collections.'),
+      )
     if (denied) messages.push(denied + ' unavailable from provider.')
     if (blocked) {
       const time = new Date(blocked.until).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' })
@@ -175,7 +194,7 @@ export function libraryIndex(options: Options) {
     if (tile && options.renewal?.(tile)) messages.push('Refreshing cached tracks in the background.')
     else if (tile) messages.push('Loading tracks in the background.')
     else if (Number.isFinite(wake)) messages.push('Spacing out cache renewals.')
-    else if (!blocked && missing.length > denied)
+    else if (!blocked && missing.length > denied + full)
       messages.push('Some collections could not be cached. The next sync will check again.')
     options.status(messages.join(' '))
     if (!tile && !blocked && !Number.isFinite(wake)) {
@@ -199,6 +218,8 @@ export function libraryIndex(options: Options) {
       completed.clear()
       failures.clear()
       const pending = new Set(options.missing())
+      const ids = new Set([...pending].map((item) => item.id))
+      for (const id of minimum.keys()) if (!ids.has(id)) minimum.delete(id)
       for (const [id, item] of unavailable) if (!pending.has(item)) unavailable.delete(id)
       for (const [key, entry] of work) if (!pending.has(entry.tile)) work.delete(key)
       clearTimeout(timer)
@@ -235,15 +256,18 @@ export function libraryIndex(options: Options) {
     options.activity?.()
     try {
       const page = await options.read(tile, current.offset)
-      if (mine !== generation) return
+      // Endpoint limits outlive this attempt. A stale page cannot mutate work.
       if (page?.retryAfterMs) {
+        const until = Date.now() + page.retryAfterMs
+        if (until > (limits.get(key)?.until ?? 0)) limits.set(key, { until, quota: page.quota })
+        if (mine !== generation) return
         recovery = RECOVERY_PAGES
         if (!current.pages) work.delete(key)
-        limits.set(key, { until: Date.now() + page.retryAfterMs, quota: page.quota })
         if (page.quota) failures.delete(key)
         else failed(key)
         return
       }
+      if (mine !== generation) return
       if (page?.unavailable) {
         unavailable.set(tile.id, tile)
         work.delete(key)
@@ -254,7 +278,13 @@ export function libraryIndex(options: Options) {
       recovery = Math.max(0, recovery - 1)
       failures.delete(key)
       if (expired(current.started)) return
-      if (++current.pages > MAX_PAGES || current.songs.length + page.tracks.length > options.maxTracks) {
+      const observed = current.songs.length + page.tracks.length
+      if (!fits(tile, observed)) {
+        minimum.set(tile.id, { revision: tile.revision, count: observed })
+        work.delete(key)
+        return
+      }
+      if (++current.pages > MAX_PAGES) {
         skipped.set(tile.id, 'Cache limit reached')
         work.delete(key)
         return
