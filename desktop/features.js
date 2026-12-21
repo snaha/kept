@@ -185,6 +185,10 @@ export function startAdapter(id, load, context) {
                 'reused',
                 'shared',
                 'limited',
+                ...(value.usage.sessionPlayback === undefined ? [] : ['sessionPlayback']),
+                ...(value.usage.stateReads === undefined
+                  ? []
+                  : ['stateReads', 'commands', 'deviceHits', 'sharedPlayback', 'playbackLimited', 'playbackQuota']),
               ].map((key) => [
                 key,
                 Number.isSafeInteger(value.usage[key]) && value.usage[key] >= 0 ? value.usage[key] : 0,
@@ -256,8 +260,8 @@ export function startAdapter(id, load, context) {
       session = undefined
       return status(await provider.disconnect())
     },
-    devices: async (provider) =>
-      (await provider.devices()).map((device) => ({
+    devices: async (provider, refresh) =>
+      (await provider.devices(refresh === true)).map((device) => ({
         id: required(device.id),
         name: required(device.name),
         type: text(device.type),

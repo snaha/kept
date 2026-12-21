@@ -133,11 +133,13 @@ test('Find devices picks up a device that started later, and a late answer after
   vi.stubGlobal('musicProviders', { spotify: { connect, devices, disconnect: async () => SIGNED_OUT } })
   render(SpotifySettings)
   await tick()
+  expect(devices).toHaveBeenCalledWith(false)
   answers[0].resolve([LAPTOP])
   await vi.waitFor(() => expect(pickerOptions()).toEqual([LAPTOP.id]))
 
   button('Find devices').click()
   await vi.waitFor(() => expect(button('Finding devices…').disabled).toBe(true))
+  expect(devices).toHaveBeenLastCalledWith(true)
   answers[1].resolve([LAPTOP, SPEAKER])
   await vi.waitFor(() => expect(pickerOptions()).toEqual([LAPTOP.id, SPEAKER.id]))
 

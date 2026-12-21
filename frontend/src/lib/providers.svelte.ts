@@ -2,7 +2,7 @@ import { libraryIndex } from './library-index'
 import { forgetCollections, providerCache, purgeExpired, type CachedList, type Listing } from './provider-cache'
 import type { ApiUsage, Capabilities, PluginSetting, Song, SearchPage } from '../../../plugins/library-plugin'
 import type { Collection, ProviderSource, Source, Track } from './music'
-import type { PlaybackEvent, ProviderCommands } from './provider-adapter'
+import type { PlaybackStats, PlaybackEvent, ProviderCommands } from './provider-adapter'
 
 export type ProviderStatus = {
   usage?: ApiUsage
@@ -22,7 +22,7 @@ export type ProviderBridge = ProviderCommands & {
   status(): Promise<ProviderStatus>
   connect(clientId: string): Promise<ProviderStatus>
   disconnect(): Promise<ProviderStatus>
-  devices(): Promise<ProviderDevice[]>
+  devices(refresh?: boolean): Promise<ProviderDevice[]>
   setSetting?(key: string, value: boolean): Promise<ProviderStatus>
   selectDevice(id: string): Promise<ProviderStatus>
   search(query: string, offset?: number): Promise<SearchPage | { retryAfterMs: number }>
@@ -90,6 +90,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     error: '',
     tracing: false,
     timeline: [] as string[],
+    playbackStats: undefined as PlaybackStats | undefined,
     usage: undefined as ApiUsage | undefined,
     cacheHits: 0,
     lastSync: 0,
@@ -945,13 +946,13 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
   const cancel = () => run((bridge) => bridge.disconnect(), apply, { supersede: true })
   // Finding devices runs beside other provider work, so it never disables the picker. The latest search lands,
   // and none lands after sign-out.
-  async function findDevices() {
+  async function findDevices(refresh = false) {
     const bridge = bridgeFor()
     if (!bridge || !state.connected || !state.info.devices) return
     const mine = ++deviceSearch
     state.findingDevices = true
     try {
-      const devices = await bridge.devices()
+      const devices = await bridge.devices(refresh)
       if (mine === deviceSearch) {
         state.devices = devices
         state.devicesError = ''

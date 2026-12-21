@@ -244,8 +244,40 @@ function playbackFor(provider: Provider) {
     player.suspended = false
     playing(value)
   }
+  // Only an active remote session needs a display clock. Wall time detects sleep
+  // even where the monotonic clock stops while the machine is suspended.
+  const DISPLAY_MS = 250
+  const WAKE_GAP_MS = 4000
+  let displaySession: AbortController | undefined
+  function display(active: boolean) {
+    if (!active) {
+      displaySession?.abort()
+      displaySession = undefined
+    } else if (!displaySession) {
+      displaySession = new AbortController()
+      const { signal } = displaySession
+      const refreshRemote = () => adapter.recheck(true)
+      window.addEventListener('focus', refreshRemote, { signal })
+      window.addEventListener('online', refreshRemote, { signal })
+      window.addEventListener('pageshow', refreshRemote, { signal })
+      document.addEventListener('visibilitychange', refreshRemote, { signal })
+      let previous = Date.now()
+      const displayTimer = setInterval(() => {
+        const now = Date.now()
+        if (now - previous > WAKE_GAP_MS) adapter.recheck()
+        else adapter.tick()
+        previous = now
+      }, DISPLAY_MS)
+      signal.addEventListener('abort', () => clearInterval(displayTimer), { once: true })
+    }
+  }
   const adapter = createProviderAdapter({
     trace: provider.trace,
+    hidden: () => document.hidden,
+    report: (stats) => {
+      display(stats.mode !== 'Idle')
+      state.playbackStats = stats
+    },
     replaceOn: (device) => !!state.info.replace && (!state.info.devices || state.deviceId === device),
     name: () => state.info.name,
     commands: {

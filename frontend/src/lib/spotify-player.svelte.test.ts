@@ -7,7 +7,7 @@ import { session } from './api.svelte'
 import { disposeHistory } from './listening-history.svelte'
 import type { Track } from './music'
 import { disposePlayback, pause, play, player, seek, toggle } from './player.svelte'
-import { PROVIDER_POLL_MS } from './provider-adapter'
+import { PROVIDER_POLL_MS, STABLE_MS } from './provider-adapter'
 import { disconnectSpotify, spotify, type SpotifyBridge, type SpotifyStatus } from './spotify.svelte'
 import { spotifyTrack } from './spotify-track'
 
@@ -152,7 +152,8 @@ test('Spotify progress still follows the playing device after Settings selects a
   spotify.deviceId = 'fixture-next-device'
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
   expect(player.playing).toBe(true)
-  expect(player.time).toBe(PROGRESS)
+  expect(player.time).toBeGreaterThan(PROGRESS)
+  expect(player.time).toBeLessThan(PROGRESS + 1)
 })
 
 test('unexpected playback near the end is never paused and a matching observation recovers', async () => {
@@ -169,7 +170,7 @@ test('unexpected playback near the end is never paused and a matching observatio
   await vi.waitFor(() => expect(player.playing).toBe(true))
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
   state.progress = DURATION - 1
-  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  await vi.advanceTimersByTimeAsync(STABLE_MS)
   state.trackId = 'external'
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
   expect(player.checking).toContain('Checking')
@@ -196,9 +197,10 @@ test('rejected seek restores progress and leaves playback running', async () => 
   play([REMOTE])
   await vi.waitFor(() => expect(player.playing).toBe(true))
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  const beforeSeek = player.time
   command.mockRejectedValueOnce(new Error('seek rejected'))
   await seek(1 / 2)
-  expect(player.time).toBe(PROGRESS)
+  expect(player.time).toBe(beforeSeek)
   state.progress++
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
   expect(player.time).toBe(state.progress)
@@ -287,7 +289,7 @@ test('a delayed startup snapshot and a stop at full duration advance to the next
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
   expect(player.error).toBe('')
   expect(player.song?.id).toBe(REMOTE.id)
-  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * 3)
+  await vi.advanceTimersByTimeAsync(STABLE_MS + PROVIDER_POLL_MS * 2)
   expect(player.song?.id).toBe(LOCAL.id)
   expect(localPlay).toHaveBeenCalledOnce()
 })
@@ -345,7 +347,7 @@ test('automatic advance and pause show progress on the button without flashing a
   })
   const startReply = deferred<string>()
   command.mockImplementationOnce(() => startReply.promise)
-  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * 2)
+  await vi.advanceTimersByTimeAsync(STABLE_MS + PROVIDER_POLL_MS / 2)
   const starting = status()
   const immediate = document.querySelector('.playback-wait')?.textContent
   const ANNOUNCE_DELAY_MS = 1500

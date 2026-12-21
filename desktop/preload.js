@@ -189,7 +189,7 @@ function providerBridge(channel) {
     status: () => call('status'),
     connect: (clientId) => call('connect', clientId),
     disconnect: () => call('disconnect'),
-    devices: () => call('devices'),
+    devices: (refresh) => call('devices', refresh === true),
     setSetting: (key, value) => call('set-setting', { key, value }),
     selectDevice: (id) => call('select-device', id),
     open: (ref) => call('open', ref),

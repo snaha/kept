@@ -19,6 +19,11 @@
     search,
   } = untrack(() => provider)
   const USAGE_REFRESH_MS = 2_000
+  const MS_PER_SECOND = 1000
+  const MS_PER_HOUR = 3_600_000
+  let now = $state(Date.now())
+  const stats = $derived(session.playbackStats)
+  const cooldown = $derived(stats ? Math.max(0, stats.blockedMs - Math.max(0, stats.blockedUntil - now)) : 0)
   const usage = $derived(session.usage)
   const total = $derived(
     usage
@@ -29,11 +34,13 @@
     new Date(time).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })
   $effect(() => {
     const account = session.account
-    if (!session.connected || !untrack(() => session.usage)) return
+    if (!session.connected) return
     let disposed = false
     let timer: ReturnType<typeof setTimeout>
     const update = async () => {
       try {
+        now = Date.now()
+        if (!session.usage) return
         const status = await bridge()?.status()
         if (!disposed && status?.connected && status.account === account && status.usage) session.usage = status.usage
       } catch {
@@ -176,7 +183,7 @@
         <SettingRow
           label="API usage today"
           state={total + (total === 1 ? ' request' : ' requests')}
-          help="Local counts for this installation. Spotify does not report remaining quota."
+          help="Local counts for this installation. Remaining provider quota is unknown."
         >
           <details class="setting-more">
             <summary>Request breakdown</summary>
@@ -189,6 +196,13 @@
             <p class="setting-help">
               Plugin cache hits {usage.reused} · Shared requests {usage.shared} · Library cache hits this session {session.cacheHits}
             </p>
+            {#if usage.stateReads !== undefined}
+              <p class="setting-help">
+                Playback reads {usage.stateReads} · Commands {usage.commands} · Device cache hits {usage.deviceHits}
+                · Shared playback reads {usage.sharedPlayback} · Playback limits {usage.playbackLimited}
+                · Of those, quota responses {usage.playbackQuota}
+              </p>
+            {/if}
             {#if session.lastSync}<p class="setting-help">Last successful check {timestamp(session.lastSync)}</p>{/if}
             {#if session.nextSync}<p class="setting-help">Next library check {timestamp(session.nextSync)}</p>{/if}
           </details>
@@ -219,7 +233,7 @@
                   {session.deviceName}
                 </option>{/if}
             </select>
-            <Button variant="ghost" size="sm" disabled={session.findingDevices} onclick={findDevices}>
+            <Button variant="ghost" size="sm" disabled={session.findingDevices} onclick={() => findDevices(true)}>
               {session.findingDevices ? 'Finding devices…' : 'Find devices'}
             </Button>
           {/snippet}
@@ -228,6 +242,39 @@
       {/if}
       <details class="setting">
         <summary>Playback diagnostics</summary>
+        {#if stats}
+          <p class="setting-help">
+            {stats.mode}{#if stats.interval}
+              · Next interval {stats.interval / MS_PER_SECOND}s{/if}
+            {#if stats.observedAt}
+              · Last confirmed {new Date(stats.observedAt).toLocaleTimeString()}{/if}
+            {#if stats.mode === 'Waiting to retry'}
+              · Retry after {timestamp(stats.blockedUntil)}{/if}
+          </p>
+          <p class="setting-help">
+            This app session · Listening {Math.round(stats.listeningMs / MS_PER_SECOND)}s
+            {#if stats.listeningMs}
+              · {Math.round((stats.playingChecks * MS_PER_HOUR) / stats.listeningMs)} checks per playing hour{/if}
+            · State checks {stats.checks} · Command checks {stats.confirmations} · Track-end checks {stats.boundaries}
+          </p>
+          {#if stats.listeningMs && usage?.sessionPlayback !== undefined}
+            <p class="setting-help">
+              Playback API requests per listening hour {Math.round(
+                (usage.sessionPlayback * MS_PER_HOUR) / stats.listeningMs,
+              )} including commands and paused checks
+            </p>
+          {/if}
+          <p class="setting-help">
+            Mismatches {stats.mismatches} · Transfers {stats.transfers} · Position corrections {stats.corrections}
+            · Time in cooldown {Math.round(cooldown / MS_PER_SECOND)}s
+            {#if stats.confirmedCommands}
+              · Average confirmation {Math.round(stats.latencyMs / stats.confirmedCommands)}ms{/if}
+            {#if stats.ends}
+              · Average end delay {Math.round(stats.endDelayMs / stats.ends)}ms{/if}
+          </p>
+        {:else}
+          <p class="setting-help">No playback checks this session.</p>
+        {/if}
         <label>
           <input
             type="checkbox"

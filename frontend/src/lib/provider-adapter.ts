@@ -44,7 +44,28 @@ export type PlaybackEvent =
   | 'ended'
   | 'stopped'
   | 'error'
+export type PlaybackStats = {
+  mode: string
+  interval: number
+  observedAt: number
+  listeningMs: number
+  playingChecks: number
+  checks: number
+  confirmations: number
+  boundaries: number
+  mismatches: number
+  transfers: number
+  corrections: number
+  confirmedCommands: number
+  latencyMs: number
+  ends: number
+  endDelayMs: number
+  blockedMs: number
+  blockedUntil: number
+}
 export type ProviderAdapterOptions = {
+  hidden?(): boolean
+  report?(stats: PlaybackStats): void
   trace?(event: PlaybackEvent, generation: number): void
   name(): string
   commands: ProviderCommands
@@ -58,11 +79,22 @@ export type ProviderAdapterOptions = {
   setTimer?: (run: () => void, ms: number) => unknown
   clearTimer?: (handle: unknown) => void
   clock?: () => number
+  wallTime?: () => number
 }
 
 const PAUSE_TIMEOUT_MS = 1000
 export const PROVIDER_POLL_MS = 1000
 const CONFIRM_SAMPLES = 3
+export const STABLE_MS = 5000
+const BACKGROUND_MS = 10_000
+const END_WATCH_MS = 8000
+const PAUSE_IDLE_MS = 120_000
+const PAUSE_LONG_MS = 900_000
+const IDLE_INTERVAL_MS = 30_000
+const LONG_INTERVAL_MS = 60_000
+const MAX_ESTIMATE_MS = 15_000
+const DRIFT_SECONDS = 1
+const SMOOTH_MS = 2000
 const PAUSED_POLL_MS = 10_000
 const MAX_BACKOFF_MS = 15_000
 const MAX_OBSERVATION_GAP_MS = 3500
@@ -80,6 +112,8 @@ export function createProviderAdapter({
   observer,
   ready,
   replaceOn,
+  hidden = () => false,
+  report,
   connected = ready,
   resolve,
   pollMs = PROVIDER_POLL_MS,
@@ -87,7 +121,31 @@ export function createProviderAdapter({
   clearTimer = (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
   trace,
   clock = () => performance.now(),
-}: ProviderAdapterOptions): PlaybackAdapter & { stop(): void; recheck(): void } {
+  wallTime = () => Date.now(),
+}: ProviderAdapterOptions): PlaybackAdapter & { stop(): void; recheck(automatic?: boolean): void; tick(): void } {
+  const stats: PlaybackStats = {
+    mode: 'Idle',
+    interval: 0,
+    observedAt: 0,
+    listeningMs: 0,
+    playingChecks: 0,
+    checks: 0,
+    confirmations: 0,
+    boundaries: 0,
+    mismatches: 0,
+    transfers: 0,
+    corrections: 0,
+    confirmedCommands: 0,
+    latencyMs: 0,
+    ends: 0,
+    endDelayMs: 0,
+    blockedMs: 0,
+    blockedUntil: 0,
+  }
+  let pendingSince: number | undefined
+  let pausedAt = 0
+  let drift = 0
+  let observed = false
   let owner = 0
   let reconciling = false
   let settlingUntil = 0
@@ -103,7 +161,32 @@ export function createProviderAdapter({
   let current: { trackId: string; duration: number; deviceId: string } | undefined
   let last: { progress: number; playing: boolean; at: number } | undefined
 
+  function accountTime() {
+    if (observed && last?.playing) {
+      const remaining = current?.duration ? (current.duration - last.progress) * MS_PER_SECOND : Infinity
+      stats.listeningMs += Math.max(0, Math.min(MAX_ESTIMATE_MS, remaining, clock() - last.at))
+    }
+    observed = false
+  }
+  function finish() {
+    if (!current) return
+    if (last && current.duration > 0) {
+      stats.ends++
+      stats.endDelayMs += Math.max(0, clock() - last.at - (current.duration - last.progress) * MS_PER_SECOND)
+    }
+    const id = current.trackId
+    record('ended')
+    stop()
+    observer.ended(id)
+  }
   function stopPolling() {
+    accountTime()
+    drift = 0
+    pendingSince = undefined
+    stats.mode = 'Idle'
+    stats.interval = 0
+    stats.observedAt = 0
+    report?.({ ...stats })
     owner++
     candidate = ''
     samples = 0
@@ -127,17 +210,19 @@ export function createProviderAdapter({
 
   function estimate() {
     if (!last) return 0
-    const elapsed = last.playing ? Math.max(0, clock() - last.at) / MS_PER_SECOND : 0
+    const elapsed = last.playing ? Math.min(MAX_ESTIMATE_MS, Math.max(0, clock() - last.at)) / MS_PER_SECOND : 0
     return Math.min(current?.duration || Infinity, last.progress + elapsed)
   }
 
-  function follow(progress: number, playing: boolean, checkPosition: boolean) {
+  function follow(progress: number, playing: boolean, checkPosition: boolean, started?: number) {
     stopPolling()
     const at = clock()
     last = { progress, playing, at }
     settlingUntil = at + SETTLE_MS
     awaitingPosition = checkPosition
-    schedule(owner, playing ? 0 : PAUSED_POLL_MS)
+    pendingSince = started
+    if (!playing) pausedAt = at
+    schedule(owner, started !== undefined ? pollMs / 2 : pollMs, 'Confirming')
   }
   const idOf = (track: Track) => {
     const ref = resolve(track)
@@ -145,17 +230,39 @@ export function createProviderAdapter({
   }
 
   // One poll at a time, owned by a generation: a poll that outlives a pause, a skip or a sign-out is dropped.
-  function schedule(mine: number, retryAfterMs = 0) {
-    retryAt = clock() + retryAfterMs
-    timer = setTimer(
-      () => {
-        polling = true
-        void poll(mine).finally(() => {
-          if (mine === owner) polling = false
-        })
-      },
-      Math.min(MAX_TIMER_MS, Math.max(pollMs, retryAfterMs)),
-    )
+  function stable(mine: number, state: ProviderRemoteState) {
+    if (!state.playing) {
+      const idle = hidden() ? clock() - pausedAt : 0
+      const delay = idle >= PAUSE_LONG_MS ? LONG_INTERVAL_MS : idle >= PAUSE_IDLE_MS ? IDLE_INTERVAL_MS : PAUSED_POLL_MS
+      schedule(mine, delay, 'Paused')
+      return
+    }
+    const remaining = ((current?.duration ?? 0) - state.progress) * MS_PER_SECOND
+    if (remaining <= END_WATCH_MS) {
+      schedule(mine, pollMs, current?.duration ? 'Track ending' : 'Unknown duration')
+      return
+    }
+    const delay = hidden() ? BACKGROUND_MS : STABLE_MS
+    schedule(mine, Math.max(pollMs, Math.min(delay, remaining - END_WATCH_MS)), 'Playing')
+  }
+  function schedule(mine: number, delay = pollMs, mode = 'Checking') {
+    const blocked = retryAt - wallTime()
+    stats.interval = Math.min(MAX_TIMER_MS, Math.max(delay, blocked))
+    stats.mode = blocked > 0 ? 'Waiting to retry' : mode
+    report?.({ ...stats })
+    timer = setTimer(() => {
+      if (mine !== owner) return
+      timer = undefined
+      if (retryAt > wallTime()) return schedule(mine, 0)
+      polling = true
+      stats.checks++
+      if (last?.playing) stats.playingChecks++
+      if (pendingSince !== undefined) stats.confirmations++
+      if (mode === 'Track ending') stats.boundaries++
+      void poll(mine).finally(() => {
+        if (mine === owner) polling = false
+      })
+    }, stats.interval)
   }
   async function poll(mine: number) {
     if (mine !== owner || !current) return
@@ -175,7 +282,6 @@ export function createProviderAdapter({
         observer.checking?.(true)
         backoff = Math.min(MAX_BACKOFF_MS, backoff ? backoff * 2 : pollMs)
         schedule(mine, backoff)
-        retryAt = 0
       }
       return
     }
@@ -184,7 +290,10 @@ export function createProviderAdapter({
       samples = 0
       observer.checking?.(true)
       record('retry')
-      schedule(mine, state.retryAfterMs)
+      retryAt = wallTime() + Math.max(pollMs, state.retryAfterMs)
+      stats.blockedUntil = retryAt
+      stats.blockedMs += Math.max(pollMs, state.retryAfterMs)
+      schedule(mine)
       return
     }
     backoff = 0
@@ -197,6 +306,7 @@ export function createProviderAdapter({
       expected.duration > 0 &&
       last.progress >= expected.duration - END_WINDOW_SECONDS &&
       clock() - last.at <= MAX_OBSERVATION_GAP_MS &&
+      (!observed || wallTime() - stats.observedAt <= MAX_OBSERVATION_GAP_MS) &&
       position >= expected.duration - END_JITTER_SECONDS
     const matches = state && state.deviceId === expected.deviceId && state.trackId === expected.trackId
     const duration = matches && state?.duration ? state.duration : expected.duration
@@ -214,7 +324,7 @@ export function createProviderAdapter({
     const settling = clock() < settlingUntil && (!reconciling || other)
     const plausibleEnd = atEnd && (!matches || terminal)
     const stalePosition = awaitingPosition && state && Math.abs(state.progress - position) > POSITION_TOLERANCE_SECONDS
-    if (settling && !plausibleEnd && (!matches || !state?.playing || stalePosition)) {
+    if (settling && !plausibleEnd && (!matches || state?.playing !== last?.playing || stalePosition)) {
       record('stale')
       schedule(mine)
       return
@@ -226,20 +336,19 @@ export function createProviderAdapter({
       const key = !state || state.uncertain ? 'unknown' : JSON.stringify([state.deviceId, state.trackId, state.playing])
       samples = candidate === key ? samples + 1 : 1
       candidate = key
+      stats.mismatches++
       record(!state ? 'missing' : state.uncertain ? 'unverified' : 'mismatch')
       observer.checking?.(true)
       if (!state && atEnd) {
-        record('ended')
-        stop()
-        observer.ended(expected.trackId)
+        finish()
         return
       }
       if (samples < CONFIRM_SAMPLES || (state?.uncertain && state.playing)) {
-        schedule(mine, samples >= CONFIRM_SAMPLES ? MAX_BACKOFF_MS : 0)
-        retryAt = 0
+        schedule(mine, samples >= CONFIRM_SAMPLES ? MAX_BACKOFF_MS : pollMs)
         return
       }
       const started = confirmed
+      if (transfer) stats.transfers++
       record(transfer || other ? 'transfer' : 'missing')
       stop()
       if (transfer) observer.lost(name() + ' moved to another device.')
@@ -248,12 +357,26 @@ export function createProviderAdapter({
       else observer.lost(name() + ' stopped reporting this track. Check the playback device.')
       return
     }
+    const smoothing = observed && !samples && pendingSince === undefined
     candidate = ''
     samples = 0
     settlingUntil = 0
     awaitingPosition = false
     observer.checking?.(false)
     if (state.duration > 0) expected.duration = state.duration
+    accountTime()
+    if (pendingSince !== undefined && state.playing === last?.playing && !stalePosition) {
+      stats.latencyMs += clock() - pendingSince
+      stats.confirmedCommands++
+    }
+    pendingSince = undefined
+    stats.observedAt = wallTime()
+    const offset = position - state.progress
+    drift = 0
+    if (smoothing && state.playing && last?.playing && confirmed && !reconciling) {
+      if (Math.abs(offset) > DRIFT_SECONDS) stats.corrections++
+      else drift = offset
+    }
     const recovering = reconciling
     reconciling = false
     if (state.playing) {
@@ -261,22 +384,34 @@ export function createProviderAdapter({
       confirmed = true
       record('confirmed')
       if (recovering || (last && !last.playing)) observer.resumed(state.trackId)
-      observer.progress(state.trackId, state.progress, state.duration || expected.duration)
+      observer.progress(state.trackId, state.progress + drift, state.duration || expected.duration)
     } else if (!recovering && last?.playing && terminal) {
-      record('ended')
-      stop()
-      observer.ended(expected.trackId)
+      finish()
       return
-    } else if (last?.playing) observer.paused(state.trackId)
+    } else {
+      if (last?.playing) {
+        pausedAt = clock()
+        observer.paused(state.trackId)
+      }
+    }
+    observed = true
     last = { progress: state.progress, playing: state.playing, at: clock() }
-    schedule(mine, state.playing ? 0 : PAUSED_POLL_MS)
+    stable(mine, state)
   }
 
   return {
-    recheck() {
-      if (!current || polling || retryAt > clock()) return
+    tick() {
+      if (!observed || !last?.playing || !current || hidden()) return
+      const age = clock() - last.at
+      if (age >= MAX_ESTIMATE_MS || wallTime() - stats.observedAt >= MAX_ESTIMATE_MS) return
+      const display = estimate() + drift * Math.max(0, 1 - age / SMOOTH_MS)
+      observer.progress(current.trackId, Math.max(0, Math.min(current.duration || Infinity, display)), current.duration)
+    },
+    recheck(automatic = false) {
+      if (!current || timer === undefined || polling || retryAt > wallTime()) return
+      if (automatic && (hidden() || (last && clock() - last.at < pollMs))) return
       clearTimer(timer)
-      schedule(owner)
+      schedule(owner, 0)
     },
     canReplace: () => !!current && !!replaceOn?.(current.deviceId),
     available(track) {
@@ -292,12 +427,13 @@ export function createProviderAdapter({
       confirmed = false
       current = undefined
       const mine = owner
+      const started = clock()
       record('play')
       const deviceId = await commands.command('play', trackId)
       if (mine !== owner) return
       if (!deviceId) throw new Error(`${name()} did not confirm a playback device.`)
       current = { trackId, duration: track.duration ?? 0, deviceId }
-      follow(0, true, true)
+      follow(0, true, true, started)
     },
     async pause() {
       const previous = last
@@ -305,6 +441,7 @@ export function createProviderAdapter({
       stopPolling()
       const mine = owner
       if (!current) return
+      const started = clock()
       record('pause')
       let deadline: ReturnType<typeof setTimeout> | undefined
       try {
@@ -314,7 +451,7 @@ export function createProviderAdapter({
             deadline = setTimeout(() => reject(new Error(`${name()} did not confirm the pause.`)), PAUSE_TIMEOUT_MS)
           }),
         ])
-        if (mine === owner && previous) follow(progress, false, false)
+        if (mine === owner && previous) follow(progress, false, false, started)
       } catch (error) {
         if (mine === owner && current && connected()) {
           last = previous
@@ -331,10 +468,11 @@ export function createProviderAdapter({
       const progress = estimate()
       stopPolling()
       const mine = owner
+      const started = clock()
       record('resume')
       try {
         await commands.command('resume', progress)
-        if (mine === owner) follow(progress, true, true)
+        if (mine === owner) follow(progress, true, true, started)
       } catch (error) {
         if (mine === owner) follow(progress, false, false)
         throw error
@@ -347,9 +485,10 @@ export function createProviderAdapter({
       stopPolling()
       const mine = owner
       try {
+        const started = clock()
         record('seek')
         await commands.command('seek', seconds)
-        if (mine === owner) follow(seconds, previous?.playing ?? false, true)
+        if (mine === owner) follow(seconds, previous?.playing ?? false, true, started)
       } catch (error) {
         if (mine === owner) follow(progress, previous?.playing ?? false, false)
         throw error

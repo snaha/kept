@@ -6,6 +6,7 @@ import {
   type ProviderPlayback,
   type ProviderRemoteState,
   type PlaybackEvent,
+  type PlaybackStats,
 } from '../src/lib/provider-adapter.ts'
 import type { Track } from '../src/lib/music.ts'
 
@@ -30,7 +31,9 @@ const sample = (progress: number, changes: Partial<ProviderRemoteState> = {}) =>
   ...changes,
 })
 
-async function fixture() {
+async function fixture(hidden = () => false) {
+  let delay = -1
+  let stats: PlaybackStats | undefined
   let now = 0
   let timer: (() => void) | undefined
   let snapshot: ProviderPlayback | Promise<ProviderPlayback>
@@ -50,10 +53,18 @@ async function fixture() {
     },
     trace: (event) => trace.push(event),
     clock: () => now,
-    setTimer: (run) => {
+    wallTime: () => now,
+    hidden,
+    report: (value) => {
+      stats = value
+    },
+    setTimer: (run, ms) => {
+      delay = ms
       timer = run
+      return run
     },
     clearTimer: () => {
+      delay = -1
       timer = undefined
     },
   })
@@ -66,7 +77,17 @@ async function fixture() {
     await setImmediate()
   }
   await adapter.start(track)
-  return { adapter, events, poll, trace }
+  return {
+    adapter,
+    events,
+    poll,
+    trace,
+    delay: () => delay,
+    stats: () => stats,
+    advance: (ms: number) => {
+      now += ms
+    },
+  }
 }
 
 test('one missing reply after confirmation is inconclusive, repeated absence releases playback', async () => {
@@ -138,4 +159,82 @@ test('confirmed end reports and genuine device transfers are distinct', async ()
     await poll(sample(2, { deviceId: 'other' }))
     assert.deepEqual(events, [1, ended ? 'ended' : 'lost'])
   }
+})
+
+test('shared scheduler follows a four-minute track including its last seconds in either visibility state', async () => {
+  const duration = 240
+  const foregroundChecks = 56
+  const backgroundChecks = 33
+  const foregroundLimit = 60
+  const backgroundLimit = 36
+  const watchWindow = 8
+  const confirmation = SECOND / 2
+  for (const hidden of [false, true]) {
+    const f = await fixture(() => hidden)
+    let elapsed = 0
+    let checks = 0
+    assert.equal(f.delay(), confirmation)
+    while (elapsed < duration * SECOND) {
+      const ms = f.delay()
+      assert.ok(ms > 0)
+      if (elapsed >= (duration - watchWindow) * SECOND) assert.ok(ms <= SECOND)
+      elapsed += ms
+      checks++
+      const progress = elapsed / SECOND
+      await f.poll(progress >= duration ? undefined : sample(progress, { duration }), ms)
+      assert.ok(checks <= (hidden ? backgroundLimit : foregroundLimit))
+    }
+    assert.equal(f.events.at(-1), 'ended')
+    assert.equal(f.stats()?.checks, checks)
+    assert.equal(checks, hidden ? backgroundChecks : foregroundChecks)
+    assert.equal(f.stats()?.mode, 'Idle')
+    assert.ok((f.stats()?.boundaries ?? 0) >= watchWindow)
+    assert.equal(f.stats()?.latencyMs, confirmation)
+    assert.equal(f.stats()?.ends, 1)
+  }
+})
+
+test('paused background reads slow down and focus refreshes immediately without bypassing a cooldown', async () => {
+  let hidden = true
+  const f = await fixture(() => hidden)
+  const idle = 120 * SECOND
+  const long = 900 * SECOND
+  const paused = sample(1, { playing: false })
+  await f.poll(sample(1))
+  await f.adapter.pause()
+  await f.poll(paused)
+  assert.equal(f.delay(), 10 * SECOND)
+  await f.poll(paused, idle)
+  assert.equal(f.delay(), 30 * SECOND)
+  await f.poll(paused, long)
+  assert.equal(f.delay(), 60 * SECOND)
+  hidden = false
+  f.advance(SECOND)
+  f.adapter.recheck(true)
+  assert.equal(f.delay(), 0)
+  await f.poll({ retryAfterMs: idle }, 0)
+  f.adapter.recheck()
+  assert.equal(f.delay(), idle)
+  await f.poll(sample(1), idle)
+  assert.equal(f.events.at(-2), 'resumed')
+  f.adapter.stop()
+  f.adapter.recheck()
+  assert.equal(f.delay(), -1)
+})
+
+test('local display advances without polling, freezes on long gaps and cannot end the queue', async () => {
+  const f = await fixture()
+  await f.poll(sample(1))
+  f.advance(SECOND)
+  f.adapter.tick()
+  assert.deepEqual(f.events, [1, 2])
+  assert.equal(f.stats()?.checks, 1)
+  f.advance(DURATION * SECOND)
+  f.adapter.tick()
+  assert.deepEqual(f.events, [1, 2])
+  await f.poll(sample(NEAR_END))
+  f.advance(DURATION * SECOND)
+  await f.poll(undefined)
+  assert.ok(!f.events.includes('ended'))
+  f.adapter.stop()
 })

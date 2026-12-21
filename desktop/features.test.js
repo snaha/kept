@@ -278,7 +278,10 @@ test('plugin cache policy and conditional library responses cross the bridge exp
         manifest: { apiVersion: 2, id: 'sample', name: 'Sample' },
         createAdapter: () => ({
           capabilities: { cache, manualSearch: true },
-          status: () => ({ connected: true, usage: { search: 2, inventory: -1, unknown: 'ignored' } }),
+          status: () => ({
+            connected: true,
+            usage: { search: 2, inventory: -1, stateReads: 2, commands: -1, unknown: 'ignored' },
+          }),
           connect() {},
           disconnect() {},
           command() {},
@@ -302,6 +305,18 @@ test('plugin cache policy and conditional library responses cross the bridge exp
     assert.deepEqual(status.info.cache, policy)
     assert.equal(status.info.manualSearch, true)
     assert.equal(status.usage.search, 2)
+    assert.equal(status.usage.stateReads, 2)
+    assert.equal(status.usage.commands, 0)
+    const refreshes = []
+    const picker = {
+      devices: (refresh) => {
+        refreshes.push(refresh)
+        return []
+      },
+    }
+    await host.operations.devices(picker)
+    await host.operations.devices(picker, true)
+    assert.deepEqual(refreshes, [false, true])
     assert.equal(status.usage.inventory, 0)
     assert.equal(status.usage.unknown, undefined)
     const request = { kind: 'playlists', offset: 0 }

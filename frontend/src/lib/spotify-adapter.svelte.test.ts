@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { createProviderAdapter, PROVIDER_POLL_MS, type ProviderPlayback } from './provider-adapter'
+import { createProviderAdapter, STABLE_MS, PROVIDER_POLL_MS, type ProviderPlayback } from './provider-adapter'
 import { spotifyTrack } from './spotify-track'
 
 const TRACK_ID = 'fakeTrackForAdapter1'
@@ -50,7 +50,8 @@ test('a rate-limited poll waits for Retry-After and then reports the same track 
   })
 
   await adapter.start(track)
-  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS / 2)
+  adapter.recheck()
   await vi.advanceTimersByTimeAsync(RETRY_AFTER_MS - 1)
   expect(playback).toHaveBeenCalledTimes(1)
   expect(observer.lost).not.toHaveBeenCalled()
@@ -71,8 +72,17 @@ test('a rate-limit response that arrives after pause cannot start another poll',
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
   await adapter.pause()
   deliver({ retryAfterMs: RETRY_AFTER_MS })
+  playback.mockResolvedValue({
+    deviceId: 'test-device',
+    playing: false,
+    trackId: TRACK_ID,
+    progress: 1,
+    duration: TRACK_DURATION,
+  })
   await vi.advanceTimersByTimeAsync(RETRY_AFTER_MS)
-  expect(playback).toHaveBeenCalledTimes(1)
+  // Only the new pause confirmation runs. The previous generation cannot reschedule itself.
+  expect(playback).toHaveBeenCalledTimes(2)
+  expect(observer.paused).not.toHaveBeenCalled()
   expect(observer.lost).not.toHaveBeenCalled()
 })
 
@@ -213,11 +223,11 @@ test('a transient mismatch after confirmation recovers, a sustained takeover rel
     .mockResolvedValueOnce(state)
     .mockResolvedValue(other)
   await adapter.start(track)
-  const recoveryPolls = 3
-  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * recoveryPolls)
+  const recoveryPolls = 2
+  await vi.advanceTimersByTimeAsync(STABLE_MS + PROVIDER_POLL_MS * recoveryPolls)
   expect(observer.lost).not.toHaveBeenCalled()
   expect(observer.progress).toHaveBeenCalledTimes(2)
-  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * recoveryPolls)
+  await vi.advanceTimersByTimeAsync(STABLE_MS + PROVIDER_POLL_MS * recoveryPolls)
   expect(observer.lost).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('playing something else'))
 })
 
@@ -233,8 +243,8 @@ test('a device that stops reporting a confirmed track is distinct from a failed 
     })
     .mockResolvedValue(undefined)
   await adapter.start(track)
-  const lostAfter = 4
-  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * lostAfter)
+  const lostAfter = 3
+  await vi.advanceTimersByTimeAsync(STABLE_MS + PROVIDER_POLL_MS * lostAfter)
   expect(observer.lost).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('stopped reporting'))
 })
 
@@ -270,7 +280,7 @@ test.each([false, true])(
     await adapter.start(track)
     await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
     if (rejectPause) await expect(adapter.pause()).rejects.toThrow()
-    await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+    await vi.advanceTimersByTimeAsync(rejectPause ? PROVIDER_POLL_MS : STABLE_MS)
     expect(observer.lost).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
     playback.mockResolvedValue(state)
