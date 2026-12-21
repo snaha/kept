@@ -376,3 +376,13 @@ test('paused polls and command confirmations never inflate active listening rate
   assert.equal(f.stats()?.idleChecks, 2)
   assert.equal(f.stats()?.confirmations, 3)
 })
+
+test('unavailable catalog entries cannot replace a playing provider session', async () => {
+  const { adapter, trace, poll, events } = await fixture()
+  const restricted = { ...track, available: false, unavailableReason: 'market' as const }
+  assert.throws(() => adapter.available(restricted), /cannot be played/)
+  await assert.rejects(async () => adapter.start(restricted), /cannot be played/)
+  assert.equal(trace.filter((event) => event === 'play').length, 1)
+  await poll(sample(1))
+  assert.ok(events.includes(1))
+})

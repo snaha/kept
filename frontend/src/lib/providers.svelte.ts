@@ -1,5 +1,12 @@
 import { libraryIndex, mergeExclusions, renewalAt } from './library-index'
-import { forgetCollections, providerCache, purgeExpired, type CachedList, type Listing } from './provider-cache'
+import {
+  excludedCount,
+  forgetCollections,
+  providerCache,
+  purgeExpired,
+  type CachedList,
+  type Listing,
+} from './provider-cache'
 import type {
   ApiUsage,
   Capabilities,
@@ -153,7 +160,8 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     duration: item.duration,
     cover: item.cover ?? '',
     coverVariants: item.coverVariants,
-    available: true,
+    available: !item.unavailableReason,
+    unavailableReason: item.unavailableReason,
   })
 
   let accountGeneration = 0
@@ -221,6 +229,24 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     return list && list.revision === tile.revision && list.expires > Date.now()
   }
   // Keep the search projection tied to cache lifetime, never to the live discovery response.
+  // Published lists are immutable. Reuse counts while progress updates for other collections.
+  const availability = new WeakMap<
+    CachedList,
+    { playable: number; region: number; restricted: number; unavailable: number }
+  >()
+  function summarize(list: CachedList) {
+    const cached = availability.get(list)
+    if (cached) return cached
+    const counts = { playable: 0, region: 0, restricted: 0, unavailable: 0 }
+    for (const song of list.songs) {
+      if (song.unavailableReason === 'market') counts.region++
+      else if (song.unavailableReason === 'restricted') counts.restricted++
+      else if (song.unavailableReason) counts.unavailable++
+      else counts.playable++
+    }
+    availability.set(list, counts)
+    return counts
+  }
   const lists = new Map<string, CachedList>()
   let visibleTiles = $state.raw<Collection[]>([])
   let listVersion = $state(0)
@@ -283,7 +309,8 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
         const previous = songs.get(track.id)
         const origins = previous?.origins ?? []
         if (origins.at(-1)?.id !== tile.id) origins.push({ id: tile.id, title: tile.title, kind: tile.kind })
-        songs.set(track.id, { ...(previous?.albumId ? previous : track), origins })
+        const keep = previous && (previous.available !== track.available ? previous.available : !!previous.albumId)
+        songs.set(track.id, { ...(keep ? previous : track), origins })
       }
     }
     return [...songs.values()]
@@ -879,7 +906,8 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
             save: async (tile, songs, started, exclusions) => {
               if (owner !== cache || (!lists.has(tile.id) && lists.size >= owner.maxLists)) return false
               const previous = lists.get(tile.id)
-              if (previous && loaded(tile) && !songs.length && tile.count) return false
+              if (previous && loaded(tile) && !songs.length && tile.count && excludedCount(exclusions) !== tile.count)
+                return false
               await owner.save(tile, songs, started, exclusions)
               if (owner !== cache || !loaded(tile) || lists.get(tile.id) === previous) return false
               const key = tile.indexGroup ?? tile.kind
@@ -1063,14 +1091,19 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
               : size && tile.count
                 ? Math.max(1, Math.ceil((tile.count - offset) / size))
                 : undefined
-          const counts = list?.exclusions ?? work?.excluded
-          const reasons = Object.entries(counts ?? {}).map(([key, n]) => n + ' ' + key)
-          const difference =
-            list && tile.count
-              ? tile.count - list.songs.length - Object.values(counts ?? {}).reduce((a, b) => a + b, 0)
-              : 0
+          const counts = list ? list.exclusions : work?.excluded
+          const reasons = Object.entries(counts ?? {}).map(
+            ([key, n]) =>
+              n + ' ' + (key === 'missing' ? 'missing payload' : key === 'unavailable' ? 'unidentified' : key),
+          )
+          const summary = list && summarize(list)
+          if (summary?.region) reasons.push(summary.region + ' region restricted')
+          if (summary?.restricted) reasons.push(summary.restricted + ' provider restricted')
+          if (summary?.unavailable) reasons.push(summary.unavailable + ' unavailable')
+          const received = list ? list.songs.length + excludedCount(counts) : undefined
+          const difference = received !== undefined && tile.count ? tile.count - received : 0
           if (difference > 0) reasons.push(difference + ' unexplained')
-          if (difference < 0) reasons.push('Inventory count differs')
+          if (difference < 0) reasons.push(-difference + ' above inventory count')
           const status = list && !renewal ? 'Indexed' : state.indexPaused ? 'Paused' : reason
           const change = expired.has(tile.id) ? 'Expired' : changedLists.has(tile.id) ? 'Changed' : ''
           return {
@@ -1084,6 +1117,9 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
             offset: status === 'Indexed' ? 0 : offset,
             reasons,
             loaded: list?.songs.length,
+            received,
+            playable: summary?.playable,
+            unexplained: Math.max(0, difference),
             count: tile.count,
           }
         })

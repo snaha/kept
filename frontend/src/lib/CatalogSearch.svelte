@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unavailableLabel } from './music'
   import { canGenerate, hasRemix, generatedCover } from './sleeves.svelte'
   import { tick, untrack, type Snippet } from 'svelte'
   import { catalogSearch, startCatalogSearch, moreCatalogSearch } from './catalog-search.svelte'
@@ -314,7 +315,7 @@
           {#if saved}<strong>In library</strong> ·
           {/if}{track.artist || 'Unknown artist'}{#if track.album}
             · {track.album}{/if}{#if !track.available}
-            · Unavailable{/if}
+            · {unavailableLabel(track)}{/if}
         </small>
       </span>
       <span class="song-source">{source}</span><span class="duration">{fmt(track.duration)}</span>

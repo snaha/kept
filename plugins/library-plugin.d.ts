@@ -18,13 +18,13 @@ export type Context = {
     decryptString(value: Uint8Array): string
   }
 }
-export type Exclusions = Partial<Record<'local' | 'restricted' | 'unsupported' | 'unavailable', number>>
+export type Exclusions = Partial<Record<'local' | 'restricted' | 'unsupported' | 'unavailable' | 'missing', number>>
 export type Collection = {
   exclusions?: Exclusions
   tracks?: Song[]; indexGroup?: string; hiddenBy?: string; revision?: string; id: string; title: string; sub?: string; count?: number; available?: boolean
   year?: number; addedAt?: string; cover?: string; genres?: string[]; favorite?: boolean
 }
-export type Song = { cover?: string; coverVariants?: string[]; id: string; title: string; artist?: string; album?: string; albumId?: string; track?: number; disc?: number; duration: number }
+export type Song = { unavailableReason?: 'market' | 'restricted' | 'unavailable'; cover?: string; coverVariants?: string[]; id: string; title: string; artist?: string; album?: string; albumId?: string; track?: number; disc?: number; duration: number }
 export type PageRequest =
   | { kind: 'albums' | 'playlists' | 'saved'; offset: number; validator?: string }
   | { kind: 'album' | 'playlist'; revision?: string; id: string; offset: number }

@@ -138,7 +138,14 @@ class ProviderSearch {
     if (!this.provider.state.connected || this.provider.state.signingOut) return []
     const saved = new Set(this.known.map((track) => track.id))
     if (this.account !== this.provider.state.account) return this.known
-    return [...this.known, ...this.live.filter((track) => !saved.has(track.id))]
+    if (!this.live.length) return this.known
+    // A user-requested live result can carry newer availability than the cached list.
+    const live = new Map(this.live.map((track) => [track.id, track]))
+    const library = this.known.map((track) => {
+      const match = live.get(track.id)
+      return match ? { ...track, available: match.available, unavailableReason: match.unavailableReason } : track
+    })
+    return [...library, ...this.live.filter((track) => !saved.has(track.id))]
   })
 
   stop() {

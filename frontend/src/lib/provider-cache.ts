@@ -21,6 +21,7 @@ const POSITION = 2
 const STORE = 'metadata'
 // Shared by collection browsing and the searchable library. A loading batch
 // is a network budget, independent of how much completed work we retain.
+export const excludedCount = (counts?: Exclusions) => Object.values(counts ?? {}).reduce((a, b) => a + b, 0)
 const MAX_LISTS = 2_000
 const MAX_TRACKS = 50_000
 const SESSION_MS = 600_000
@@ -252,7 +253,11 @@ export function providerCache(
       request.onsuccess = () => {
         const entry: Entry | undefined = request.result
         if (!entry || !('songs' in entry)) return
-        if (readable(entry, policy.tracksMs) && entry.revision === tile.revision && (entry.songs.length || !tile.count))
+        if (
+          readable(entry, policy.tracksMs) &&
+          entry.revision === tile.revision &&
+          (entry.songs.length || !tile.count || excludedCount(entry.exclusions) === tile.count)
+        )
           songs = entry.songs
         else store.delete([source, tile.id])
       }
@@ -263,7 +268,7 @@ export function providerCache(
   function save(tile: Collection, songs: Song[], started = Date.now(), exclusions?: Exclusions) {
     const limit = policy.tracksMs
     if (!account || !limit || songs.length > MAX_TRACKS || deadline(started, limit) <= Date.now()) return
-    if (!songs.length && tile.count) {
+    if (!songs.length && tile.count && excludedCount(exclusions) !== tile.count) {
       changed?.(tile.id)
       recent.delete(tile.id)
       return access((store) => {

@@ -47,6 +47,13 @@ const secureCover = (url) => typeof url === 'string' && /^https:\/\//.test(url)
 function track(row) {
   return {
     id: required(row.id),
+    ...(row.unavailableReason === undefined
+      ? {}
+      : {
+          unavailableReason: ['market', 'restricted'].includes(row.unavailableReason)
+            ? row.unavailableReason
+            : 'unavailable',
+        }),
     title: required(row.title),
     artist: text(row.artist),
     album: text(row.album),
@@ -122,7 +129,7 @@ function settingsOf(provider, settings) {
 
 function exclusionCounts(page) {
   const counts = {}
-  for (const key of ['local', 'restricted', 'unsupported', 'unavailable']) {
+  for (const key of ['local', 'restricted', 'unsupported', 'unavailable', 'missing']) {
     const n = page.exclusions?.[key]
     if (Number.isSafeInteger(n) && n > 0) counts[key] = n
   }
@@ -344,7 +351,7 @@ export function startAdapter(id, load, context) {
         )
         // Keep complete track lists out of the collection snapshot and its longer retention policy.
         const included = page.collections.flatMap((row, i) =>
-          Array.isArray(row.tracks) && row.tracks.length
+          Array.isArray(row.tracks) && (row.tracks.length || exclusionCounts(row).exclusions)
             ? [{ id: collections[i].id, songs: row.tracks.map(track), ...exclusionCounts(row) }]
             : [],
         )

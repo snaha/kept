@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unavailableLabel } from './music'
   import { untrack } from 'svelte'
   import Button from './ui/button.svelte'
   import SettingGroup from './setting-group.svelte'
@@ -97,6 +98,17 @@
   let healthOpen = $state(false)
   let healthFilter = $state('')
   const health = $derived(provider.collectionHealth)
+  const totals = $derived(
+    health.reduce(
+      (sum, row) => ({
+        indexed: sum.indexed + (row.loaded ?? 0),
+        playable: sum.playable + (row.playable ?? 0),
+        excluded: sum.excluded + (row.received ?? 0) - (row.loaded ?? 0),
+        unexplained: sum.unexplained + row.unexplained,
+      }),
+      { indexed: 0, playable: 0, excluded: 0, unexplained: 0 },
+    ),
+  )
   const estimate = $derived(health.reduce((total, row) => total + (row.remaining ?? 0), 0))
   const nextRenewal = $derived(Math.min(...health.map((row) => row.due ?? Infinity)))
   const matching = $derived(
@@ -237,8 +249,13 @@
               </summary>
               {#if healthOpen}
                 <p class="setting-help">
-                  Estimates exclude inventory checks, retries and unavailable lists. Unexplained differences come from
-                  counts without a recorded reason.
+                  {totals.indexed} indexed · {totals.playable} playable · {totals.indexed - totals.playable} unavailable ·
+                  {totals.excluded} excluded · {totals.unexplained} unexplained
+                </p>
+                <p class="setting-help">
+                  Unavailable songs remain searchable. Excluded entries have no usable song record. Older lists may have
+                  unexplained gaps until normal renewal. Request estimates exclude inventory checks, retries and
+                  unavailable lists.
                 </p>
                 {#if Number.isFinite(nextRenewal)}
                   <p class="setting-help">
@@ -258,7 +275,8 @@
                       <div class="setting-help">
                         {row.renewal ? 'Renewal · ' : ''}{row.status}
                         {#if row.loaded !== undefined}
-                          · {row.loaded} indexed{row.count ? ' of ' + row.count : ''}{/if}
+                          · {row.received} accounted for{row.count ? ' of ' + row.count : ''} · {row.loaded} indexed · {row.playable}
+                          playable{/if}
                         {#if row.offset}
                           · {row.offset} entries processed{/if}
                         {#if row.remaining}
@@ -412,9 +430,18 @@
           <ul class="results">
             {#each session.results as track (track.id)}
               <li>
-                <span class="t">{track.title}<small>{track.artist}</small></span>
-                <Button variant="outline" size="sm" onclick={() => play([track])}>Play</Button>
-                <Button variant="outline" size="sm" onclick={() => enqueue([track])}>Queue</Button>
+                <span class="t">
+                  {track.title}<small>
+                    {track.artist}{#if !track.available}
+                      · {unavailableLabel(track)}{/if}
+                  </small>
+                </span>
+                <Button variant="outline" size="sm" disabled={!track.available} onclick={() => play([track])}>
+                  Play
+                </Button>
+                <Button variant="outline" size="sm" disabled={!track.available} onclick={() => enqueue([track])}>
+                  Queue
+                </Button>
               </li>
             {/each}
           </ul>

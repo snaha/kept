@@ -20,6 +20,7 @@ export type Track = {
   playbackOrigin?: Pick<Collection, 'id' | 'rawId' | 'source' | 'kind' | 'title' | 'cover'>
   playbackOriginIndex?: number
   catalogRef?: CatalogRef // Absent means { kind: 'navidrome', id: rawId }.
+  unavailableReason?: 'market' | 'restricted' | 'unavailable'
   queueEntryId?: string // Identity of this occurrence in the live queue, independent of track/catalog IDs.
   albumInfo?: Collection
   origins?: { id: string; title: string; kind: string }[]

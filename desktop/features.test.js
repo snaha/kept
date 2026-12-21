@@ -249,7 +249,7 @@ test('plugin track artwork crosses the bridge only as HTTPS URLs', async () => {
         library: ({ kind }) =>
           kind === 'albums'
             ? { collections: [{ id: 'record', title: 'Record', genres: [' Genre ', 'Genre', ''], favorite: true }] }
-            : { tracks: [song, { ...song, track: -1, cover: 'file:///private' }] },
+            : { tracks: [song, { ...song, unavailableReason: 'market', track: -1, cover: 'file:///private' }] },
       }),
     }),
     {},
@@ -263,6 +263,8 @@ test('plugin track artwork crosses the bridge only as HTTPS URLs', async () => {
     assert.equal(tracks[0].track, 2)
     assert.equal(tracks[0].disc, 1)
     assert.equal(tracks[1].track, undefined)
+    assert.equal(tracks[1].unavailableReason, 'market')
+    assert.equal(tracks[0].unavailableReason, undefined)
     const { collections } = await host.operations.library(await host.ready, { kind: 'albums', offset: 0 })
     assert.deepEqual(collections[0].genres, ['Genre'])
     assert.equal(collections[0].favorite, true)

@@ -274,6 +274,7 @@ export function createProviderAdapter({
     schedule(owner, started !== undefined ? pollMs / 2 : pollMs, 'Confirming')
   }
   const idOf = (track: Track) => {
+    if (track.available === false || track.unavailableReason) return
     const ref = resolve(track)
     return ref?.kind === 'spotify-track' || ref?.kind === 'plugin-track' ? ref.trackId : undefined
   }

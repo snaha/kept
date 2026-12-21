@@ -4,6 +4,7 @@ import { library, mountCollections, setMode, songsOf, trackPages } from './libra
 import { spotifyProvider } from './providers.svelte'
 import { initSpotify, refreshSpotifyLibrary, spotify, type SpotifyStatus } from './spotify.svelte'
 import { forgetCollections, providerCache, purgeExpired } from './provider-cache'
+import type { Song } from '../../../plugins/library-plugin'
 import type { Collection } from './music'
 
 const interval = 60_000
@@ -880,7 +881,7 @@ test('duplicate inventory entries back off normally and only a scheduled renewal
   const tile = { ...album, id: 'spotify:playlist:x', rawId: 'x', kind: 'playlist', revision: 'stable' }
   const inventory = vi.fn(async () => ({ collections: [tile, tile] }))
   const tracks = vi.fn<
-    () => Promise<{ tracks?: (typeof song)[]; exclusions?: { local: number }; quota?: boolean; retryAfterMs?: number }>
+    () => Promise<{ tracks?: Song[]; exclusions?: { local: number }; quota?: boolean; retryAfterMs?: number }>
   >(async () => ({ tracks: [song], exclusions: { local: 1 } }))
   vi.stubGlobal('musicProviders', {
     spotify: {
@@ -909,12 +910,86 @@ test('duplicate inventory entries back off normally and only a scheduled renewal
     expect(spotifyProvider.coverage.loaded).toBe(1)
     expect(spotifyProvider.known[0].title).toBe(song.title)
     expect(spotifyProvider.collectionHealth[0].remaining).toBe(1)
+    tracks.mockResolvedValueOnce({ tracks: [song, { ...song, id: 'previously-absent', unavailableReason: 'market' }] })
     await vi.advanceTimersByTimeAsync(retry + INDEX_INTERVAL)
     await vi.waitFor(() => expect(spotifyProvider.collectionHealth[0].due).toBeGreaterThan(first.due!))
+    expect(spotifyProvider.known.find((t) => t.rawId === 'previously-absent')?.available).toBe(false)
+    expect(spotifyProvider.collectionHealth[0]).toMatchObject({ loaded: 2, playable: 1, received: 2, unexplained: 0 })
+    expect(tracks).toHaveBeenCalledTimes(3)
   } finally {
     dispose()
     vi.useRealTimers()
     vi.unstubAllGlobals()
     await forgetCollections('spotify')
+  }
+})
+
+test('cached search reconciles unplayable songs and excluded rows without extra reads', async () => {
+  await forgetCollections('spotify')
+  const status = {
+    info: { ...info, manualSearch: true },
+    connected: true,
+    account: 'fixture-availability',
+    deviceId: '',
+    deviceName: '',
+    clientId: '',
+    error: '',
+  }
+  const tile = { ...album, revision: 'stable', count: 5 }
+  const daily = { ...album, id: 'spotify:album:b', rawId: 'b', revision: 'stable' }
+  const blocked = { ...song, id: 'blocked', unavailableReason: 'market' }
+  const read = vi.fn(async (id: string) =>
+    id === 'a'
+      ? { tracks: [blocked, song, song], exclusions: { local: 1 } }
+      : { tracks: [], exclusions: { unsupported: 1, missing: 1 } },
+  )
+  const search = vi.fn()
+  vi.stubGlobal('musicProviders', {
+    spotify: {
+      status: async () => status,
+      onChange: () => () => {},
+      search,
+      library: ({ kind, id }: { kind: string; id: string }) =>
+        kind === 'album' ? read(id) : { collections: kind === 'albums' ? [tile, daily] : [] },
+    },
+  })
+  let dispose = initSpotify(mountCollections)
+  try {
+    await vi.waitFor(() => expect(spotify.collectionCount).toBe(2))
+    expect((await songsOf(tile)).map((track) => track.available)).toEqual([false, true, true])
+    expect(await songsOf(daily)).toEqual([])
+    await vi.waitFor(() => expect(spotifyProvider.coverage.loaded).toBe(2))
+    dispose()
+    dispose = initSpotify(mountCollections)
+    await vi.waitFor(() => expect(spotifyProvider.coverage.loaded).toBe(2))
+    expect(spotifyProvider.collectionHealth.find((row) => row.id === tile.id)).toMatchObject({
+      loaded: 3,
+      playable: 2,
+      received: 4,
+      unexplained: 1,
+      reasons: ['1 local', '1 region restricted', '1 unexplained'],
+    })
+    expect(spotifyProvider.collectionHealth.find((row) => row.id === daily.id)).toMatchObject({
+      loaded: 0,
+      playable: 0,
+      received: 2,
+      unexplained: 0,
+      remaining: 0,
+    })
+    expect(await songsOf(daily)).toEqual([])
+    startCatalogSearch(song.title, 'spotify')
+    await vi.waitFor(() =>
+      expect(catalogSearch.providerResults[0].tracks.find((t) => t.rawId === blocked.id)).toMatchObject({
+        available: false,
+        unavailableReason: 'market',
+      }),
+    )
+    expect(search).not.toHaveBeenCalled()
+    expect(read).toHaveBeenCalledTimes(2)
+  } finally {
+    disposeCatalogSearch()
+    dispose()
+    await forgetCollections('spotify')
+    vi.unstubAllGlobals()
   }
 })

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unavailableLabel } from './music'
   import { canAdoptFavorite, favoriteStatus, setFavorite, useServerFavorite } from './server-favorites.svelte'
   import { canGenerate, generatedCover } from './sleeves.svelte'
   import { coverEditions, regenerateCover, selectEdition, canSaveCover } from './sleeve-preferences.svelte'
@@ -174,9 +175,12 @@
       void toggle()
       return
     }
+    const queue = tracks.flatMap((song, position) =>
+      song.available ? [{ ...song, playbackOrigin: tile, playbackOriginIndex: position }] : [],
+    )
     play(
-      tracks.map((track) => ({ ...track, playbackOrigin: tile })),
-      index,
+      queue,
+      queue.findIndex((song) => song.playbackOriginIndex === index),
     )
   }
   async function toggleActions() {
@@ -593,7 +597,7 @@
                 class="track-artist"
               >
                 {playlist ? '' : ' · '}{track.artist}
-              </span>{/if}{#if !track.available}<span class="unavailable"> · Unavailable</span>{/if}
+              </span>{/if}{#if !track.available}<span class="unavailable"> · {unavailableLabel(track)}</span>{/if}
           </span>
           <span class="duration">{fmt(track.duration)}</span>
         </button>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unavailableLabel } from './music'
   import Notification from './notification.svelte'
   import { trackSleeve, canGenerate, hasRemix, generatedCover, noteCoverScroll } from './sleeves.svelte'
   import { phone, mobileLibrary } from './mobile.svelte'
@@ -1519,7 +1520,10 @@
     </div>
     <span class="tile-info">
       <span class="tile-title">
-        {track.title}<small>{artist}{track.source === 'local' ? '' : ' · ' + providerName(track.source)}</small>
+        {track.title}<small>
+          {artist}{track.source === 'local' ? '' : ' · ' + providerName(track.source)}{#if !track.available}
+            · {unavailableLabel(track)}{/if}
+        </small>
       </span>
     </span>
   </div>
