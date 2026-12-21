@@ -61,3 +61,63 @@ test('a quota deadline survives pause, resume and repeated scheduling', async ()
   expect(save).toHaveBeenCalledOnce()
   index.suspend()
 })
+
+const DAY_MS = 86_400_000
+test('a day-long playlist quota lets albums proceed and resumes the blocked offset after playback', async () => {
+  vi.useFakeTimers()
+  const playlist: Collection = { ...tile, kind: 'playlist', id: 'spotify:playlist:b', rawId: 'b' }
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({ ...page, next: 1 })
+    .mockResolvedValueOnce({ quota: true, retryAfterMs: DAY_MS })
+    .mockResolvedValue(page)
+  const save = vi.fn().mockResolvedValue(true)
+  let busy = 0
+  const index = libraryIndex({
+    interval,
+    retention: DAY_MS * 2,
+    maxTracks: 10,
+    missing: () => [playlist, tile],
+    read,
+    save,
+    status: vi.fn(),
+    busyUntil: () => busy,
+  })
+  index.resume()
+  await vi.advanceTimersByTimeAsync(interval * 2)
+  await vi.advanceTimersByTimeAsync(DAY_MS - 1)
+  expect(read.mock.calls).toEqual([
+    [playlist, 0],
+    [playlist, 1],
+    [tile, 0],
+  ])
+  busy = Date.now() + interval
+  await vi.advanceTimersByTimeAsync(1)
+  expect(save).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(interval)
+  expect(read).toHaveBeenLastCalledWith(playlist, 1)
+  expect(save.mock.calls.at(-1)?.[1]).toHaveLength(2)
+  index.suspend()
+})
+
+test('inaccessible collections do not consume the failure budget or block later work', async () => {
+  vi.useFakeTimers()
+  const denied = Array.from({ length: 4 }, (_, i) => ({ ...tile, id: 'blocked' + i }))
+  const read = vi.fn(async (item: Collection) => (item === tile ? page : { unavailable: true }))
+  const save = vi.fn().mockResolvedValue(true)
+  const status = vi.fn()
+  const index = libraryIndex({
+    interval,
+    retention,
+    maxTracks: 10,
+    missing: () => [...denied, tile],
+    read,
+    save,
+    status,
+  })
+  index.resume()
+  await vi.advanceTimersByTimeAsync(retention)
+  expect(save).toHaveBeenCalledOnce()
+  expect(status).toHaveBeenLastCalledWith(expect.stringContaining('unavailable'))
+  index.suspend()
+})

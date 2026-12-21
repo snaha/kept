@@ -1,12 +1,15 @@
+import type { Progress } from './library-index'
 import type { CachePolicy, Retention, Song } from '../../../plugins/library-plugin'
 import type { Collection, ProviderSource } from './music'
 
-export type ListingPage = { collections: Collection[]; next?: number; validator?: string }
+export type ListingPage = { expires?: number; collections: Collection[]; next?: number; validator?: string }
 export type Listing = Record<string, ListingPage>
 export type CachedList = { id: string; revision?: string; songs: Song[]; expires: number }
 type Payload = { pages: Listing; visibility?: string } | { songs: Song[]; revision?: string }
 type RecentKey = [source: string, saved: number, account: string, expires: number, count: number, version: string]
 type Entry = Payload & { source: ProviderSource; account: string; saved: number; expires: number }
+const PARTIAL = 1
+const POSITION = 2
 const STORE = 'metadata'
 // Shared by collection browsing and the searchable library. A loading batch
 // is a network budget, independent of how much completed work we retain.
@@ -96,8 +99,7 @@ export function providerCache(
   const readable = (entry: Entry, limit?: Retention) =>
     entry.account === account && !!account && Date.now() < Math.min(entry.expires, deadline(entry.saved, limit))
 
-  function write(store: IDBObjectStore, id: string, payload: Payload, limit: Retention) {
-    const saved = Date.now()
+  function write(store: IDBObjectStore, id: string, payload: Payload, limit: Retention, saved = Date.now()) {
     const count = 'songs' in payload ? payload.songs.length : 0
     const version = 'songs' in payload ? (payload.revision ?? '') : ''
     store.put({ source, account, saved, count, version, expires: deadline(saved, limit), ...payload }, [source, id])
@@ -129,7 +131,11 @@ export function providerCache(
           readable(entry, policy.collectionsMs) &&
           entry.expires <= deadline(entry.saved, policy.collectionsMs)
         )
-          pages = entry.pages
+          pages = Object.fromEntries(
+            Object.entries(entry.pages).filter(([, page]) => !page.expires || page.expires > Date.now()),
+          )
+        if (entry && pages && policy.indexIntervalMs)
+          for (const page of Object.values(pages)) page.expires ??= entry.expires
       }
       return () => pages
     })
@@ -138,11 +144,54 @@ export function providerCache(
   // Collections without a reliable revision may be reused only in this
   // session, until the next sync. Never restore them across app launches.
   const recent = new Map<string, CachedList>()
-  function commit(pages: Listing, items: Map<string, Collection>) {
-    for (const id of recent.keys()) changed?.(id)
-    recent.clear()
+  type Checkpoint = Progress & { revision: string; account: string; expires: number }
+  const partial = new Map<string, Checkpoint>()
+  const positions = new Map<string, number>()
+  function checkpoint(tile: Collection, progress: Progress) {
+    if (!account || !tile.revision || !policy.tracksMs) return
+    const { songs, offset, pages, started } = progress
+    const entry = {
+      account,
+      revision: tile.revision,
+      songs: songs.slice(),
+      offset,
+      pages,
+      started,
+      expires: deadline(started, policy.tracksMs),
+    }
+    partial.set(tile.id, entry)
+    return access((store) => {
+      store.put(entry, [source, PARTIAL, tile.id])
+      return () => undefined
+    })
+  }
+  function resume(tile: Collection) {
+    const entry = partial.get(tile.id)
+    if (entry && entry.revision === tile.revision && entry.expires > Date.now()) return entry
+  }
+  // An ordinal contains no track or collection metadata. Keep it across expiry
+  // so even a library larger than one quota window gets a fair rotation.
+  function advance(key: string, position: number) {
+    positions.set(key, position)
+    return access((store) => {
+      store.put({ account, position }, [source, POSITION, key])
+      return () => undefined
+    })
+  }
+  function commit(pages: Listing, items: Map<string, Collection>, failed = new Set<string>()) {
+    for (const id of recent.keys()) {
+      if (failed.has(items.get(id)?.kind + 's')) continue
+      changed?.(id)
+      recent.delete(id)
+    }
     if (!account) return
     return access((store) => {
+      for (const [id, entry] of partial) {
+        if (entry.expires <= Date.now() || (items.get(id)?.revision !== entry.revision && !failed.size)) {
+          partial.delete(id)
+          store.delete([source, PARTIAL, id])
+        }
+      }
       const changed: Collection[] = []
       const request = store.index('recent').openKeyCursor(keys(source), 'prev')
       request.onsuccess = () => {
@@ -151,14 +200,24 @@ export function providerCache(
         const [, id] = cursor.primaryKey as [string, string]
         const [, , owner, expires, , version] = cursor.key as RecentKey
         const tile = items.get(id)
-        if (id && (!version || tile?.revision !== version || owner !== account || expires <= Date.now())) {
+        if (
+          id &&
+          (tile || !failed.size) &&
+          (!version || tile?.revision !== version || owner !== account || expires <= Date.now())
+        ) {
           store.delete(cursor.primaryKey)
           if (version && tile?.revision && tile.available && owner === account && expires > Date.now())
             changed.push(tile)
         }
         cursor.continue()
       }
-      if (policy.collectionsMs) write(store, '', { pages, visibility }, policy.collectionsMs)
+      if (policy.collectionsMs && (Object.keys(pages).length || !failed.size)) {
+        const expires = Math.min(
+          deadline(Date.now(), policy.collectionsMs),
+          ...Object.values(pages).map((page) => page.expires ?? NEVER),
+        )
+        write(store, '', { pages, visibility }, expires === NEVER ? 'persistent' : Math.max(0, expires - Date.now()))
+      }
       return () => changed
     })
   }
@@ -183,7 +242,7 @@ export function providerCache(
     })
   }
 
-  function save(tile: Collection, songs: Song[]) {
+  function save(tile: Collection, songs: Song[], started = Date.now()) {
     const limit = policy.tracksMs
     if (!account || !limit || songs.length > MAX_TRACKS) return
     if (!songs.length && tile.count) {
@@ -196,7 +255,11 @@ export function providerCache(
     }
     if (!tile.revision) {
       const now = Date.now()
-      const entry = { id: tile.id, songs, expires: Math.min(now + SESSION_MS, deadline(now, limit)) }
+      const entry = {
+        id: tile.id,
+        songs,
+        expires: Math.min(now + (policy.sessionTracksMs ?? SESSION_MS), deadline(started, limit)),
+      }
       recent.delete(tile.id)
       recent.set(tile.id, entry)
       let total = 0
@@ -211,10 +274,12 @@ export function providerCache(
       changed?.(tile.id, entry)
       return
     }
-    const expires = deadline(Date.now(), limit)
+    const expires = deadline(started, limit)
+    partial.delete(tile.id)
     return access((store) => {
       const evicted: string[] = []
-      write(store, tile.id, { songs, revision: tile.revision }, limit)
+      store.delete([source, PARTIAL, tile.id])
+      write(store, tile.id, { songs, revision: tile.revision }, limit, started)
       const request = store.index('recent').openKeyCursor(keys(source), 'prev')
       let count = 0
       let total = 0
@@ -248,9 +313,24 @@ export function providerCache(
       request.onsuccess = () => {
         const cursor = request.result
         if (!cursor) return
+        const [, slot, key] = cursor.key as [string, string | number, string]
+        if (typeof slot === 'number') {
+          const value = cursor.value
+          if (value.account !== account) cursor.delete()
+          else if (slot === POSITION) positions.set(key, value.position)
+          else if (
+            slot === PARTIAL &&
+            value.expires > Date.now() &&
+            value.expires <= deadline(value.started, policy.tracksMs)
+          )
+            partial.set(key, value)
+          else cursor.delete()
+          cursor.continue()
+          return
+        }
         const entry: Entry = cursor.value
         const [, id] = cursor.key as [string, string]
-        if ('songs' in entry && entry.revision && entry.songs.length && readable(entry, policy.tracksMs)) {
+        if ('songs' in entry && entry.revision && readable(entry, policy.tracksMs)) {
           lists.push({
             id,
             revision: entry.revision,
@@ -266,5 +346,17 @@ export function providerCache(
     })
   }
 
-  return { restore, hydrate, commit, read, save, maxTracks: MAX_TRACKS, maxLists: MAX_LISTS }
+  return {
+    checkpoint,
+    resume,
+    advance,
+    positions,
+    restore,
+    hydrate,
+    commit,
+    read,
+    save,
+    maxTracks: MAX_TRACKS,
+    maxLists: MAX_LISTS,
+  }
 }

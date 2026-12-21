@@ -27,6 +27,7 @@ export type Track = {
 }
 export type Collection = {
   hiddenBy?: string
+  indexGroup?: string
   revision?: string
   id: string
   rawId: string

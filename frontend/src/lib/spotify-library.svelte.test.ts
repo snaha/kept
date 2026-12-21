@@ -585,3 +585,76 @@ test('automatic indexing uses bundled tracks, waits for the blocked page and res
     vi.unstubAllGlobals()
   }
 })
+
+test('only matching revisions resume private pages and rotation survives metadata expiry', async () => {
+  const account = 'fixture-progress'
+  const first = { ...album, revision: 'snapshot' }
+  const changes = vi.fn()
+  const open = () => providerCache('spotify', account, info.cache, [], changes)
+  const started = Date.now()
+  try {
+    const cache = open()
+    await cache.checkpoint(first, { started, offset: 1, pages: 1, songs: [song] })
+    await cache.advance('album', 1)
+    const reopened = open()
+    await reopened.hydrate()
+    expect(changes).not.toHaveBeenCalled()
+    expect(reopened.resume(first)?.offset).toBe(1)
+    expect(reopened.resume({ ...first, revision: 'changed' })).toBeUndefined()
+    expect(await reopened.read(first)).toBeUndefined()
+    vi.spyOn(Date, 'now').mockReturnValue(started + interval)
+    await purgeExpired()
+    const expired = open()
+    await expired.hydrate()
+    expect(expired.resume(first)).toBeUndefined()
+    expect(expired.positions.get('album')).toBe(1)
+    await forgetCollections('spotify')
+    const cleared = open()
+    await cleared.hydrate()
+    expect(cleared.positions.size).toBe(0)
+  } finally {
+    vi.restoreAllMocks()
+    await forgetCollections('spotify')
+  }
+})
+
+test('a blocked playlist inventory preserves existing playlists while new albums become searchable', async () => {
+  const account = 'fixture-independent'
+  const status = {
+    info: { ...info, cache: { ...info.cache, indexIntervalMs: INDEX_INTERVAL } },
+    connected: true,
+    account,
+    deviceId: '',
+    deviceName: '',
+    clientId: '',
+    error: '',
+  }
+  const first = { ...album, revision: 'r1' }
+  const second = { ...album, id: 'spotify:playlist:b', kind: 'playlist', rawId: 'b', revision: 'r2' }
+  let limited = false
+  const page = vi.fn(async ({ kind }: { kind: string }) => {
+    if (kind === 'albums')
+      return limited ? { collections: [first], included: [{ id: first.id, songs: [song] }] } : { collections: [] }
+    if (kind === 'playlists') return limited ? { quota: true, retryAfterMs: interval } : { collections: [second] }
+    return { tracks: [song] }
+  })
+  vi.stubGlobal('musicProviders', { spotify: { status: async () => status, library: page, onChange: () => () => {} } })
+  const dispose = initSpotify(mountCollections)
+  try {
+    await vi.waitFor(() =>
+      expect(spotify.account === account && !spotify.refreshing && spotify.collectionCount === 1).toBe(true),
+    )
+    limited = true
+    await refreshSpotifyLibrary()
+    expect(spotify.libraryError).toContain('quota')
+    expect(spotifyProvider.coverage).toEqual({ loaded: 1, total: 2 })
+    expect(spotifyProvider.known.map((t) => t.rawId)).toEqual([song.id])
+    page.mockClear()
+    await refreshSpotifyLibrary()
+    expect(page.mock.calls.map(([r]) => r.kind)).toEqual(['albums'])
+  } finally {
+    dispose()
+    await forgetCollections('spotify')
+    vi.unstubAllGlobals()
+  }
+})

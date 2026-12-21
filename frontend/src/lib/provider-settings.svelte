@@ -117,7 +117,7 @@
           label="Library search"
           state={provider.coverage.loaded + ' of ' + provider.coverage.total + ' collections loaded'}
           help={session.info.cache?.indexIntervalMs
-            ? session.indexStatus || 'Tracks load automatically while Kept is open.'
+            ? [provider.indexDetails, session.indexStatus].filter(Boolean).join('. ')
             : 'Load tracks in batches. Hiding this window stops loading.'}
         >
           {#snippet control()}

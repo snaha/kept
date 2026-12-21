@@ -67,6 +67,7 @@ function collection(source, kind, row) {
   const rawId = required(row.id)
   return {
     ...(validKey(row.hiddenBy) ? { hiddenBy: row.hiddenBy } : {}),
+    ...(text(row.indexGroup) ? { indexGroup: row.indexGroup } : {}),
     ...(text(row.revision) ? { revision: row.revision } : {}),
     source,
     kind,
@@ -123,7 +124,15 @@ function cachePolicy(policy) {
   if (policy === undefined) return
   if (!policy || typeof policy !== 'object' || Array.isArray(policy)) throw new Error('Invalid cache policy')
   const result = {}
-  for (const key of ['collectionsMs', 'tracksMs', 'syncIntervalMs', 'maxSyncPages', 'indexIntervalMs']) {
+  for (const key of [
+    'collectionsMs',
+    'tracksMs',
+    'sessionTracksMs',
+    'maxSyncIntervalMs',
+    'syncIntervalMs',
+    'maxSyncPages',
+    'indexIntervalMs',
+  ]) {
     const value = policy[key]
     if (value === undefined) continue
     if (
@@ -264,6 +273,8 @@ export function startAdapter(id, load, context) {
       try {
         page = await provider.library(request)
       } catch (error) {
+        if (request.background === true && (error?.code === 'unavailable' || error?.code === 'playlist'))
+          return { unavailable: true }
         // Electron strips custom Error fields. Preserve the retry deadline as a plain result.
         if (Number.isFinite(error?.retryAfterMs) && error.retryAfterMs > 0)
           return { retryAfterMs: error.retryAfterMs, ...(error.code === 'quota' ? { quota: true } : {}) }
