@@ -47,6 +47,7 @@
     "files": [
       "package.json",
       "main.js",
+      "dock-icon.js",
       "control-relay.js",
       "profiles.js",
       "music-folders.js",
@@ -191,7 +192,7 @@
         "zip"
       ],
       "category": "public.app-category.music",
-      "icon": "build/icon.png",
+      "icon": "build/icon-mac.icns",
       "hardenedRuntime": true,
       "darkModeSupport": true
     },
