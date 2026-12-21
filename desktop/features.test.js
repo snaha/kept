@@ -422,3 +422,14 @@ test('settings are scoped to declared toggles and collection visibility survives
     await host.dispose()
   }
 })
+
+test('Rust exposes the same installed provider and plugin management bridges', async () => {
+  const exposed = await exposedBy([featureArgument({ rustEngine: true, 'provider-spotify': true })])
+  assert.equal(typeof exposed.get('musicHistory').write, 'function')
+  assert.equal(typeof exposed.get('musicCatalog').setField, 'function')
+  assert.equal(typeof exposed.get('musicJobs').reportPlayback, 'function')
+  assert.deepEqual(Object.keys(exposed.get('musicProviders')), ['spotify'])
+  assert.equal(exposed.get('desktop').rustEngine, true)
+  assert.equal(typeof exposed.get('desktop').switchEngine, 'function')
+  assert.equal(typeof exposed.get('desktop').plugin, 'function')
+})

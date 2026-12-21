@@ -8,6 +8,8 @@ and [dated validation](core-validation.md) for earlier results.
 
 ## Automated behavior
 
+The standalone Rust, SSH sender, engine integration and ARM simulation checks are local-only. Run the [engine checks](../engine/README.md#build-and-verify) and [sender tests](../engine/pi-one.md) separately from desktop CI.
+
 Test names/behaviors are searchable anchors, avoiding drifting line numbers.
 Component cases below live in
 [`reliability.svelte.test.ts`](../frontend/src/lib/reliability.svelte.test.ts).
@@ -96,6 +98,14 @@ Component cases below live in
 | Linux server inherits elevated CPU priority | Service lifecycle tests cover priority adjustment and fallback. Real Navidrome integration uses the production launcher. | On Pi 4 compare child nice, PipeWire xruns and Bluetooth playback on a cold import and warm restart. |
 | Retry leaks server/DB/child and changes share port | Main retry after child exit reuses real HTTP port, closes old DB and replaces history IPC owner; partial start/save failure cleanup | Real HTTP/credentials, mocked DB/child here; service tests cover real worker termination/listen collision |
 | Playback clock loses time during a scan with no waiting event | [Pi playback simulation](testing.md#raspberry-pi-playback-simulation) checks the real frontend and Navidrome during idle playback and two import workloads. | Headless Chromium cannot establish audible continuity. Check PipeWire errors and seeking on a physical Pi. |
+| Rapid native volume changes queue stale slider values | [Native controller test](../frontend/src/lib/native-player.svelte.test.ts) holds a state request open and verifies coalescing on both sides of a track command. |
+| USB playback skips during a Wi-Fi upload | [Model B microphone and copy trial](../engine/pi-one.md#microphone-verification-under-wi-fi-load) compares unrestricted upload with paced rsync while browsers seek and browse. The rate applies only to uploads using the helper. |
+| Upload competes with Pi playback or stays slow after pause | [Rust sender tests](../engine/pi-copy-ssh.rs) cover window limits, stale replies, connection loss, cleanup and nonblocking input. [Engine tests](../engine/src/copy-status.rs) check status changes and reconnection. Repeat the [USB microphone test](../engine/pi-one.md#microphone-verification-under-wi-fi-load) to check actual audio and transfer rates. |
+| Natural advance inserts silence or plays a removed occurrence | [Rust tests](../engine/src/player.rs) check adjacent frames after revocation and preparation after a seek with conflicting durations. The [USB check](../engine/pi-one.md#usb-handoff-under-wi-fi-load) measures audible handoff when a VBR decoder overestimates length. The [native queue test](../frontend/tests/engine/standalone.mjs) edits queued duplicates while paused. Repeat the [microphone comparison](../engine/pi-one.md#gapless-playback) for timing across sample rates and codecs. |
+| The Pi headphone driver underruns on pause or stalls when resumed | [Pause and resume under Wi-Fi load](../engine/pi-one.md#pause-and-resume-under-wi-fi-load) measures audible onset, hardware state and recoveries. Check repeated paused seeks, removal and rapid toggles on physical ARM hardware. |
+| Pi headphone output stalls while the controller still says playing | [Physical ALSA recovery check](../engine/pi-one.md#headphone-underrun-recovery) forces three underruns in a disposable muted player and checks PCM state, progress and controls. Audible quality remains a manual check. |
+| Closing the browser stops native playback or loses queue identity | [Native ARM64 test](../desktop/tests/pi/native.mjs) exits Chromium and verifies automatic advance. [Engine integration](../frontend/tests/engine/standalone.mjs) covers paused seeks and rewind, unchanged and edited rescan revisions, cursor persistence and revision changes after restart, large queue compression, small uncompressed state updates, cache reuse and invalidation, duplicate entries and paused restart. [Client test](../frontend/src/lib/native-player.svelte.test.ts) covers stale replies, retry after overload and return to login on rejected credentials. | Timed decoder sink and separate ALSA file output. Verify audible continuity and PipeWire errors on a physical Pi. |
+| Rust backend loses a library on failed refresh or serves incorrect seek bytes | [Standalone client check](../frontend/tests/engine/standalone.mjs) covers auth, prepared cover selection, automatic PNG previews, oversized fallback rejection and invalidation, malformed input, playable M4A fallback when tag reading fails, symlinks, sorting, text search, ranges, inaccessible children, failed root refresh and recovery. The [scanner test](../engine/src/catalog.rs) checks missing children and confirms SQLite retains cached tags when a directory is replaced at the same path before commit. A physical mid-scan unmount remains a manual check. Nested mounts are outside the root check. The [paired Pi run](../engine/README.md) exercises the production frontend against each server. | Synthetic fixtures and simulated desktop bridge. Physical Pi output, network drives and large collections remain unverified. |
 | Share exports an admin account or reuses another server/account's password | [sharing.svelte.test.ts](../frontend/src/lib/sharing.svelte.test.ts): cached/fresh admin collision, restricted creation/update, rejected/malformed responses, server/base-path/account isolation, desktop profile-password ownership, cancellation and supersession | Real browser storage with mocked native API; isolated Navidrome 0.64.2 verification covers creation, cached update/login and admin collision |
 | Home-network login, QR export or playback fails on HTTP | Sharing and [api-transport.svelte.test.ts](../frontend/src/lib/api-transport.svelte.test.ts): HTTP/HTTPS/Tailscale login, fragment/saved restoration, invalid URL rejection, profile ownership, QR notice and redirect refusal; main/service tests assert LAN binds; actual player test runs without randomUUID | HTTP exposure on trusted home networks explicitly accepted by the user on 14 November 2026, not remediated. Secure random bytes preserve credential/queue/history generation on HTTP. Physical-phone/audio checks remain separate |
 | A LAN client reads the catalog without a session, with an expired or revoked one, or changes something | [lan-catalog.test.ts](../frontend/tests/lan-catalog.test.ts): unauthenticated, expired, revoked and rotated-password rejection, write and tool operations refused before the bridge, rate limits, no file paths, agreement with the bridge, fallback when refused | Real HTTP over the fake catalog; no real phone or real Navidrome run |
@@ -291,3 +301,47 @@ artifact paths. Pending native/audio/performance checks stay explicitly pending.
 - Known gap. A "refreshing" label can stay when a refresh changes nothing.
 - Suggestion tests cover an album's folder read once for all its tracks, an unreadable file retried alone, two jobs sharing one read, a search stopped before it starts, a file name never sent as a title unless the file's own tag says the same, MusicBrainz tracks matched by length without using a track twice or contradicting written titles, a placeholder or a track number never offered as the artist, and a damaged copy's repair kept out of an album-wide accept. Component tests cover suggestions arriving under an open summary, which wait until it closes.
 - The tagging lab (`docs/tagging-lab.md`) measures fixes and wrong changes on invented, damaged libraries, and its baseline test fails when a split gets worse. Live MusicBrainz answers stay unmeasured: the lab's online run uses an invented release list.
+
+
+### Mac music engine selection
+
+- Desktop main and preload tests check folder selection, isolated storage, separate Rust sharing credentials and desktop catalog access, failed preference writes and server exits. Contract tests reject unknown engines. The native player test checks the desktop transport URL and cleanup.
+- With a disposable profile, add two synthetic albums in separate folders with equal file names. Switch via Settings → Library, play both, seek, pause and relaunch. Check that the Rust queue returns and the same folders remain selected after switching back. Stop only the test profile’s Rust child to verify recovery through **Restart with Navidrome**.
+- A real collection, physical audio quality and external drive reconnection require separate checks.
+
+### Shared desktop library
+
+- Compare the catalog projections, order, artwork references, observations, decisions including their timestamps, overrides and undo ledger before switching, in Rust and again in Navidrome. Use isolated SQLite backups. Keep private data outside source control.
+- Main process tests cover duplicate cover IDs, missing art, file replacements, disconnected roots, private delivery to the child and failed switches. The Rust snapshot test checks containment, file version and occurrence order. The virtual catalog test checks native asset routing. Identity tests prevent device preference replay from rewriting existing decisions.
+- Run the standalone ARMv6 executable with a separate synthetic test directory, credentials, data directory and port. At 390×844, switch tracks, seek and reconnect to the playing queue. The test clock does not measure audible output. Leave the live service and its queue untouched.
+
+### Rust scanning and phone access
+
+- The SQLite catalog test covers a native rescan preserving an existing album and its playback route, a new native album, partial scans and removal. Repeat a fresh import with **Open with Rust** and confirm no Navidrome process or database, then check **Scan for changes** against a separate edited profile.
+- The sharing tests check separate QR credentials and the Rust test checks host account isolation. Decode each code in a separate browser at 390×844. Check Library streams while the Mac stays paused, Control follows playback across reload and Library cannot POST player commands. Reset access and check that both old codes fail.
+- The virtual catalog regression checks phone albums with Kept IDs still load over HTTP. Check original artwork hashes separately from resized phone thumbnails. A browser viewport does not validate physical touch, audio quality or device codec support.
+
+### Live Rust library and playback
+
+- Desktop tests cover a repeated song in playlist imports and incomplete provider data. Import the same list twice, verify its original positions and check the queue after switching engines.
+- During playback edit and lock an album title, rescan, undo and unlock. Check the same queue entry advances throughout, the title updates and returns to its original value, and history records one listen. Compare the saved projections separately from the intentional edit ledger.
+- Exercise shuffle, move the current entry, go back and restart. Check occurrence identity and paused restore. Rust tests cover queue order and the native player component tests cover listening history.
+- On the Pi 1, use a separate data directory and status socket with the service's audio priority. Play from read-only USB while copying over Wi-Fi. Verify the sender changes rate on pause and resume. Compare microphone timing with the source around browser loads, seeks and track changes and check audio recovery counts separately.
+
+### Library plugins with both Mac engines
+
+- The preload tests verify the plugin manager and the enabled provider bridge in Rust mode. The main process tests cover Spotify catalog access with each engine and the separate loopback Rust listener. The sharing tests distinguish desktop Control links from independent Library access and native Rust playback.
+- With a copied profile, sign in once, choose a Spotify device and play a cached album. Switch to a local track and verify that Spotify pauses. Repeat after changing engine. Compare catalog metadata and artwork and check that device selection survives. Check fresh inventory separately when provider quotas allow.
+- Test Control and Library at phone size with a plugin enabled. Verify local media range reads, rejection of host credentials on the shared listener, and independent playback. Disable the last plugin and restart to check the native queue. Compare the ARMv6 executable and compressed frontend size separately.
+
+### Mixed desktop queue with native Rust output
+
+- The mixed output browser tests check distinct occurrences, trimming the local run at a plugin, edits to the next item, advancing without a second start, and a delayed poll after pause. The Mac Rust tests check preservation and revocation of a prepared decoder. The mixer test compares adjacent PCM frames across the handoff.
+- On a disposable signed-in profile, queue two local songs, a Spotify song and the first local song again. Seek near each end. Compare the desktop queue position with the engine occurrence, Spotify device state and browser stream requests. Confirm the local pair advances in the native mixer, Spotify starts only after Rust stops and Rust resumes on the last occurrence. Repeat with the tone plugin and move a plugin ahead of a prepared track before it ends.
+- Check phone Control against the desktop queue and independent Library playback separately. Transport checks cannot measure acoustic gaps or guarantee seamless transitions between devices.
+
+### Native queue and library changes
+
+- The standalone engine test covers unavailable neighbours, selection after a missing history entry, a wall over 10,000 tracks, sampled albums, paused Random restore, a stale seek and Next after a disappeared file. The Rust mixer test removes a future asset while retaining the current occurrence.
+- Desktop tests cover caching a verified version without pruning other hashes, retaining album identity as tracks arrive and detecting disconnected sources. The Mac inventory test restores a known AIFF recording after a folder reconnect and retires it only after deletion.
+- With two drives, disconnect one between launches, play a surviving album and reconnect the drive. Verify its edits remain after reopening. Remove the next mixed occurrence at a local transition and check the previous track does not restart. These physical timing checks remain manual.

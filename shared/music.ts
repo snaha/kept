@@ -27,6 +27,7 @@ export type Track = {
   available: boolean
 }
 export type Collection = {
+  serverAlbum?: boolean
   hiddenBy?: string
   indexGroup?: string
   revision?: string

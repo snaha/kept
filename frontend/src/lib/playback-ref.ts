@@ -5,6 +5,7 @@ import { isSpotifyTrackId } from '../../../shared/spotify-source.js'
 // or a Spotify track id for the Spotify adapter (played on the user's own Spotify device).
 export type PlaybackRef =
   | { kind: 'navidrome-stream'; songId: string }
+  | { kind: 'native-asset'; assetId: string }
   | { kind: 'spotify-track'; trackId: string }
   | { kind: 'plugin-track'; trackId: string }
 

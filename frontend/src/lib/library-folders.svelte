@@ -29,7 +29,7 @@
     error = ''
     try {
       await window.desktop!.changeFolder(mode, path)
-      expectScan()
+      if (!window.desktop?.rustEngine) expectScan()
     } catch (failure) {
       error = (failure as Error).message
     } finally {
@@ -46,7 +46,7 @@
   }
   // adding a library is where Kept asks, once, whether it may look album details up online
   function addFolder(from: HTMLElement) {
-    if (!consentStep.ask(from)) void folder('add')
+    if (window.desktop?.rustEngine || !consentStep.ask(from)) void folder('add')
   }
   // the library owns the scan request and its polling; the buttons stay in place and keep focus while they wait
   const scanBlocked = $derived(!session.api || library.scan.pending || library.scan.scanning)
@@ -60,7 +60,20 @@
   const scanFailed = $derived(
     !!library.scan.error || (!library.scan.scanning && !library.scan.pending && !!library.scan.startError),
   )
-  function scan(full: boolean) {
+  async function scan(full: boolean) {
+    if (window.desktop?.scanNative) {
+      if (busy) return
+      busy = true
+      error = ''
+      try {
+        await window.desktop.scanNative()
+      } catch (failure) {
+        error = (failure as Error).message
+      } finally {
+        busy = false
+      }
+      return
+    }
     if (!scanBlocked) void requestScan(full)
   }
 </script>
@@ -105,10 +118,12 @@
       {#if error}<p class="setting-error" role="alert">{error}</p>{/if}
       <SettingRow
         label="Scan"
-        state={scanStatus}
+        state={window.desktop?.rustEngine && busy ? 'Indexing…' : scanStatus}
         stateRole={scanFailed ? 'alert' : 'status'}
         helpId="scan-help"
-        help="Finds files you added or removed."
+        help={window.desktop?.rustEngine
+          ? 'Find added or removed files while music plays.'
+          : 'Finds files you added or removed.'}
       >
         {#snippet control()}
           <Button
@@ -122,36 +137,36 @@
           </Button>
         {/snippet}
       </SettingRow>
-      <details class="setting-disclosure">
-        <summary>Advanced</summary>
-        <SettingRow
-          label="Read every file again"
-          helpId="rescan-help"
-          help="For tags or artwork edited in another app. Your edits in Kept stay."
-        >
-          {#snippet control()}<Button
-              variant="outline"
-              size="sm"
-              aria-describedby="rescan-help"
-              aria-disabled={scanBlocked}
-              onclick={() => scan(true)}
-            >
-              Full rescan
-            </Button>{/snippet}
-        </SettingRow>
-        <SettingRow label="Use one folder instead" help="Replaces the folders above. No files are deleted.">
-          {#snippet control()}<Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              aria-label="Replace music folders"
-              onclick={() => folder('replace')}
-            >
-              Replace…
-            </Button>{/snippet}
-        </SettingRow>
-        {@render advanced?.()}
-      </details>
+      {#if !window.desktop?.rustEngine}<details class="setting-disclosure">
+          <summary>Advanced</summary>
+          <SettingRow
+            label="Read every file again"
+            helpId="rescan-help"
+            help="For tags or artwork edited in another app. Your edits in Kept stay."
+          >
+            {#snippet control()}<Button
+                variant="outline"
+                size="sm"
+                aria-describedby="rescan-help"
+                aria-disabled={scanBlocked}
+                onclick={() => scan(true)}
+              >
+                Full rescan
+              </Button>{/snippet}
+          </SettingRow>
+          <SettingRow label="Use one folder instead" help="Replaces the folders above. No files are deleted.">
+            {#snippet control()}<Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                aria-label="Replace music folders"
+                onclick={() => folder('replace')}
+              >
+                Replace…
+              </Button>{/snippet}
+          </SettingRow>
+          {@render advanced?.()}
+        </details>{/if}
     </SettingGroup>
     <ConsentDialog bind:this={consentStep} onanswered={() => folder('add')} />
   </div>

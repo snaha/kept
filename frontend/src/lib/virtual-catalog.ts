@@ -24,13 +24,14 @@ export const virtualTrackId = (occurrenceId: string) => localId('track', occurre
 const isListed = (track: CatalogTrack) => track.availability !== 'unavailable'
 const isPlayable = (availability: string) => availability === 'available' || availability === 'partial'
 
-// An anchor ID always has a colon and a music server ID never does, so a collection tells
-// which catalog it came from, also after the app has fallen back to the other one.
-export const isVirtualCollection = (collection: Pick<Collection, 'kind' | 'rawId'>) =>
+// The Rust server also returns Kept album IDs. Phone clients read those albums over HTTP.
+export const isVirtualCollection = (collection: Pick<Collection, 'kind' | 'rawId' | 'serverAlbum'>) =>
+  !collection.serverAlbum &&
   collection.kind !== 'playlist' &&
   (collection.rawId.startsWith(ALBUM_ID_PREFIX) || collection.rawId.startsWith(ARTIST_ID_PREFIX))
 
 export type VirtualCatalogOptions = {
+  native?: boolean
   resolver: PlaybackResolver
   // The source whose links name the stream an asset plays through and the cover of an album (Navidrome today).
   playbackSourceId: string
@@ -71,9 +72,13 @@ export function createVirtualCatalog(options: VirtualCatalogOptions) {
     const catalogRef = { kind: 'asset', id: item.assetId } as const
     // Registered as it is handed out, so playing it never waits on the catalog.
     const playback =
-      songId !== undefined && item.availability === 'available'
-        ? ({ kind: 'navidrome-stream', songId } as const)
-        : undefined
+      item.availability !== 'available'
+        ? undefined
+        : options.native
+          ? ({ kind: 'native-asset', assetId: item.assetId } as const)
+          : songId !== undefined
+            ? ({ kind: 'navidrome-stream', songId } as const)
+            : undefined
     resolver.update(catalogRef, playback, version)
     return {
       id: localId('track', item.id),

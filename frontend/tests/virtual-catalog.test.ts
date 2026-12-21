@@ -120,6 +120,7 @@ test('lists albums in the artist order with covers, aliases and the fields brows
   assert.ok(
     tiles.every((tile) => tile.available && isVirtualCollection(tile) && tile.addedAt === new Date(T).toISOString()),
   )
+  assert.equal(isVirtualCollection({ kind: 'album', rawId: 'album:1', serverAlbum: true }), false)
   assert.equal(isVirtualCollection({ kind: 'album', rawId: 'nd-record' }), false)
   assert.equal(isVirtualCollection({ kind: 'playlist', rawId: 'album:1' }), false)
 })
@@ -302,4 +303,19 @@ test('late search cannot erase a newer stream or restore an offline one', async 
   await tracksOf(provider, bridge, collection)
   await releaseOnline()
   assert.equal(resolver.resolve(ref), undefined)
+})
+
+test('native playback preserves the projected track order and routes by asset without a server stream', async () => {
+  const { bridge, resolver, recordId, assetIds } = await seed()
+  const native = createVirtualCatalog({ resolver, playbackSourceId: 'navidrome', cover, native: true })
+  const tracks = await native.tracksOf(bridge, recordId)
+  assert.deepEqual(
+    tracks.map((track) => track.rawId),
+    assetIds.slice(0, 2),
+  )
+  for (const track of tracks)
+    assert.deepEqual(resolver.resolve({ kind: 'asset', id: track.rawId }), {
+      kind: 'native-asset',
+      assetId: track.rawId,
+    })
 })

@@ -6,6 +6,7 @@ import { isVirtualCollection } from './virtual-catalog'
 
 const PREFIX = localId('album', '')
 const serverId = (tile: Collection) => {
+  if (window.desktop?.rustEngine) return
   if (tile.source !== 'local' || tile.kind !== 'album') return
   if (!isVirtualCollection(tile)) return tile.rawId
   // As with playback and artwork, prefer the newest Navidrome link.
@@ -54,6 +55,7 @@ export function refreshOnFocus() {
 }
 
 export async function refreshFavorites() {
+  if (window.desktop?.rustEngine) return
   const api = session.api
   if (!api?.getStarred2) return
   const favorites = state(api)

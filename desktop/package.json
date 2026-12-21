@@ -16,16 +16,17 @@
     "prepare:build": "node scripts/prepare-build.mjs",
     "dist": "pnpm validate && pnpm dist:package",
     "dist:mac": "pnpm validate && pnpm dist:mac:package",
-    "pack:mac:dir": "pnpm prepare:build && pnpm build:preload && node scripts/package-mac.mjs --dir",
+    "build:engine": "node scripts/build-engine.mjs",
+    "pack:mac:dir": "pnpm build:engine && pnpm prepare:build && pnpm build:preload && node scripts/package-mac.mjs --dir",
     "pack:mac": "node scripts/package-mac.mjs",
     "pack:portable": "node scripts/package-portable.mjs",
-    "dev:app": "pnpm validate && node scripts/repo-app.mjs",
+    "dev:app": "pnpm validate && pnpm build:engine && node scripts/repo-app.mjs",
     "validate": "node ../frontend/tests/validate.mjs",
     "test:pi": "sh tests/pi/validate.sh",
     "test:integration": "node --test tests/sharing-integration.test.mjs",
     "dist:package": "pnpm prepare:build && pnpm navidrome && pnpm ffmpeg && pnpm fpcalc && pnpm models --strict && pnpm build:preload && pnpm build:frontend && electron-builder --config builder-config.json --linux --publish never && pnpm pack:portable",
     "dist:mac:package": "node scripts/check-mac-distribution.mjs && pnpm navidrome && pnpm ffmpeg && pnpm fpcalc && pnpm models --strict && pnpm build:frontend && pnpm pack:mac:dir && pnpm pack:mac && pnpm pack:portable",
-    "dev:app:quick": "pnpm navidrome && pnpm ffmpeg && pnpm fpcalc && pnpm models && pnpm build:preload && pnpm build:frontend && node scripts/repo-app.mjs",
+    "dev:app:quick": "pnpm build:engine && pnpm navidrome && pnpm ffmpeg && pnpm fpcalc && pnpm models && pnpm build:preload && pnpm build:frontend && node scripts/repo-app.mjs",
     "ffmpeg": "node scripts/build-ffmpeg.mjs",
     "fpcalc": "node scripts/fetch-fpcalc.mjs",
     "models": "node scripts/fetch-openl3.mjs"
@@ -97,6 +98,8 @@
       "catalog-store-worker.js",
       "catalog-database.js",
       "catalog-ingest.js",
+      "native-scan.js",
+      "shared-library.js",
       "tool-services.js",
       "assistant.js",
       "assistant-constraints.js",
@@ -187,6 +190,12 @@
       "output": "release"
     },
     "mac": {
+      "extraResources": [
+        {
+          "from": "bin/kept-engine",
+          "to": "kept-engine"
+        }
+      ],
       "target": [
         "dmg",
         "zip"

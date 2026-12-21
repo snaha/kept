@@ -1,3 +1,4 @@
+import { collectArtwork, collectPlaylists, playbackSnapshot } from './shared-library.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mainHarness, until } from './tests/main-harness.mjs'
@@ -6,6 +7,7 @@ import { mkdir, mkdtemp, readdir, readlink, rm, writeFile } from 'node:fs/promis
 import path from 'node:path'
 import os from 'node:os'
 import { readFileSync, realpathSync } from 'node:fs'
+import { audioFileVersion, hashAudioPayload } from './audio-payload.js'
 import { folderSourceId } from './catalog-ingest.js'
 
 const HTTP_OK = 200
@@ -514,4 +516,180 @@ test('Mac Dock replacements center the artwork with transparent margins on launc
     assert.equal((await state.invoke('set-icon', id)).error, undefined)
     checkMargins(id === 'geode' ? GEODE_INSET : TILE_INSET)
   }
+})
+
+test('Rust starts only the native server with connected folders and protects the saved profile on failure', async (t) => {
+  const root = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'kept-switch-')))
+  const folders = [root, path.join(root, 'missing')]
+  const { state, dispose } = await mainHarness({ platform: 'darwin', engine: 'rust', musicFolders: folders })
+  t.after(async () => {
+    await dispose()
+    await rm(root, { recursive: true, force: true })
+  })
+  const file = path.join(root, 'tone.flac')
+  await writeFile(file, 'synthetic')
+  state.snapshot = {
+    albums: [
+      {
+        id: 'album:one',
+        links: [],
+        tracks: [{ id: 'occurrence', assetId: 'asset:one', availability: 'available', title: 'Corrected' }],
+      },
+    ],
+    locations: [
+      {
+        source_id: folderSourceId(root),
+        path: 'tone.flac',
+        asset_id: 'asset:one',
+        file_version: (await audioFileVersion(file)).fileVersion,
+      },
+    ],
+  }
+  state.finishMigration()
+  const { value, error } = await state.invoke('start')
+  assert.equal(error, undefined)
+  assert.equal(value.engine, 'rust')
+  assert.equal(value.capabilities.lanShare, true)
+  assert.equal(value.share.port, value.share.webPort)
+  assert.notEqual(value.share.password, value.password)
+  assert.notEqual(value.share.password, value.share.controlSecret)
+  assert.equal(state.children.length, 1)
+  const [child] = state.children
+  assert.equal(path.basename(child.file), 'kept-engine')
+  assert.equal(child.options.env.KEPT_AUDIO, 'native')
+  assert.equal(value.capabilities.sharedCatalog, true)
+  assert.equal(child.snapshot.files[0].asset, 'asset:one')
+  assert.equal(child.snapshot.albums[0].tracks[0].title, 'Corrected')
+  assert.equal(state.handlers.has('catalog:edit-songs'), true)
+  assert.equal(state.handlers.has('catalog:catalog-albums'), true)
+  assert.deepEqual(JSON.parse(child.options.env.KEPT_DESKTOP_FOLDERS), [root])
+  assert.equal(child.options.env.ND_DATAFOLDER, path.join(state.profile.directory, 'rust'))
+  assert.equal(state.databases.length, 1)
+  assert.deepEqual(state.config.musicFolders, folders)
+  state.saveError = new Error('Cannot save')
+  assert.match((await state.invoke('switch-engine', 'navidrome')).error, /Cannot save/)
+  assert.equal(state.config.engine, 'rust')
+  child.emit('exit', 1)
+  assert.equal((await state.invoke('status')).value.phase, 'error')
+  assert.equal((await state.invoke('status')).value.engine, 'rust')
+})
+
+test('the native snapshot rejects changed recordings, outside paths and stale copies without disturbing album order', async (t) => {
+  const root = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'kept-shared-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const file = path.join(root, 'tone.wav')
+  await writeFile(file, 'synthetic')
+  const { fileVersion } = await audioFileVersion(file)
+  const source_id = folderSourceId(root)
+  const locations = [
+    { source_id, path: 'tone.wav', file_version: fileVersion, asset_id: 'a' },
+    { source_id, path: '../outside', asset_id: 'b' },
+  ]
+  const albums = [
+    { id: 'one', links: [], tracks: ['b', 'a'].map((assetId) => ({ assetId, availability: 'available' })) },
+  ]
+  const snapshot = await playbackSnapshot({ albums, locations }, [root])
+  assert.deepEqual(
+    snapshot.files.map((x) => x.asset),
+    ['a'],
+  )
+  assert.deepEqual(
+    snapshot.albums[0].tracks.map((x) => x.assetId),
+    ['b', 'a'],
+  )
+  const payload = await hashAudioPayload(file, await audioFileVersion(file))
+  const asset_id = 'asset:' + payload.contentHash + ':' + payload.size
+  const updates = []
+  const cache = { storeFileHashes: (change) => updates.push(change) }
+  const changed = { albums, locations: [{ ...locations[0], asset_id, file_version: 'old' }] }
+  let deferred = false
+  const startup = await playbackSnapshot(changed, [root], cache, {
+    defer: () => {
+      deferred = true
+    },
+  })
+  assert.ok(deferred)
+  assert.deepEqual(startup.files, [])
+  assert.deepEqual(updates, [])
+  await playbackSnapshot(changed, [root], cache)
+  assert.equal(updates[0].entries[0].fileVersion, fileVersion)
+  assert.equal(updates[0].prune, false)
+  changed.locations[0].file_version = fileVersion
+  await playbackSnapshot(changed, [root], cache)
+  assert.equal(updates.length, 1)
+  await writeFile(file, 'different audio')
+  assert.deepEqual((await playbackSnapshot({ albums, locations }, [root])).files, [])
+})
+
+test('shared artwork retains uploaded covers, deduplicates server IDs and rejects missing images', async () => {
+  const saved = 'kept:' + 'a'.repeat(64)
+  const albums = [
+    { links: [], cover: saved },
+    { links: [], artless: true },
+    ...Array(2).fill({ links: [{ sourceId: 'navidrome', externalId: 'one' }] }),
+  ]
+  const covers = { respond: async () => new Response(), save: async () => saved }
+  const connection = { username: 'test', password: 'test', url: 'http://127.0.0.1' }
+  let calls = 0
+  const artwork = await collectArtwork(albums, covers, connection, async () => {
+    calls++
+    return new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/jpeg' } })
+  })
+  assert.deepEqual(artwork, { 'al-one': saved })
+  assert.equal(calls, 1)
+  await assert.rejects(
+    collectArtwork(albums, covers, connection, async () => new Response('missing', { status: HTTP_NOT_FOUND })),
+    /preserve/,
+  )
+})
+
+test('playlist imports preserve duplicates and the last complete copy across refreshes', async () => {
+  const track = (assetId, externalId) => ({ assetId, links: [{ sourceId: 'navidrome', externalId }] })
+  const albums = [{ tracks: [track('one', 'a'), track('two', 'b')] }]
+  const connection = { username: 'test', password: 'test', url: 'http://127.0.0.1' }
+  let entry = [{ id: 'a' }, { id: 'b' }, { id: 'a' }]
+  const read = async (url) =>
+    Response.json({
+      'subsonic-response': {
+        status: 'ok',
+        playlists: { playlist: [{ id: 'mix' }] },
+        playlist: { name: 'Mix', songCount: entry.length, entry },
+      },
+    })
+  const original = await collectPlaylists(albums, connection, [], read)
+  assert.deepEqual(
+    original.map((list) => list.ids),
+    [['one', 'two', 'one']],
+  )
+  assert.deepEqual(await collectPlaylists(albums, connection, original, read), original)
+  entry = [{ id: 'unknown' }]
+  assert.deepEqual(await collectPlaylists(albums, connection, original, read), original)
+})
+
+test('Rust with Spotify starts one shared player and keeps its phone backend private', async (t) => {
+  const { state, dispose } = await mainHarness({
+    platform: 'darwin',
+    engine: 'rust',
+    setupComplete: true,
+    spotifyClientId: 'a'.repeat(SPOTIFY_CLIENT_ID_LENGTH),
+  })
+  t.after(dispose)
+  state.finishMigration()
+  state.snapshot = { albums: [], locations: [] }
+  state.spotifyConfig.resolve()
+  const { value, error } = await state.invoke('start')
+  assert.equal(error, undefined)
+  assert.equal(value.engine, 'rust')
+  assert.equal(value.capabilities.nativeAudio, true)
+  assert.equal(value.capabilities.mixedQueue, true)
+  assert.equal(state.children.length, 1)
+  const [child] = state.children
+  assert.equal(path.basename(child.file), 'kept-engine')
+  assert.equal(child.options.env.KEPT_AUDIO, 'mixed')
+  assert.equal(child.options.env.KEPT_LOOPBACK_ONLY, '1')
+  assert.notEqual(Number(child.options.env.KEPT_WEB_PORT), value.share.webPort)
+  const page = await state.handlers.get('provider-spotify:library')(state.event(), { kind: 'albums', offset: 0 })
+  assert.deepEqual(page.value.collections, [])
+  const response = await fetch(`http://127.0.0.1:${value.share.webPort}/player`, { method: 'POST' })
+  assert.equal(response.status, HTTP_BAD_REQUEST)
 })

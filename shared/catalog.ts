@@ -413,7 +413,7 @@ export interface CatalogService {
     externalId: string
   }): Promise<{ subject?: EntityRef }>
   recordObservation(observation: ObservationInput): Promise<Observation>
-  recordUserDecision(decision: UserDecisionInput): Promise<UserDecision>
+  recordUserDecision(decision: UserDecisionInput & { ifAbsent?: boolean }): Promise<UserDecision>
   getAlbum(request: { albumId: string }): Promise<{ album?: AlbumView }>
   getAsset(request: { assetId: string }): Promise<{ asset?: AssetView }>
   // Everything the sources said about one subject, oldest first: what a review compares.

@@ -47,12 +47,13 @@
       busy = ''
     }
   }
-  async function start(source: 'folder' | 'empty') {
+  async function start(source: 'folder' | 'empty', native = false) {
     busy = source
     error = ''
     try {
       desktop.status = await window.desktop!.start({
         source,
+        ...(native ? { engine: 'rust' as const } : {}),
         ...(source === 'folder' ? { musicFolders: [...folders] } : {}),
       })
     } catch (failure) {
@@ -171,6 +172,14 @@
           Open my library
         </Button><span>Albums appear as your music is indexed.</span>
       </div>
+      {#if status?.engine === 'navidrome'}
+        <div class="finish">
+          <Button variant="outline" disabled={!!busy || !folders.length} onclick={() => start('folder', true)}>
+            Open with Rust
+          </Button>
+          <span>Restart and scan these folders without Navidrome.</span>
+        </div>
+      {/if}
       <footer>
         <Button variant="ghost" disabled={!!busy || !status} onclick={() => start('empty')}>Explore first</Button><span>
           You can add music folders in Settings.
@@ -200,6 +209,11 @@
           </Button>
         </div>
       {/if}
+    {/if}
+    {#if problem && status?.engine === 'rust'}
+      <Button onclick={() => window.desktop?.switchEngine?.('navidrome').catch((failure) => (error = failure.message))}>
+        Restart with Navidrome
+      </Button>
     {/if}
     {#if problem}<p class="error" role="alert">{problem}</p>{/if}
   </div>

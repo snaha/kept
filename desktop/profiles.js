@@ -336,6 +336,8 @@ export async function copyProfile(source, target, defaultMusicFolder) {
           'cache',
         ].includes(path.basename(file)),
     })
+    // A copy must not accept links or host credentials from the original profile.
+    await rm(path.join(staging, 'rust', 'credentials.json'), { force: true })
     const credentialsFile = path.join(staging, 'navidrome', 'credentials.json')
     if (existsSync(credentialsFile)) {
       const credentials = readJSON(credentialsFile)

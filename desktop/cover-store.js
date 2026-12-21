@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { COVER_PATH, coverHash, uploadedCover } from '../shared/covers.js'
@@ -7,6 +7,8 @@ import { COVER_PATH, coverHash, uploadedCover } from '../shared/covers.js'
 // earlier cover back, and the same picture is kept once. Music files are never touched.
 
 export const MAX_COVER_BYTES = 6 * 1024 * 1024
+// Only the bundled server can supply originals larger than the upload limit.
+export const MAX_SERVER_COVER_BYTES = 16 * 1024 * 1024
 const HTTP_OK = 200,
   HTTP_NOT_FOUND = 404
 const TYPES = [
@@ -48,8 +50,9 @@ export function createCoverStore(directory) {
   }
   return {
     // Returns the cover ID to store in the catalog.
-    async save(input) {
-      if (!(input instanceof Uint8Array) || !input.byteLength || input.byteLength > MAX_COVER_BYTES)
+    async save(input, { serverOriginal = false } = {}) {
+      const limit = serverOriginal ? MAX_SERVER_COVER_BYTES : MAX_COVER_BYTES
+      if (!(input instanceof Uint8Array) || !input.byteLength || input.byteLength > limit)
         throw new Error('Choose a smaller picture.')
       const bytes = Buffer.from(input)
       if (!typeOf(bytes)) throw new Error('Choose a JPEG, PNG or WebP picture.')
@@ -57,7 +60,7 @@ export function createCoverStore(directory) {
         file = fileOf(hash)
       if (!(await stat(file).catch(() => undefined))) {
         await mkdir(directory, { recursive: true, mode: 0o700 })
-        const partial = `${file}.${process.pid}.part`
+        const partial = `${file}.${randomUUID()}.part`
         await writeFile(partial, bytes, { mode: 0o600 })
         await rename(partial, file)
       }

@@ -145,9 +145,9 @@ export function createFakeCatalogService() {
   }
 
   // Latest decision per (kind, subject, trait). A replay of an older decision changes nothing.
-  const decide = (decisionKey, input) => {
+  const decide = (decisionKey, input, ifAbsent = false) => {
     const current = decisions.get(decisionKey)
-    if (current && current.decidedAt > input.decidedAt) return current
+    if (current && (ifAbsent || current.decidedAt > input.decidedAt)) return current
     const decision = { ...input, id: current?.id ?? `decision:${++decisionCount}`, sourceId: USER_SOURCE_ID }
     put(decisions, decisionKey, decision)
     return decision
@@ -462,24 +462,32 @@ export function createFakeCatalogService() {
         if (typeof input.value !== 'boolean') throw invalid('favorite')
         const subject = requireSubject(input.subject)
         touch(subject)
-        return decide(key('favorite', subject.kind, subject.id, ''), {
-          kind: 'favorite',
-          subject,
-          value: input.value,
-          decidedAt,
-        })
+        return decide(
+          key('favorite', subject.kind, subject.id, ''),
+          {
+            kind: 'favorite',
+            subject,
+            value: input.value,
+            decidedAt,
+          },
+          input.ifAbsent,
+        )
       }
       if (input.kind !== 'trait' || !TRAIT_NAMES.includes(input.trait) || !optional(input.value, isTraitValue))
         throw invalid('decision')
       const subject = requireSubject(input.subject)
       touch(subject)
-      return decide(key('trait', subject.kind, subject.id, input.trait), {
-        kind: 'trait',
-        subject,
-        trait: input.trait,
-        value: input.value,
-        decidedAt,
-      })
+      return decide(
+        key('trait', subject.kind, subject.id, input.trait),
+        {
+          kind: 'trait',
+          subject,
+          trait: input.trait,
+          value: input.value,
+          decidedAt,
+        },
+        input.ifAbsent,
+      )
     },
     getAlbum: (request) => ({ album: albums.has(request?.albumId) ? albumView(request.albumId) : undefined }),
     getAsset: (request) => ({

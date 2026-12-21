@@ -25,12 +25,13 @@ const LAN_FALLBACK_MS = 300
 // The job class that reads each file once. While it has work, the library's catalog is still filling up.
 const INGEST_JOB_CLASS = 'hash'
 export const catalogSource = $state({
-  enabled: readPreference(PREFERENCE) !== OFF,
+  enabled: Boolean(window.desktop?.rustEngine) || readPreference(PREFERENCE) !== OFF,
   active: 'navidrome' as CatalogKind,
   fallback: 'unavailable' as CatalogFallback,
 })
 
 const virtual = createVirtualCatalog({
+  native: window.desktop?.rustEngine,
   resolver: playbackResolver,
   playbackSourceId: NAVIDROME_SOURCE_ID,
   cover: coverUrl,
@@ -38,7 +39,9 @@ const virtual = createVirtualCatalog({
 // An older desktop build has the bridge without the read model. A LAN page uses the read-only client once it is signed in.
 const bridge = ():
   Pick<CatalogBridge, 'catalogAlbums' | 'catalogAlbum' | 'catalogSearch' | 'playbackLinks'> | undefined =>
-  typeof window.musicCatalog?.catalogAlbums === 'function' ? window.musicCatalog : lanCatalog()
+  typeof window.musicCatalog?.catalogAlbums === 'function'
+    ? window.musicCatalog
+    : (window.desktop?.library ?? lanCatalog())
 const use = (active: CatalogKind, fallback: CatalogFallback) => {
   catalogSource.active = active
   catalogSource.fallback = fallback
@@ -202,6 +205,14 @@ export async function primePlayback(tracks: Track[], isCurrent = () => true): Pr
       const { links, version } = await found.playbackLinks({ assetIds: batch })
       if (!ownsRequest()) return false
       for (const id of batch) {
+        if (window.desktop?.rustEngine) {
+          updates.push({
+            ref: { kind: 'asset', id },
+            playback: links[id]?.length ? { kind: 'native-asset', assetId: id } : undefined,
+            version,
+          })
+          continue
+        }
         const songId = links[id]?.find((link) => link.sourceId === NAVIDROME_SOURCE_ID)?.externalId
         updates.push({
           ref: { kind: 'asset', id },

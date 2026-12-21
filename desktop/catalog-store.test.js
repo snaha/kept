@@ -315,3 +315,69 @@ test('a catalog saved before suggestions kept the album they read gains the colu
     [{ asset_id: 'asset:old', album: null }],
   )
 })
+
+test('native inventory keeps an existing album and route intact and indexes new records without a server', (t) => {
+  const store = new CatalogStore(':memory:')
+  t.after(() => store.close())
+  for (const source of [folder, navidrome]) store.registerSource(source)
+  store.ingestScan({
+    ...snapshot,
+    files: [{ ...snapshot.files[0], tags: { album: 'Initial title', albumArtist: 'Initial artist' } }],
+  })
+  const [original] = store.playbackSnapshot().albums
+  const { path, contentHash, size } = snapshot.files[0]
+  const cover = 'kept:' + 'a'.repeat(64)
+  const native = {
+    ...snapshot,
+    providerSourceId: folder.id,
+    observedAt: T2,
+    files: [
+      { path, contentHash, size, providerAlbumId: 'local-one', tags: { title: 'Different scanner title' } },
+      {
+        path: 'new.flac',
+        contentHash: 'hash-two',
+        size,
+        providerAlbumId: 'local-two',
+        tags: { album: 'Synthetic album', title: 'Tone', cover },
+      },
+    ],
+  }
+  store.ingestScan(native)
+  const { albums } = store.playbackSnapshot()
+  assert.equal(albums.length, 2)
+  assert.deepEqual(
+    albums.find((a) => a.id === original.id),
+    original,
+  )
+  const added = albums.find((a) => a.id !== original.id)
+  assert.equal(added.cover, cover)
+  assert.equal(added.tracks[0].title, 'Tone')
+  store.ingestScan({ ...native, observedAt: T2 + 1, complete: false, files: [] })
+  assert.equal(store.playbackSnapshot().albums.length, 2)
+  store.ingestScan({ ...native, observedAt: T2 + 2, files: [native.files[0]] })
+  assert.deepEqual(store.playbackSnapshot().albums, [original])
+  store.ingestScan({
+    ...native,
+    observedAt: T2 + 3,
+    files: [
+      native.files[0],
+      {
+        ...native.files[1],
+        contentHash: 'hash-three',
+        providerAlbumId: 'local-one',
+        tags: { title: 'Guest', artist: 'Other artist', album: 'Other title' },
+      },
+    ],
+  })
+  const expanded = store.playbackSnapshot().albums
+  assert.equal(expanded.length, 1)
+  assert.equal(expanded[0].id, original.id)
+  assert.equal(expanded[0].title, original.title)
+  assert.equal(expanded[0].artist, original.artist)
+  assert.equal(expanded[0].tracks.length, original.tracks.length + 1)
+  store.ingestScan({ ...native, rootAvailable: false, complete: false, files: [] })
+  assert.deepEqual(store.playbackSnapshot().offline, [folder.id])
+  assert.deepEqual(store.playbackSnapshot().albums, [])
+  store.ingestScan(native)
+  assert.deepEqual(store.playbackSnapshot().offline, [])
+})

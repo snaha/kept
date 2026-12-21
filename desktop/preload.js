@@ -2,8 +2,14 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { featuresFromArgv } from './feature-argument.js'
 const features = featuresFromArgv(process.argv)
+const rustEngine = features.has('rustEngine')
 const desktopCall = async (name, ...args) => {
   const reply = await ipcRenderer.invoke(`desktop:${name}`, ...args)
+  if (reply.error) throw new Error(reply.error)
+  return reply.value
+}
+const catalogCall = async (operation, ...args) => {
+  const reply = await ipcRenderer.invoke(`catalog:${operation}`, ...args)
   if (reply.error) throw new Error(reply.error)
   return reply.value
 }
@@ -22,7 +28,7 @@ contextBridge.exposeInMainWorld('desktop', {
   },
   limitCoverWarming: features.has('limitCoverWarming'),
   cancelDiscovery: () => desktopCall('cancel-discovery'),
-  discoverAlbums: (albumId) => desktopCall('discover-albums', albumId),
+  discoverAlbums: rustEngine ? undefined : (albumId) => desktopCall('discover-albums', albumId),
   status: () => desktopCall('status'),
   start: (options) => desktopCall('start', options),
   chooseFolder: () => desktopCall('choose-folder'),
@@ -31,12 +37,28 @@ contextBridge.exposeInMainWorld('desktop', {
   switchProfile: (mode, name) => desktopCall('switch-profile', mode, name),
   showData: () => desktopCall('show-data'),
   changeFolder: (mode, folder) => desktopCall('change-folder', mode, folder),
+  resetPhoneAccess: rustEngine ? () => desktopCall('reset-phone-access') : undefined,
+  scanNative: rustEngine ? () => desktopCall('scan-native') : undefined,
   restart: () => desktopCall('restart'),
+  rustEngine,
+  library: rustEngine
+    ? {
+        albums: () => catalogCall('albums'),
+        setTrait: (request) => catalogCall('set-trait', request),
+        setFavorite: (request) => catalogCall('set-favorite', request),
+        migrate: (request) => catalogCall('migrate', request),
+        catalogAlbums: (request) => catalogCall('catalog-albums', ...(request === undefined ? [] : [request])),
+        catalogAlbum: (request) => catalogCall('catalog-album', request),
+        catalogSearch: (request) => catalogCall('catalog-search', request),
+        playbackLinks: (request) => catalogCall('playback-links', request),
+      }
+    : undefined,
+  switchEngine: (engine) => desktopCall('switch-engine', engine),
   plugin: (action, value) => desktopCall('plugin', action, value),
   lanIp: () => desktopCall('lan-ip'),
   setIcon: (id) => desktopCall('set-icon', id),
   setFrame: (on) => desktopCall('set-frame', on),
-  lanShare: () => desktopCall('lan-share'),
+  lanShare: rustEngine ? undefined : () => desktopCall('lan-share'),
   onChange: (callback) => {
     const listener = (_event, value) => callback(value)
     ipcRenderer.on('desktop:changed', listener)
@@ -44,174 +66,173 @@ contextBridge.exposeInMainWorld('desktop', {
   },
 })
 
-contextBridge.exposeInMainWorld('musicHistory', {
-  stats: (query) => ipcRenderer.invoke('music-history:stats', query),
-  write: (batch) => ipcRenderer.invoke('music-history:write', batch),
-  list: (query) => ipcRenderer.invoke('music-history:list', query),
-  clear: (scope) => ipcRenderer.invoke('music-history:clear', { scope }),
-})
+exposeCatalog()
 
-// The identity spine: decisions and consent, the catalog the window browses, and the review of its fields.
-const catalogCall = async (operation, ...args) => {
-  const reply = await ipcRenderer.invoke(`catalog:${operation}`, ...args)
-  if (reply.error) throw new Error(reply.error)
-  return reply.value
-}
-contextBridge.exposeInMainWorld('musicCatalog', {
-  albums: () => catalogCall('albums'),
-  setTrait: (request) => catalogCall('set-trait', request),
-  setFavorite: (request) => catalogCall('set-favorite', request),
-  migrate: (request) => catalogCall('migrate', request),
-  consent: () => catalogCall('consent'),
-  setConsent: (request) => catalogCall('set-consent', request),
-  activity: (request) => catalogCall('activity', ...(request === undefined ? [] : [request])),
-  undo: (request) => catalogCall('undo', request),
-  tool: (request) => catalogCall('tool', request),
-  estimatedTraits: () => catalogCall('estimated-traits'),
-  similarAlbums: (request) => catalogCall('similar-albums', request),
-  catalogAlbums: (request) => catalogCall('catalog-albums', ...(request === undefined ? [] : [request])),
-  catalogAlbum: (request) => catalogCall('catalog-album', request),
-  catalogSearch: (request) => catalogCall('catalog-search', request),
-  playbackLinks: (request) => catalogCall('playback-links', request),
-  albumReview: (request) => catalogCall('album-review', request),
-  setField: (request) => catalogCall('set-field', request),
-  lockField: (request) => catalogCall('lock-field', request),
-  undoField: (request) => catalogCall('undo-field', request),
-  trackReview: (request) => catalogCall('track-review', request),
-  applyTrackReview: (request) => catalogCall('apply-track-review', request),
-  albumSuggestions: (request) => catalogCall('album-suggestions', request),
-  applyAlbumSuggestions: (request) => catalogCall('apply-album-suggestions', request),
-  openSongs: (request) => catalogCall('open-songs', request),
-  songCounts: (request) => catalogCall('song-counts', request),
-  songWindow: (request) => catalogCall('song-window', request),
-  songSelection: (request) => catalogCall('song-selection', request),
-  editSongs: (request) => catalogCall('edit-songs', request),
-  continueSongEdit: (request) => catalogCall('continue-song-edit', request),
-  undoSongEdit: (request) => catalogCall('undo-song-edit', request),
-  saveCover: async (bytes) => {
-    const reply = await ipcRenderer.invoke('covers:save', bytes)
-    if (reply.error) throw new Error(reply.error)
-    return reply.value
-  },
-  onChange: (callback) => {
-    const listener = () => callback()
-    ipcRenderer.on('catalog:changed', listener)
-    return () => ipcRenderer.removeListener('catalog:changed', listener)
-  },
-  // A kept suggestion for one track changed. Nothing else did: only an open review of it needs to look again.
-  onSuggestionsChange: (callback) => {
-    const listener = (_event, change) => {
-      if (typeof change?.assetId === 'string') callback(change.assetId)
-    }
-    ipcRenderer.on('catalog:suggestions-changed', listener)
-    return () => ipcRenderer.removeListener('catalog:suggestions-changed', listener)
-  },
-})
+function exposeCatalog() {
+  contextBridge.exposeInMainWorld('musicHistory', {
+    stats: (query) => ipcRenderer.invoke('music-history:stats', query),
+    write: (batch) => ipcRenderer.invoke('music-history:write', batch),
+    list: (query) => ipcRenderer.invoke('music-history:list', query),
+    clear: (scope) => ipcRenderer.invoke('music-history:clear', { scope }),
+  })
 
-const analysisCall = async (operation, request) => {
-  const reply = await ipcRenderer.invoke(`analysis:${operation}`, request)
-  if (reply.error) throw new Error(reply.error)
-  return reply.value
-}
-// Background jobs: the window tells the library worker what the audio element is doing, so playback
-// is never starved, and shows how far the work has got.
-contextBridge.exposeInMainWorld('musicJobs', {
-  reportPlayback: (report) => ipcRenderer.send('jobs:playback', report),
-  status: async () => {
-    const reply = await ipcRenderer.invoke('jobs:status')
-    if (reply.error) throw new Error(reply.error)
-    return reply.value
-  },
-  onChange: (callback) => {
-    const listener = (_event, status) => callback(status)
-    ipcRenderer.on('jobs:changed', listener)
-    return () => ipcRenderer.removeListener('jobs:changed', listener)
-  },
-  // Sound analysis: how much of the collection has been heard, pause or resume it, or start it over.
-  analysisCoverage: () => analysisCall('coverage'),
-  pauseAnalysis: (paused) => analysisCall('pause', paused),
-  restartAnalysis: () => analysisCall('restart'),
-})
+  // The identity spine: decisions and consent, the catalog the window browses, and the review of its fields.
+  contextBridge.exposeInMainWorld('musicCatalog', {
+    albums: () => catalogCall('albums'),
+    setTrait: (request) => catalogCall('set-trait', request),
+    setFavorite: (request) => catalogCall('set-favorite', request),
+    migrate: (request) => catalogCall('migrate', request),
+    consent: () => catalogCall('consent'),
+    setConsent: (request) => catalogCall('set-consent', request),
+    activity: (request) => catalogCall('activity', ...(request === undefined ? [] : [request])),
+    undo: (request) => catalogCall('undo', request),
+    tool: (request) => catalogCall('tool', request),
+    estimatedTraits: () => catalogCall('estimated-traits'),
+    similarAlbums: (request) => catalogCall('similar-albums', request),
+    catalogAlbums: (request) => catalogCall('catalog-albums', ...(request === undefined ? [] : [request])),
+    catalogAlbum: (request) => catalogCall('catalog-album', request),
+    catalogSearch: (request) => catalogCall('catalog-search', request),
+    playbackLinks: (request) => catalogCall('playback-links', request),
+    albumReview: (request) => catalogCall('album-review', request),
+    setField: (request) => catalogCall('set-field', request),
+    lockField: (request) => catalogCall('lock-field', request),
+    undoField: (request) => catalogCall('undo-field', request),
+    trackReview: (request) => catalogCall('track-review', request),
+    applyTrackReview: (request) => catalogCall('apply-track-review', request),
+    albumSuggestions: (request) => catalogCall('album-suggestions', request),
+    applyAlbumSuggestions: (request) => catalogCall('apply-album-suggestions', request),
+    openSongs: (request) => catalogCall('open-songs', request),
+    songCounts: (request) => catalogCall('song-counts', request),
+    songWindow: (request) => catalogCall('song-window', request),
+    songSelection: (request) => catalogCall('song-selection', request),
+    editSongs: (request) => catalogCall('edit-songs', request),
+    continueSongEdit: (request) => catalogCall('continue-song-edit', request),
+    undoSongEdit: (request) => catalogCall('undo-song-edit', request),
+    saveCover: async (bytes) => {
+      const reply = await ipcRenderer.invoke('covers:save', bytes)
+      if (reply.error) throw new Error(reply.error)
+      return reply.value
+    },
+    onChange: (callback) => {
+      const listener = () => callback()
+      ipcRenderer.on('catalog:changed', listener)
+      return () => ipcRenderer.removeListener('catalog:changed', listener)
+    },
+    // A kept suggestion for one track changed. Nothing else did: only an open review of it needs to look again.
+    onSuggestionsChange: (callback) => {
+      const listener = (_event, change) => {
+        if (typeof change?.assetId === 'string') callback(change.assetId)
+      }
+      ipcRenderer.on('catalog:suggestions-changed', listener)
+      return () => ipcRenderer.removeListener('catalog:suggestions-changed', listener)
+    },
+  })
 
-// The optional assistant. The key is typed once into Settings and kept by the main process: the window can learn that one exists.
-const assistantCall = async (operation, request) => {
-  const reply = await ipcRenderer.invoke(`assistant:${operation}`, request)
-  if (reply.error) throw new Error(reply.error)
-  return reply.value
-}
-contextBridge.exposeInMainWorld('musicAssistant', {
-  status: () => assistantCall('status'),
-  save: (change) => assistantCall('save', change),
-  ask: (request) => assistantCall('ask', request),
-  cancel: (id) => assistantCall('cancel', id),
-})
-
-// "Tidy up library", the run and what it found (desktop/tidy-up.js).
-const tidyCall = async (operation, request) => {
-  const reply = await ipcRenderer.invoke(`tidy:${operation}`, request)
-  if (reply.error) throw new Error(reply.error)
-  return reply.value
-}
-contextBridge.exposeInMainWorld('musicTidy', {
-  status: () => tidyCall('status'),
-  start: (request) => tidyCall('start', request),
-  stop: () => tidyCall('stop'),
-  resume: () => tidyCall('resume'),
-  close: () => tidyCall('close'),
-  closeGrouping: () => tidyCall('close-grouping'),
-  onChange: (callback) => {
-    const listener = (_event, status) => callback(status)
-    ipcRenderer.on('tidy:changed', listener)
-    return () => ipcRenderer.removeListener('tidy:changed', listener)
-  },
-})
-
-// Recognising songs by their sound. The AcoustID key is typed once into Settings and kept by the main process.
-const soundCall = async (operation, request) => {
-  const reply = await ipcRenderer.invoke(`sound:${operation}`, request)
-  if (reply.error) throw new Error(reply.error)
-  return reply.value
-}
-contextBridge.exposeInMainWorld('musicSound', {
-  status: () => soundCall('status'),
-  save: (key) => soundCall('save', key),
-  clear: () => soundCall('clear'),
-})
-
-function providerBridge(channel) {
-  let session
-  const call = async (operation, request) => {
-    const reply = await ipcRenderer.invoke(`${channel}:${operation}`, request)
+  const analysisCall = async (operation, request) => {
+    const reply = await ipcRenderer.invoke(`analysis:${operation}`, request)
     if (reply.error) throw new Error(reply.error)
     return reply.value
   }
-  return {
-    status: () => call('status'),
-    connect: (clientId) => call('connect', clientId),
-    disconnect: () => call('disconnect'),
-    devices: (refresh) => call('devices', refresh === true),
-    setSetting: (key, value) => call('set-setting', { key, value }),
-    selectDevice: (id) => call('select-device', id),
-    open: (ref) => call('open', ref),
-    library: (page) => call('library', page),
-    search: (query, offset = 0) => call('search', { query, offset }),
-    command: (action, value) => {
-      if (action === 'play') session = crypto.randomUUID()
-      return call('command', { action, value, session })
+  // Background jobs: the window tells the library worker what the audio element is doing, so playback
+  // is never starved, and shows how far the work has got.
+  contextBridge.exposeInMainWorld('musicJobs', {
+    reportPlayback: (report) => ipcRenderer.send('jobs:playback', report),
+    status: async () => {
+      const reply = await ipcRenderer.invoke('jobs:status')
+      if (reply.error) throw new Error(reply.error)
+      return reply.value
     },
-    playback: (purpose) => call('playback', { session, purpose }),
-    release: () => call('release', session),
     onChange: (callback) => {
       const listener = (_event, status) => callback(status)
-      ipcRenderer.on(`${channel}:changed`, listener)
-      return () => ipcRenderer.removeListener(`${channel}:changed`, listener)
+      ipcRenderer.on('jobs:changed', listener)
+      return () => ipcRenderer.removeListener('jobs:changed', listener)
     },
-  }
-}
+    // Sound analysis: how much of the collection has been heard, pause or resume it, or start it over.
+    analysisCoverage: () => analysisCall('coverage'),
+    pauseAnalysis: (paused) => analysisCall('pause', paused),
+    restartAnalysis: () => analysisCall('restart'),
+  })
 
-const channels = [...features].filter((key) => key.startsWith('provider-'))
-if (channels.length)
-  contextBridge.exposeInMainWorld(
-    'musicProviders',
-    Object.fromEntries(channels.map((channel) => [channel.slice('provider-'.length), providerBridge(channel)])),
-  )
+  // The optional assistant. The key is typed once into Settings and kept by the main process: the window can learn that one exists.
+  const assistantCall = async (operation, request) => {
+    const reply = await ipcRenderer.invoke(`assistant:${operation}`, request)
+    if (reply.error) throw new Error(reply.error)
+    return reply.value
+  }
+  contextBridge.exposeInMainWorld('musicAssistant', {
+    status: () => assistantCall('status'),
+    save: (change) => assistantCall('save', change),
+    ask: (request) => assistantCall('ask', request),
+    cancel: (id) => assistantCall('cancel', id),
+  })
+
+  // "Tidy up library", the run and what it found (desktop/tidy-up.js).
+  const tidyCall = async (operation, request) => {
+    const reply = await ipcRenderer.invoke(`tidy:${operation}`, request)
+    if (reply.error) throw new Error(reply.error)
+    return reply.value
+  }
+  contextBridge.exposeInMainWorld('musicTidy', {
+    status: () => tidyCall('status'),
+    start: (request) => tidyCall('start', request),
+    stop: () => tidyCall('stop'),
+    resume: () => tidyCall('resume'),
+    close: () => tidyCall('close'),
+    closeGrouping: () => tidyCall('close-grouping'),
+    onChange: (callback) => {
+      const listener = (_event, status) => callback(status)
+      ipcRenderer.on('tidy:changed', listener)
+      return () => ipcRenderer.removeListener('tidy:changed', listener)
+    },
+  })
+
+  // Recognising songs by their sound. The AcoustID key is typed once into Settings and kept by the main process.
+  const soundCall = async (operation, request) => {
+    const reply = await ipcRenderer.invoke(`sound:${operation}`, request)
+    if (reply.error) throw new Error(reply.error)
+    return reply.value
+  }
+  contextBridge.exposeInMainWorld('musicSound', {
+    status: () => soundCall('status'),
+    save: (key) => soundCall('save', key),
+    clear: () => soundCall('clear'),
+  })
+
+  function providerBridge(channel) {
+    let session
+    const call = async (operation, request) => {
+      const reply = await ipcRenderer.invoke(`${channel}:${operation}`, request)
+      if (reply.error) throw new Error(reply.error)
+      return reply.value
+    }
+    return {
+      status: () => call('status'),
+      connect: (clientId) => call('connect', clientId),
+      disconnect: () => call('disconnect'),
+      devices: (refresh) => call('devices', refresh === true),
+      setSetting: (key, value) => call('set-setting', { key, value }),
+      selectDevice: (id) => call('select-device', id),
+      open: (ref) => call('open', ref),
+      library: (page) => call('library', page),
+      search: (query, offset = 0) => call('search', { query, offset }),
+      command: (action, value) => {
+        if (action === 'play') session = crypto.randomUUID()
+        return call('command', { action, value, session })
+      },
+      playback: (purpose) => call('playback', { session, purpose }),
+      release: () => call('release', session),
+      onChange: (callback) => {
+        const listener = (_event, status) => callback(status)
+        ipcRenderer.on(`${channel}:changed`, listener)
+        return () => ipcRenderer.removeListener(`${channel}:changed`, listener)
+      },
+    }
+  }
+
+  const channels = [...features].filter((key) => key.startsWith('provider-'))
+  if (channels.length)
+    contextBridge.exposeInMainWorld(
+      'musicProviders',
+      Object.fromEntries(channels.map((channel) => [channel.slice('provider-'.length), providerBridge(channel)])),
+    )
+}

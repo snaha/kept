@@ -471,7 +471,7 @@ export function startControlHost(socket: (url: string) => WebSocket = (url) => n
     $effect(() => {
       const status = desktop.status
       const next =
-        status?.phase === 'ready' && status.share
+        status?.phase === 'ready' && (status.engine !== 'rust' || status.capabilities?.mixedQueue) && status.share
           ? `ws://127.0.0.1:${status.share.webPort}/control?h=${encodeURIComponent(status.password)}`
           : ''
       if (next === url) return

@@ -421,7 +421,7 @@ export function createCatalogBridge(
   const decide = async (providerAlbumId, decisions) => {
     const subject = await anchorOf(providerAlbumId)
     if (!subject) return { applied: false }
-    for (const decision of decisions) await service.recordUserDecision({ ...decision, subject })
+    for (const decision of decisions) await service.recordUserDecision({ ...decision, subject, ifAbsent: true })
     return { applied: true }
   }
   // Who a shown value comes from: the user, the file tags, or a route that changed it.
@@ -832,7 +832,7 @@ export function createCatalogBridge(
     setTrait: (request) => commitField(request, traitField(request.trait), request.value),
     setFavorite: (request) => commitField(request, FAVORITE_FIELD, request.value),
     // Copies hand-set traits and favourites as user decisions made at decidedAt. Replaying it
-    // changes nothing: a decision older than the stored one is ignored. Albums with no anchor
+    // only fills missing decisions. Mirrored preferences cannot redate an existing decision. Albums with no anchor
     // yet are returned as pending, to be migrated after a later scan.
     async migrate({ decidedAt, albums }) {
       const migrated = [],

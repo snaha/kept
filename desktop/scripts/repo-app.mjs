@@ -18,6 +18,7 @@ await writeFile(
 )
 await writeFile(path.join(resources, 'app/entry.js'), `import ${JSON.stringify(path.join(root, 'main.js'))};\n`)
 await cp(path.join(root, 'bin/navidrome'), path.join(resources, 'navidrome'))
+await cp(path.join(root, 'bin/kept-engine'), path.join(resources, 'kept-engine'))
 // The analyser's decoder and model, when this checkout has them (pnpm ffmpeg, pnpm models).
 for (const [from, to] of [
   ['bin/ffmpeg', 'ffmpeg'],

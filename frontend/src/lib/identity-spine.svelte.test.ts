@@ -142,6 +142,22 @@ describe('Dig traits and favourites on the identity spine', () => {
     })
   })
 
+  it('keeps the original trait and its timestamp when a new device replays mirrored decisions', async () => {
+    install()
+    const { albumId } = await albumOf('p')
+    await service.recordUserDecision({
+      kind: 'trait',
+      trait: 'energy',
+      subject: { kind: 'album', id: albumId },
+      value: ENERGY,
+      decidedAt: T1,
+    })
+    await syncDecisions()
+    catalog.items[id('p')] = { traits: { energy: MOOD } }
+    await syncDecisions()
+    expect((await albumOf('p')).traits.energy).toMatchObject({ value: ENERGY, observedAt: T1 })
+  })
+
   it('reads hand-set and estimated traits from the spine, keyed through the provider link', async () => {
     install()
     const { albumId } = await albumOf('p')

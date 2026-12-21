@@ -89,7 +89,7 @@ export function isMusicDocument(value) {
   }
 }
 
-export function listenFrontend(server, port) {
+export function listenFrontend(server, port, address = '0.0.0.0') {
   return new Promise((resolve, reject) => {
     const failed = (error) => {
       server.removeListener('listening', ready)
@@ -101,6 +101,6 @@ export function listenFrontend(server, port) {
     }
     server.once('error', failed)
     server.once('listening', ready)
-    server.listen(port, '0.0.0.0')
+    server.listen(port, address)
   })
 }

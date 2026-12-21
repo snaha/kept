@@ -5,6 +5,7 @@ import { localId, type Collection, type Track } from './music'
 export const album = (a: AlbumID3): Collection => ({
   id: localId('album', a.id),
   rawId: a.id,
+  serverAlbum: true,
   source: 'local',
   cover: coverUrl(a.coverArt),
   title: a.name,

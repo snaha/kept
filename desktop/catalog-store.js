@@ -83,6 +83,7 @@ export const CATALOG_METHODS = Object.freeze([
 // analysisCandidates is the analyser's view of the assets.
 export const STORE_METHODS = Object.freeze([
   ...CATALOG_METHODS,
+  'playbackSnapshot',
   'fileHashes',
   'storeFileHashes',
   'songSources',
@@ -529,7 +530,7 @@ export class CatalogStore {
   }
 
   // Latest decision per (kind, subject, trait). A replay of an older decision changes nothing.
-  decide(kind, subject, trait, value, decidedAt) {
+  decide(kind, subject, trait, value, decidedAt, ifAbsent = false) {
     return this.transaction(() => {
       const current = this.get(
         'SELECT * FROM user_decisions WHERE kind=? AND subject_kind=? AND subject_id=? AND trait=?',
@@ -538,7 +539,7 @@ export class CatalogStore {
         subject.id,
         trait,
       )
-      if (current && current.decided_at > decidedAt) return decisionOf(current)
+      if (current && (ifAbsent || current.decided_at > decidedAt)) return decisionOf(current)
       const id = current?.id ?? `decision:${randomUUID()}`
       const stored = value === undefined ? SQL_NULL : JSON.stringify(value)
       if (!current || current.decided_at !== decidedAt || current.value !== stored) {
@@ -727,6 +728,7 @@ export class CatalogStore {
       !isTime(snapshot.observedAt) ||
       typeof snapshot.rootAvailable !== 'boolean' ||
       typeof snapshot.complete !== 'boolean' ||
+      !optional(snapshot.preservePaths, (paths) => Array.isArray(paths) && paths.every(isText)) ||
       !Array.isArray(snapshot.files)
     )
       throw invalid('scan snapshot')
@@ -763,11 +765,15 @@ export class CatalogStore {
         anchored.size === 1 &&
         this.all('SELECT asset_id FROM album_tracks WHERE album_id=?', only).every((row) => anchors.has(row.asset_id))
       const loose = files.some((file) => anchors.get(file.assetId) === undefined)
-      const albumId = linked ?? (reId ? only : loose ? this.newAlbum(observedAt) : undefined)
-      if (albumId !== undefined && linked === undefined)
+      const native = provider.kind === 'local-folder'
+      if (native && !loose) continue
+      const sameAlbum = reId || (native && anchored.size === 1)
+      const albumId = linked ?? (sameAlbum ? only : loose ? this.newAlbum(observedAt) : undefined)
+      if (albumId !== undefined && linked === undefined && !(native && sameAlbum))
         this.putLink(provider, 'album', providerAlbumId, { kind: 'album', id: albumId }, observedAt)
       for (const file of files) {
         const current = this.albumOf(file.assetId)
+        if (native && current !== undefined) continue
         if (current === undefined || current === albumId) this.join(albumId, file)
         else conflicts.push({ assetId: file.assetId, albumId: current, providerAlbumId, linkedAlbumId: albumId })
         touched.add(this.albumOf(file.assetId))
@@ -826,7 +832,7 @@ export class CatalogStore {
       const known = snapshot.complete
         ? this.all('SELECT path, asset_id FROM locations WHERE source_id=? AND availability<>?', source.id, 'missing')
         : []
-      const seen = new Set(),
+      const seen = new Set(snapshot.preservePaths ?? []),
         groups = new Map(),
         assetIds = [],
         tagged = [],
@@ -834,13 +840,39 @@ export class CatalogStore {
         relocated = new Set()
       for (const file of snapshot.files) {
         const assetId = `asset:${file.contentHash}:${file.size}`
-        tagged.push({ assetId, tags: file.tags, path: file.path, track: file.track })
+        // Native scans use the folder itself as album authority. Keep existing
+        // Kept membership, provider routes and metadata for recognized recordings.
+        const native = source.kind === 'local-folder' && provider?.id === source.id
+        const anchored = native && this.albumOf(assetId)
+        const ownAlbum =
+          anchored &&
+          file.providerAlbumId &&
+          this.findLink(source.id, 'album', file.providerAlbumId)?.subject.id === anchored
+        if (!anchored || ownAlbum) tagged.push({ assetId, tags: file.tags, path: file.path, track: file.track })
         // A changed asset, duration, location or stream ID can change the projection.
         const located = this.get(
           'SELECT asset_id, availability, provider_source_id, provider_track_id, legacy_playback, seen_at FROM locations WHERE source_id=? AND path=?',
           source.id,
           file.path,
         )
+        if (file.providerAlbumId !== undefined) {
+          if (!groups.has(file.providerAlbumId)) groups.set(file.providerAlbumId, [])
+          groups.get(file.providerAlbumId).push({ ...file, assetId })
+        }
+        if (anchored && located?.asset_id === assetId) {
+          seen.add(file.path)
+          if (located.availability !== 'available') {
+            this.run(
+              "UPDATE locations SET availability='available', seen_at=? WHERE source_id=? AND path=?",
+              snapshot.observedAt,
+              source.id,
+              file.path,
+            )
+            this.touch({ kind: 'asset', id: assetId })
+          }
+          assetIds.push(assetId)
+          continue
+        }
         if (located && located.asset_id !== assetId) {
           this.touch({ kind: 'asset', id: located.asset_id })
           relocated.add(located.asset_id)
@@ -852,7 +884,7 @@ export class CatalogStore {
           assetId,
           file.contentHash,
           file.size,
-          file.duration,
+          anchored ? undefined : file.duration,
         )
         const providerId = file.providerTrackId === undefined ? undefined : provider.id
         if (
@@ -887,8 +919,6 @@ export class CatalogStore {
         assetIds.push(assetId)
         if (file.providerTrackId !== undefined)
           this.putLink(provider, 'track', file.providerTrackId, { kind: 'asset', id: assetId }, snapshot.observedAt)
-        if (file.providerAlbumId !== undefined)
-          groups.set(file.providerAlbumId, [...(groups.get(file.providerAlbumId) ?? []), { ...file, assetId }])
       }
       for (const { path, asset_id: assetId } of known) {
         if (seen.has(path)) continue
@@ -898,10 +928,23 @@ export class CatalogStore {
       }
       this.suggestions.forgetLocal(relocated)
       const conflicts = []
+      const preserved = new Set()
+      if (source.kind === 'local-folder' && provider?.id === source.id) {
+        for (const [id, members] of groups) {
+          if (this.findLink(source.id, 'album', id)) continue
+          for (const member of members) {
+            const album = this.albumOf(member.assetId)
+            if (album) preserved.add(album)
+          }
+        }
+      }
       const albumIds = provider ? this.anchor(provider, snapshot.observedAt, groups, conflicts) : []
       this.observeTags(
         source,
-        tagObservations(tagged, (assetId) => this.albumOf(assetId)),
+        tagObservations(tagged, (assetId) => {
+          const album = this.albumOf(assetId)
+          return preserved.has(album) ? undefined : album
+        }),
         snapshot.observedAt,
       )
       for (const assetId of changed) this.touch({ kind: 'asset', id: assetId })
@@ -994,11 +1037,25 @@ export class CatalogStore {
     }
     if (input.kind === 'favorite') {
       if (typeof input.value !== 'boolean') throw invalid('favorite')
-      return this.decide('favorite', this.requireSubject(input.subject), '', input.value, input.decidedAt)
+      return this.decide(
+        'favorite',
+        this.requireSubject(input.subject),
+        '',
+        input.value,
+        input.decidedAt,
+        input.ifAbsent,
+      )
     }
     if (input.kind !== 'trait' || !TRAIT_NAMES.includes(input.trait) || !optional(input.value, isTraitValue))
       throw invalid('decision')
-    return this.decide('trait', this.requireSubject(input.subject), input.trait, input.value, input.decidedAt)
+    return this.decide(
+      'trait',
+      this.requireSubject(input.subject),
+      input.trait,
+      input.value,
+      input.decidedAt,
+      input.ifAbsent,
+    )
   }
   getAlbum(request) {
     const id = request?.albumId
@@ -1305,6 +1362,19 @@ export class CatalogStore {
   }
 
   // The read model. Rows are written by flush() in the transaction that changed them.
+  // Private to the desktop parent. No disk paths cross the renderer bridge.
+  playbackSnapshot() {
+    const albums = this.all(
+      'SELECT body FROM album_projection WHERE playable>0 ORDER BY sort_artist,sort_title,album_id',
+    ).map((row) => JSON.parse(row.body))
+    const locations = this.all(`SELECT l.source_id,l.path,l.asset_id,h.file_version FROM locations l
+      LEFT JOIN file_hashes h ON h.source_id=l.source_id AND h.path=l.path AND l.asset_id='asset:'||h.content_hash||':'||h.payload_size
+      WHERE l.availability='available' ORDER BY l.source_id,l.path`)
+    const offline = this.all("SELECT DISTINCT source_id FROM locations WHERE availability='unavailable'").map(
+      (row) => row.source_id,
+    )
+    return { albums, locations, offline, version: this.version() }
+  }
   listCatalogAlbums(request = {}) {
     const { offset = 0, limit = DEFAULT_ALBUM_PAGE, sort = 'artist', artist, all = false } = request
     if (
@@ -1465,6 +1535,14 @@ export class CatalogStore {
   fileHashes(request) {
     const source = this.requireSource(request?.sourceId)
     return {
+      ...(request.includeLocations
+        ? {
+            locations: this.all(
+              'SELECT l.path, a.content_hash AS contentHash, a.size FROM locations l JOIN assets a ON a.id=l.asset_id WHERE l.source_id=?',
+              source.id,
+            ),
+          }
+        : {}),
       entries: this.all('SELECT * FROM file_hashes WHERE source_id=?', source.id).map((row) => ({
         path: row.path,
         fileSize: row.file_size,

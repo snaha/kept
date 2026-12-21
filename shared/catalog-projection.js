@@ -59,7 +59,8 @@ function coverOf(view, songs, linked) {
   const heap = songs.length > 0 && songs.every((fields) => isPlaceholder(fields.album?.value))
   if (linked && !heap) return view.fields.artwork?.value === false ? { artless: true } : {}
   const covers = songs.map((fields) => text(fields.cover)).filter(Boolean)
-  const cover = covers.find((id) => id.startsWith(SONG_COVER)) ?? (heap ? undefined : covers[0])
+  const cover =
+    covers.find((id) => id.startsWith(SONG_COVER) || id.startsWith('kept:')) ?? (heap ? undefined : covers[0])
   return cover ? { cover } : { artless: true }
 }
 
@@ -74,7 +75,7 @@ function agreed(view, songs, field) {
 // field names. addedAt: when the anchor was created.
 export function projectAlbum(view, assetOf, locks, addedAt) {
   const songs = [],
-    links = providerLinks(view.links, 'album')
+    links = providerLinks(view.links, 'album').filter((link) => !link.sourceId.startsWith('folder-'))
   const tracks = view.tracks.map((occurrence) => {
     const asset = assetOf(occurrence.assetId)
     songs.push(asset.fields)

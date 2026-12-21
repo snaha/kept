@@ -20,6 +20,7 @@ export async function until(predicate, message) {
 // and credential files. Keep every file and resource inside this temporary fixture.
 export async function mainHarness({
   setupComplete = false,
+  engine,
   appIcon,
   missingIcon = false,
   platform = process.platform,
@@ -32,6 +33,10 @@ export async function mainHarness({
   features,
 } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'music-main-'))
+  if (engine) {
+    await mkdir(path.join(directory, 'bin'))
+    await writeFile(path.join(directory, 'bin', 'kept-engine'), '')
+  }
   if (features !== undefined) {
     await mkdir(path.join(directory, 'profile'), { recursive: true })
     await writeFile(path.join(directory, 'profile', 'features.json'), JSON.stringify(features))
@@ -49,7 +54,7 @@ export async function mainHarness({
     children: [],
     databases: [],
     catalogs: [],
-    config: { setupComplete, appIcon, musicFolders, musicFolder: '', source: 'empty' },
+    config: { setupComplete, engine, appIcon, musicFolders, musicFolder: '', source: 'empty' },
     listeners: new Map(),
     songSources: {},
     profile: {
@@ -203,7 +208,7 @@ export async function mainHarness({
         constructor(file) {
           this.file = file
           this.calls = []
-          const answers = { getConsent: { 'online-lookups': 'not-asked', acoustid: 'not-asked' }, listSources: { sources: [] }, listAlbums: { albums: [], total: 0 }, listCatalogAlbums: { albums: [], total: 0, version: 0 } }
+          const answers = {get playbackSnapshot(){return state.snapshot}, getConsent: { 'online-lookups': 'not-asked', acoustid: 'not-asked' }, listSources: { sources: [] }, listAlbums: { albums: [], total: 0 }, listCatalogAlbums: { albums: [], total: 0, version: 0 } }
           this.service = new Proxy({}, { get: (_target, method) => async request => { this.calls.push([method, request]); if (method === 'songSources') return { sourceIds: state.songSources[request.externalId] ?? [] }; return answers[method] ?? {} } })
           this.store = this.service
           state.catalogs.push(this)
@@ -226,11 +231,15 @@ export async function mainHarness({
     child: `${access}
       export const execFile = () => { throw new Error('main runs no program in these tests') }
       import { EventEmitter } from 'node:events';
+      import {PassThrough} from 'node:stream'
       export function spawn(_file, _args, options) {
         const child = new EventEmitter();
         Object.assign(child, { pid: 100 + state.children.length, exitCode: null, signalCode: null,
           kill() { this.exitCode = 0; this.emit('close'); return true; },
         });
+        child.stdout=new PassThrough()
+        child.stdin = Object.assign(new EventEmitter(), {write: (data,done)=>{child.snapshot = JSON.parse(data); if(done){child.stdout.write('catalog ready\\n');done()}}})
+        child.file = _file
         child.options = options
         state.children.push(child);
         return child;

@@ -48,6 +48,7 @@ interface Window {
     discoverAlbums?(albumId: string): Promise<string[]>
     status: () => Promise<DesktopStatus>
     start: (options?: {
+      engine?: 'rust'
       source?: 'folder' | 'empty'
       musicFolder?: string
       musicFolders?: string[]
@@ -58,6 +59,22 @@ interface Window {
     switchProfile: (mode: 'fresh' | 'copy' | 'continue' | 'existing', name?: string) => Promise<void>
     showData: () => Promise<string>
     changeFolder: (mode?: 'replace' | 'add' | 'remove', folder?: string) => Promise<void>
+    library?: Pick<
+      import('../../shared/catalog-bridge').CatalogBridge,
+      | 'catalogAlbums'
+      | 'catalogAlbum'
+      | 'catalogSearch'
+      | 'playbackLinks'
+      | 'albums'
+      | 'setTrait'
+      | 'setFavorite'
+      | 'migrate'
+      | 'estimatedTraits'
+    >
+    readonly rustEngine?: boolean
+    switchEngine?: (engine: 'rust' | 'navidrome') => Promise<void>
+    resetPhoneAccess?: () => Promise<void>
+    scanNative?: () => Promise<void>
     restart: () => Promise<void>
     plugin?: import('./lib/plugin-manager').PluginManager
     onChange: (callback: (status: DesktopStatus) => void) => () => void

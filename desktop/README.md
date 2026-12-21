@@ -1,6 +1,6 @@
 # Kept desktop app
 
-Electron shell that runs a bundled Navidrome in the background and shows the frontend in a
+Electron shell that runs bundled Navidrome by default and shows the frontend in a
 window with the OS's native frame (switchable to frameless under Settings → Appearance; the
 window is rebuilt, since a frame can't be added to an open one). Fresh startup selects your system Music folder and offers **Add music folder**, **Open my library**, and **Explore first**. It creates an admin account with a
 random password and logs the frontend in silently. Existing installations retain their library and preferences.
@@ -12,11 +12,59 @@ ordinary Wi-Fi traffic is unencrypted. See [phone sharing](../frontend/README.md
     pnpm navidrome          # downloads the navidrome binary for this platform into bin/
     pnpm ffmpeg             # builds the audio-only LGPL ffmpeg into bin/ (a C compiler and make; about a minute)
     pnpm models             # puts the OpenL3 sound model into models/ (KEPT_OPENL3_DIR, or python3 to export it)
+    pnpm build:engine       # Apple Silicon development with Rust 1.88+ and the aarch64-apple-darwin target
     pnpm build:frontend     # builds ../frontend into dist/
     pnpm dev                # runs the app from source
     pnpm dev:hot            # same, with the frontend hot-reloading from a Vite dev server
     pnpm dev:app            # macOS: prepare the repository-local app bundle
     pnpm dist               # all of the above, then AppImage and .deb into release/
+
+### Compare engines on Apple Silicon
+
+Mac packages include both engines. For development from source, run `pnpm build:engine` in
+`desktop` before `pnpm dev`. Use a recent Rust toolchain, for example
+`RUSTUP_TOOLCHAIN=1.92.0 pnpm build:engine` if rustup has that version installed.
+
+Choose **Settings → Library → Music engine** and restart with Rust or Navidrome.
+The choice belongs to the current profile. Switching stops playback. Kept starts one server
+and reads the existing folders in place. To test a copy of the stable profile, quit stable
+Kept and choose **Copy existing profile** on the preview welcome screen.
+
+Choose **Open with Rust** on a fresh Mac profile to index folders without starting Navidrome.
+For an existing profile, switching from Navidrome copies server artwork into Kept's cover store
+and retains user-selected covers. Rust uses the same saved album order, metadata and verified
+file locations. The scanner passes its inventory over a private pipe. File paths stay off the network.
+
+In Rust mode, use **Settings → Library → Scan for changes** after adding or removing files.
+Folder changes and scans update the library during playback. An incomplete scan keeps existing
+entries. Reconnect a missing drive and scan again. Edit, lock and undo metadata in Kept.
+Without enabled library plugins, Rust owns the Mac queue and restores it paused.
+
+Install or enable a library plugin in **Settings → Plugins**, restart Kept and connect
+in **Settings → Online**. Both engines use the same profile's plugins and accounts.
+With a plugin enabled, Kept manages one mixed queue. In Rust mode, the native mixer
+plays consecutive local tracks and preloads the next decoder for gapless playback.
+Reordering the queue updates the upcoming tracks without restarting the current one.
+Spotify plays on the selected Spotify device. Switching providers can take time while
+the previous player pauses and the next one starts. Disabling all library plugins and
+restarting returns Rust to its separate native queue. Phone Control
+follows the desktop player, while Library streams local music independently. The
+standalone Pi player runs without the desktop plugin host.
+
+Switching from Navidrome imports nonempty playlists when every song can be matched.
+Repeated songs keep their positions. Kept retains the last complete copy if a playlist
+disappears or becomes incomplete. Imports are one-way. Use Navidrome for playlist
+management.
+
+Open **Share** and scan **Control** to drive this Mac's player or **Library** for independent
+playback on a phone. Keep Kept running. The Rust host account is restricted to loopback.
+The phone listener serves the app and authenticated media on one port. Each QR code grants
+a different permission and stays valid across restarts. Treat both codes as passwords.
+**Settings → Library → Phone access → Reset and restart** revokes both links on every phone.
+Use a trusted LAN or Tailscale. Ordinary HTTP does not encrypt credentials or music.
+
+For isolated validation set `KEPT_LOOPBACK_ONLY=1` to keep all music and frontend listeners
+on this computer. Use a disposable data directory with `--data-dir`.
 
 `pnpm dev` also builds the frontend into the desktop output folder and builds the sandboxed preload bridge.
 

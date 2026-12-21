@@ -4,6 +4,7 @@ import { serverUrl } from './connection-security'
 import { randomId } from './random-id'
 import { rememberLanShare, type LanShare } from './lan-catalog'
 import { playbackResolver } from './playback-ref'
+import { desktop } from './desktop.svelte'
 import { isUploadedCover, uploadedCoverPath } from '../../../shared/covers.js'
 import { rememberShareMode } from './control-mode.svelte'
 
@@ -15,6 +16,9 @@ export const session = $state<{
   base: string
   authQs: string
   username: string
+  sharedRust?: boolean
+  nativeAudio: boolean
+  mixedAudio?: boolean
   admin: boolean
   error: string
   controlSecret?: string
@@ -23,6 +27,7 @@ export const session = $state<{
   base: '',
   authQs: '',
   username: '',
+  nativeAudio: false,
   admin: false,
   error: '',
 })
@@ -98,6 +103,14 @@ async function signIn(c: Creds, share?: Partial<LanShare>, startup?: AbortSignal
   const u = new URL(await api.getCoverArtURL({ id: '-' }))
   u.searchParams.delete('id')
   if (mine !== loginRevision) return
+  const nativeAudio =
+    (window.desktop ? Boolean(startup && window.desktop.rustEngine) : base === location.origin) &&
+    'keptNative' in r &&
+    r.keptNative === true
+  const mixedAudio = Boolean(
+    startup && window.desktop?.rustEngine && window.musicProviders && 'keptMixed' in r && r.keptMixed === true,
+  )
+  if (window.desktop?.rustEngine && !nativeAudio && !mixedAudio) throw new Error('Native playback is unavailable.')
   const desktopUser = startup ? ok(await api.getUser({ username: c.username })).user : undefined
   startup?.throwIfAborted()
   startup = undefined
@@ -119,6 +132,9 @@ async function signIn(c: Creds, share?: Partial<LanShare>, startup?: AbortSignal
   session.username = c.username
   session.admin = false
   session.controlSecret = c.controlSecret
+  session.sharedRust = 'keptShared' in r && r.keptShared === true
+  session.nativeAudio = nativeAudio
+  session.mixedAudio = mixedAudio
   session.api = api
   const admin = (desktopUser ?? ok(await api.getUser({ username: c.username })).user).adminRole
   if (mine !== loginRevision) return
@@ -135,6 +151,9 @@ export function logout() {
   if (!window.desktop) playbackResolver.clear()
   writePreference('creds', null)
   session.controlSecret = undefined
+  session.sharedRust = false
+  session.nativeAudio = false
+  session.mixedAudio = false
   session.api = null
 }
 
@@ -187,10 +206,12 @@ export async function restore() {
 }
 
 export const coverUrl = (id: string | undefined, size = 300) =>
-  isUploadedCover(id)
+  isUploadedCover(id) && (window.desktop || !session.sharedRust)
     ? uploadedCoverPath(id)
     : id
-      ? `${session.base}/rest/getCoverArt?id=${encodeURIComponent(id)}&size=${size}&${session.authQs}`
+      ? window.desktop?.rustEngine && desktop.status?.capabilities?.sharedCatalog
+        ? '/shared-cover?id=' + encodeURIComponent(id)
+        : `${session.base}/rest/getCoverArt?id=${encodeURIComponent(id)}&size=${size}&${session.authQs}`
       : ''
 
 export const streamUrl = (id: string) => `${session.base}/rest/stream?id=${encodeURIComponent(id)}&${session.authQs}`

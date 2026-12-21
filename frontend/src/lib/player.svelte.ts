@@ -1,4 +1,5 @@
 import type { ControlCommand } from './control-host.svelte'
+import { mixedOutput, type LocalEntry, type NativePosition } from './mixed-output'
 import { randomId } from './random-id'
 import { logPlayback } from './playback-log'
 import { readPreference, writePreference } from './preferences'
@@ -177,7 +178,11 @@ function remember(index: number) {
 }
 
 const streamOf = (ref: PlaybackRef | undefined) =>
-  ref?.kind === 'navidrome-stream' ? streamUrl(ref.songId) : undefined
+  ref?.kind === 'native-asset'
+    ? streamUrl(ref.assetId)
+    : ref?.kind === 'navidrome-stream'
+      ? streamUrl(ref.songId)
+      : undefined
 function clearWarm() {
   if (!warmAudio) return
   warmAudio.removeAttribute('src')
@@ -187,6 +192,60 @@ function scrobble(track: Track, submission: boolean) {
   const ref = resolveTrackPlayback(track)
   if (ref?.kind === 'navidrome-stream') session.api?.scrobble({ id: ref.songId, submission }).catch(() => {})
 }
+const LOCAL_WINDOW = 16
+let native: ReturnType<typeof mixedOutput> | undefined
+function localWindow() {
+  const entries: LocalEntry[] = []
+  for (let offset = 0; offset < LOCAL_WINDOW; offset++) {
+    if (offset && player.order === 'random') break
+    const index = player.order === 'shuffle' ? perm[cursor + offset] : player.index + offset
+    const track = player.queue[index]
+    if (!track?.available || track.source !== 'local' || !track.queueEntryId) break
+    const ref = resolveTrackPlayback(track)
+    if (ref?.kind === 'native-asset') entries.push([ref.assetId, track.queueEntryId])
+    else if (ref?.kind === 'navidrome-stream') entries.push([ref.songId, track.queueEntryId])
+    else break
+  }
+  return entries
+}
+function nativeActivity(value: boolean) {
+  window.musicJobs?.reportPlayback({ kind: 'state', playing: value, waiting: false })
+}
+function nativeProgress(state: NativePosition) {
+  if (controller.active !== 'local' || player.pending || player.song?.source !== 'local') return
+  if (state.entryId !== player.song.queueEntryId) {
+    const index = player.queue.findIndex((track) => track.queueEntryId === state.entryId)
+    if (index < 0) {
+      // The removed successor crossed the mixer boundary before the edit arrived.
+      playing(false)
+      nativeActivity(false)
+      void native?.pause().catch(() => {})
+      next()
+      return
+    }
+    // The Rust mixer has already crossed this boundary. Adopt the occurrence
+    // without issuing another play command or re-opening the decoder.
+    player.index = index
+    if (player.order === 'shuffle') cursor = perm.indexOf(index)
+    const track = player.queue[index]
+    controller.current = track
+    player.duration = track.duration ?? 0
+    metadata(track)
+    remember(index)
+    window.musicJobs?.reportPlayback({ kind: 'track-start' })
+    prepareNext()
+  }
+  player.time = state.ended ? player.duration : state.time
+  if (state.ended) {
+    playing(false)
+    nativeActivity(false)
+    next()
+  }
+}
+function releaseNative() {
+  native?.stop()
+  native = undefined
+}
 const localAdapter: PlaybackAdapter = {
   available(track) {
     initPlayback()
@@ -195,6 +254,13 @@ const localAdapter: PlaybackAdapter = {
       throw new Error('Local track unavailable. Check your music library.')
   },
   async prepare(track) {
+    if (session.mixedAudio && import.meta.env?.VITE_KEPT_PI !== '1') {
+      native ??= mixedOutput(session.base + '/player?' + session.authQs, nativeProgress, (error) => {
+        nativeActivity(false)
+        fail(error)
+      })
+      return
+    }
     graph?.ctx.resume()
     const ref = resolveTrackPlayback(track)
     if (!ref) throw new Error('Local track unavailable. Check your music library.')
@@ -208,20 +274,38 @@ const localAdapter: PlaybackAdapter = {
     if (ref.kind === 'navidrome-stream') window.musicJobs?.reportPlayback({ kind: 'track', songId: ref.songId })
   },
   async start(track) {
+    if (native) {
+      await native.start(localWindow(), player.volume)
+      nativeActivity(true)
+      window.musicJobs?.reportPlayback({ kind: 'track-start' })
+      return
+    }
     localTrack = track
     scrobbled = false
     audio.currentTime = 0
     await audio.play()
     scrobble(track, false)
   },
+  stop: releaseNative,
   async pause() {
+    if (native) {
+      await native.pause()
+      nativeActivity(false)
+      return
+    }
     audio.pause()
   },
   async resume() {
+    if (native) {
+      await native.resume()
+      nativeActivity(true)
+      return
+    }
     graph?.ctx.resume()
     await audio.play()
   },
   async seek(seconds) {
+    if (native) return native.seek(player.song?.queueEntryId ?? '', seconds / player.duration)
     audio.currentTime = seconds
   },
 }
@@ -394,6 +478,7 @@ export function setVolume(value: number) {
   const volume = Math.max(0, Math.min(100, Math.round(value)))
   if (remote.send) return remote.send({ type: 'command', name: 'volume', value: volume })
   player.volume = volume
+  native?.volume(volume)
   if (audio) audio.volume = player.volume / 100
   writePreference('music.volume', String(player.volume))
 }
@@ -414,6 +499,10 @@ export function collectionTrackIsCurrent(collection: Pick<Collection, 'id'>, tra
 }
 function prepareNext() {
   if (remote.send || !playbackListeners) return
+  if (session.mixedAudio) {
+    if (!player.pending && native) native.follow(localWindow())
+    return
+  }
   const i = player.order === 'shuffle' ? perm[cursor + 1] : player.index + 1
   const track = player.queue[i]
   const url = track?.source === 'local' ? streamOf(resolveTrackPlayback(track)) : undefined
@@ -686,6 +775,7 @@ export function setOrder(order: Order, source: () => Grid) {
     randomGrid = undefined
     rebuildShuffle()
   }
+  prepareNext()
 }
 async function nextRandom() {
   const grid = randomGrid
@@ -1012,6 +1102,11 @@ export function disposePlayback() {
   cancelRandomLookup()
   cancelPlayOperations()
   for (const adapter of remoteAdapters.values()) adapter.stop()
+  if (native) {
+    void native.pause().catch(() => {})
+    releaseNative()
+    nativeActivity(false)
+  }
   controller.release()
   player.checking = ''
   player.transportNotice = ''
