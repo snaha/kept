@@ -7,6 +7,8 @@ import { COVER_PATH, coverHash, uploadedCover } from '../shared/covers.js'
 // earlier cover back, and the same picture is kept once. Music files are never touched.
 
 export const MAX_COVER_BYTES = 6 * 1024 * 1024
+// Only the bundled server can supply originals larger than the upload limit.
+const MAX_SERVER_COVER_BYTES = 16 * 1024 * 1024
 const HTTP_OK = 200,
   HTTP_NOT_FOUND = 404
 const TYPES = [
@@ -48,8 +50,9 @@ export function createCoverStore(directory) {
   }
   return {
     // Returns the cover ID to store in the catalog.
-    async save(input) {
-      if (!(input instanceof Uint8Array) || !input.byteLength || input.byteLength > MAX_COVER_BYTES)
+    async save(input, { serverOriginal = false } = {}) {
+      const limit = serverOriginal ? MAX_SERVER_COVER_BYTES : MAX_COVER_BYTES
+      if (!(input instanceof Uint8Array) || !input.byteLength || input.byteLength > limit)
         throw new Error('Choose a smaller picture.')
       const bytes = Buffer.from(input)
       if (!typeOf(bytes)) throw new Error('Choose a JPEG, PNG or WebP picture.')

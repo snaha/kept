@@ -37,3 +37,15 @@ test('a chosen cover is kept once by its bytes and served to the window and to p
   await assert.rejects(covers.save(new Uint8Array(MAX_COVER_BYTES + 1)), /smaller/)
   await assert.rejects(covers.save('text'), /smaller/)
 })
+
+test('server originals larger than the upload limit survive byte for byte', async (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'kept-original-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const covers = createCoverStore(directory)
+  const original = new Uint8Array(MAX_COVER_BYTES + 1)
+  original.set(PNG)
+  await assert.rejects(covers.save(original), /smaller/)
+  const id = await covers.save(original, { serverOriginal: true })
+  const response = await covers.respond(uploadedCoverPath(id))
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), original)
+})

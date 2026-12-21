@@ -40,7 +40,7 @@ export async function collectArtwork(albums, covers, connection, read = fetch) {
             signal: AbortSignal.timeout(COVER_TIMEOUT_MS),
           })
           if (response.ok && response.headers.get('content-type')?.startsWith('image/')) {
-            saved.set(id, await covers.save(new Uint8Array(await response.arrayBuffer())))
+            saved.set(id, await covers.save(new Uint8Array(await response.arrayBuffer()), { serverOriginal: true }))
             break
           }
           await response.body?.cancel()
