@@ -80,8 +80,8 @@ test('a rate-limit response that arrives after pause cannot start another poll',
     duration: TRACK_DURATION,
   })
   await vi.advanceTimersByTimeAsync(RETRY_AFTER_MS)
-  // Only the new pause confirmation runs. The previous generation cannot reschedule itself.
-  expect(playback).toHaveBeenCalledTimes(2)
+  // The new pause confirmation and one recent-pause check run. The previous generation cannot reschedule itself.
+  expect(playback).toHaveBeenCalledTimes(3)
   expect(observer.paused).not.toHaveBeenCalled()
   expect(observer.lost).not.toHaveBeenCalled()
 })

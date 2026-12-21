@@ -31,25 +31,39 @@ const sample = (progress: number, changes: Partial<ProviderRemoteState> = {}) =>
   ...changes,
 })
 
-async function fixture(hidden = () => false) {
+async function fixture(hidden = () => false, deviceAvailable?: (id: string) => Promise<boolean | undefined>) {
   let delay = -1
   let stats: PlaybackStats | undefined
   let now = 0
   let timer: (() => void) | undefined
   let snapshot: ProviderPlayback | Promise<ProviderPlayback>
+  let request = 0
+  const messages: string[] = []
   const events: (string | number)[] = []
   const trace: PlaybackEvent[] = []
   const adapter = createProviderAdapter({
     name: () => 'Test',
+    requestId: () => request,
     ready: () => true,
     resolve: () => ({ kind: 'plugin-track', trackId: 'a' }),
-    commands: { command: async (action) => (action === 'play' ? 'device' : undefined), playback: async () => snapshot },
+    commands: {
+      deviceAvailable,
+      command: async (action) => (action === 'play' ? 'device' : undefined),
+      playback: async () => snapshot,
+    },
     observer: {
       progress: (_, seconds) => events.push(seconds),
       paused: () => events.push('paused'),
-      ended: () => events.push('ended'),
+      ended: () => {
+        request++
+        events.push('ended')
+      },
+      notice: (message) => messages.push(message),
       resumed: () => events.push('resumed'),
-      lost: () => events.push('lost'),
+      lost: (message) => {
+        messages.push(message)
+        events.push('lost')
+      },
     },
     trace: (event) => trace.push(event),
     clock: () => now,
@@ -79,6 +93,7 @@ async function fixture(hidden = () => false) {
   await adapter.start(track)
   return {
     adapter,
+    messages,
     events,
     poll,
     trace,
@@ -109,8 +124,10 @@ test('seek near the end ignores stale progress and advances exactly once', async
   await adapter.seek(NEAR_END)
   await poll(sample(2))
   await poll(undefined)
+  assert.deepEqual(events, [1])
+  await poll(sample(NEAR_END))
   await poll(undefined)
-  assert.deepEqual(events, [1, 'ended'])
+  assert.deepEqual(events, [1, NEAR_END, 'ended'])
 })
 
 test('resuming near the end tolerates a stale pause before a reset', async () => {
@@ -203,6 +220,8 @@ test('paused background reads slow down and focus refreshes immediately without 
   await f.poll(sample(1))
   await f.adapter.pause()
   await f.poll(paused)
+  assert.equal(f.delay(), 3 * SECOND)
+  await f.poll(paused, 30 * SECOND)
   assert.equal(f.delay(), 10 * SECOND)
   await f.poll(paused, idle)
   assert.equal(f.delay(), 30 * SECOND)
@@ -237,4 +256,75 @@ test('local display advances without polling, freezes on long gaps and cannot en
   await f.poll(undefined)
   assert.ok(!f.events.includes('ended'))
   f.adapter.stop()
+})
+
+test('a resume that restarts at zero follows the device without counting a successful confirmation', async () => {
+  const f = await fixture()
+  const halfway = DURATION / 2
+  await f.poll(sample(1))
+  await f.poll(sample(halfway, { playing: false }))
+  await f.adapter.resume()
+  await f.poll(sample(1))
+  assert.equal(f.stats()?.failedConfirmations, 0)
+  await f.poll(sample(5), 4 * SECOND)
+  assert.equal(f.stats()?.failedConfirmations, 1)
+  assert.equal(f.stats()?.confirmedCommands, 1)
+  assert.equal(f.events.at(-1), 5)
+  assert.match(f.messages[0], /position/)
+})
+
+test('temporary silence after a seek recovers without device discovery or advancing the queue', async () => {
+  let probes = 0
+  const f = await fixture(undefined, async () => {
+    probes++
+    return true
+  })
+  await f.poll(sample(1))
+  await f.adapter.seek(NEAR_END)
+  await f.poll(undefined, 5 * SECOND)
+  await f.poll(undefined)
+  await f.poll(undefined)
+  assert.equal(f.stats()?.mode, 'Recovering after seek')
+  await f.poll(sample(NEAR_END), 2 * SECOND)
+  assert.equal(probes, 0)
+  assert.equal(f.stats()?.recoveries, 1)
+  assert.deepEqual(f.events, [1, NEAR_END])
+})
+
+test('bounded seek recovery distinguishes unavailable and silent devices and drops obsolete probes', async () => {
+  for (const online of [true, false, undefined]) {
+    const device = Promise.withResolvers<boolean>()
+    const f = await fixture(undefined, async (id) => {
+      assert.equal(id, 'device')
+      return device.promise
+    })
+    await f.poll(sample(1))
+    await f.adapter.seek(NEAR_END)
+    await f.poll(undefined, 15 * SECOND)
+    await f.poll(undefined)
+    await f.poll(undefined)
+    if (online === undefined) await f.adapter.start(track)
+    device.resolve(online ?? false)
+    await setImmediate()
+    if (online === undefined) assert.deepEqual(f.events, [1])
+    else {
+      assert.deepEqual(f.events, [1, 'lost'])
+      assert.match(f.messages[0], online ? /still lists/ : /no longer lists/)
+      assert.equal(f.stats()?.unavailable, online ? 0 : 1)
+      assert.equal(f.stats()?.failedConfirmations, 1)
+    }
+  }
+})
+
+test('transition estimates exclude progress already played when the successor is confirmed', async () => {
+  const f = await fixture()
+  await f.poll(sample(1))
+  await f.poll(sample(NEAR_END))
+  await f.poll(undefined)
+  f.advance(SECOND)
+  await f.adapter.start(track)
+  await f.poll(sample(1))
+  assert.equal(f.stats()?.transitions, 1)
+  assert.equal(f.stats()?.gapMs, SECOND)
+  assert.equal(f.stats()?.endDelayMs, 0)
 })

@@ -22,6 +22,7 @@
   const MS_PER_SECOND = 1000
   const MS_PER_HOUR = 3_600_000
   let now = $state(Date.now())
+  let paired = $state.raw<{ account: string; listeningMs: number; requests: number }>()
   const stats = $derived(session.playbackStats)
   const cooldown = $derived(stats ? Math.max(0, stats.blockedMs - Math.max(0, stats.blockedUntil - now)) : 0)
   const usage = $derived(session.usage)
@@ -41,15 +42,28 @@
       try {
         now = Date.now()
         if (!session.usage) return
+        const sample = session.playbackStats
         const status = await bridge()?.status()
-        if (!disposed && status?.connected && status.account === account && status.usage) session.usage = status.usage
+        if (
+          !disposed &&
+          session.connected &&
+          session.account === account &&
+          status?.connected &&
+          status.account === account &&
+          status.usage
+        ) {
+          session.usage = status.usage
+          if (sample === session.playbackStats && sample?.listeningMs && status.usage.sessionPlayback !== undefined)
+            paired = { account, listeningMs: sample.listeningMs, requests: status.usage.sessionPlayback }
+        }
       } catch {
         // A transient bridge failure must not disturb sign-in or playback.
       } finally {
         if (!disposed) timer = setTimeout(update, USAGE_REFRESH_MS)
       }
     }
-    timer = setTimeout(update, USAGE_REFRESH_MS)
+    paired = undefined
+    untrack(() => void update())
     return () => {
       disposed = true
       clearTimeout(timer)
@@ -257,20 +271,24 @@
               · {Math.round((stats.playingChecks * MS_PER_HOUR) / stats.listeningMs)} checks per playing hour{/if}
             · State checks {stats.checks} · Command checks {stats.confirmations} · Track-end checks {stats.boundaries}
           </p>
-          {#if stats.listeningMs && usage?.sessionPlayback !== undefined}
+          {#if paired && paired.account === session.account}
             <p class="setting-help">
               Playback API requests per listening hour {Math.round(
-                (usage.sessionPlayback * MS_PER_HOUR) / stats.listeningMs,
+                (paired.requests * MS_PER_HOUR) / paired.listeningMs,
               )} including commands and paused checks
             </p>
           {/if}
           <p class="setting-help">
-            Mismatches {stats.mismatches} · Transfers {stats.transfers} · Position corrections {stats.corrections}
+            Confirmed commands {stats.confirmedCommands} · Failed confirmations {stats.failedConfirmations}
+            · Missing reports {stats.missing} · Recoveries {stats.recoveries} · Unavailable devices {stats.unavailable}
+            · Mismatches {stats.mismatches} · Transfers {stats.transfers} · Position corrections {stats.corrections}
             · Time in cooldown {Math.round(cooldown / MS_PER_SECOND)}s
             {#if stats.confirmedCommands}
               · Average confirmation {Math.round(stats.latencyMs / stats.confirmedCommands)}ms{/if}
             {#if stats.ends}
               · Average end delay {Math.round(stats.endDelayMs / stats.ends)}ms{/if}
+            {#if stats.transitions}
+              · Estimated average transition gap {Math.round(stats.gapMs / stats.transitions)}ms ({stats.transitions} transitions){/if}
           </p>
         {:else}
           <p class="setting-help">No playback checks this session.</p>

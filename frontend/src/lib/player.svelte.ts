@@ -272,6 +272,7 @@ function playbackFor(provider: Provider) {
     }
   }
   const adapter = createProviderAdapter({
+    requestId: () => intent,
     trace: provider.trace,
     hidden: () => document.hidden,
     report: (stats) => {
@@ -283,6 +284,8 @@ function playbackFor(provider: Provider) {
     commands: {
       command: (action, value) => bridge().command(action, value),
       playback: () => bridge().playback(),
+      deviceAvailable: async (id) =>
+        state.info.devices ? (await bridge().devices(true)).some((device) => device.id === id) : undefined,
       release: async () => provider.bridge()?.release?.(),
     },
     ready,
@@ -292,6 +295,9 @@ function playbackFor(provider: Provider) {
         ? resolveTrackPlayback(track)
         : undefined,
     observer: {
+      notice(message) {
+        if (controller.active === source && !player.pending) player.transportNotice = message
+      },
       checking(value) {
         if (controller.active === source && !player.pending)
           player.checking = value ? 'Checking ' + state.info.name + ' playback…' : ''
@@ -895,6 +901,7 @@ export async function toggle() {
   if (player.suspended || controller.current?.id !== player.song.id || player.time >= player.duration - 0.2)
     return start(player.index)
   const mine = ++intent
+  player.transportNotice = ''
   player.pending = true
   try {
     await controller.resume()
