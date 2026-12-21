@@ -286,10 +286,12 @@
       else updateQuery('')
     }
   }
+  const QUERY_LIMIT = 500
+  const searchTerm = $derived(query.trim().slice(0, QUERY_LIMIT))
   const searchAccount = $derived(JSON.stringify([session.base, session.username]))
   const catalogRevision = $derived(library.revision)
   $effect(() => {
-    const term = query.trim().slice(0, 500),
+    const term = searchTerm,
       source = library.source
     session.api
     searchAccount
@@ -301,7 +303,7 @@
     return untrack(() => startCatalogSearch(term, source))
   })
   function refreshConnectivity() {
-    if (query.trim()) startCatalogSearch(query.trim(), library.source)
+    if (searchTerm) startCatalogSearch(searchTerm, library.source)
   }
   const DEFAULT_SORT = 'artist'
   const nextDirection = { ascending: 'descending', descending: 'random', random: 'ascending' } as const
@@ -531,7 +533,7 @@
   }))
   const digResults = digWall(() => ({ albums: digging ? view.collections : [], mix }))
   const searchTracks = $derived.by(() => {
-    if (!searching || catalogSearch.query !== query.trim() || catalogSearch.source !== library.source) return []
+    if (!searching || catalogSearch.query !== searchTerm || catalogSearch.source !== library.source) return []
     const results = [...catalogSearch.tracks, ...catalogSearch.providerResults.flatMap((provider) => provider.tracks)]
     return [...new Map(results.map((track) => [track.id, track])).values()]
   })
@@ -574,7 +576,7 @@
   $effect.pre(() => {
     if (
       !searching ||
-      catalogSearch.query !== query.trim() ||
+      catalogSearch.query !== searchTerm ||
       catalogSearch.source !== library.source ||
       view.collections.length
     )
@@ -1132,7 +1134,7 @@
             }
           }}
           placeholder="Search music"
-          maxlength="500"
+          maxlength={QUERY_LIMIT}
           bind:this={searchInput}
           value={query}
           oninput={(event) => updateQuery(event.currentTarget.value)}

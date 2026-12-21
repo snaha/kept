@@ -185,7 +185,7 @@
           : 'Load tracks in Online settings.'}
       </p>
     {/if}
-    {#if result.offered}
+    {#if result.offered && !result.skipped}
       <p class="search-status">
         <button onclick={() => result.requestCatalog()}>Search all of {result.provider.state.info.name}</button>
       </p>
@@ -211,7 +211,7 @@
       )}{/if}
   {/each}
   {#each remote as result (result.provider.source)}
-    {#if result.next !== undefined && !result.error && (kind === 'song' || kind === 'all')}
+    {#if result.next !== undefined && !result.skipped && !result.error && (kind === 'song' || kind === 'all')}
       <button
         class="more"
         disabled={result.loading}

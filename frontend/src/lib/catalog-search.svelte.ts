@@ -75,12 +75,14 @@ function publish() {
 }
 let generation = 0,
   timer: ReturnType<typeof setTimeout> | undefined
-const trackMatches = (track: Track, words: string[]) =>
-  words.every((word) =>
-    normalizeSearch(
-      [track.title, track.artist, track.album, ...(track.origins ?? []).map((origin) => origin.title)].join(' '),
-    ).includes(word),
+// Provider projections are immutable. Rebuild only when the library changes.
+function searchText(track: Track) {
+  return normalizeSearch(
+    [track.title, track.artist, track.album, ...(track.origins ?? []).map((origin) => origin.title)].join(' '),
   )
+}
+const matchesWords = (text: string, words: string[]) => words.every((word) => text.includes(word))
+const trackMatches = (track: Track, words: string[]) => matchesWords(searchText(track), words)
 
 // Query, retry and cancellation belong to one provider. A local scan or another
 // provider's response must never spend this provider's quota again.
@@ -93,7 +95,7 @@ class ProviderSearch {
   skipped = $state('')
   offered = $state(false)
   requestCatalog() {
-    if (this.offered) this.run(catalogSearch.query, searchWords(catalogSearch.query), true)
+    if (this.offered && !this.skipped) this.run(catalogSearch.query, searchWords(catalogSearch.query), true)
   }
   private retryAt = $state(0)
   private limitedAccount = ''
@@ -112,7 +114,9 @@ class ProviderSearch {
     if (remaining > 0) this.cooldown = setTimeout(this.updateDeadline, Math.min(remaining, MAX_TIMER_MS))
     else this.retryAt = 0
   }
+  private lifetime = 0
   dispose() {
+    this.lifetime++
     this.stop()
     clearTimeout(this.cooldown)
     this.retryAt = 0
@@ -128,17 +132,19 @@ class ProviderSearch {
     this.provider = provider
   }
 
+  private searchable = $derived.by(() => this.provider.known.map(searchText))
   known = $derived.by(() => {
     const { state } = this.provider
     if (!state.connected || state.signingOut || !catalogSearch.query || !includes(this.provider.source)) return []
     const words = searchWords(catalogSearch.query)
-    return this.provider.known.filter((track) => trackMatches(track, words))
+    const index = this.searchable
+    return this.provider.known.filter((_, position) => matchesWords(index[position], words))
   })
   tracks = $derived.by(() => {
     if (!this.provider.state.connected || this.provider.state.signingOut) return []
-    const saved = new Set(this.known.map((track) => track.id))
     if (this.account !== this.provider.state.account) return this.known
     if (!this.live.length) return this.known
+    const saved = new Set(this.known.map((track) => track.id))
     // A user-requested live result can carry newer availability than the cached list.
     const live = new Map(this.live.map((track) => [track.id, track]))
     const library = this.known.map((track) => {
@@ -180,24 +186,47 @@ class ProviderSearch {
         : navigator.onLine === false
           ? 'Offline. Showing loaded library tracks.'
           : ''
+    if (key === this.key && navigator.onLine === false) {
+      this.owner++
+      clearTimeout(this.timer)
+      this.loading = false
+      this.skipped = skip
+      return
+    }
+    if (this.skipped && key === this.key) {
+      this.skipped = ''
+      if (state.info.manualSearch) {
+        this.offered = !this.live.length && this.next === undefined
+        return
+      }
+      if (this.live.length || this.next !== undefined) return
+      this.key = ''
+    }
     if (skip) {
       this.stop()
       this.skipped = skip
       return
     }
     if (key === this.key && !retry) return
-    const previous = this.account === state.account ? this.live.filter((track) => trackMatches(track, words)) : []
+    const same = key === this.key
+    const next = same ? this.next : undefined
+    const previous = same
+      ? this.live
+      : this.account === state.account
+        ? this.live.filter((track) => trackMatches(track, words))
+        : []
     this.stop()
     this.live = previous
+    this.next = next
     this.key = key
     this.account = state.account
-    if (state.info.manualSearch && !retry) {
-      this.live = []
-      this.offered = true
-      return
-    }
+    if (state.info.manualSearch && !retry) this.live = []
     if (this.cooling) {
       this.error = LIMITED_SEARCH
+      return
+    }
+    if (state.info.manualSearch && !retry) {
+      this.offered = true
       return
     }
     this.loading = true
@@ -207,21 +236,28 @@ class ProviderSearch {
 
   private async fetchPage(query: string, offset?: number) {
     const { state, bridge, toTrack } = this.provider
+    const lifetime = this.lifetime
+    const account = this.account
     const mine = ++this.owner
     const current = () => mine === this.owner && state.connected && !state.signingOut && state.account === this.account
     this.loading = true
-    this.error = ''
     try {
       const api = bridge()
-      if (!api || !current()) return
+      if (!api || !current() || this.cooling || navigator.onLine === false) return
+      this.error = ''
       const result = await api.search(query, offset)
-      if (!current()) return
       if ('retryAfterMs' in result) {
-        this.retryAt = Date.now() + result.retryAfterMs
+        if (lifetime !== this.lifetime || !state.connected || state.signingOut || account !== state.account) return
+        this.retryAt = Math.max(this.retryAt, Date.now() + result.retryAfterMs)
         this.updateDeadline()
-        this.error = LIMITED_SEARCH
+        if (this.key && (current() || this.loading || this.offered || this.next !== undefined)) {
+          this.error = LIMITED_SEARCH
+          this.offered = false
+        }
         return
       }
+      if (!current()) return
+      this.error = ''
       const page = merge([], result.tracks.map(toTrack))
       this.live = offset === undefined ? reconcile(this.live, page) : merge(this.live, page)
       this.next = result.next
@@ -233,10 +269,11 @@ class ProviderSearch {
   }
 
   more() {
-    if (this.next !== undefined && !this.loading && !this.cooling) void this.fetchPage(catalogSearch.query, this.next)
+    if (!this.skipped && this.next !== undefined && !this.loading && !this.cooling)
+      void this.fetchPage(catalogSearch.query, this.next)
   }
   retry() {
-    if (this.cooling || this.loading) return
+    if (this.cooling || this.loading || this.skipped) return
     if (this.next !== undefined) return this.more()
     this.run(catalogSearch.query, searchWords(catalogSearch.query), true)
   }

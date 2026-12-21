@@ -255,3 +255,48 @@ test('library-first search waits for an explicit catalog request and resets on e
     delete spotify.info.manualSearch
   }
 })
+
+test('explicit search keeps loaded rows and cursor through an offline transition', async () => {
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+  spotify.info.manualSearch = true
+  try {
+    search.mockResolvedValueOnce({ tracks: [FIRST], next: 1 }).mockResolvedValueOnce({ tracks: [SECOND] })
+    startCatalogSearch('moon', 'spotify')
+    const result = catalogSearch.providerResults[0]
+    result.requestCatalog()
+    await vi.waitFor(() => expect(result.next).toBe(1))
+    online.mockReturnValue(false)
+    startCatalogSearch('moon', 'spotify')
+    result.more()
+    expect(result.tracks.map((track) => track.rawId)).toEqual([FIRST.id])
+    online.mockReturnValue(true)
+    startCatalogSearch('moon', 'spotify')
+    expect(search).toHaveBeenCalledOnce()
+    expect(result.next).toBe(1)
+    result.more()
+    await vi.waitFor(() => expect(result.tracks.map((track) => track.rawId)).toEqual([FIRST.id, SECOND.id]))
+    expect(search).toHaveBeenLastCalledWith('moon', 1)
+  } finally {
+    delete spotify.info.manualSearch
+  }
+})
+
+test('a superseded rate limit protects the new query but not a new account', async () => {
+  const first = deferred<{ retryAfterMs: number }>()
+  search.mockReturnValueOnce(first.promise)
+  startCatalogSearch('moon', 'spotify')
+  await settle()
+  startCatalogSearch('moon song', 'spotify')
+  first.resolve({ retryAfterMs: SEARCH_SETTLED_MS * 4 })
+  await settle()
+  const result = catalogSearch.providerResults[0]
+  expect(result.cooling).toBe(true)
+  expect(result.error).toBeTruthy()
+  expect(result.loading).toBe(false)
+  expect(search).toHaveBeenCalledOnce()
+  spotify.account = 'another-fixture'
+  startCatalogSearch('moon song', 'spotify')
+  await settle()
+  expect(result.cooling).toBe(false)
+  expect(search).toHaveBeenCalledTimes(2)
+})
