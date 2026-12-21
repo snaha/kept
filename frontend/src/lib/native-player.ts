@@ -1,0 +1,129 @@
+import type { Child } from 'subsonic-api'
+import type { ControlCommand } from './control-host.svelte'
+import { logout, session } from './api.svelte'
+import { localTrack } from './local-catalog'
+import { player, remote } from './player.svelte'
+
+const UNAUTHORIZED = 401
+const UPDATE_MS = 250
+const PAUSED_MS = 1000
+const TIMEOUT_MS = 5000
+
+type Snapshot = {
+  revision: number
+  queue?: (Child & { entryId: string; missing?: boolean })[]
+  index: number
+  time: number
+  volume: number
+  playing: boolean
+  error: string
+}
+
+function commandBody(command: ControlCommand) {
+  switch (command.name) {
+    case 'play':
+    case 'add':
+      return { name: command.name === 'play' ? 'replace' : 'append', ids: [command.collection.rawId] }
+    case 'displayed': {
+      const ids = command.collections.map((item) => item.rawId)
+      return { name: 'replace', ids: [...ids.slice(command.index), ...ids.slice(0, command.index)] }
+    }
+    case 'queue':
+    case 'tracks':
+    case 'history':
+      return {
+        name: command.name === 'queue' ? 'append' : 'replace',
+        ids: command.tracks.map((item) => item.rawId),
+        index: 'index' in command ? command.index : 0,
+      }
+    case 'order':
+    case 'random':
+      return { name: command.name }
+    default:
+      return command
+  }
+}
+
+// The engine owns playback across browser lifetimes. Serialize reads and writes so
+// a slow snapshot cannot overwrite the acknowledgement of a later command.
+export function startNativePlayer(credentials: string) {
+  const owner = new AbortController()
+  let revision: number | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let requests = Promise.resolve()
+  let pending = 0
+  let pendingVolume: { command: ControlCommand } | undefined
+  let volumesPending = 0
+
+  function schedule(command?: ControlCommand) {
+    clearTimeout(timer)
+    // Keep only the newest unsent slider value, without reordering transport commands.
+    if (command?.name === 'volume') {
+      player.volume = command.value
+      if (pendingVolume) {
+        pendingVolume.command = command
+        return
+      }
+      volumesPending++
+    }
+    const slider = command?.name === 'volume' ? { command } : undefined
+    pendingVolume = slider
+    pending++
+    requests = requests.then(async () => {
+      if (owner.signal.aborted) return
+      if (pendingVolume === slider) pendingVolume = undefined
+      const next = slider?.command ?? command
+      try {
+        const response = await fetch('/player?' + credentials, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.any([owner.signal, AbortSignal.timeout(TIMEOUT_MS)]),
+          body: JSON.stringify({ ...(next ? commandBody(next) : { name: 'state' }), revision }),
+        })
+        if (owner.signal.aborted) return
+        if (response.status === UNAUTHORIZED) {
+          owner.abort()
+          if (remote.send === schedule && session.nativeAudio && session.authQs === credentials) {
+            logout()
+            session.error = 'The player rejected your credentials. Sign in again.'
+          }
+          return
+        }
+        if (!response.ok) throw new Error('Native player unavailable')
+        const state: Snapshot = await response.json()
+        if (owner.signal.aborted) return
+        if (state.queue) {
+          player.queue = state.queue.map((song) => ({
+            ...localTrack(song),
+            queueEntryId: song.entryId,
+            available: !song.missing,
+          }))
+          revision = state.revision
+        }
+        player.index = state.index
+        player.time = state.time
+        player.duration = player.song?.duration ?? 0
+        player.playing = state.playing
+        if (volumesPending === (slider ? 1 : 0)) player.volume = state.volume
+        player.error = state.error
+      } catch {
+        if (!owner.signal.aborted) {
+          player.error = 'Native player disconnected. Reconnecting…'
+          revision = undefined
+        }
+      } finally {
+        if (slider) volumesPending--
+        pending--
+        if (!pending && !owner.signal.aborted)
+          timer = setTimeout(() => schedule(), player.playing ? UPDATE_MS : PAUSED_MS)
+      }
+    })
+  }
+  remote.send = schedule
+  schedule()
+  return () => {
+    owner.abort()
+    clearTimeout(timer)
+    if (remote.send === schedule) delete remote.send
+  }
+}

@@ -1,0 +1,315 @@
+use lofty::{
+    config::ParseOptions,
+    file::{AudioFile, TaggedFileExt},
+    probe::Probe,
+    tag::Accessor,
+};
+use rodio::{Decoder, Source};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+
+#[derive(Default)]
+pub struct Catalog {
+    pub albums: Vec<Value>,
+    pub songs: Vec<Value>,
+    pub files: HashMap<String, PathBuf>,
+    pub covers: HashMap<String, PathBuf>,
+    pub modified: HashMap<String, SystemTime>,
+    pub skipped: usize,
+    pub reused: usize,
+}
+
+fn id(prefix: &str, key: &[u8]) -> String {
+    format!("{prefix}-{:x}", md5::compute(key))
+}
+
+// A protected child (for example lost+found) must not hide readable albums.
+// Missing paths and device errors still invalidate the whole refresh.
+fn child<T>(result: std::io::Result<T>, skipped: &mut usize) -> std::io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            *skipped += 1;
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(unix)]
+fn root_identity(path: &Path) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = path.metadata()?;
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(unix)]
+fn verify_root(path: &Path, original: (u64, u64)) -> crate::store::Result<()> {
+    if root_identity(path)? != original {
+        return Err("Music root changed during scan".into());
+    }
+    Ok(())
+}
+
+impl Catalog {
+    pub fn scan(root: &Path, database: &Path) -> crate::store::Result<Self> {
+        Self::scan_with(root, database, || {})
+    }
+
+    fn scan_with(
+        root: &Path,
+        database: &Path,
+        after_walk: impl FnOnce(),
+    ) -> crate::store::Result<Self> {
+        #[cfg(unix)]
+        let original = root_identity(root)?;
+        let mut cache = crate::store::Cache::begin(database)?;
+        let mut updates = Vec::new();
+        let mut catalog = Self::default();
+        let mut groups = HashMap::new();
+        let mut pending = vec![root.to_owned()];
+        while let Some(dir) = pending.pop() {
+            let mut audio = Vec::new();
+            let mut covers = Vec::new();
+            let entries = if dir == root {
+                fs::read_dir(&dir)?
+            } else if let Some(entries) = child(fs::read_dir(&dir), &mut catalog.skipped)? {
+                entries
+            } else {
+                continue;
+            };
+            for entry in entries {
+                let Some(entry) = child(entry, &mut catalog.skipped)? else {
+                    continue;
+                };
+                let Some(kind) = child(entry.file_type(), &mut catalog.skipped)? else {
+                    continue;
+                };
+                let path = entry.path();
+                if kind.is_dir() {
+                    pending.push(path);
+                    continue;
+                }
+                if !kind.is_file() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if matches!(
+                    name.as_str(),
+                    "cover.jpg"
+                        | "cover.jpeg"
+                        | "folder.jpg"
+                        | "front.jpg"
+                        | "cover.png"
+                        | "folder.png"
+                ) {
+                    covers.push(path)
+                } else if matches!(
+                    path.extension()
+                        .and_then(|x| x.to_str())
+                        .unwrap_or_default()
+                        .to_ascii_lowercase()
+                        .as_str(),
+                    "mp3" | "flac" | "m4a" | "ogg" | "opus" | "wav"
+                ) {
+                    audio.push(path)
+                }
+            }
+            covers.sort();
+            audio.sort();
+            for path in audio {
+                #[cfg(target_arch = "arm")]
+                std::thread::yield_now();
+                let relative = path.strip_prefix(root).expect("walked child");
+                let track_id = id("track", relative.as_os_str().as_encoded_bytes());
+                let Some(metadata) = child(path.metadata(), &mut catalog.skipped)? else {
+                    continue;
+                };
+                let Some(modified) = child(metadata.modified(), &mut catalog.skipped)? else {
+                    continue;
+                };
+                let stamp = format!("{}:{modified:?}", metadata.len());
+                let (record, mut song) = if let Some(row) = cache.lookup(&track_id, &stamp)? {
+                    catalog.reused += 1;
+                    row
+                } else {
+                    let file = Probe::open(&path)
+                        .map(|p| p.options(ParseOptions::new().read_cover_art(false)))
+                        .and_then(|p| p.read())
+                        .ok();
+                    // Some AAC containers play correctly even when Lofty cannot read tags.
+                    let duration = file
+                        .as_ref()
+                        .map(|f| f.properties().duration())
+                        .or_else(|| m4a_duration(&path));
+                    let Some(duration) = duration else {
+                        catalog.skipped += 1;
+                        continue;
+                    };
+                    let tag = file
+                        .as_ref()
+                        .and_then(|f| f.primary_tag().or_else(|| f.first_tag()));
+                    let title = tag
+                        .and_then(|t| t.title())
+                        .unwrap_or_else(|| path.file_stem().unwrap_or_default().to_string_lossy());
+                    let artist = tag.and_then(|t| t.artist()).unwrap_or_default();
+                    let album = tag.and_then(|t| t.album()).unwrap_or_else(|| {
+                        path.parent()
+                            .and_then(Path::file_name)
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                    });
+                    let owner = tag
+                        .and_then(|t| t.get_string(&lofty::tag::ItemKey::AlbumArtist))
+                        .unwrap_or(&artist);
+                    let album_id = id(
+                        "album",
+                        relative.parent().unwrap().as_os_str().as_encoded_bytes(),
+                    );
+                    let album_id = id("record", format!("{album_id}:{album}").as_bytes());
+                    let mut record = json!({
+                        "id": album_id,
+                        "name": album,
+                        "artist": owner,
+                        "songCount": 0
+                    });
+                    if let Some(year) = tag.and_then(|t| t.year()) {
+                        record["year"] = json!(year);
+                    }
+                    if let Some(genre) = tag.and_then(|t| t.genre()) {
+                        record["genre"] = json!(genre);
+                    }
+                    let song = json!({
+                        "id": track_id,
+                        "albumId": album_id,
+                        "title": title,
+                        "artist": artist,
+                        "album": album,
+                        "track": tag.and_then(|t| t.track()).unwrap_or_default(),
+                        "discNumber": tag.and_then(|t| t.disk()).unwrap_or(1),
+                        "duration": duration.as_secs_f64().round() as u64
+                    });
+                    updates.push((track_id.clone(), stamp, record.clone(), song.clone()));
+                    (record, song)
+                };
+                let album_id = song["albumId"]
+                    .as_str()
+                    .ok_or("Invalid cached album")?
+                    .to_owned();
+                let index = *groups.entry(album_id.clone()).or_insert_with(|| {
+                    let mut record = record;
+                    if let Some(cover) = covers.first() {
+                        catalog.covers.insert(album_id.clone(), cover.clone());
+                        record["coverArt"] = json!(album_id);
+                    }
+                    catalog.albums.push(record);
+                    catalog.albums.len() - 1
+                });
+                catalog
+                    .modified
+                    .entry(album_id.clone())
+                    .and_modify(|time| *time = modified.max(*time))
+                    .or_insert(modified);
+                let record = &mut catalog.albums[index];
+                record["songCount"] = json!(record["songCount"].as_u64().unwrap() + 1);
+                if let Some(cover) = record.get("coverArt") {
+                    song["coverArt"] = cover.clone()
+                }
+                catalog.songs.push(song);
+                catalog.files.insert(track_id, path);
+            }
+        }
+        catalog.albums.sort_by_cached_key(|a| {
+            (
+                a["artist"].as_str().unwrap().to_lowercase(),
+                a["name"].as_str().unwrap().to_lowercase(),
+                a["id"].to_string(),
+            )
+        });
+        catalog.songs.sort_by_cached_key(|s| {
+            (
+                s["albumId"].to_string(),
+                s["discNumber"].as_u64(),
+                s["track"].as_u64(),
+                s["title"].to_string(),
+                s["id"].to_string(),
+            )
+        });
+        after_walk();
+        // Unmounting a USB drive can expose an empty directory at the same path.
+        // Check before deleting unseen cache entries or publishing the catalog.
+        #[cfg(unix)]
+        verify_root(root, original)?;
+        cache.save(updates)?;
+        Ok(catalog)
+    }
+}
+
+fn m4a_duration(path: &Path) -> Option<std::time::Duration> {
+    if !path.extension()?.eq_ignore_ascii_case("m4a") {
+        return None;
+    }
+    let mut decoder = Decoder::try_from(fs::File::open(path).ok()?).ok()?;
+    let duration = decoder.total_duration()?;
+    decoder.next()?;
+    Some(duration)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::io::ErrorKind;
+
+    #[test]
+    fn missing_children_invalidate_a_scan() {
+        let mut skipped = 0;
+        let missing = Err::<(), _>(ErrorKind::NotFound.into());
+        assert_eq!(
+            child(missing, &mut skipped).unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
+        assert_eq!(skipped, 0);
+    }
+
+    #[test]
+    fn root_replaced_before_commit_preserves_cached_tags() {
+        let base = std::env::temp_dir().join(format!("kept-root-{}", std::process::id()));
+        fs::create_dir(&base).unwrap();
+        let music = base.join("music");
+        let retired = base.join("retired");
+        fs::create_dir(&music).unwrap();
+        let database = base.join("test.sqlite");
+        let db = rusqlite::Connection::open(&database).unwrap();
+        db.execute_batch(
+            "CREATE TABLE tags(id TEXT PRIMARY KEY,stamp TEXT,album TEXT,song TEXT);
+                          INSERT INTO tags VALUES ('tone','1','{}','{}');",
+        )
+        .unwrap();
+        let count = || {
+            db.query_row("SELECT COUNT(*) FROM tags", [], |row| {
+                row.get::<_, usize>(0)
+            })
+            .unwrap()
+        };
+
+        let result = Catalog::scan_with(&music, &database, || {
+            fs::rename(&music, &retired).unwrap();
+            fs::create_dir(&music).unwrap();
+        });
+        assert!(result.is_err());
+        assert_eq!(count(), 1);
+        // A successful scan of the same empty directory really would prune it.
+        Catalog::scan(&music, &database).unwrap();
+        assert_eq!(count(), 0);
+        drop(db);
+        fs::remove_file(database).unwrap();
+        for path in [music, retired, base] {
+            fs::remove_dir(path).unwrap();
+        }
+    }
+}

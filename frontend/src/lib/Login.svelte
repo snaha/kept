@@ -1,7 +1,8 @@
 <script lang="ts">
   import { login, session } from './api.svelte'
-  let url = $state('http://localhost:4533'),
-    username = $state(''),
+  const appliance = import.meta.env.VITE_KEPT_PI === '1'
+  let url = $state(appliance ? location.origin : 'http://localhost:4533'),
+    username = $state(appliance ? 'admin' : ''),
     password = $state(''),
     error = $state('')
   async function submit(e: SubmitEvent) {
@@ -16,7 +17,7 @@
 </script>
 
 <form onsubmit={submit}>
-  <label>Navidrome URL<input bind:value={url} placeholder="Navidrome URL" /></label>
+  {#if !appliance}<label>Navidrome URL<input bind:value={url} placeholder="Navidrome URL" /></label>{/if}
   <label>Username<input bind:value={username} autocomplete="username" /></label>
   <label>Password<input bind:value={password} type="password" autocomplete="current-password" /></label>
   {#if error || session.error}<p role="alert">{error || session.error}</p>{/if}

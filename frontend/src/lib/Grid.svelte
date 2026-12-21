@@ -676,7 +676,7 @@
   // nearest to the current scroll position first, so a fling meets loaded images instead of a queue.
   const NEAR_VIEWPORTS = 1
   const WARM_PARALLEL = 6
-  const limited = window.desktop?.limitCoverWarming
+  const limited = window.desktop?.limitCoverWarming || import.meta.env.VITE_KEPT_PI === '1'
   const warmLimit = limited ? 1 : WARM_PARALLEL
   const warmingPaused = $derived(limited && player.audioWaiting)
   const centerRow = $derived((scrollTop - filterHeight + viewportHeight / 2) / rowStep)

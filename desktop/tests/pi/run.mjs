@@ -7,6 +7,7 @@ import http from 'node:http'
 import { extname, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { bootstrap } from './fixture.mjs'
+import { nativeSample, startFromWall } from './native.mjs'
 import { probe } from './probe.mjs'
 import { artworkPolicy, startMusicServer, stopMusicServer } from './service-lifecycle.mjs'
 
@@ -28,6 +29,8 @@ const backend = 'http://' + HOST + ':' + BACKEND_PORT
 const web = resolve('test/web')
 const [scenario] = process.argv.slice(2)
 assert.ok(['idle', 'import'].includes(scenario))
+const native = process.env.KEPT_PI_ENGINE === 'native'
+const rust = native || process.env.KEPT_PI_ENGINE === 'rust'
 const importing = scenario === 'import'
 const policy = artworkPolicy('linux', () => 'Raspberry Pi 4 Model B')
 assert.ok(policy.limitCoverWarming)
@@ -73,6 +76,18 @@ async function makeLibrary() {
     await rename('/tmp/' + i + '.jpg', dir + '/cover.jpg')
     track.write(String(i).padStart(suffix.length, '0'), tag + 'Probe'.length, suffix.length, 'ascii')
     await writeFile(dir + '/tone.mp3', track)
+    if (native && i === 1)
+      ffmpeg(
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=330:duration=4',
+        '-metadata',
+        'album=Probe0001',
+        '-metadata',
+        'title=Intro',
+        dir + '/intro.flac',
+      )
   }
 }
 
@@ -104,10 +119,14 @@ async function serve(req, res, complete, fail) {
   if (pathname === '/import' && importing && !scanStarted) {
     await rename('/tmp/incoming', '/tmp/library/incoming')
     const start = performance.now()
-    await api('startScan')
+    const startReply = await api('startScan')
+    // The Rust worker can finish before a second HTTP request. Its start reply
+    // reports the active scan. Keep the existing Navidrome polling gate.
+    let firstStatus = rust ? startReply.scanStatus : undefined
     // Signal the first range check only once the server reports an active scan.
     while (true) {
-      const { scanStatus } = await api('getScanStatus')
+      const scanStatus = firstStatus ?? (await api('getScanStatus')).scanStatus
+      firstStatus = undefined
       if (scanStatus.scanning && !scanStarted) {
         scanStarted = true
         res.end()
@@ -124,7 +143,7 @@ async function serve(req, res, complete, fail) {
     for await (const chunk of req) body += chunk
     res.end()
     complete(JSON.parse(body))
-  } else if (pathname.startsWith('/rest/')) {
+  } else if (pathname.startsWith('/rest/') || pathname === '/player') {
     const duringScan = scanStarted && scanMs === undefined
     const upstream = http.request(
       { hostname: HOST, port: BACKEND_PORT, path: req.url, headers: req.headers, method: req.method },
@@ -152,7 +171,9 @@ async function serve(req, res, complete, fail) {
     req.pipe(upstream)
   } else if (pathname === '/') {
     const page = await readFile(web + '/index.html', 'utf8')
-    const script = '(' + bootstrap.toString() + ')();(' + probe.toString() + ')(' + JSON.stringify(options) + ')'
+    const script = native
+      ? '(' + startFromWall.toString() + ')(' + JSON.stringify(options) + ')'
+      : '(' + bootstrap.toString() + ')();(' + probe.toString() + ')(' + JSON.stringify(options) + ')'
     res.setHeader('content-type', 'text/html')
     res.end(page.replace('<head>', () => '<head><script>' + script + '</script>'))
   } else {
@@ -169,13 +190,16 @@ async function measure() {
   console.log('Preparing synthetic library')
   await makeLibrary()
   await mkdir('/tmp/data')
-  console.log('Starting Navidrome')
-  const child = startMusicServer('/lab/bin/navidrome', {
+  const engine = rust ? 'rust' : 'navidrome'
+  console.log('Starting', engine)
+  const started = performance.now()
+  const child = startMusicServer(rust ? '/lab/test/kept-engine' : '/lab/bin/navidrome', {
     cwd: '/tmp/data',
     stdio: 'ignore',
     env: {
       ...process.env,
       ...policy.env,
+      KEPT_AUDIO: native ? 'test-clock' : 'browser',
       ND_ADDRESS: HOST,
       ND_PORT: String(BACKEND_PORT),
       ND_MUSICFOLDER: '/tmp/library',
@@ -197,11 +221,12 @@ async function measure() {
   let browser
   try {
     while (true) {
-      assert.ok(child.exitCode == undefined && !child.signalCode, 'Navidrome stopped')
+      assert.ok(child.exitCode == undefined && !child.signalCode, 'Music server stopped')
       const status = await api('getScanStatus').catch(() => undefined)
-      if (status?.scanStatus.count === 1 && !status.scanStatus.scanning) break
+      if (status?.scanStatus.count === (native ? 2 : 1) && !status.scanStatus.scanning) break
       await sleep(POLL_MS)
     }
+    const readyMs = Math.round(performance.now() - started)
     server.listen(0, HOST)
     await once(server, 'listening')
     console.log('Starting browser sample')
@@ -222,15 +247,34 @@ async function measure() {
       ],
       { stdio: 'ignore' },
     )
+    if (native) {
+      server.on('request', (req, res) =>
+        serve(
+          req,
+          res,
+          () => {},
+          (error) => {
+            throw error
+          },
+        ),
+      )
+      await nativeSample({ backend, browser, child, options, api, cpu, scenario, readyMs, albums: ALBUMS })
+      return
+    }
     const sample = await new Promise((complete, fail) => {
       server.on('request', (req, res) => serve(req, res, complete, fail).catch(fail))
       browser.once('error', fail)
       browser.once('exit', () => fail(new Error('Chromium exited before reporting')))
     })
     const cpuSeconds = ((await cpu()) - before) / (SECOND * SECOND)
+    const status = await readFile('/proc/' + child.pid + '/status', 'utf8')
+    const peakRssKiB = Number(status.match(/^VmHWM:\s+(\d+)/m)?.[1])
     const { scanStatus } = await api('getScanStatus')
     console.log(
       JSON.stringify({
+        engine,
+        readyMs,
+        peakRssKiB,
         scenario,
         cpuSeconds,
         scanMs,

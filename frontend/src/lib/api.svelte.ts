@@ -15,6 +15,7 @@ export const session = $state<{
   base: string
   authQs: string
   username: string
+  nativeAudio: boolean
   admin: boolean
   error: string
   controlSecret?: string
@@ -23,6 +24,7 @@ export const session = $state<{
   base: '',
   authQs: '',
   username: '',
+  nativeAudio: false,
   admin: false,
   error: '',
 })
@@ -119,6 +121,7 @@ async function signIn(c: Creds, share?: Partial<LanShare>, startup?: AbortSignal
   session.username = c.username
   session.admin = false
   session.controlSecret = c.controlSecret
+  session.nativeAudio = !window.desktop && base === location.origin && 'keptNative' in r && r.keptNative === true
   session.api = api
   const admin = (desktopUser ?? ok(await api.getUser({ username: c.username })).user).adminRole
   if (mine !== loginRevision) return
@@ -135,6 +138,7 @@ export function logout() {
   if (!window.desktop) playbackResolver.clear()
   writePreference('creds', null)
   session.controlSecret = undefined
+  session.nativeAudio = false
   session.api = null
 }
 

@@ -1,0 +1,39 @@
+[package]
+name = "kept-engine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+
+[dependencies]
+rusqlite = "0.37"
+rodio = { version = "0.21", default-features = false, features = ["playback", "symphonia-all"] }
+serde = { version = "1", features = ["derive"] }
+axum = "0.8"
+tokio = { version = "1", features = ["rt", "net", "macros", "sync"] }
+tower-http = { version = "0.6", features = ["fs", "compression-gzip"] }
+tower = { version = "0.5", features = ["util"] }
+lofty = "0.22.4"
+serde_json = "1"
+httpdate = "1"
+md5 = "0.8"
+jpeg-decoder = {version = "0.3", default-features = false}
+jpeg-encoder = "0.6"
+png = "0.18"
+
+[profile.release]
+opt-level = "s"
+strip = true
+codegen-units = 1
+
+[features]
+default = ["bundled-sqlite"]
+bundled-sqlite = ["rusqlite/bundled"]
+
+[profile.pi]
+inherits = "release"
+lto = true
+panic = "abort"
+
+[target.'cfg(all(target_os = "linux", target_arch = "arm"))'.dependencies]
+alsa = "0.9.1"
+libc = "0.2"

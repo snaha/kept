@@ -1,3 +1,4 @@
+import { startNativePlayer } from './native-player'
 import { untrack } from 'svelte'
 import { readShareMode, rememberShareMode, shareMode } from './control-mode.svelte'
 import { coverUrl, session } from './api.svelte'
@@ -169,6 +170,23 @@ export function startControlClient(socket: (url: string) => WebSocket = (url) =>
   }
   const stop = $effect.root(() => {
     $effect(() => {
+      if (session.nativeAudio && session.api) {
+        const credentials = session.authQs
+        const localVolume = untrack(() => player.volume)
+        const stopNative = untrack(() => {
+          disposePlayback()
+          player.visOpen = false
+          resetPlayer()
+          return startNativePlayer(credentials)
+        })
+        return () => {
+          stopNative()
+          untrack(() => {
+            resetPlayer()
+            player.volume = localVolume
+          })
+        }
+      }
       const secret = session.controlSecret
       if (!control.active || !session.api || !secret) return
       const localVolume = untrack(() => player.volume)
