@@ -4,7 +4,7 @@
   import SettingGroup from './setting-group.svelte'
   import SettingRow from './setting-row.svelte'
 
-  const rust = $derived(desktop.status?.capabilities?.nativeAudio ?? desktop.status?.engine === 'rust')
+  const rust = $derived(desktop.status?.engine === 'rust')
   const needsFolder = $derived(!rust && !desktop.status?.musicFolders.length)
   let pending = $state(false)
   let error = $state('')
@@ -31,7 +31,7 @@
     help={needsFolder
       ? 'Add a music folder to try Rust.'
       : 'Switching stops playback and restarts Kept. Both engines read the same folders and keep separate queues.'}
-    details="Rust scans your folders and plays on this Mac. Use Share to listen on a phone or control this Mac. Scan for changes while music plays. Switch to Navidrome for provider plugins or to refresh imported playlists."
+    details="Rust scans your folders and plays on this Mac. Use Share to listen on a phone or control this Mac. Scan for changes while music plays. Plugins work with either engine. Switch to Navidrome to refresh imported playlists."
   >
     {#snippet control()}
       <Button size="sm" disabled={pending || needsFolder} onclick={() => switchEngine()}>

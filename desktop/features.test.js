@@ -423,13 +423,13 @@ test('settings are scoped to declared toggles and collection visibility survives
   }
 })
 
-test('Rust shares Kept catalog and history but isolates Navidrome plugins and provider IDs', async () => {
+test('Rust exposes the same installed provider and plugin management bridges', async () => {
   const exposed = await exposedBy([featureArgument({ rustEngine: true, 'provider-spotify': true })])
   assert.equal(typeof exposed.get('musicHistory').write, 'function')
   assert.equal(typeof exposed.get('musicCatalog').setField, 'function')
   assert.equal(typeof exposed.get('musicJobs').reportPlayback, 'function')
-  assert.equal(exposed.has('musicProviders'), false)
+  assert.deepEqual(Object.keys(exposed.get('musicProviders')), ['spotify'])
   assert.equal(exposed.get('desktop').rustEngine, true)
   assert.equal(typeof exposed.get('desktop').switchEngine, 'function')
-  assert.equal(exposed.get('desktop').plugin, undefined)
+  assert.equal(typeof exposed.get('desktop').plugin, 'function')
 })

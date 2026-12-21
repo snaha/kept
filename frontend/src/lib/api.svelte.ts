@@ -106,7 +106,12 @@ async function signIn(c: Creds, share?: Partial<LanShare>, startup?: AbortSignal
     (window.desktop ? Boolean(startup && window.desktop.rustEngine) : base === location.origin) &&
     'keptNative' in r &&
     r.keptNative === true
-  if (window.desktop?.rustEngine && !nativeAudio) throw new Error('Native playback is unavailable.')
+  if (
+    window.desktop?.rustEngine &&
+    !nativeAudio &&
+    !(window.musicProviders && 'keptShared' in r && r.keptShared === true)
+  )
+    throw new Error('Native playback is unavailable.')
   const desktopUser = startup ? ok(await api.getUser({ username: c.username })).user : undefined
   startup?.throwIfAborted()
   startup = undefined

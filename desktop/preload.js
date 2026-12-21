@@ -54,7 +54,7 @@ contextBridge.exposeInMainWorld('desktop', {
       }
     : undefined,
   switchEngine: (engine) => desktopCall('switch-engine', engine),
-  plugin: rustEngine ? undefined : (action, value) => desktopCall('plugin', action, value),
+  plugin: (action, value) => desktopCall('plugin', action, value),
   lanIp: () => desktopCall('lan-ip'),
   setIcon: (id) => desktopCall('set-icon', id),
   setFrame: (on) => desktopCall('set-frame', on),
@@ -230,7 +230,7 @@ function exposeCatalog() {
   }
 
   const channels = [...features].filter((key) => key.startsWith('provider-'))
-  if (!rustEngine && channels.length)
+  if (channels.length)
     contextBridge.exposeInMainWorld(
       'musicProviders',
       Object.fromEntries(channels.map((channel) => [channel.slice('provider-'.length), providerBridge(channel)])),

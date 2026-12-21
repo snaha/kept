@@ -279,3 +279,22 @@ it('shares Rust audio and control separately without a Navidrome login', async (
   expect(auth).not.toHaveBeenCalled()
   expect(requests).toHaveLength(0)
 })
+
+it('routes Rust control links to the desktop queue when plugins own playback', async () => {
+  const controlSecret = 'fixture-control'
+  vi.stubGlobal('desktop', {
+    status: async () => ({
+      engine: 'rust',
+      capabilities: { nativeAudio: false },
+      url: BASE,
+      username: 'admin',
+      share: { password: PROFILE_PASSWORD, controlSecret, port: WEB_PORT, webPort: WEB_PORT },
+    }),
+    lanIp: async () => '192.0.2.10',
+  })
+  const links = await shareLinks()
+  expect(params(links.library).has('c')).toBe(false)
+  expect(params(links.control!).get('c')).toBe(controlSecret)
+  expect(params(links.control!).get('m')).toBe('control')
+  expect(auth).not.toHaveBeenCalled()
+})

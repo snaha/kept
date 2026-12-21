@@ -327,3 +327,9 @@ artifact paths. Pending native/audio/performance checks stay explicitly pending.
 - During playback edit and lock an album title, rescan, undo and unlock. Check the same queue entry advances throughout, the title updates and returns to its original value, and history records one listen. Compare the saved projections separately from the intentional edit ledger.
 - Exercise shuffle, move the current entry, go back and restart. Check occurrence identity and paused restore. Rust tests cover queue order and the native player component tests cover listening history.
 - On the Pi 1, use a separate data directory and status socket with the service's audio priority. Play from read-only USB while copying over Wi-Fi. Verify the sender changes rate on pause and resume. Compare microphone timing with the source around browser loads, seeks and track changes and check audio recovery counts separately.
+
+### Library plugins with both Mac engines
+
+- The preload tests verify the plugin manager and the enabled provider bridge in Rust mode. The main process tests cover Spotify catalog access with each engine and the separate loopback Rust listener. The sharing tests distinguish desktop Control links from independent Library access and native Rust playback.
+- With a copied profile, sign in once, choose a Spotify device and play a cached album. Switch to a local track and verify that Spotify pauses. Repeat after changing engine. Compare catalog metadata and artwork and check that device selection survives. Check fresh inventory separately when provider quotas allow.
+- Test Control and Library at phone size with a plugin enabled. Verify local media range reads, rejection of host credentials on the shared listener, and independent playback. Disable the last plugin and restart to check the native queue. Compare the ARMv6 executable and compressed frontend size separately.

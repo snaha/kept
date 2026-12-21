@@ -74,7 +74,14 @@ export async function shareLinks(signal?: AbortSignal) {
   serverUrl(frontend)
   serverUrl(server)
   if (status?.engine === 'rust' && d) {
-    const link = (u: string, p: string) => frontend + '#' + new URLSearchParams({ u, p, s: server })
+    const link = (u: string, p: string) => {
+      const params = new URLSearchParams({ u, p, s: server })
+      if (u === 'remote' && status.capabilities?.nativeAudio === false) {
+        params.set('m', 'control')
+        params.set('c', p)
+      }
+      return frontend + '#' + params
+    }
     return {
       library: link('listen', d.password),
       control: d.controlSecret ? link('remote', d.controlSecret) : undefined,

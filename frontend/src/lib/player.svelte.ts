@@ -177,7 +177,11 @@ function remember(index: number) {
 }
 
 const streamOf = (ref: PlaybackRef | undefined) =>
-  ref?.kind === 'navidrome-stream' ? streamUrl(ref.songId) : undefined
+  ref?.kind === 'native-asset'
+    ? streamUrl(ref.assetId)
+    : ref?.kind === 'navidrome-stream'
+      ? streamUrl(ref.songId)
+      : undefined
 function clearWarm() {
   if (!warmAudio) return
   warmAudio.removeAttribute('src')

@@ -38,12 +38,20 @@ file locations. The scanner passes its inventory over a private pipe. File paths
 In Rust mode, use **Settings → Library → Scan for changes** after adding or removing files.
 Folder changes and scans update the library during playback. An incomplete scan keeps existing
 entries. Reconnect a missing drive and scan again. Edit, lock and undo metadata in Kept.
-The Mac player has its own queue and restores it paused.
+Without enabled library plugins, Rust owns the Mac queue and restores it paused.
+
+Install or enable a library plugin in **Settings → Plugins**, restart Kept and connect
+in **Settings → Online**. Both engines use the same profile's plugins and accounts.
+With a plugin enabled, Kept's desktop player owns the mixed queue. Rust still indexes
+and streams local files. Spotify plays on the selected Spotify device. Disabling all
+library plugins and restarting returns Rust to its separate native queue. Phone Control
+follows the desktop player, while Library streams local music independently. The
+standalone Pi player runs without the desktop plugin host.
 
 Switching from Navidrome imports nonempty playlists when every song can be matched.
 Repeated songs keep their positions. Kept retains the last complete copy if a playlist
 disappears or becomes incomplete. Imports are one-way. Use Navidrome for playlist
-management and plugins.
+management.
 
 Open **Share** and scan **Control** to drive this Mac's player or **Library** for independent
 playback on a phone. Keep Kept running. The Rust host account is restricted to loopback.

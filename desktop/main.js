@@ -178,7 +178,9 @@ try {
 }
 const rust = rustAvailable && config?.engine === 'rust'
 trialFeatures.rustEngine = rust
-if (!rust) for (const id of adapters.keys()) trialFeatures[`provider-${id}`] = true
+// A provider can play on another device. Keep one queue owner for local and provider tracks.
+const nativeAudio = rust && !adapters.size
+for (const id of adapters.keys()) trialFeatures[`provider-${id}`] = true
 app.on('second-instance', () => {
   const win = BrowserWindow.getAllWindows().find((window) => window.isVisible())
   if (win?.isMinimized()) win.restore()
@@ -243,6 +245,40 @@ const HTTP_OK = 200
 const HTTP_BAD_REQUEST = 400
 const HTTP_NOT_FOUND = 404
 const HTTP_SERVER_ERROR = 500
+// Keep the authenticated Rust phone listener private behind the desktop control relay.
+// Forward only media reads, never the loopback host API or arbitrary request headers.
+const HTTP_BAD_GATEWAY = 502
+function createRustFrontend(port) {
+  return http.createServer((req, res) => {
+    if (!req.url?.startsWith('/') || !['GET', 'HEAD'].includes(req.method)) {
+      res.writeHead(HTTP_BAD_REQUEST)
+      res.end()
+      return
+    }
+    const upstream = http.request(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: req.url,
+        method: req.method,
+        headers: req.headers.range ? { range: req.headers.range } : {},
+      },
+      (reply) => {
+        res.writeHead(reply.statusCode, reply.headers)
+        reply.on('error', () => res.destroy())
+        reply.pipe(res)
+      },
+    )
+    res.on('close', () => upstream.destroy())
+    upstream.on('error', () => {
+      if (res.headersSent) return res.destroy()
+      res.writeHead(HTTP_BAD_GATEWAY)
+      res.end()
+    })
+    upstream.end()
+  })
+}
+
 function createFrontend() {
   return http.createServer((req, res) => {
     // The read-only catalog for phones: the page's own origin, authenticated per device.
@@ -376,7 +412,7 @@ let sharedCovers = {}
 const desktopStatus = () => ({
   capabilities: {
     sharedCatalog: rust ? sharedCatalog : true,
-    nativeAudio: rust,
+    nativeAudio,
     editLibrary: true,
     lanShare: true,
     playlists: true,
@@ -771,7 +807,7 @@ app
             return { error: error.message }
           }
         })
-      for (const [id, load] of rust ? [] : adapters) {
+      for (const [id, load] of adapters) {
         const channel = `provider-${id}`
         const provider = startAdapter(id, load, {
           directory: providerDirectory(profile.directory, id),
@@ -1194,18 +1230,20 @@ app
             if (missing > 0)
               startupWarning = missing + ' tracks could not be verified. Reconnect your drive and scan again.'
           }
+          const phonePort = rust && !nativeAudio ? await freePort() : st.webPort
           const child = startMusicServer(rust ? rustBin : navidromeBin, {
             stdio: snapshot ? ['pipe', 'pipe', 'inherit'] : 'inherit',
             env: rust
               ? {
                   ...process.env,
                   KEPT_WEB: dist,
-                  KEPT_WEB_PORT: String(st.webPort),
+                  KEPT_WEB_PORT: String(phonePort),
+                  KEPT_LOOPBACK_ONLY: nativeAudio ? process.env.KEPT_LOOPBACK_ONLY : '1',
                   KEPT_LISTEN_KEY: st.sharePassword,
                   KEPT_CONTROL_KEY: st.controlSecret,
                   KEPT_CATALOG_STDIN: snapshot ? '1' : undefined,
                   KEPT_DESKTOP_FOLDERS: JSON.stringify(folders.filter((folder) => existsSync(folder))),
-                  KEPT_AUDIO: 'native',
+                  KEPT_AUDIO: nativeAudio ? 'native' : 'browser',
                   ND_PORT: String(st.port),
                   ND_DATAFOLDER: dataDir,
                   ND_DEVAUTOCREATEADMINPASSWORD: st.password,
@@ -1257,8 +1295,8 @@ app
           })
           await waitFor(`${local}/rest/ping`, child)
           musicDatabase = new MusicDatabase(path.join(profile.directory, 'music.sqlite'))
-          if (!rust) {
-            frontendServer = createFrontend()
+          if (!nativeAudio) {
+            frontendServer = rust ? createRustFrontend(phonePort) : createFrontend()
             control = attachControl(frontendServer, { controlSecret: st.controlSecret, hostPassword: st.password })
             await listenFrontend(
               frontendServer,
@@ -1266,7 +1304,7 @@ app
               process.env.KEPT_LOOPBACK_ONLY === '1' ? '127.0.0.1' : '0.0.0.0',
             )
 
-            if (folders.length) startCatalog(music, folders)
+            if (!rust && folders.length) startCatalog(music, folders)
           }
           phase = 'ready'
           if (rust) delete config.scanRust

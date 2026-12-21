@@ -645,3 +645,30 @@ test('playlist imports preserve duplicates and the last complete copy across ref
   entry = [{ id: 'unknown' }]
   assert.deepEqual(await collectPlaylists(albums, connection, original, read), original)
 })
+
+test('Rust with Spotify starts one shared player and keeps its phone backend private', async (t) => {
+  const { state, dispose } = await mainHarness({
+    platform: 'darwin',
+    engine: 'rust',
+    setupComplete: true,
+    spotifyClientId: 'a'.repeat(SPOTIFY_CLIENT_ID_LENGTH),
+  })
+  t.after(dispose)
+  state.finishMigration()
+  state.snapshot = { albums: [], locations: [] }
+  state.spotifyConfig.resolve()
+  const { value, error } = await state.invoke('start')
+  assert.equal(error, undefined)
+  assert.equal(value.engine, 'rust')
+  assert.equal(value.capabilities.nativeAudio, false)
+  assert.equal(state.children.length, 1)
+  const [child] = state.children
+  assert.equal(path.basename(child.file), 'kept-engine')
+  assert.equal(child.options.env.KEPT_AUDIO, 'browser')
+  assert.equal(child.options.env.KEPT_LOOPBACK_ONLY, '1')
+  assert.notEqual(Number(child.options.env.KEPT_WEB_PORT), value.share.webPort)
+  const page = await state.handlers.get('provider-spotify:library')(state.event(), { kind: 'albums', offset: 0 })
+  assert.deepEqual(page.value.collections, [])
+  const response = await fetch(`http://127.0.0.1:${value.share.webPort}/player`, { method: 'POST' })
+  assert.equal(response.status, HTTP_BAD_REQUEST)
+})
