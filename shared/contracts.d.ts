@@ -9,6 +9,7 @@ export type ListeningContext = {
 }
 export type HistoryEntry = { id: string; context: ListeningContext; index: number; cursor: number; playedAt: number }
 export type DesktopProfile = { name: string; label: string; directory: string; existing: boolean; portable: boolean }
+export const DEFAULT_APP_ICON: 'stamp'
 export const APP_ICONS: Readonly<Record<string, string>>
 export function appIconPath(id: string): string
 export function isAppIcon(id: unknown): id is string
