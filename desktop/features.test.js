@@ -277,8 +277,8 @@ test('plugin cache policy and conditional library responses cross the bridge exp
       async () => ({
         manifest: { apiVersion: 2, id: 'sample', name: 'Sample' },
         createAdapter: () => ({
-          capabilities: { cache },
-          status: () => ({ connected: true }),
+          capabilities: { cache, manualSearch: true },
+          status: () => ({ connected: true, usage: { search: 2, inventory: -1, unknown: 'ignored' } }),
           connect() {},
           disconnect() {},
           command() {},
@@ -298,7 +298,12 @@ test('plugin cache policy and conditional library responses cross the bridge exp
   const host = start(policy)
   try {
     const service = await host.ready
-    assert.deepEqual((await host.operations.status(service)).info.cache, policy)
+    const status = await host.operations.status(service)
+    assert.deepEqual(status.info.cache, policy)
+    assert.equal(status.info.manualSearch, true)
+    assert.equal(status.usage.search, 2)
+    assert.equal(status.usage.inventory, 0)
+    assert.equal(status.usage.unknown, undefined)
     const request = { kind: 'playlists', offset: 0 }
     const page = await host.operations.library(service, request)
     assert.equal(page.collections[0].revision, 'v1')

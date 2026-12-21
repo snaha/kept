@@ -36,6 +36,7 @@
   const remote = $derived(
     catalogSearch.providerResults.filter(
       (result) =>
+        result.offered ||
         result.loading ||
         result.tracks.length ||
         result.error ||
@@ -174,13 +175,18 @@
     </p>
   {/each}
   {#each remote as result (result.provider.source)}
-    {#if result.provider.coverage.total > result.provider.coverage.loaded && !inline}
+    {#if result.provider.coverage.total > result.provider.coverage.loaded && (!inline || result.offered)}
       <p class="search-status">
         {result.provider.state.info.name} library · {result.provider.coverage.loaded} of {result.provider.coverage
           .total} collections loaded.
         {result.provider.state.info.cache?.indexIntervalMs
           ? result.provider.state.indexStatus
           : 'Load tracks in Online settings.'}
+      </p>
+    {/if}
+    {#if result.offered}
+      <p class="search-status">
+        <button onclick={() => result.requestCatalog()}>Search all of {result.provider.state.info.name}</button>
       </p>
     {/if}
     {#if result.skipped}
@@ -217,7 +223,7 @@
       </button>
     {/if}
   {/each}
-  {#if !count && !searching && !Object.keys(catalogSearch.errors).length && !remote.some((result) => result.error || result.skipped || result.next !== undefined)}
+  {#if !count && !searching && !Object.keys(catalogSearch.errors).length && !remote.some((result) => result.offered || result.error || result.skipped || result.next !== undefined)}
     <div class="notice">
       {#if kind !== 'all'}
         <p>
@@ -457,7 +463,8 @@
   }
   .clear,
   .more,
-  .notice button {
+  .notice button,
+  .search-status button {
     min-height: 40px;
     padding: 8px 12px;
     border: 1px solid var(--ui-border);

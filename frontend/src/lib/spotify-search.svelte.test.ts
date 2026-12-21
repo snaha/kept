@@ -232,3 +232,26 @@ test('a provider cooldown survives edits and enables retry when its deadline exp
   await vi.waitFor(() => expect(search).toHaveBeenLastCalledWith('moon song', undefined))
   await expect.element(results.getByRole('alert')).not.toBeInTheDocument()
 })
+
+test('library-first search waits for an explicit catalog request and resets on edits', async () => {
+  spotify.info.manualSearch = true
+  try {
+    startCatalogSearch('moon', 'spotify')
+    const results = renderSearch()
+    const action = results.getByRole('button', { name: 'Search all of Spotify' })
+    await expect.element(action).toBeVisible()
+    await settle()
+    expect(search).not.toHaveBeenCalled()
+    await action.click()
+    await vi.waitFor(() => expect(catalogSearch.providerCount).toBe(2))
+    startCatalogSearch('moon', 'spotify')
+    expect(search).toHaveBeenCalledOnce()
+    startCatalogSearch('moon dance', 'spotify')
+    await expect.element(action).toBeVisible()
+    expect(catalogSearch.providerCount).toBe(0)
+    await settle()
+    expect(search).toHaveBeenCalledOnce()
+  } finally {
+    delete spotify.info.manualSearch
+  }
+})

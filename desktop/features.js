@@ -131,6 +131,10 @@ function cachePolicy(policy) {
     'sessionTracksMs',
     'maxSyncIntervalMs',
     'syncIntervalMs',
+    'albumSyncMs',
+    'savedSyncMs',
+    'fastIndexMs',
+    'playlistPageSize',
     'maxSyncPages',
     'indexIntervalMs',
   ]) {
@@ -167,6 +171,27 @@ export function startAdapter(id, load, context) {
       error ||= 'Invalid plugin settings. Update the plugin to restore its controls.'
     }
     return {
+      ...(value.usage
+        ? {
+            usage: Object.fromEntries(
+              [
+                'inventory',
+                'tracks',
+                'saved',
+                'search',
+                'playback',
+                'devices',
+                'other',
+                'reused',
+                'shared',
+                'limited',
+              ].map((key) => [
+                key,
+                Number.isSafeInteger(value.usage[key]) && value.usage[key] >= 0 ? value.usage[key] : 0,
+              ]),
+            ),
+          }
+        : {}),
       settings,
       connected: value.connected === true,
       account: text(value.account),
@@ -213,6 +238,7 @@ export function startAdapter(id, load, context) {
         name: manifest.name,
         devices: !!provider.devices && !!provider.selectDevice,
         search: !!provider.search,
+        ...(provider.capabilities?.manualSearch === true ? { manualSearch: true } : {}),
         ...(Number.isSafeInteger(provider.capabilities?.queryLimit) && provider.capabilities.queryLimit > 0
           ? { queryLimit: provider.capabilities.queryLimit }
           : {}),
@@ -267,9 +293,14 @@ export function startAdapter(id, load, context) {
     },
     library: async (provider, request) => {
       const { kind, offset } = request
-      if (!['albums', 'playlists', 'album', 'playlist'].includes(kind) || !Number.isSafeInteger(offset) || offset < 0)
+      if (
+        !['albums', 'playlists', 'saved', 'album', 'playlist'].includes(kind) ||
+        !Number.isSafeInteger(offset) ||
+        offset < 0
+      )
         throw new Error('Invalid library request')
-      if (!info[kind.endsWith('s') ? kind : kind + 's']) throw new Error('Unsupported collection type')
+      if (kind === 'saved' ? !info.cache?.savedSyncMs : !info[kind.endsWith('s') ? kind : kind + 's'])
+        throw new Error('Unsupported collection type')
       let page
       try {
         page = await provider.library(request)
@@ -284,12 +315,14 @@ export function startAdapter(id, load, context) {
       const next = page.next
       if (next !== undefined && (!Number.isSafeInteger(next) || next <= offset))
         throw new Error('Invalid next library offset')
-      if (kind === 'albums' || kind === 'playlists') {
+      if (kind === 'albums' || kind === 'playlists' || kind === 'saved') {
         if (page.unchanged === true) {
           if (!text(request.validator)) throw new Error('Missing library validator')
           return { unchanged: true }
         }
-        const collections = page.collections.map((row) => collection(source, kind.slice(0, -1), row))
+        const collections = page.collections.map((row) =>
+          collection(source, kind === 'saved' ? 'playlist' : kind.slice(0, -1), row),
+        )
         // Keep complete track lists out of the collection snapshot and its longer retention policy.
         const included = page.collections.flatMap((row, i) =>
           Array.isArray(row.tracks) && row.tracks.length

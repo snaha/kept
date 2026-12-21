@@ -18,6 +18,36 @@
     refresh,
     search,
   } = untrack(() => provider)
+  const USAGE_REFRESH_MS = 2_000
+  const usage = $derived(session.usage)
+  const total = $derived(
+    usage
+      ? usage.inventory + usage.tracks + usage.saved + usage.search + usage.playback + usage.devices + usage.other
+      : 0,
+  )
+  const timestamp = (time: number) =>
+    new Date(time).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })
+  $effect(() => {
+    const account = session.account
+    if (!session.connected || !untrack(() => session.usage)) return
+    let disposed = false
+    let timer: ReturnType<typeof setTimeout>
+    const update = async () => {
+      try {
+        const status = await bridge()?.status()
+        if (!disposed && status?.connected && status.account === account && status.usage) session.usage = status.usage
+      } catch {
+        // A transient bridge failure must not disturb sign-in or playback.
+      } finally {
+        if (!disposed) timer = setTimeout(update, USAGE_REFRESH_MS)
+      }
+    }
+    timer = setTimeout(update, USAGE_REFRESH_MS)
+    return () => {
+      disposed = true
+      clearTimeout(timer)
+    }
+  })
   const name = $derived(session.info.name)
   const legacy = $derived(provider.source === 'spotify')
   let clientIdOverride = $state<string>(),
@@ -140,6 +170,28 @@
               </Button>
             {/if}
           {/snippet}
+        </SettingRow>
+      {/if}
+      {#if usage}
+        <SettingRow
+          label="API usage today"
+          state={total + (total === 1 ? ' request' : ' requests')}
+          help="Local counts for this installation. Spotify does not report remaining quota."
+        >
+          <details class="setting-more">
+            <summary>Request breakdown</summary>
+            <p class="setting-help">
+              Library discovery {usage.inventory} · Track pages {usage.tracks} · Saved songs {usage.saved} · Search {usage.search}
+            </p>
+            <p class="setting-help">
+              Playback {usage.playback} · Devices {usage.devices} · Other {usage.other} · Rate or quota responses {usage.limited}
+            </p>
+            <p class="setting-help">
+              Plugin cache hits {usage.reused} · Shared requests {usage.shared} · Library cache hits this session {session.cacheHits}
+            </p>
+            {#if session.lastSync}<p class="setting-help">Last successful check {timestamp(session.lastSync)}</p>{/if}
+            {#if session.nextSync}<p class="setting-help">Next library check {timestamp(session.nextSync)}</p>{/if}
+          </details>
         </SettingRow>
       {/if}
       {#if session.info.devices}

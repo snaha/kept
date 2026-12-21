@@ -91,6 +91,10 @@ class ProviderSearch {
   loading = $state(false)
   error = $state('')
   skipped = $state('')
+  offered = $state(false)
+  requestCatalog() {
+    if (this.offered) this.run(catalogSearch.query, searchWords(catalogSearch.query), true)
+  }
   private retryAt = $state(0)
   private limitedAccount = ''
   get cooling() {
@@ -144,6 +148,7 @@ class ProviderSearch {
     this.loading = false
     this.error = ''
     this.skipped = ''
+    this.offered = false
     this.live = []
     this.next = undefined
   }
@@ -179,12 +184,18 @@ class ProviderSearch {
     this.live = previous
     this.key = key
     this.account = state.account
+    if (state.info.manualSearch && !retry) {
+      this.live = []
+      this.offered = true
+      return
+    }
     if (this.cooling) {
       this.error = LIMITED_SEARCH
       return
     }
     this.loading = true
-    this.timer = setTimeout(() => void this.fetchPage(query), SEARCH_DELAY_MS)
+    if (state.info.manualSearch) void this.fetchPage(query)
+    else this.timer = setTimeout(() => void this.fetchPage(query), SEARCH_DELAY_MS)
   }
 
   private async fetchPage(query: string, offset?: number) {
@@ -455,6 +466,7 @@ export function captureCatalogSearch() {
       account: result.provider.state.account,
       live: result.live,
       next: result.next,
+      offered: result.offered || (result.loading && !!result.provider.state.info.manualSearch),
       key: result.loading ? '' : result.key,
       error: result.error,
     })),
@@ -479,6 +491,7 @@ export function restoreCatalogSearch(saved: ReturnType<typeof captureCatalogSear
     const snapshot = saved.providers[index]
     const { state } = result.provider
     if (state.connected && state.account === snapshot.account) {
+      result.offered = snapshot.offered
       result.live = snapshot.live
       result.next = snapshot.next
       result.key = snapshot.key

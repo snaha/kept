@@ -1,10 +1,11 @@
 import { libraryIndex } from './library-index'
 import { forgetCollections, providerCache, purgeExpired, type CachedList, type Listing } from './provider-cache'
-import type { Capabilities, PluginSetting, Song, SearchPage } from '../../../plugins/library-plugin'
+import type { ApiUsage, Capabilities, PluginSetting, Song, SearchPage } from '../../../plugins/library-plugin'
 import type { Collection, ProviderSource, Source, Track } from './music'
 import type { PlaybackEvent, ProviderCommands } from './provider-adapter'
 
 export type ProviderStatus = {
+  usage?: ApiUsage
   settings?: PluginSetting[]
   info?: ProviderInfo
   connected: boolean
@@ -28,14 +29,18 @@ export type ProviderBridge = ProviderCommands & {
   onChange(callback: (status: ProviderStatus) => void): () => void
 }
 
+type Inventory = 'albums' | 'playlists' | 'saved'
 type LibraryRequest = {
+  revision?: string
   background?: boolean
   validator?: string
-  kind: 'albums' | 'playlists' | 'album' | 'playlist'
+  kind: Inventory | 'album' | 'playlist'
   id?: string
   offset: number
 }
 type ProviderInfo = Capabilities & { name: string; devices: boolean; search: boolean; open: boolean }
+const RECENT_MS = 86_400_000
+const LARGE_LIST_PRIORITY = 3
 const MAX_SYNC_PAGES = 10
 const MIN_SYNC_MS = 60_000
 const MAX_TIMER_MS = 2_147_483_647
@@ -85,6 +90,10 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     error: '',
     tracing: false,
     timeline: [] as string[],
+    usage: undefined as ApiUsage | undefined,
+    cacheHits: 0,
+    lastSync: 0,
+    nextSync: 0,
     settings: [] as PluginSetting[],
     refreshing: false,
     indexing: false,
@@ -109,7 +118,10 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
   }
   const PLAYBACK_GRACE_MS = 5_000
   let busyUntil = 0
+  let playing = false
   function trace(event: PlaybackEvent, generation: number) {
+    if (event === 'play' || event === 'resume' || event === 'confirmed') playing = true
+    if (['stopped', 'transfer', 'pause', 'ended', 'error'].includes(event)) playing = false
     if (['play', 'pause', 'resume', 'seek', 'transfer', 'retry'].includes(event))
       busyUntil = Date.now() + PLAYBACK_GRACE_MS
     if (!state.tracing) return
@@ -150,10 +162,13 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
       const until = Date.now() + Math.max(CHECK_OWNER_MS, page.retryAfterMs)
       if (page.quota || !wait || until > deadline) {
         const when = new Date(until).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' })
-        const action = request.kind === 'albums' || request.kind === 'playlists' ? 'library refresh' : 'track loading'
+        const action =
+          request.kind === 'albums' || request.kind === 'playlists' || request.kind === 'saved'
+            ? 'library refresh'
+            : 'track loading'
         const issue = page.quota ? 'quota reached for' : 'is rate-limiting'
         const message = `${state.info.name} ${issue} ${action}. Retry after ${when}.`
-        if (request.kind === 'albums' || request.kind === 'playlists')
+        if (request.kind === 'albums' || request.kind === 'playlists' || request.kind === 'saved')
           listingLimits.set(request.kind, { until, message })
         throw new Error(message)
       }
@@ -252,17 +267,32 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
 
   const listingLimits = new Map<string, { until: number; message: string }>()
   let syncDelay = 0
+  function inventories(): Inventory[] {
+    const kinds: Inventory[] = []
+    if (state.info.albums !== false) kinds.push('albums')
+    if (state.info.playlists !== false) {
+      if (state.info.cache?.savedSyncMs) kinds.push('saved')
+      kinds.push('playlists')
+    }
+    return kinds
+  }
   function schedule() {
     clearTimeout(timer)
     const interval = state.info.cache?.syncIntervalMs
     if (!interval || removed || !state.connected) return
     const waits = [...listingLimits.values()].map((limit) => limit.until - Date.now()).filter((wait) => wait > 0)
-    const delay = Math.min(syncDelay || interval, ...waits)
+    const now = Date.now()
+    const due = inventories()
+      .map((kind) => listing[kind + '/0']?.due ?? 0)
+      .filter((time) => time > now)
+      .map((time) => time - now)
+    const delay = Math.min(syncDelay || interval, ...waits, ...due)
+    state.nextSync = now + Math.max(MIN_SYNC_MS, delay, busyUntil - now)
     timer = setTimeout(
       function scheduleAfterPlayback() {
         if (busyUntil > Date.now()) timer = setTimeout(scheduleAfterPlayback, busyUntil - Date.now())
         else if (navigator.onLine === false || (document.hidden && !background) || state.signingOut) schedule()
-        else void refresh()
+        else void refresh(false, true)
       },
       Math.min(MAX_TIMER_MS, Math.max(MIN_SYNC_MS, delay, busyUntil - Date.now())),
     )
@@ -323,6 +353,9 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     presented = []
     listingLimits.clear()
     syncDelay = 0
+    playing = false
+    busyUntil = 0
+    state.cacheHits = state.lastSync = state.nextSync = 0
     expired.clear()
     changedLists.clear()
     index.clear()
@@ -338,7 +371,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     publish?.([])
   }
 
-  async function refresh(restore = false) {
+  async function refresh(restore = false, automatic = false) {
     const bridge = bridgeFor()
     if (!bridge?.library || !state.connected || state.signingOut || removed) return
     clearTimeout(timer)
@@ -350,6 +383,10 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     const incoming: Listing = {}
     const included = new Map<string, Song[]>()
     let publishedSize = -1
+    const initial = !presented.length
+    const policy = state.info.cache
+    const separate = !!policy?.fastIndexMs
+    const savedIds = new Set<string>()
     try {
       if (restore && cache) {
         const saved = await bounded(cache.restore())
@@ -365,8 +402,41 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
       }
       const failed = new Set<string>()
       let changed = false
-      for (const kind of ['albums', 'playlists'] as const) {
-        if (state.info[kind] === false) continue
+      let fetchedAny = false
+      for (const kind of inventories()) {
+        const keys = Object.keys(listing).filter((key) => key.startsWith(kind + '/'))
+        const prior = listing[kind + '/0']
+        const previousIds = new Set(items.keys())
+        const retain = () => {
+          for (const key of keys) {
+            const page = listing[key]
+            if (page.expires && page.expires <= Date.now()) continue
+            const collections =
+              kind === 'playlists' && savedIds.size
+                ? page.collections.filter((tile) => !savedIds.has(tile.id))
+                : page.collections
+            incoming[key] = { ...page, collections }
+            for (const tile of collections) {
+              items.set(tile.id, index.get(tile.id) ?? tile)
+              if (kind === 'saved') savedIds.add(tile.id)
+            }
+          }
+        }
+        if (
+          separate &&
+          (restore || automatic) &&
+          prior?.checked &&
+          prior.checked <= Date.now() &&
+          prior.due &&
+          prior.due > Date.now() &&
+          keys.every((key) => (listing[key].expires ?? Infinity) > Date.now())
+        ) {
+          retain()
+          state.cacheHits++
+          continue
+        }
+        fetchedAny = true
+        let kindChanged = false
         try {
           const limit = listingLimits.get(kind)
           if (limit && limit.until > Date.now()) throw new Error(limit.message)
@@ -397,19 +467,48 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
                 : result
             for (const list of page.included ?? []) included.set(list.id, list.songs)
             for (const tile of result.collections) {
+              if (kind === 'saved') savedIds.add(tile.id)
+              if (kind === 'playlists' && savedIds.has(tile.id)) continue
               const old = index.get(tile.id)
               if (old && (old === tile || JSON.stringify(old) === JSON.stringify(tile))) items.set(tile.id, old)
               else {
                 items.set(tile.id, tile)
-                changed = true
+                kindChanged = changed = true
               }
             }
-            if (!presented.length && items.size) {
+            if ((separate ? initial && !index.size : !presented.length) && items.size && items.size !== publishedSize) {
               publishedSize = items.size
               publishVisible([...items.values()])
             }
+            // Only publish complete bundled songs for already visible versions.
+            // No playlist inventory or network wait is needed for saved albums.
+            if (separate && background && cache && !state.indexPaused) {
+              for (const bundle of page.included ?? []) {
+                const tile = items.get(bundle.id)
+                if (!tile?.revision || !tile.available || loaded(tile) || !visibleTiles.includes(tile)) continue
+                await cache.save(tile, bundle.songs, fetched)
+                if (mine !== refreshGeneration) return
+                included.delete(bundle.id)
+                if (state.indexPaused) break
+              }
+            }
             if (result.next === undefined) break
             offset = result.next
+          }
+          if (separate) {
+            const first = incoming[kind + '/0']
+            const checked = Date.now()
+            const base = policy?.syncIntervalMs ?? MIN_SYNC_MS
+            const priorDelay = prior?.due && prior.checked ? prior.due - prior.checked : 0
+            const playlistDelay =
+              kindChanged ||
+              !priorDelay ||
+              items.size - previousIds.size !== keys.reduce((n, key) => n + listing[key].collections.length, 0)
+                ? base
+                : Math.min(policy?.maxSyncIntervalMs ?? base, priorDelay * 2)
+            const delay =
+              kind === 'albums' ? policy?.albumSyncMs : kind === 'saved' ? policy?.savedSyncMs : playlistDelay
+            incoming[kind + '/0'] = { ...first, checked, due: checked + (delay ?? base) }
           }
         } catch (error) {
           if (mine !== refreshGeneration) return
@@ -419,18 +518,21 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
           // Commit only complete inventories. A blocked endpoint cannot
           // invalidate another kind or renew the age of stale pages.
           for (const key of Object.keys(incoming)) if (key.startsWith(kind + '/')) delete incoming[key]
-          for (const [id, tile] of items)
-            if (tile.kind + 's' === kind) {
+          for (const id of items.keys())
+            if (!previousIds.has(id)) {
               items.delete(id)
               included.delete(id)
             }
-          for (const [key, page] of Object.entries(listing)) {
-            if (!key.startsWith(kind + '/') || (page.expires && page.expires <= Date.now())) continue
-            incoming[key] = page
-            for (const tile of page.collections) items.set(tile.id, tile)
-          }
+          retain()
           changed = true
           publishedSize = -1
+        }
+      }
+      if (separate) {
+        state.lastSync = Math.max(0, ...Object.values(incoming).map((page) => page.checked ?? 0))
+        if (!fetchedAny) {
+          syncDelay = policy?.maxSyncIntervalMs ?? 0
+          return
         }
       }
       const base = state.info.cache?.syncIntervalMs ?? 0
@@ -438,6 +540,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
         changed || items.size !== index.size
           ? base
           : Math.min(state.info.cache?.maxSyncIntervalMs ?? base, (syncDelay || base) * 2)
+      if (separate && !failed.size) syncDelay = policy?.maxSyncIntervalMs ?? base
       revision++
       listing = incoming
       const committed = cache?.commit(incoming, items, failed)
@@ -529,18 +632,30 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     const selected = index.get(tile.id) ?? tile
     const valid = () =>
       version === revision || (!!selected.revision && selected.revision === index.get(tile.id)?.revision)
-    const cached = owner && (await bounded(owner.read(selected)))
+    const cached = loaded(selected) ? lists.get(selected.id)?.songs : owner && (await bounded(owner.read(selected)))
     if (mine !== accountGeneration || !current()) return
     if (cached && valid() && owner === cache) {
+      state.cacheHits++
       if (cached.length) yield cached.map((song) => mapSong(selected, song))
       return
     }
-    const started = Date.now()
-    const collected: Song[] = []
-    let offset = 0
-    while (mine === accountGeneration) {
+    const partial = valid() ? owner?.resume(selected) : undefined
+    const started = partial?.started ?? Date.now()
+    const collected: Song[] = partial?.songs.slice() ?? []
+    let offset = partial?.offset ?? 0
+    if (collected.length) {
+      state.cacheHits++
+      yield collected.map((song) => mapSong(selected, song))
+    }
+    while (mine === accountGeneration && current()) {
+      if (state.info.cache?.fastIndexMs) busyUntil = Math.max(busyUntil, Date.now() + PLAYBACK_GRACE_MS)
       const page = await readPage(
-        { kind: tile.kind, id: tile.rawId, offset },
+        {
+          kind: tile.kind,
+          id: tile.rawId,
+          offset,
+          ...(state.info.cache?.fastIndexMs && selected.revision ? { revision: selected.revision } : {}),
+        },
         () => mine === accountGeneration && current(),
         wait,
       )
@@ -627,6 +742,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     state.settings = settings
     if (status.info) state.info = status.info
     const accountChanged = status.account !== state.account || status.connected !== state.connected
+    state.usage = status.usage
     state.connected = status.connected
     state.account = status.account
     state.clientId = status.clientId
@@ -674,6 +790,16 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
           if (state.indexPaused) state.indexStatus = 'Background loading paused.'
           background = libraryIndex({
             interval: indexIntervalMs,
+            fastInterval: state.info.cache.fastIndexMs,
+            playing: () => playing,
+            priority: (tile) => {
+              const policy = state.info.cache
+              if (!policy?.fastIndexMs) return 0
+              if (tile.indexGroup && listing['saved/0']?.collections.some((item) => item.id === tile.id)) return 0
+              if (changedLists.has(tile.id) || (tile.addedAt && Date.parse(tile.addedAt) >= Date.now() - RECENT_MS))
+                return 1
+              return tile.count && tile.count <= (policy.playlistPageSize ?? 0) ? 2 : LARGE_LIST_PRIORITY
+            },
             retention: tracksMs,
             maxTracks: owner.maxTracks,
             busyUntil: () => busyUntil,
@@ -698,7 +824,13 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
             },
             read: async (tile, offset) => {
               if (tile.kind === 'artist' || owner !== cache) return
-              return bridgeFor()?.library?.({ kind: tile.kind, id: tile.rawId, offset, background: true })
+              return bridgeFor()?.library?.({
+                kind: tile.kind,
+                id: tile.rawId,
+                offset,
+                background: true,
+                ...(state.info.cache?.fastIndexMs && tile.revision ? { revision: tile.revision } : {}),
+              })
             },
             save: async (tile, songs, started) => {
               if (owner !== cache || lists.size >= owner.maxLists) return false

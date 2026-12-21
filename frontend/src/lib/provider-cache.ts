@@ -3,6 +3,8 @@ import type { CachePolicy, Retention, Song } from '../../../plugins/library-plug
 import type { Collection, ProviderSource } from './music'
 
 export type ListingPage = {
+  checked?: number
+  due?: number
   fetched?: number
   expires?: number
   collections: Collection[]

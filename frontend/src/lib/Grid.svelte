@@ -1309,6 +1309,19 @@
                     : ''}
           </span>
         {/if}
+        {#if !showingCatalog}
+          {#each catalogSearch.providerResults.filter((result) => result.offered) as result (result.provider.source)}
+            <button
+              class="catalog-action"
+              onclick={() => {
+                result.requestCatalog()
+                extendSearch()
+              }}
+            >
+              Search all of {result.provider.state.info.name}
+            </button>
+          {/each}
+        {/if}
         <button onclick={extendSearch} aria-label="View all results" aria-keyshortcuts="Enter">
           View all results <kbd aria-hidden="true">↵</kbd>
         </button>
@@ -2686,6 +2699,11 @@
       min-height: 44px;
     }
 
+    .browse .matches .catalog-action {
+      grid-column: 1 / -1;
+      grid-row: auto;
+      justify-content: center;
+    }
     .collection-filter {
       flex: 0.9;
     }

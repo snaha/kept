@@ -121,3 +121,57 @@ test('inaccessible collections do not consume the failure budget or block later 
   expect(status).toHaveBeenLastCalledWith(expect.stringContaining('unavailable'))
   index.suspend()
 })
+
+const fastInterval = 750
+test('fast start prioritizes small lists and slows down after throttling without retrying early', async () => {
+  vi.useFakeTimers()
+  const large = { ...tile, id: 'large', count: 200 }
+  const read = vi.fn().mockResolvedValueOnce({ retryAfterMs: retention }).mockResolvedValue(page)
+  const save = vi.fn().mockResolvedValue(true)
+  const index = libraryIndex({
+    interval,
+    fastInterval,
+    retention: 'persistent',
+    maxTracks: 10,
+    missing: () => [large, tile],
+    priority: (item) => item.count,
+    read,
+    save,
+    status: vi.fn(),
+  })
+  index.resume()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(read).toHaveBeenCalledWith(tile, 0)
+  await vi.advanceTimersByTimeAsync(retention - 1)
+  expect(read).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(save).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(interval - 1)
+  expect(read).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(read).toHaveBeenLastCalledWith(large, 0)
+  index.suspend()
+})
+
+test('ten single-page collections complete under ten seconds on an idle connection', async () => {
+  vi.useFakeTimers()
+  const count = 10
+  const items = Array.from({ length: count }, (_, i) => ({ ...tile, id: String(i) }))
+  const read = vi.fn().mockResolvedValue(page)
+  const save = vi.fn().mockResolvedValue(true)
+  const index = libraryIndex({
+    interval,
+    fastInterval,
+    retention,
+    maxTracks: count,
+    missing: () => items,
+    read,
+    save,
+    status: vi.fn(),
+  })
+  index.resume()
+  await vi.advanceTimersByTimeAsync((count - 1) * fastInterval)
+  expect(save).toHaveBeenCalledTimes(count)
+  expect(read).toHaveBeenCalledTimes(count)
+  index.suspend()
+})

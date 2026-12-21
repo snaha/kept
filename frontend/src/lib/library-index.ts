@@ -1,6 +1,10 @@
 import type { Song } from '../../../plugins/library-plugin'
 import type { Collection } from './music'
 
+const MIN_FAST_MS = 500
+const FAST_PAGES = 25
+const MEDIUM_PAGES = 50
+const RECOVERY_PAGES = 10
 const MIN_INTERVAL_MS = 2_000
 const MAX_TIMER_MS = 2_147_483_647
 const MAX_FAILURES = 3
@@ -10,6 +14,9 @@ type Page = { tracks?: Song[]; next?: number; retryAfterMs?: number; quota?: boo
 export type Progress = { songs: Song[]; offset: number; pages: number; started: number }
 type Work = Progress & { tile: Collection }
 type Options = {
+  fastInterval?: number
+  playing?: () => boolean
+  priority?: (tile: Collection) => number
   interval: number
   retention: number | 'persistent'
   maxTracks: number
@@ -28,6 +35,15 @@ export function libraryIndex(options: Options) {
   const interval = Math.max(MIN_INTERVAL_MS, options.interval)
   let timer: ReturnType<typeof setTimeout> | undefined
   const work = new Map<string, Work>()
+  let pages = 0
+  let recovery = 0
+  const FAIR_TURN = 5
+  function spacing() {
+    if (!options.fastInterval || options.playing?.() || recovery || pages >= MEDIUM_PAGES) return interval
+    if (!pages) return 0
+    const fast = Math.max(MIN_FAST_MS, options.fastInterval)
+    return Math.min(interval, pages < FAST_PAGES ? fast : fast * 2)
+  }
   let generation = 0
   let suspended = true
   let running = false
@@ -50,6 +66,7 @@ export function libraryIndex(options: Options) {
     const now = Date.now()
     let blocked: { until: number; quota?: boolean } | undefined
     let tile: Collection | undefined
+    let best = Infinity
     for (const item of missing) {
       const key = group(item)
       if (skipped.has(item.id) || completed.has(item.id) || unavailable.get(item.id) === item) continue
@@ -59,7 +76,13 @@ export function libraryIndex(options: Options) {
         if (!blocked || limit.until < blocked.until) blocked = limit
         continue
       }
-      if (!tile || work.get(key)?.tile.id === item.id || options.restore?.(item)) tile = item
+      const partial = work.get(key)?.tile.id === item.id || options.restore?.(item)
+      // Periodically respect the persisted rotation ahead of priority.
+      const rank = partial ? -1 : pages % FAIR_TURN === FAIR_TURN - 1 ? 0 : (options.priority?.(item) ?? 0)
+      if (rank < best) {
+        best = rank
+        tile = item
+      }
     }
     return { tile, blocked, missing }
   }
@@ -84,14 +107,17 @@ export function libraryIndex(options: Options) {
     else if (!blocked && missing.length > denied)
       messages.push('Some collections could not be cached. The next sync will check again.')
     options.status(messages.join(' '))
-    if (!tile && !blocked) return
+    if (!tile && !blocked) {
+      if (!missing.length) pages = 0
+      return
+    }
     const until = Math.max(options.busyUntil?.() ?? 0, tile ? 0 : (blocked?.until ?? 0))
     timer = setTimeout(
       () => {
         timer = undefined
         void step()
       },
-      Math.min(MAX_TIMER_MS, Math.max(interval, until - Date.now())),
+      Math.min(MAX_TIMER_MS, Math.max(spacing(), until - Date.now())),
     )
   }
 
@@ -130,11 +156,13 @@ export function libraryIndex(options: Options) {
     const expired = (started: number) => options.retention !== 'persistent' && Date.now() - started >= options.retention
     if (expired(current.started)) current = { tile, songs: [], offset: 0, pages: 0, started: Date.now() }
     work.set(key, current)
+    pages++
     running = true
     try {
       const page = await options.read(tile, current.offset)
       if (mine !== generation) return
       if (page?.retryAfterMs) {
+        recovery = RECOVERY_PAGES
         limits.set(key, { until: Date.now() + page.retryAfterMs, quota: page.quota })
         if (page.quota) failures.delete(key)
         else failed(key)
@@ -146,6 +174,7 @@ export function libraryIndex(options: Options) {
         return
       }
       if (!page?.tracks) throw new Error('Missing tracks')
+      recovery = Math.max(0, recovery - 1)
       failures.delete(key)
       if (expired(current.started)) return
       if (++current.pages > MAX_PAGES || current.songs.length + page.tracks.length > options.maxTracks) {

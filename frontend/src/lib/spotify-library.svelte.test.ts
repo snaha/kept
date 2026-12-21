@@ -779,3 +779,76 @@ test('complete unversioned lists are immediately searchable with no track reques
     vi.unstubAllGlobals()
   }
 })
+
+test('fast provider publishes bundled songs before playlists, restores without calls and refreshes only due inventories', async () => {
+  const account = 'fixture-fast'
+  const fastIndexMs = 750
+  const cache = {
+    ...info.cache,
+    collectionsMs: DAY_MS,
+    tracksMs: DAY_MS,
+    indexIntervalMs: INDEX_INTERVAL,
+    fastIndexMs,
+    syncIntervalMs: interval * 2,
+    savedSyncMs: interval,
+    albumSyncMs: DAY_MS,
+    maxSyncIntervalMs: DAY_MS,
+  }
+  const status = {
+    info: { ...info, cache, manualSearch: true },
+    connected: true,
+    account,
+    deviceId: '',
+    deviceName: '',
+    clientId: '',
+    error: '',
+  }
+  const tile = { ...album, revision: 'v1' }
+  const saved: Collection = {
+    ...album,
+    kind: 'playlist',
+    rawId: 'liked',
+    id: 'spotify:playlist:liked',
+    indexGroup: 'liked',
+    revision: 'head',
+  }
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const page = vi.fn(async ({ kind }: { kind: string }) => {
+    if (kind === 'playlists') {
+      await pending
+      return { collections: [] }
+    }
+    const item = kind === 'saved' ? saved : tile
+    return { collections: [item], included: [{ id: item.id, songs: [{ ...song, id: item.rawId }] }] }
+  })
+  vi.stubGlobal('musicProviders', { spotify: { status: async () => status, library: page, onChange: () => () => {} } })
+  let dispose = initSpotify(mountCollections)
+  try {
+    await vi.waitFor(() => expect(spotifyProvider.known.length).toBe(2))
+    expect(spotify.refreshing).toBe(true)
+    release()
+    await vi.waitFor(() => expect(spotify.refreshing).toBe(false))
+    expect(page.mock.calls.map(([r]) => r.kind)).toEqual(['albums', 'saved', 'playlists'])
+    dispose()
+    page.mockClear()
+    vi.useFakeTimers()
+    dispose = initSpotify(mountCollections)
+    await vi.waitFor(() => expect(!spotify.refreshing && spotifyProvider.known.length === 2).toBe(true))
+    expect(page).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(interval)
+    await vi.waitFor(() => expect(spotify.refreshing).toBe(false))
+    expect(page.mock.calls.map(([r]) => r.kind)).toEqual(['saved'])
+    page.mockClear()
+    await refreshSpotifyLibrary()
+    expect(page.mock.calls.map(([r]) => r.kind)).toEqual(['albums', 'saved', 'playlists'])
+  } finally {
+    release()
+    dispose()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    await forgetCollections('spotify')
+  }
+})
