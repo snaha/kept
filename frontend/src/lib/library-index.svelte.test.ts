@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { libraryIndex } from './library-index'
+import { libraryIndex, renewalAt } from './library-index'
 import type { Collection } from './music'
 
 const interval = 3_000
@@ -173,5 +173,53 @@ test('ten single-page collections complete under ten seconds on an idle connecti
   await vi.advanceTimersByTimeAsync((count - 1) * fastInterval)
   expect(save).toHaveBeenCalledTimes(count)
   expect(read).toHaveBeenCalledTimes(count)
+  index.suspend()
+})
+
+test('renewal dates spread a simultaneous expiry and leave a retry buffer', () => {
+  const window = 10 * DAY_MS
+  const expiry = 30 * DAY_MS
+  const times = Array.from({ length: 500 }, (_, id) => renewalAt(String(id), expiry, window))
+  expect(new Set(times.map((time) => Math.floor(time / DAY_MS))).size).toBe(8)
+  expect(Math.min(...times)).toBeGreaterThanOrEqual(expiry - window)
+  expect(Math.max(...times)).toBeLessThan(expiry - 2 * DAY_MS)
+  expect(renewalAt('1', expiry, window)).toBe(times[1])
+})
+
+test('missing work wins, renewals are paced and partial exclusions survive a quota wait', async () => {
+  vi.useFakeTimers()
+  const fresh = { ...tile, id: 'other' }
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce(page)
+    .mockResolvedValueOnce({ ...page, next: 2, exclusions: { local: 1 } })
+    .mockResolvedValueOnce({ retryAfterMs: DAY_MS, quota: true })
+    .mockResolvedValue({ ...page, exclusions: { local: 1, restricted: 1 } })
+  const save = vi.fn().mockResolvedValue(true)
+  const index = libraryIndex({
+    interval,
+    retention: DAY_MS * 2,
+    maxTracks: 10,
+    missing: () => [tile, fresh],
+    renewal: (item) => item === tile,
+    read,
+    save,
+    status: vi.fn(),
+  })
+  index.resume()
+  await vi.advanceTimersByTimeAsync(interval * 2)
+  expect(read.mock.calls).toEqual([
+    [fresh, 0],
+    [tile, 0],
+  ])
+  expect(index.inspect(tile).offset).toBe(2)
+  await vi.advanceTimersByTimeAsync(retention - 1)
+  expect(read).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(index.inspect(tile).status).toBe('Waiting for quota')
+  expect(save).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(DAY_MS)
+  expect(read).toHaveBeenLastCalledWith(tile, 2)
+  expect(save.mock.calls.at(-1)?.[3]).toEqual({ local: 2, restricted: 1 })
   index.suspend()
 })

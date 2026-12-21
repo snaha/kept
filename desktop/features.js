@@ -120,6 +120,15 @@ function settingsOf(provider, settings) {
   })
 }
 
+function exclusionCounts(page) {
+  const counts = {}
+  for (const key of ['local', 'restricted', 'unsupported', 'unavailable']) {
+    const n = page.exclusions?.[key]
+    if (Number.isSafeInteger(n) && n > 0) counts[key] = n
+  }
+  return Object.keys(counts).length ? { exclusions: counts } : {}
+}
+
 function cachePolicy(policy) {
   if (policy === undefined) return
   if (!policy || typeof policy !== 'object' || Array.isArray(policy)) throw new Error('Invalid cache policy')
@@ -135,6 +144,9 @@ function cachePolicy(policy) {
     'savedSyncMs',
     'fastIndexMs',
     'playlistPageSize',
+    'albumPageSize',
+    'savedPageSize',
+    'renewalWindowMs',
     'maxSyncPages',
     'indexIntervalMs',
   ]) {
@@ -333,7 +345,7 @@ export function startAdapter(id, load, context) {
         // Keep complete track lists out of the collection snapshot and its longer retention policy.
         const included = page.collections.flatMap((row, i) =>
           Array.isArray(row.tracks) && row.tracks.length
-            ? [{ id: collections[i].id, songs: row.tracks.map(track) }]
+            ? [{ id: collections[i].id, songs: row.tracks.map(track), ...exclusionCounts(row) }]
             : [],
         )
         return {
@@ -343,7 +355,7 @@ export function startAdapter(id, load, context) {
           collections,
         }
       }
-      return { next, tracks: page.tracks.map(track) }
+      return { next, tracks: page.tracks.map(track), ...exclusionCounts(page) }
     },
     command: async (provider, { action, value, session: token }) => {
       if (!['play', 'pause', 'resume', 'seek'].includes(action)) throw new Error('Invalid playback action')

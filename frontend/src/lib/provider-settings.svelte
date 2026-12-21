@@ -94,6 +94,19 @@
       clearTimeout(timer)
     }
   })
+  let healthOpen = $state(false)
+  let healthFilter = $state('')
+  const health = $derived(provider.collectionHealth)
+  const estimate = $derived(health.reduce((total, row) => total + (row.remaining ?? 0), 0))
+  const nextRenewal = $derived(Math.min(...health.map((row) => row.due ?? Infinity)))
+  const matching = $derived(
+    health.filter((row) =>
+      [row.title, row.kind, row.status, ...row.reasons]
+        .join(' ')
+        .toLowerCase()
+        .includes(healthFilter.trim().toLowerCase()),
+    ),
+  )
   const name = $derived(session.info.name)
   const legacy = $derived(provider.source === 'spotify')
   let clientIdOverride = $state<string>(),
@@ -216,6 +229,51 @@
               </Button>
             {/if}
           {/snippet}
+          {#if session.info.cache.indexIntervalMs}
+            <details bind:open={healthOpen}>
+              <summary>
+                Collection details · {estimate}{health.some((row) => row.remaining === undefined) ? '+' : ''} estimated track
+                requests
+              </summary>
+              {#if healthOpen}
+                <p class="setting-help">
+                  Estimates exclude inventory checks, retries and unavailable lists. Unexplained differences come from
+                  counts without a recorded reason.
+                </p>
+                {#if Number.isFinite(nextRenewal)}
+                  <p class="setting-help">
+                    {nextRenewal <= now ? 'Renewals due' : 'Next scheduled renewal ' + timestamp(nextRenewal)}
+                  </p>
+                {/if}
+                <input
+                  type="search"
+                  aria-label="Filter collections by name or status"
+                  placeholder="Filter by name or status"
+                  bind:value={healthFilter}
+                />
+                <ul class="health">
+                  {#each matching as row (row.id)}
+                    <li>
+                      <strong>{row.title}</strong> · {row.kind}
+                      <div class="setting-help">
+                        {row.renewal ? 'Renewal · ' : ''}{row.status}
+                        {#if row.loaded !== undefined}
+                          · {row.loaded} indexed{row.count ? ' of ' + row.count : ''}{/if}
+                        {#if row.offset}
+                          · {row.offset} entries processed{/if}
+                        {#if row.remaining}
+                          · ~{row.remaining} {row.remaining === 1 ? 'request' : 'requests'}{/if}
+                        {#if row.reasons.length}
+                          · {row.reasons.join(' · ')}{/if}
+                        {#if row.due && Number.isFinite(row.due)}
+                          · Renewal {timestamp(row.due)}{/if}
+                      </div>
+                    </li>
+                  {:else}<li>No matching collections</li>{/each}
+                </ul>
+              {/if}
+            </details>
+          {/if}
         </SettingRow>
       {/if}
       {#if usage}
@@ -368,6 +426,18 @@
 {/if}
 
 <style>
+  .health {
+    list-style: none;
+    padding: 0;
+    max-height: 18rem;
+    overflow: auto;
+    overflow-wrap: anywhere;
+  }
+  .health li {
+    padding: 0.4rem 0;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 4rem;
+  }
   pre {
     max-height: 12rem;
     overflow: auto;

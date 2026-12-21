@@ -852,3 +852,69 @@ test('fast provider publishes bundled songs before playlists, restores without c
     await forgetCollections('spotify')
   }
 })
+
+test('duplicate inventory entries back off normally and only a scheduled renewal replaces searchable tracks', async () => {
+  await forgetCollections('spotify')
+  vi.useFakeTimers()
+  const window = interval
+  const lifetime = 4 * interval
+  const cache = {
+    collectionsMs: lifetime,
+    tracksMs: lifetime,
+    renewalWindowMs: window,
+    indexIntervalMs: INDEX_INTERVAL,
+    fastIndexMs: 750,
+    playlistPageSize: 100,
+    syncIntervalMs: interval,
+    maxSyncIntervalMs: interval * 2,
+  }
+  const status = {
+    info: { ...info, albums: false, cache },
+    connected: true,
+    account: 'fixture-renew',
+    deviceId: '',
+    deviceName: '',
+    clientId: '',
+    error: '',
+  }
+  const tile = { ...album, id: 'spotify:playlist:x', rawId: 'x', kind: 'playlist', revision: 'stable' }
+  const inventory = vi.fn(async () => ({ collections: [tile, tile] }))
+  const tracks = vi.fn<
+    () => Promise<{ tracks?: (typeof song)[]; exclusions?: { local: number }; quota?: boolean; retryAfterMs?: number }>
+  >(async () => ({ tracks: [song], exclusions: { local: 1 } }))
+  vi.stubGlobal('musicProviders', {
+    spotify: {
+      status: async () => status,
+      onChange: () => () => {},
+      library: ({ kind }: { kind: string }) => (kind === 'playlists' ? inventory() : tracks()),
+    },
+  })
+  const dispose = initSpotify(mountCollections)
+  try {
+    await vi.waitFor(() => expect(spotifyProvider.coverage.loaded).toBe(1))
+    const first = spotifyProvider.collectionHealth[0]
+    expect(first.reasons).toEqual(['1 local'])
+    expect(first.remaining).toBe(0)
+    await vi.advanceTimersByTimeAsync(interval)
+    await vi.waitFor(() => expect(inventory).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(spotify.refreshing).toBe(false))
+    await vi.advanceTimersByTimeAsync(interval)
+    expect(inventory).toHaveBeenCalledTimes(2)
+    expect(tracks).toHaveBeenCalledOnce()
+    expect(spotifyProvider.collectionHealth[0].due).toBe(first.due)
+    const retry = INDEX_INTERVAL * 2
+    tracks.mockImplementationOnce(async () => ({ quota: true, retryAfterMs: retry }))
+    await vi.advanceTimersByTimeAsync(first.due! - Date.now() + INDEX_INTERVAL)
+    await vi.waitFor(() => expect(spotifyProvider.collectionHealth[0].status).toBe('Waiting for quota'))
+    expect(spotifyProvider.coverage.loaded).toBe(1)
+    expect(spotifyProvider.known[0].title).toBe(song.title)
+    expect(spotifyProvider.collectionHealth[0].remaining).toBe(1)
+    await vi.advanceTimersByTimeAsync(retry + INDEX_INTERVAL)
+    await vi.waitFor(() => expect(spotifyProvider.collectionHealth[0].due).toBeGreaterThan(first.due!))
+  } finally {
+    dispose()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    await forgetCollections('spotify')
+  }
+})

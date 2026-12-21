@@ -1,5 +1,5 @@
 import type { Progress } from './library-index'
-import type { CachePolicy, Retention, Song } from '../../../plugins/library-plugin'
+import type { CachePolicy, Exclusions, Retention, Song } from '../../../plugins/library-plugin'
 import type { Collection, ProviderSource } from './music'
 
 export type ListingPage = {
@@ -12,8 +12,8 @@ export type ListingPage = {
   validator?: string
 }
 export type Listing = Record<string, ListingPage>
-export type CachedList = { id: string; revision?: string; songs: Song[]; expires: number }
-type Payload = { pages: Listing; visibility?: string } | { songs: Song[]; revision?: string }
+export type CachedList = { exclusions?: Exclusions; id: string; revision?: string; songs: Song[]; expires: number }
+type Payload = { pages: Listing; visibility?: string } | { songs: Song[]; revision?: string; exclusions?: Exclusions }
 type RecentKey = [source: string, saved: number, account: string, expires: number, count: number, version: string]
 type Entry = Payload & { source: ProviderSource; account: string; saved: number; expires: number }
 const PARTIAL = 1
@@ -166,10 +166,11 @@ export function providerCache(
   const positions = new Map<string, number>()
   function checkpoint(tile: Collection, progress: Progress) {
     if (!account || !tile.revision || !policy.tracksMs) return
-    const { songs, offset, pages, started } = progress
+    const { songs, offset, pages, started, exclusions } = progress
     const entry = {
       account,
       revision: tile.revision,
+      exclusions,
       songs: songs.slice(),
       offset,
       pages,
@@ -259,7 +260,7 @@ export function providerCache(
     })
   }
 
-  function save(tile: Collection, songs: Song[], started = Date.now()) {
+  function save(tile: Collection, songs: Song[], started = Date.now(), exclusions?: Exclusions) {
     const limit = policy.tracksMs
     if (!account || !limit || songs.length > MAX_TRACKS || deadline(started, limit) <= Date.now()) return
     if (!songs.length && tile.count) {
@@ -274,6 +275,7 @@ export function providerCache(
       const now = Date.now()
       const entry = {
         id: tile.id,
+        exclusions,
         songs,
         expires: Math.min(now + (policy.sessionTracksMs ?? SESSION_MS), deadline(started, limit)),
       }
@@ -296,7 +298,7 @@ export function providerCache(
     return access((store) => {
       const evicted: string[] = []
       store.delete([source, PARTIAL, tile.id])
-      write(store, tile.id, { songs, revision: tile.revision }, limit, started)
+      write(store, tile.id, { songs, revision: tile.revision, exclusions }, limit, started)
       const request = store.index('recent').openKeyCursor(keys(source), 'prev')
       let count = 0
       let total = 0
@@ -315,7 +317,7 @@ export function providerCache(
         cursor.continue()
       }
       return () => {
-        changed?.(tile.id, { id: tile.id, revision: tile.revision, songs, expires })
+        changed?.(tile.id, { id: tile.id, revision: tile.revision, songs, expires, exclusions })
         for (const id of evicted) changed?.(id)
       }
     })
@@ -362,6 +364,7 @@ export function providerCache(
           lists.push({
             id,
             revision: entry.revision,
+            ...(entry.exclusions ? { exclusions: entry.exclusions } : {}),
             songs: entry.songs,
             expires,
           })
