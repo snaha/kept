@@ -426,7 +426,7 @@ const desktopStatus = () => ({
   url: local,
   username: st?.username || '',
   password: st?.password || '',
-  frame: st?.frame ?? true,
+  frame: config?.frame ?? st?.frame ?? true,
   appIcon: activeIcon,
   share: st
     ? {
@@ -848,7 +848,7 @@ app
         minWidth: 360,
         minHeight: 560,
         title: `${build.channel === 'preview' ? 'Kept Preview' : 'Kept'} · ${config.label || profile.name}`,
-        frame: st?.frame ?? true,
+        frame: config?.frame ?? st?.frame ?? true,
         show: false,
         backgroundColor: '#18181b',
         ...bounds,
@@ -1028,6 +1028,7 @@ app
           writeJSON(path.join(profile.directory, 'rust', 'artwork.json'), artwork)
           writeJSON(listPath, imported)
         }
+        config.frame ??= st?.frame ?? true
         config.engine = engine
         saveProfile(profile, config)
         scheduleRelaunch(
@@ -1101,8 +1102,8 @@ app
     handleDesktop('set-frame', async (event, on) => {
       if (!st) return
       const old = BrowserWindow.fromWebContents(event.sender)
-      st.frame = !!on
-      save(dataDir, st)
+      saveProfile(profile, { ...config, frame: !!on })
+      config.frame = !!on
       await open(old.getNormalBounds(), old.isMaximized())
       old.destroy()
       changed()
@@ -1119,15 +1120,27 @@ app
       }
     }
     const REFRESH_TIMEOUT_MS = 30000
+    const VERIFYING = 'Checking changed music files. Verified tracks are ready to play.'
+    const missingTracks = (snapshot) =>
+      snapshot.albums.reduce(
+        (count, album) => count + album.tracks.filter((track) => !verifiedAssets.has(track.assetId)).length,
+        0,
+      )
+    const missingWarning = (count) => count + ' tracks could not be verified. Reconnect your drive and scan again.'
     let publication = Promise.resolve()
+    let queuedRefresh
     let sent = 0
     refreshNative = () => {
       const child = navidrome
+      if (queuedRefresh?.child === child) return queuedRefresh.next
       const next = publication.then(async () => {
+        if (queuedRefresh?.next === next) queuedRefresh = undefined
         if (shuttingDown || !child || child !== navidrome || phase !== 'ready') return
         const snapshot = await playbackSnapshot(
           await catalogDatabase.store.playbackSnapshot(),
           profileMusicFolders(config),
+          catalogDatabase.store,
+          { signal: scanLifetime.signal },
         )
         if (shuttingDown || child !== navidrome) return
         attachArtwork(snapshot)
@@ -1152,14 +1165,24 @@ app
             if (error) stop()
           })
         })
-        if (child === navidrome) verifiedAssets = new Set(snapshot.files.map((file) => file.asset))
+        if (child === navidrome) {
+          verifiedAssets = new Set(snapshot.files.map((file) => file.asset))
+          if (startupWarning === VERIFYING) {
+            const missing = missingTracks(snapshot)
+            startupWarning = missing ? missingWarning(missing) : ''
+            changed()
+          }
+        }
       })
+      queuedRefresh = { child, next }
       publication = next.catch(() => {})
       return next
     }
     async function start(options = {}) {
       if (phase === 'ready') return desktopStatus()
       if (startPromise) return startPromise
+      let verify = false
+      let reconnect = false
       const task = (async () => {
         try {
           if (options.source && !['folder', 'empty'].includes(options.source))
@@ -1199,12 +1222,15 @@ app
             if ((old.port && !(await isFree(old.port))) || (old.webPort && !(await isFree(old.webPort))))
               throw new Error('Another Kept version is using this profile. Quit it before continuing.')
           }
-          if (!rust) await followFolders()
+          if (rust) await markUnavailableSources({ catalog: catalogDatabase.store, folders })
+          else await followFolders()
           const music = rust ? undefined : prepareMusicRoot(profile.directory, folders)
           st = await state(dataDir)
           local = `http://127.0.0.1:${st.port}`
           let catalog = rust ? await catalogDatabase.store.playbackSnapshot() : undefined
-          if (rust && (config.scanRust || (folders.length && !catalog.albums.length))) {
+          reconnect =
+            rust && folders.some((folder) => catalog.offline?.includes(folderSourceId(folder)) && existsSync(folder))
+          if (rust && (config.scanRust || (folders.length && !catalog.albums.length && !catalog.offline?.length))) {
             const skipped = await scanNative({
               binary: rustBin,
               dataDir,
@@ -1218,18 +1244,22 @@ app
               startupWarning = skipped + ' files or pictures could not be read. The previous library was retained.'
             catalog = await catalogDatabase.store.playbackSnapshot()
           }
-          const snapshot = rust ? await playbackSnapshot(catalog, folders) : undefined
+          const snapshot = rust
+            ? await playbackSnapshot(catalog, folders, catalogDatabase.store, {
+                signal: scanLifetime.signal,
+                defer: () => {
+                  verify = true
+                },
+              })
+            : undefined
           sharedCatalog = Boolean(snapshot)
           verifiedAssets = new Set(snapshot?.files.map((file) => file.asset))
 
           if (snapshot) {
             attachArtwork(snapshot)
-            const missing = snapshot.albums.reduce(
-              (count, album) => count + album.tracks.filter((track) => !verifiedAssets.has(track.assetId)).length,
-              0,
-            )
-            if (missing > 0)
-              startupWarning = missing + ' tracks could not be verified. Reconnect your drive and scan again.'
+            const missing = missingTracks(snapshot)
+            if ((verify || reconnect) && !startupWarning) startupWarning = VERIFYING
+            else if (missing && !verify) startupWarning = missingWarning(missing)
           }
           const phonePort = rust && !nativeQueue ? await freePort() : st.webPort
           const child = startMusicServer(rust ? rustBin : navidromeBin, {
@@ -1308,7 +1338,10 @@ app
             if (!rust && folders.length) startCatalog(music, folders)
           }
           phase = 'ready'
-          if (rust) delete config.scanRust
+          if (rust) {
+            delete config.scanRust
+            void library.analyse()
+          }
           if (options.source) config.setupComplete = true
           saveProfile(profile, config)
           changed()
@@ -1323,7 +1356,25 @@ app
       })()
       startPromise = task
       try {
-        return await task
+        const result = await task
+        if (reconnect || verify) {
+          const child = navidrome
+          void changeFolders(async () => {
+            if (shuttingDown || switchingProfile || navidrome !== child) return
+            try {
+              if (reconnect) await scanFolders()
+              else {
+                await refreshNative()
+                sendToWindows('catalog:changed')
+              }
+            } catch {
+              if (shuttingDown || navidrome !== child) return
+              startupWarning = 'Some music could not be verified. Check your drives and scan again.'
+              changed()
+            }
+          })
+        }
+        return result
       } finally {
         if (startPromise === task) startPromise = null
       }
@@ -1444,8 +1495,8 @@ app
       }
       await refreshNative()
       sendToWindows('catalog:changed')
-      if (skipped) throw new Error(skipped + ' files or covers were unreadable. Check folder access.')
       void library.analyse()
+      if (skipped) throw new Error(skipped + ' files or covers were unreadable. Check folder access.')
     }
     handleDesktop('scan-native', () => changeFolders(() => scanFolders()))
     handleDesktop('change-folder', async (event, mode = 'replace', folder) => {

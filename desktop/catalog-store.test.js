@@ -320,7 +320,10 @@ test('native inventory keeps an existing album and route intact and indexes new 
   const store = new CatalogStore(':memory:')
   t.after(() => store.close())
   for (const source of [folder, navidrome]) store.registerSource(source)
-  store.ingestScan(snapshot)
+  store.ingestScan({
+    ...snapshot,
+    files: [{ ...snapshot.files[0], tags: { album: 'Initial title', albumArtist: 'Initial artist' } }],
+  })
   const [original] = store.playbackSnapshot().albums
   const { path, contentHash, size } = snapshot.files[0]
   const cover = 'kept:' + 'a'.repeat(64)
@@ -353,4 +356,28 @@ test('native inventory keeps an existing album and route intact and indexes new 
   assert.equal(store.playbackSnapshot().albums.length, 2)
   store.ingestScan({ ...native, observedAt: T2 + 2, files: [native.files[0]] })
   assert.deepEqual(store.playbackSnapshot().albums, [original])
+  store.ingestScan({
+    ...native,
+    observedAt: T2 + 3,
+    files: [
+      native.files[0],
+      {
+        ...native.files[1],
+        contentHash: 'hash-three',
+        providerAlbumId: 'local-one',
+        tags: { title: 'Guest', artist: 'Other artist', album: 'Other title' },
+      },
+    ],
+  })
+  const expanded = store.playbackSnapshot().albums
+  assert.equal(expanded.length, 1)
+  assert.equal(expanded[0].id, original.id)
+  assert.equal(expanded[0].title, original.title)
+  assert.equal(expanded[0].artist, original.artist)
+  assert.equal(expanded[0].tracks.length, original.tracks.length + 1)
+  store.ingestScan({ ...native, rootAvailable: false, complete: false, files: [] })
+  assert.deepEqual(store.playbackSnapshot().offline, [folder.id])
+  assert.deepEqual(store.playbackSnapshot().albums, [])
+  store.ingestScan(native)
+  assert.deepEqual(store.playbackSnapshot().offline, [])
 })

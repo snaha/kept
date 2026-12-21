@@ -764,11 +764,15 @@ export class CatalogStore {
         anchored.size === 1 &&
         this.all('SELECT asset_id FROM album_tracks WHERE album_id=?', only).every((row) => anchors.has(row.asset_id))
       const loose = files.some((file) => anchors.get(file.assetId) === undefined)
-      const albumId = linked ?? (reId ? only : loose ? this.newAlbum(observedAt) : undefined)
-      if (albumId !== undefined && linked === undefined)
+      const native = provider.kind === 'local-folder'
+      if (native && !loose) continue
+      const sameAlbum = reId || (native && anchored.size === 1)
+      const albumId = linked ?? (sameAlbum ? only : loose ? this.newAlbum(observedAt) : undefined)
+      if (albumId !== undefined && linked === undefined && !(native && anchored.size))
         this.putLink(provider, 'album', providerAlbumId, { kind: 'album', id: albumId }, observedAt)
       for (const file of files) {
         const current = this.albumOf(file.assetId)
+        if (native && current !== undefined) continue
         if (current === undefined || current === albumId) this.join(albumId, file)
         else conflicts.push({ assetId: file.assetId, albumId: current, providerAlbumId, linkedAlbumId: albumId })
         touched.add(this.albumOf(file.assetId))
@@ -850,6 +854,10 @@ export class CatalogStore {
           source.id,
           file.path,
         )
+        if (file.providerAlbumId !== undefined) {
+          if (!groups.has(file.providerAlbumId)) groups.set(file.providerAlbumId, [])
+          groups.get(file.providerAlbumId).push({ ...file, assetId })
+        }
         if (anchored && located?.asset_id === assetId) {
           seen.add(file.path)
           if (located.availability !== 'available') {
@@ -910,8 +918,6 @@ export class CatalogStore {
         assetIds.push(assetId)
         if (file.providerTrackId !== undefined)
           this.putLink(provider, 'track', file.providerTrackId, { kind: 'asset', id: assetId }, snapshot.observedAt)
-        if (!anchored && file.providerAlbumId !== undefined)
-          groups.set(file.providerAlbumId, [...(groups.get(file.providerAlbumId) ?? []), { ...file, assetId }])
       }
       for (const { path, asset_id: assetId } of known) {
         if (seen.has(path)) continue
@@ -921,10 +927,23 @@ export class CatalogStore {
       }
       this.suggestions.forgetLocal(relocated)
       const conflicts = []
+      const preserved = new Set()
+      if (source.kind === 'local-folder' && provider?.id === source.id) {
+        for (const [id, members] of groups) {
+          if (this.findLink(source.id, 'album', id)) continue
+          for (const member of members) {
+            const album = this.albumOf(member.assetId)
+            if (album) preserved.add(album)
+          }
+        }
+      }
       const albumIds = provider ? this.anchor(provider, snapshot.observedAt, groups, conflicts) : []
       this.observeTags(
         source,
-        tagObservations(tagged, (assetId) => this.albumOf(assetId)),
+        tagObservations(tagged, (assetId) => {
+          const album = this.albumOf(assetId)
+          return preserved.has(album) ? undefined : album
+        }),
         snapshot.observedAt,
       )
       for (const assetId of changed) this.touch({ kind: 'asset', id: assetId })
@@ -1350,7 +1369,10 @@ export class CatalogStore {
     const locations = this.all(`SELECT l.source_id,l.path,l.asset_id,h.file_version FROM locations l
       LEFT JOIN file_hashes h ON h.source_id=l.source_id AND h.path=l.path AND l.asset_id='asset:'||h.content_hash||':'||h.payload_size
       WHERE l.availability='available' ORDER BY l.source_id,l.path`)
-    return { albums, locations, version: this.version() }
+    const offline = this.all("SELECT DISTINCT source_id FROM locations WHERE availability='unavailable'").map(
+      (row) => row.source_id,
+    )
+    return { albums, locations, offline, version: this.version() }
   }
   listCatalogAlbums(request = {}) {
     const { offset = 0, limit = DEFAULT_ALBUM_PAGE, sort = 'artist', artist, all = false } = request
@@ -1512,6 +1534,14 @@ export class CatalogStore {
   fileHashes(request) {
     const source = this.requireSource(request?.sourceId)
     return {
+      ...(request.includeLocations
+        ? {
+            locations: this.all(
+              'SELECT l.path, a.content_hash AS contentHash, a.size FROM locations l JOIN assets a ON a.id=l.asset_id WHERE l.source_id=?',
+              source.id,
+            ),
+          }
+        : {}),
       entries: this.all('SELECT * FROM file_hashes WHERE source_id=?', source.id).map((row) => ({
         path: row.path,
         fileSize: row.file_size,

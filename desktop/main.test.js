@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readdir, readlink, rm, writeFile } from 'node:fs/promis
 import path from 'node:path'
 import os from 'node:os'
 import { readFileSync, realpathSync } from 'node:fs'
-import { audioFileVersion } from './audio-payload.js'
+import { audioFileVersion, hashAudioPayload } from './audio-payload.js'
 import { folderSourceId } from './catalog-ingest.js'
 
 const HTTP_OK = 200
@@ -597,6 +597,26 @@ test('the native snapshot rejects changed recordings, outside paths and stale co
     snapshot.albums[0].tracks.map((x) => x.assetId),
     ['b', 'a'],
   )
+  const payload = await hashAudioPayload(file, await audioFileVersion(file))
+  const asset_id = 'asset:' + payload.contentHash + ':' + payload.size
+  const updates = []
+  const cache = { storeFileHashes: (change) => updates.push(change) }
+  const changed = { albums, locations: [{ ...locations[0], asset_id, file_version: 'old' }] }
+  let deferred = false
+  const startup = await playbackSnapshot(changed, [root], cache, {
+    defer: () => {
+      deferred = true
+    },
+  })
+  assert.ok(deferred)
+  assert.deepEqual(startup.files, [])
+  assert.deepEqual(updates, [])
+  await playbackSnapshot(changed, [root], cache)
+  assert.equal(updates[0].entries[0].fileVersion, fileVersion)
+  assert.equal(updates[0].prune, false)
+  changed.locations[0].file_version = fileVersion
+  await playbackSnapshot(changed, [root], cache)
+  assert.equal(updates.length, 1)
   await writeFile(file, 'different audio')
   assert.deepEqual((await playbackSnapshot({ albums, locations }, [root])).files, [])
 })

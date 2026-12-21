@@ -9,6 +9,7 @@ import { NAVIDROME_SOURCE_ID } from '../shared/catalog-bridge.js'
 const COVER_TIMEOUT_MS = 10000
 const MAX_COVER_SIZE = 2048
 const WORKERS = 3
+const HASH_BATCH = 32
 
 export function albumCover(album) {
   const link = album.links.find((link) => link.sourceId === NAVIDROME_SOURCE_ID)
@@ -60,32 +61,49 @@ export async function collectArtwork(albums, covers, connection, read = fetch) {
 
 // Reuse the catalog's payload identity only for the same file version. A replaced
 // file must never inherit the old track's saved queue entries or corrections.
-export async function playbackSnapshot({ albums, locations }, folders) {
+export async function playbackSnapshot({ albums, locations }, folders, catalog, { defer, signal } = {}) {
   const roots = new Map()
   for (const folder of folders) {
     const root = await realpath(folder).catch(() => undefined)
     if (root) roots.set(musicFolderLinkName(folder), root)
   }
+  const verified = new Map()
   const files = []
   const found = new Set()
   for (const row of locations) {
+    signal?.throwIfAborted()
     const root = roots.get(row.source_id)
     if (!root || found.has(row.asset_id)) continue
     const file = path.resolve(root, row.path)
     if (!file.startsWith(root + path.sep)) continue
     try {
       if ((await realpath(file)) !== file) continue
-      const { fileVersion } = await audioFileVersion(file)
+      const version = await audioFileVersion(file)
+      const { fileVersion } = version
       if (fileVersion !== row.file_version) {
-        const payload = await hashAudioPayload(file, { fileVersion })
+        if (defer) {
+          defer()
+          continue
+        }
+        const payload = await hashAudioPayload(file, { ...version, rest: () => signal?.throwIfAborted() })
         if (!payload || 'asset:' + payload.contentHash + ':' + payload.size !== row.asset_id) continue
+        if (!verified.has(row.source_id)) verified.set(row.source_id, [])
+        verified
+          .get(row.source_id)
+          .push({ path: row.path, ...version, contentHash: payload.contentHash, size: payload.size })
       }
       files.push({ asset: row.asset_id, path: file, version: fileVersion })
       found.add(row.asset_id)
     } catch {
       // A detached drive or unreadable copy cannot invalidate the other copies.
     }
+    const batch = verified.get(row.source_id)
+    if (batch?.length >= HASH_BATCH) {
+      await catalog?.storeFileHashes({ sourceId: row.source_id, entries: batch, prune: false })
+      verified.delete(row.source_id)
+    }
   }
+  for (const [sourceId, entries] of verified) await catalog?.storeFileHashes({ sourceId, entries, prune: false })
   const records = albums.map((album) => ({
     id: album.id,
     name: album.title ?? album.folder ?? 'Unknown album',

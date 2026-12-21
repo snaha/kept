@@ -38,7 +38,7 @@ export async function scanNative({ binary, dataDir, folders, catalog, covers, si
       const sourceId = source.id
       if (!(await catalog.listSources()).sources.some((item) => item.id === sourceId))
         await catalog.registerSource(source)
-      const { entries } = await catalog.fileHashes({ sourceId })
+      const { entries, locations } = await catalog.fileHashes({ sourceId, includeLocations: true })
       const known = new Map(entries.map((entry) => [entry.path, entry]))
       const albums = new Map(result.albums.map((album) => [album.id, album]))
       const pictures = new Map()
@@ -88,10 +88,38 @@ export async function scanNative({ binary, dataDir, folders, catalog, covers, si
           }),
         })
       }
+      // Preserve known recordings the Rust tag reader doesn't list, regardless
+      // of extension. Only a confirmed absence can retire an old location.
+      const listed = new Set(files.map((file) => file.path))
+      let uncertain = false
+      for (const prior of locations) {
+        if (listed.has(prior.path)) continue
+        signal.throwIfAborted()
+        const file = path.resolve(root, prior.path)
+        if (!file.startsWith(root + path.sep)) continue
+        try {
+          if ((await realpath(file)) !== file) {
+            uncertain = true
+            continue
+          }
+          const version = await audioFileVersion(file)
+          const cached = known.get(prior.path)
+          const payload = cached?.fileVersion === version.fileVersion ? cached : await hashAudioPayload(file, version)
+          if (payload?.contentHash !== prior.contentHash || payload.size !== prior.size) {
+            uncertain = true
+            continue
+          }
+          files.push(prior)
+          hashes.push({ ...prior, ...version })
+        } catch (error) {
+          if (error.code !== 'ENOENT') uncertain = true
+        }
+      }
+      if (uncertain) skipped++
       if (before !== (await identity(folder))) throw new Error('Drive changed during scan. Reconnect it and try again.')
       signal.throwIfAborted()
       // A protected directory, unreadable tag or empty mount cannot retire any existing recording.
-      const complete = !result.skipped && files.length > 0
+      const complete = !uncertain && !result.skipped && files.length > 0
       await catalog.ingestScan({
         sourceId,
         providerSourceId: sourceId,
