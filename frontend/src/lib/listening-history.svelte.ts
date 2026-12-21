@@ -334,9 +334,10 @@ export async function searchHistory(query = listeningHistory.query, more = false
     if (revision === queryRevision) listeningHistory.loading = false
   }
 }
-export function recordHistory(context: ListeningContext, index: number, cursor: number) {
+export function recordHistory(context: ListeningContext, index: number, cursor: number, id = randomId()) {
   loadHistory()
-  const entry = { id: randomId(), context, index, cursor, playedAt: Date.now() }
+  if (listeningHistory.entries.some((entry) => entry.id === id)) return
+  const entry = { id, context, index, cursor, playedAt: Date.now() }
   // Only unfiltered history can optimistically include a new listening event.
   if (!window.musicHistory || !listeningHistory.query.trim()) {
     listeningHistory.entries.unshift(entry)

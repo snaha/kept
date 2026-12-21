@@ -171,8 +171,75 @@ async fn rest(
         "getUser" => reply(
             json!({"user":{"username":param(&q,"u"),"adminRole":engine.shared && role == Access::Host,"streamRole":true}}),
         ),
-        "getPlaylists" => reply(json!({"playlists":{"playlist":[]}})),
-        "getStarred2" => reply(json!({"starred2":{"album":[],"song":[],"artist":[]}})),
+        "getPlaylists" => {
+            let lists:Vec<_>=catalog.playlists.iter().map(|list|json!({
+                "id":list["id"], "name":list["name"], "songCount":list["ids"].as_array().map_or(0,Vec::len)
+            })).collect();
+            reply(json!({"playlists":{"playlist":lists}}))
+        }
+        "getPlaylist" => {
+            let Some(list) = catalog.playlists.iter().find(|p| p["id"] == id) else {
+                return failed("Unknown playlist");
+            };
+            let songs: HashMap<_, _> = catalog
+                .songs
+                .iter()
+                .filter_map(|s| Some((s["id"].as_str()?, s)))
+                .collect();
+            let entries: Vec<_> = list["ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| songs.get(v.as_str()?))
+                .collect();
+            reply(
+                json!({"playlist":{"id":id,"name":list["name"],"songCount":entries.len(),"entry":entries}}),
+            )
+        }
+        "getArtist" => {
+            let Some(mut artist) = catalog.artists().into_iter().find(|a| a["id"] == id) else {
+                return failed("Unknown artist");
+            };
+            artist["album"] = json!(
+                catalog
+                    .albums
+                    .iter()
+                    .filter(|a| a["artist"] == artist["name"])
+                    .collect::<Vec<_>>()
+            );
+            reply(json!({"artist":artist}))
+        }
+        "getArtists" => {
+            let mut groups = std::collections::BTreeMap::new();
+            for artist in catalog.artists() {
+                let key = artist["name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .chars()
+                    .next()
+                    .unwrap_or('#')
+                    .to_uppercase()
+                    .to_string();
+                groups.entry(key).or_insert_with(Vec::new).push(artist);
+            }
+            let index: Vec<_> = groups
+                .into_iter()
+                .map(|(name, artist)| json!({"name":name,"artist":artist}))
+                .collect();
+            reply(json!({"artists":{"index":index}}))
+        }
+        "getSong" => match catalog.songs.iter().find(|s| s["id"] == id) {
+            Some(song) => reply(json!({"song":song})),
+            None => failed("Unknown song"),
+        },
+        "getStarred2" => {
+            let albums: Vec<_> = catalog
+                .albums
+                .iter()
+                .filter(|a| a["starred"].is_string())
+                .collect();
+            reply(json!({"starred2":{"album":albums,"song":[],"artist":[]}}))
+        }
         "getAlbumList2" => {
             let mut albums: Vec<_> = catalog.albums.iter().collect();
             if param(&q, "type") == "newest" {
@@ -218,8 +285,13 @@ async fn rest(
                     .cloned()
                     .collect::<Vec<_>>()
             };
+            let artists = if number(&q, "artistCount", PAGE) > 0 {
+                search(&catalog.artists(), "artist")
+            } else {
+                Vec::new()
+            };
             reply(
-                json!({"searchResult3":{"album":search(&catalog.albums,"album"),"song":search(&catalog.songs,"song"),"artist":[]}}),
+                json!({"searchResult3":{"album":search(&catalog.albums,"album"),"song":search(&catalog.songs,"song"),"artist":artists}}),
             )
         }
         "stream" | "getCoverArt" => {
@@ -333,7 +405,11 @@ async fn main() -> store::Result<()> {
     #[cfg(target_os = "macos")]
     let snapshot = if shared {
         Snapshot {
-            catalog: Arc::new(desktop::read(&roots, std::io::stdin().lock())?),
+            catalog: {
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line)?;
+                Arc::new(desktop::read(&roots, line.as_bytes())?)
+            },
             completed: Some(httpdate::fmt_http_date(std::time::SystemTime::now())),
             ..snapshot
         }
@@ -357,6 +433,10 @@ async fn main() -> store::Result<()> {
         snapshot: Mutex::new(snapshot),
         artwork: tokio::sync::Semaphore::new(1),
     });
+    #[cfg(target_os = "macos")]
+    if shared {
+        desktop::watch(Arc::downgrade(&engine))?;
+    }
     let port = env::var("ND_PORT")
         .unwrap_or_else(|_| DEFAULT_PORT.into())
         .parse::<u16>()?;

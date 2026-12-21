@@ -231,12 +231,14 @@ export async function mainHarness({
     child: `${access}
       export const execFile = () => { throw new Error('main runs no program in these tests') }
       import { EventEmitter } from 'node:events';
+      import {PassThrough} from 'node:stream'
       export function spawn(_file, _args, options) {
         const child = new EventEmitter();
         Object.assign(child, { pid: 100 + state.children.length, exitCode: null, signalCode: null,
           kill() { this.exitCode = 0; this.emit('close'); return true; },
         });
-        child.stdin = Object.assign(new EventEmitter(), {end: data=>{child.snapshot = JSON.parse(data)}})
+        child.stdout=new PassThrough()
+        child.stdin = Object.assign(new EventEmitter(), {write: (data,done)=>{child.snapshot = JSON.parse(data); if(done){child.stdout.write('catalog ready\\n');done()}}})
         child.file = _file
         child.options = options
         state.children.push(child);

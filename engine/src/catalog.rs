@@ -16,6 +16,7 @@ use std::{
 #[derive(Default)]
 pub struct Catalog {
     pub albums: Vec<Value>,
+    pub playlists: Vec<Value>,
     pub songs: Vec<Value>,
     pub files: HashMap<String, PathBuf>,
     #[cfg(target_os = "macos")]
@@ -24,6 +25,10 @@ pub struct Catalog {
     pub modified: HashMap<String, SystemTime>,
     pub skipped: usize,
     pub reused: usize,
+}
+
+pub fn artist_id(name: &str) -> String {
+    id("artist", name.as_bytes())
 }
 
 fn id(prefix: &str, key: &[u8]) -> String {
@@ -59,6 +64,22 @@ fn verify_root(path: &Path, original: (u64, u64)) -> crate::store::Result<()> {
 }
 
 impl Catalog {
+    // Build on demand so the standalone player pays no resident cost for this index.
+    pub fn artists(&self) -> Vec<Value> {
+        let mut index = std::collections::BTreeMap::new();
+        for album in &self.albums {
+            let Some(name) = album["artist"].as_str().filter(|n| !n.trim().is_empty()) else {
+                continue;
+            };
+            let count = index.entry(name).or_insert(0usize);
+            *count += 1;
+        }
+        index
+            .into_iter()
+            .map(|(name, count)| json!({"id":artist_id(name),"name":name,"albumCount":count}))
+            .collect()
+    }
+
     pub fn scan(roots: &[PathBuf], database: &Path) -> crate::store::Result<Self> {
         Self::scan_with(roots, database, || {})
     }

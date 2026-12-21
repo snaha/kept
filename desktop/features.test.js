@@ -423,9 +423,12 @@ test('settings are scoped to declared toggles and collection visibility survives
   }
 })
 
-test('Rust keeps desktop settings but isolates Navidrome catalog, history and provider IDs', async () => {
+test('Rust shares Kept catalog and history but isolates Navidrome plugins and provider IDs', async () => {
   const exposed = await exposedBy([featureArgument({ rustEngine: true, 'provider-spotify': true })])
-  assert.deepEqual([...exposed.keys()], ['desktop'])
+  assert.equal(typeof exposed.get('musicHistory').write, 'function')
+  assert.equal(typeof exposed.get('musicCatalog').setField, 'function')
+  assert.equal(typeof exposed.get('musicJobs').reportPlayback, 'function')
+  assert.equal(exposed.has('musicProviders'), false)
   assert.equal(exposed.get('desktop').rustEngine, true)
   assert.equal(typeof exposed.get('desktop').switchEngine, 'function')
   assert.equal(exposed.get('desktop').plugin, undefined)

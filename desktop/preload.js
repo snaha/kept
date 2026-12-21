@@ -66,8 +66,7 @@ contextBridge.exposeInMainWorld('desktop', {
   },
 })
 
-// Native playback has a narrower catalog bridge and no Navidrome background services.
-if (!rustEngine) exposeCatalog()
+exposeCatalog()
 
 function exposeCatalog() {
   contextBridge.exposeInMainWorld('musicHistory', {
@@ -231,7 +230,7 @@ function exposeCatalog() {
   }
 
   const channels = [...features].filter((key) => key.startsWith('provider-'))
-  if (channels.length)
+  if (!rustEngine && channels.length)
     contextBridge.exposeInMainWorld(
       'musicProviders',
       Object.fromEntries(channels.map((channel) => [channel.slice('provider-'.length), providerBridge(channel)])),

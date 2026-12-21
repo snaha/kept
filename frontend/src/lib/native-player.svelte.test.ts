@@ -171,3 +171,50 @@ it('routes desktop native commands to the bundled server and stops polling on te
   }
   expect(remote.send).toBeUndefined()
 })
+
+it('keeps the native queue order and passes the requested mode and playback scope', async () => {
+  const commands: unknown[] = []
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    const command = JSON.parse(String(init.body))
+    commands.push(command)
+    return Response.json({
+      playing: false,
+      revision: 1,
+      queue: [],
+      index: -1,
+      time: 0,
+      volume: 1,
+      error: '',
+      order: command.order ?? 'normal',
+    })
+  })
+  const original = player.volume
+  const stop = startNativePlayer('fixture')
+  try {
+    remote.send?.({ type: 'command', name: 'order', order: 'shuffle', collections: [] })
+    await vi.waitFor(() => expect(player.order).toBe('shuffle'))
+    expect(commands).toContainEqual(expect.objectContaining({ name: 'order', order: 'shuffle' }))
+    remote.send?.({
+      type: 'command',
+      name: 'random',
+      collections: [
+        {
+          source: 'local',
+          id: 'local:track:one',
+          rawId: 'one',
+          title: 'Tone',
+          artist: 'Fixture',
+          cover: '',
+          duration: 1,
+          available: true,
+        },
+      ],
+    })
+    await vi.waitFor(() => expect(commands).toContainEqual(expect.objectContaining({ name: 'random', ids: ['one'] })))
+  } finally {
+    stop()
+    player.order = 'normal'
+    player.volume = original
+    vi.unstubAllGlobals()
+  }
+})

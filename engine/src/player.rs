@@ -36,9 +36,74 @@ pub struct Player(mpsc::SyncSender<Message>);
 #[derive(Default, Serialize, Deserialize)]
 struct Queue {
     entries: Vec<(String, String)>,
+    #[serde(default)]
+    order: Order,
+    #[serde(default)]
+    permutation: Vec<usize>,
     index: usize,
     serial: u64,
     volume: u8,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Order {
+    #[default]
+    Normal,
+    Shuffle,
+    Random,
+}
+
+impl Queue {
+    fn cursor(&self) -> usize {
+        self.permutation
+            .iter()
+            .position(|&n| n == self.index)
+            .unwrap_or(self.index)
+    }
+    fn at(&self, position: usize) -> usize {
+        self.permutation.get(position).copied().unwrap_or(position)
+    }
+    fn next(&self) -> usize {
+        self.at(self.cursor() + 1)
+    }
+    fn reorder(&mut self, order: Order) {
+        use std::hash::BuildHasher;
+        self.order = order;
+        self.permutation.clear();
+        if order == Order::Normal || self.entries.is_empty() {
+            return;
+        }
+        let seed = std::collections::hash_map::RandomState::new();
+        self.permutation.extend(0..self.entries.len());
+        self.permutation.swap(0, self.index);
+        for i in (2..self.entries.len()).rev() {
+            let j = 1 + seed.hash_one(i) as usize % i;
+            self.permutation.swap(i, j);
+        }
+    }
+    fn edit(&mut self, from: usize, to: Option<usize>) {
+        let item = self.entries.remove(from);
+        if let Some(to) = to {
+            self.entries.insert(to, item);
+        }
+        self.permutation.retain_mut(|i| {
+            if *i == from {
+                if let Some(to) = to {
+                    *i = to;
+                    return true;
+                }
+                return false;
+            }
+            if *i > from {
+                *i -= 1
+            }
+            if to.is_some_and(|to| *i >= to) {
+                *i += 1
+            }
+            true
+        });
+    }
 }
 type Track = Decoder<std::io::BufReader<File>>;
 type Audio = Box<dyn Source + Send>;
@@ -119,6 +184,7 @@ impl Source for Prepared {
 }
 
 struct Owner {
+    listen: u64,
     queue: Queue,
     output: Option<OutputStream>,
     simulated: bool,
@@ -185,6 +251,7 @@ impl Player {
             .name("kept-audio".into())
             .spawn(move || {
                 let mut owner = Owner {
+                    listen:revision,
                     queue,
                     db,
                     simulated,
@@ -206,7 +273,7 @@ impl Player {
                     };
                     let message = rx.recv_timeout(wait);
                     let refresh = library.has_changed().unwrap_or(false);
-                    let edit = matches!(&message, Ok((cmd,_)) if matches!(cmd["name"].as_str(), Some("move" | "remove")));
+                    let edit = matches!(&message, Ok((cmd,_)) if matches!(cmd["name"].as_str(), Some("move" | "remove" | "order" | "random")));
                     owner.sync_pending(refresh || edit);
                     if refresh {
                         let next = library.borrow_and_update().clone();
@@ -227,7 +294,7 @@ impl Player {
                     if owner.sink.as_ref().is_some_and(Sink::empty) {
                         owner.sync_pending(false);
                         owner.sink = None;
-                        let next = owner.queue.index + 1;
+                        let next = owner.queue.next();
                         if next < owner.queue.entries.len()
                             && let Err(e) = owner.start(next)
                         {
@@ -317,7 +384,8 @@ impl Owner {
         self.preload_at = Some(pending.preload_at);
         self.pending = None;
         if cancelled.is_none() {
-            self.queue.index += 1;
+            self.listen += 1;
+            self.queue.index = self.queue.next();
             self.offset = Duration::ZERO;
             self.persist();
         } else {
@@ -342,7 +410,7 @@ impl Owner {
         let (Some(sink), Some(at)) = (&self.sink, self.preload_at) else {
             return;
         };
-        let Some((id, _)) = self.queue.entries.get(self.queue.index + 1) else {
+        let Some((id, _)) = self.queue.entries.get(self.queue.next()) else {
             return;
         };
         if sink.is_paused() || sink.get_pos() < at {
@@ -443,6 +511,7 @@ impl Owner {
         let sink = self.load(&id, Duration::ZERO)?;
         self.sink = Some(sink);
         self.queue.index = index;
+        self.listen += 1;
         self.sink.as_ref().unwrap().play();
         Ok(())
     }
@@ -469,8 +538,20 @@ impl Owner {
                     self.start(current)?
                 }
             }
-            "next" => self.start(current + 1)?,
-            "prev" => self.start(current.saturating_sub(1))?,
+            "order" if cmd["order"] != "random" => {
+                let order = match cmd["order"].as_str() {
+                    Some("normal") => Order::Normal,
+                    Some("shuffle") => Order::Shuffle,
+                    _ => return Err("Unknown playback order"),
+                };
+                if self.queue.order != order {
+                    self.queue.reorder(order);
+                    self.revision += 1;
+                    self.queue_dirty = true;
+                }
+            }
+            "next" => self.start(self.queue.next())?,
+            "prev" => self.start(self.queue.at(self.queue.cursor().saturating_sub(1)))?,
             "jump" => self.start(self.position(cmd, "entryId")?)?,
             "volume" => {
                 let volume = cmd["value"]
@@ -510,23 +591,25 @@ impl Owner {
             "move" | "remove" => {
                 let from = self.position(cmd, "entryId")?;
                 let active = self.queue.entries[current].1.clone();
-                if name == "move" {
-                    let to = self.position(cmd, "targetId")?;
-                    let item = self.queue.entries.remove(from);
-                    self.queue.entries.insert(to, item);
+                let cursor = self.queue.cursor();
+                let to = if name == "move" {
+                    Some(self.position(cmd, "targetId")?)
                 } else {
-                    self.queue.entries.remove(from);
-                }
+                    None
+                };
+                self.queue.edit(from, to);
                 self.revision += 1;
                 self.queue_dirty = true;
                 if let Some(i) = self.queue.entries.iter().position(|(_, id)| id == &active) {
                     self.queue.index = i
                 } else {
                     let playing = self.sink.take().is_some_and(|s| !s.is_paused());
-                    self.queue.index = current.min(self.queue.entries.len().saturating_sub(1));
+                    self.queue.index = self
+                        .queue
+                        .at(cursor.min(self.queue.entries.len().saturating_sub(1)));
                     if playing
-                        && current < self.queue.entries.len()
-                        && let Err(e) = self.start(current)
+                        && cursor < self.queue.entries.len()
+                        && let Err(e) = self.start(self.queue.index)
                     {
                         self.error = e.into();
                     }
@@ -535,7 +618,8 @@ impl Owner {
                     }
                 }
             }
-            "replace" | "append" => {
+            "replace" | "append" | "random" | "order" => {
+                let random = matches!(name, "random" | "order");
                 let ids = cmd["ids"].as_array().ok_or("Missing selection")?;
                 let append = name == "append";
                 let mut songs = Vec::new();
@@ -550,6 +634,29 @@ impl Owner {
                     let id = v.as_str().ok_or("Invalid selection")?;
                     if let Some(group) = albums.get(id) {
                         songs.extend_from_slice(group)
+                    } else if let Some(list) = self.catalog.playlists.iter().find(|p| p["id"] == id)
+                    {
+                        songs.extend(
+                            list["ids"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(Value::as_str)
+                                .filter(|id| self.catalog.files.contains_key(*id)),
+                        );
+                    } else if id.starts_with("artist-") || id.starts_with("artist:") {
+                        for album in &self.catalog.albums {
+                            if album["artist"].as_str().is_some_and(|name| {
+                                id.strip_prefix("artist:").map_or_else(
+                                    || crate::catalog::artist_id(name) == id,
+                                    |n| n == name,
+                                )
+                            }) && let Some(group) =
+                                album["id"].as_str().and_then(|key| albums.get(key))
+                            {
+                                songs.extend_from_slice(group)
+                            }
+                        }
                     } else if self.catalog.files.contains_key(id) {
                         songs.push(id)
                     } else {
@@ -568,15 +675,62 @@ impl Owner {
                     entries.push((id.to_owned(), self.queue.serial.to_string()));
                 }
                 if append {
+                    if self.queue.order != Order::Normal {
+                        self.queue.permutation.extend(
+                            self.queue.entries.len()..self.queue.entries.len() + entries.len(),
+                        );
+                    }
                     self.queue.entries.extend(entries)
                 } else {
-                    let index = cmd["index"].as_u64().unwrap_or_default() as usize;
+                    use std::hash::BuildHasher;
+                    let index = if random {
+                        std::collections::hash_map::RandomState::new().hash_one(self.queue.serial)
+                            as usize
+                            % entries.len()
+                    } else {
+                        cmd["index"].as_u64().unwrap_or_default() as usize
+                    };
+                    // Enter Random without cutting off the current decoder.
+                    if name == "order" && self.sink.is_some() {
+                        let current = self.queue.entries[current].clone();
+                        if let Some(i) = entries.iter().position(|e| e.0 == current.0) {
+                            entries.remove(i);
+                        }
+                        entries.insert(0, current);
+                        self.queue.entries = entries;
+                        self.queue.index = 0;
+                        self.queue.reorder(Order::Random);
+                        self.revision += 1;
+                        self.queue_dirty = true;
+                        return Ok(());
+                    }
                     let sink = self.load(
                         &entries.get(index).ok_or("Invalid selection")?.0,
                         Duration::ZERO,
                     )?;
+                    self.listen += 1;
                     self.queue.entries = entries;
                     self.queue.index = index;
+                    let order = if random {
+                        Order::Random
+                    } else if let Some(mode) = cmd.get("order") {
+                        serde_json::from_value(mode.clone()).unwrap_or_default()
+                    } else if self.queue.order == Order::Shuffle {
+                        Order::Shuffle
+                    } else {
+                        Order::Normal
+                    };
+                    self.queue.reorder(order);
+                    if order == Order::Shuffle
+                        && let Some(sequence) = cmd.get("permutation")
+                        && let Ok(numbers) = serde_json::from_value::<Vec<usize>>(sequence.clone())
+                    {
+                        let mut sorted = numbers.clone();
+                        sorted.sort_unstable();
+                        if sorted.iter().copied().eq(0..self.queue.entries.len()) {
+                            self.queue.permutation = numbers;
+                        }
+                    }
                     self.sink = Some(sink);
                     self.sink.as_ref().unwrap().play();
                 }
@@ -596,9 +750,10 @@ impl Owner {
             "playing":self.sink.as_ref().is_some_and(|s|!s.is_paused()),
             "time":self.sink.as_ref().map(|s|(self.offset + s.get_pos()).as_secs_f64()).unwrap_or_default(),
             "index":if self.queue.entries.is_empty(){-1}else{self.queue.index as i64},
-            "revision":self.revision,"volume":self.queue.volume,"error":self.error
+            "listen":self.listen,"order":self.queue.order,"revision":self.revision,"volume":self.queue.volume,"error":self.error
         });
         if revision != Some(self.revision) {
+            data["permutation"] = json!(&self.queue.permutation);
             let songs: std::collections::HashMap<_, _> = self
                 .catalog
                 .songs
@@ -692,4 +847,28 @@ mod tests {
         assert!(ready.lock().unwrap().is_none());
         assert_eq!(frames.next(), Some(-0.25));
     }
+}
+
+#[test]
+fn shuffle_keeps_duplicate_occurrences_distinct_across_edits_and_restore() {
+    let mut q = Queue {
+        entries: vec![
+            ("a".into(), "1".into()),
+            ("b".into(), "2".into()),
+            ("a".into(), "3".into()),
+        ],
+        index: 2,
+        ..Queue::default()
+    };
+    q.reorder(Order::Shuffle);
+    assert_eq!(q.cursor(), 0);
+    let next = q.entries[q.next()].1.clone();
+    q.edit(2, Some(0));
+    q.index = 0;
+    assert_eq!(q.entries[q.next()].1, next);
+    q.index = q.next();
+    let mut q: Queue = serde_json::from_str(&serde_json::to_string(&q).unwrap()).unwrap();
+    assert_eq!(q.entries[q.at(q.cursor() - 1)].1, "3");
+    q.edit(q.next(), None);
+    assert_eq!(q.permutation.len(), 2);
 }

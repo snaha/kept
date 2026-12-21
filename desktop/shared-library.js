@@ -93,6 +93,7 @@ export async function playbackSnapshot({ albums, locations }, folders) {
     year: album.year,
     genre: album.genre,
     addedAt: album.addedAt,
+    starred: album.favorite ? new Date(album.addedAt || 0).toISOString() : undefined,
     coverArt: albumCover(album),
     tracks: album.tracks
       .filter((track) => track.availability === 'available')
@@ -106,5 +107,39 @@ export async function playbackSnapshot({ albums, locations }, folders) {
         duration,
       })),
   }))
-  return { albums: records, files }
+  return { albums: records, files, roots: [...roots.values()] }
+}
+
+// Import only complete lists. An unresolved song must never shift the remaining positions.
+// Keep the provider ID for subsequent imports, including repeated occurrences of one asset.
+export async function collectPlaylists(albums, connection, previous = [], read = fetch) {
+  const assets = new Map()
+  for (const album of albums)
+    for (const track of album.tracks)
+      for (const link of track.links ?? [])
+        if (link.sourceId === NAVIDROME_SOURCE_ID) assets.set(link.externalId, track.assetId)
+  const lists = new Map(previous.map((list) => [list.id, list]))
+  async function get(method, params = {}) {
+    const s = randomBytes(8).toString('hex')
+    const t = createHash('md5')
+      .update(connection.password + s)
+      .digest('hex')
+    const query = new URLSearchParams({ u: connection.username, s, t, c: 'kept', v: '1.16.1', f: 'json', ...params })
+    const response = await read(connection.url + '/rest/' + method + '?' + query, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(COVER_TIMEOUT_MS),
+    })
+    if (!response.ok) throw new Error('Could not read playlists.')
+    const result = (await response.json())['subsonic-response']
+    if (result?.status !== 'ok') throw new Error('Could not read playlists.')
+    return result
+  }
+  for (const item of (await get('getPlaylists')).playlists?.playlist ?? []) {
+    const { playlist } = await get('getPlaylist', { id: item.id })
+    const ids = playlist?.entry?.map((song) => assets.get(song.id))
+    if (!ids?.length || ids.some((id) => !id) || ids.length !== playlist.songCount) continue
+    const id = 'playlist:' + item.id
+    lists.set(id, { id, name: playlist.name, ids, changed: playlist.changed })
+  }
+  return [...lists.values()]
 }

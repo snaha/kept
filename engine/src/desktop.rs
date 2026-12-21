@@ -12,7 +12,11 @@ use std::{
 
 #[derive(Deserialize)]
 struct Snapshot {
+    // Configured roots come only from the parent through the inherited pipe.
+    roots: Option<Vec<PathBuf>>,
     albums: Vec<Value>,
+    #[serde(default)]
+    playlists: Vec<Value>,
     files: Vec<Location>,
     #[serde(default)]
     pictures: std::collections::HashMap<String, PathBuf>,
@@ -39,7 +43,11 @@ pub fn version(m: &Metadata) -> String {
 
 pub fn read(roots: &[PathBuf], input: impl std::io::Read) -> Result<Catalog> {
     let snapshot: Snapshot = serde_json::from_reader(input)?;
-    let mut catalog = Catalog::default();
+    let roots = snapshot.roots.as_deref().unwrap_or(roots);
+    let mut catalog = Catalog {
+        playlists: snapshot.playlists,
+        ..Catalog::default()
+    };
     for (id, path) in snapshot.pictures {
         if path.is_file() && path.canonicalize().as_ref().ok() == Some(&path) {
             catalog.covers.insert(id, path);
@@ -168,5 +176,30 @@ pub fn inventory(roots: &[PathBuf], namespace: &Path) -> Result<()> {
             "songs":catalog.songs,"albums":catalog.albums,"pictures":pictures,"skipped":catalog.skipped
         }),
     )?;
+    Ok(())
+}
+
+// This pipe is inherited from the Mac parent. A network client can never set a file path.
+// Parse and verify on a separate thread. A failed refresh retains the last complete catalog.
+pub fn watch(engine: std::sync::Weak<crate::Engine>) -> Result<()> {
+    use std::io::BufRead;
+    std::thread::Builder::new()
+        .name("kept-catalog".into())
+        .spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                let (Ok(line), Some(engine)) = (line, engine.upgrade()) else {
+                    break;
+                };
+                if let Ok(catalog) = read(&engine.roots, line.as_bytes()) {
+                    let mut state = engine.snapshot.lock().unwrap();
+                    state.catalog = std::sync::Arc::new(catalog);
+                    state.completed = Some(httpdate::fmt_http_date(std::time::SystemTime::now()));
+                    engine.library.send_replace(state.catalog.clone());
+                    println!("catalog ready");
+                } else {
+                    println!("catalog failed");
+                }
+            }
+        })?;
     Ok(())
 }

@@ -31,7 +31,7 @@
     help={needsFolder
       ? 'Add a music folder to try Rust.'
       : 'Switching stops playback and restarts Kept. Both engines read the same folders and keep separate queues.'}
-    details="Rust scans your folders and plays on this Mac. Use Share to listen on a phone or control this Mac. Folder changes and scans restart Kept and stop playback. Switch to Navidrome for metadata editing, plugins and server playlists."
+    details="Rust scans your folders and plays on this Mac. Use Share to listen on a phone or control this Mac. Scan for changes while music plays. Switch to Navidrome for provider plugins or to refresh imported playlists."
   >
     {#snippet control()}
       <Button size="sm" disabled={pending || needsFolder} onclick={() => switchEngine()}>

@@ -1,4 +1,4 @@
-import { collectArtwork, playbackSnapshot } from './shared-library.js'
+import { collectArtwork, collectPlaylists, playbackSnapshot } from './shared-library.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mainHarness, until } from './tests/main-harness.mjs'
@@ -560,11 +560,11 @@ test('Rust starts only the native server with connected folders and protects the
   assert.equal(value.capabilities.sharedCatalog, true)
   assert.equal(child.snapshot.files[0].asset, 'asset:one')
   assert.equal(child.snapshot.albums[0].tracks[0].title, 'Corrected')
-  assert.equal(state.handlers.has('catalog:edit-songs'), false)
+  assert.equal(state.handlers.has('catalog:edit-songs'), true)
   assert.equal(state.handlers.has('catalog:catalog-albums'), true)
   assert.deepEqual(JSON.parse(child.options.env.KEPT_DESKTOP_FOLDERS), [root])
   assert.equal(child.options.env.ND_DATAFOLDER, path.join(state.profile.directory, 'rust'))
-  assert.equal(state.databases.length, 0)
+  assert.equal(state.databases.length, 1)
   assert.deepEqual(state.config.musicFolders, folders)
   state.saveError = new Error('Cannot save')
   assert.match((await state.invoke('switch-engine', 'navidrome')).error, /Cannot save/)
@@ -621,4 +621,27 @@ test('shared artwork retains uploaded covers, deduplicates server IDs and reject
     collectArtwork(albums, covers, connection, async () => new Response('missing', { status: HTTP_NOT_FOUND })),
     /preserve/,
   )
+})
+
+test('playlist imports preserve duplicates and the last complete copy across refreshes', async () => {
+  const track = (assetId, externalId) => ({ assetId, links: [{ sourceId: 'navidrome', externalId }] })
+  const albums = [{ tracks: [track('one', 'a'), track('two', 'b')] }]
+  const connection = { username: 'test', password: 'test', url: 'http://127.0.0.1' }
+  let entry = [{ id: 'a' }, { id: 'b' }, { id: 'a' }]
+  const read = async (url) =>
+    Response.json({
+      'subsonic-response': {
+        status: 'ok',
+        playlists: { playlist: [{ id: 'mix' }] },
+        playlist: { name: 'Mix', songCount: entry.length, entry },
+      },
+    })
+  const original = await collectPlaylists(albums, connection, [], read)
+  assert.deepEqual(
+    original.map((list) => list.ids),
+    [['one', 'two', 'one']],
+  )
+  assert.deepEqual(await collectPlaylists(albums, connection, original, read), original)
+  entry = [{ id: 'unknown' }]
+  assert.deepEqual(await collectPlaylists(albums, connection, original, read), original)
 })

@@ -2,7 +2,9 @@ import type { Child } from 'subsonic-api'
 import type { ControlCommand } from './control-host.svelte'
 import { logout, session } from './api.svelte'
 import { localTrack } from './local-catalog'
-import { player, remote } from './player.svelte'
+import { recordHistory, type ListeningContext } from './listening-history.svelte'
+import { randomId } from './random-id'
+import { player, remote, type Order } from './player.svelte'
 
 const UNAUTHORIZED = 401
 const UPDATE_MS = 250
@@ -11,6 +13,9 @@ const TIMEOUT_MS = 5000
 
 type Snapshot = {
   revision: number
+  listen?: number
+  order?: Order
+  permutation?: number[]
   queue?: (Child & { entryId: string; missing?: boolean; occurrence?: string })[]
   index: number
   time: number
@@ -35,10 +40,15 @@ function commandBody(command: ControlCommand) {
         name: command.name === 'queue' ? 'append' : 'replace',
         ids: command.tracks.map((item) => item.rawId),
         index: 'index' in command ? command.index : 0,
+        ...(command.name === 'history' ? { order: command.order, permutation: command.permutation } : {}),
       }
     case 'order':
     case 'random':
-      return { name: command.name }
+      return {
+        name: command.name,
+        order: command.name === 'order' ? command.order : undefined,
+        ids: command.collections.map((item) => item.rawId),
+      }
     default:
       return command
   }
@@ -52,6 +62,10 @@ export function startNativePlayer(credentials: string, base = '') {
   let timer: ReturnType<typeof setTimeout> | undefined
   let requests = Promise.resolve()
   let pending = 0
+  let context: ListeningContext | undefined
+  let listen: number | undefined
+  let reported: boolean | undefined
+  let permutation: number[] = []
   let pendingVolume: { command: ControlCommand } | undefined
   let volumesPending = 0
 
@@ -103,13 +117,33 @@ export function startNativePlayer(credentials: string, base = '') {
             available: !song.missing,
           }))
           revision = state.revision
+          context = undefined
+          permutation = state.permutation ?? []
         }
+        player.order = state.order ?? 'normal'
         player.index = state.index
         player.time = state.time
         player.duration = player.song?.duration ?? 0
         player.playing = state.playing
         if (volumesPending === (slider ? 1 : 0)) player.volume = state.volume
         player.error = state.error
+        if (window.desktop?.rustEngine) {
+          if (reported !== state.playing) {
+            window.musicJobs?.reportPlayback({ kind: 'state', playing: state.playing, waiting: false })
+            reported = state.playing
+          }
+          if (state.playing && state.listen !== undefined && state.listen !== listen && player.song) {
+            listen = state.listen
+            window.musicJobs?.reportPlayback({ kind: 'track-start' })
+            context ??= {
+              id: randomId(),
+              queue: player.queue.map((track) => ({ ...track })),
+              order: player.order,
+              permutation: player.order === 'shuffle' ? permutation : [],
+            }
+            recordHistory(context, state.index, Math.max(0, permutation.indexOf(state.index)), 'rust-' + listen)
+          }
+        }
       } catch {
         if (!owner.signal.aborted) {
           player.error = 'Native player disconnected. Reconnecting…'

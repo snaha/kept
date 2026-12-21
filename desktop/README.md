@@ -35,10 +35,15 @@ For an existing profile, switching from Navidrome copies server artwork into Kep
 and retains user-selected covers. Rust uses the same saved album order, metadata and verified
 file locations. The scanner passes its inventory over a private pipe. File paths stay off the network.
 
-In Rust mode, **Settings → Library → Restart and scan** checks for added or removed files.
-Folder changes also restart Kept and stop playback. An incomplete scan keeps existing entries.
-Reconnect a missing drive and scan again. The Mac player has its own queue. Use Navidrome
-for metadata editing, plugins and server playlists.
+In Rust mode, use **Settings → Library → Scan for changes** after adding or removing files.
+Folder changes and scans update the library during playback. An incomplete scan keeps existing
+entries. Reconnect a missing drive and scan again. Edit, lock and undo metadata in Kept.
+The Mac player has its own queue and restores it paused.
+
+Switching from Navidrome imports nonempty playlists when every song can be matched.
+Repeated songs keep their positions. Kept retains the last complete copy if a playlist
+disappears or becomes incomplete. Imports are one-way. Use Navidrome for playlist
+management and plugins.
 
 Open **Share** and scan **Control** to drive this Mac's player or **Library** for independent
 playback on a phone. Keep Kept running. The Rust host account is restricted to loopback.

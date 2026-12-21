@@ -64,10 +64,12 @@
     if (window.desktop?.scanNative) {
       if (busy) return
       busy = true
+      error = ''
       try {
         await window.desktop.scanNative()
       } catch (failure) {
         error = (failure as Error).message
+      } finally {
         busy = false
       }
       return
@@ -116,11 +118,11 @@
       {#if error}<p class="setting-error" role="alert">{error}</p>{/if}
       <SettingRow
         label="Scan"
-        state={scanStatus}
+        state={window.desktop?.rustEngine && busy ? 'Indexing…' : scanStatus}
         stateRole={scanFailed ? 'alert' : 'status'}
         helpId="scan-help"
         help={window.desktop?.rustEngine
-          ? 'Scanning or changing folders stops playback and restarts Kept.'
+          ? 'Find added or removed files while music plays.'
           : 'Finds files you added or removed.'}
       >
         {#snippet control()}
@@ -131,7 +133,7 @@
             aria-disabled={scanBlocked}
             onclick={() => scan(false)}
           >
-            {window.desktop?.rustEngine ? 'Restart and scan' : 'Scan for changes'}
+            Scan for changes
           </Button>
         {/snippet}
       </SettingRow>
