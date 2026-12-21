@@ -1465,6 +1465,7 @@
 </div>
 
 {#snippet songCard(track: Track)}
+  {@const restriction = track.available ? undefined : unavailableLabel(track)}
   {@const sleeve = trackSleeve(track)}
   {@const current = player.song?.id === track.id}
   {@const listening = current && player.playing}
@@ -1481,8 +1482,8 @@
     <button
       class="tile"
       data-track-id={track.id}
-      aria-label="{album ? 'Open' : 'Show'} song {track.title} — {artist}"
-      title="{track.title} — {artist}"
+      aria-label="{album ? 'Open' : 'Show'} song {track.title} — {artist}{restriction ? ' · ' + restriction : ''}"
+      title="{track.title} — {artist}{restriction ? ' · ' + restriction : ''}"
       onclick={(event) => {
         if (revealDetails(event, track.id)) return
         if (!album) {
@@ -1518,12 +1519,10 @@
         <Icon name={listening ? 'pause' : 'play'} />
       </button>
     </div>
+    {#if restriction}<span class="record-restriction">{restriction}</span>{/if}
     <span class="tile-info">
       <span class="tile-title">
-        {track.title}<small>
-          {artist}{track.source === 'local' ? '' : ' · ' + providerName(track.source)}{#if !track.available}
-            · {unavailableLabel(track)}{/if}
-        </small>
+        {track.title}<small>{artist}{track.source === 'local' ? '' : ' · ' + providerName(track.source)}</small>
       </span>
     </span>
   </div>
@@ -2509,6 +2508,24 @@
   .record .tile-play {
     display: flex;
     gap: 4px;
+  }
+  .record-restriction {
+    position: absolute;
+    top: 46cqw;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 3;
+    width: max-content;
+    max-width: 90%;
+    box-sizing: border-box;
+    background: #101010ed;
+    color: #fff;
+    padding: 3px 6px;
+    border-radius: var(--ui-radius);
+    text-align: center;
+    font: 600 clamp(10px, 6cqw, 13px)/1.2 var(--ui-font);
+    overflow-wrap: anywhere;
+    pointer-events: none;
   }
   .record-play {
     display: grid;

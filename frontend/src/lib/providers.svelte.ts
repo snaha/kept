@@ -1,3 +1,4 @@
+import { untrack } from 'svelte'
 import { libraryIndex, mergeExclusions, renewalAt } from './library-index'
 import {
   excludedCount,
@@ -163,6 +164,12 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     available: !item.unavailableReason,
     unavailableReason: item.unavailableReason,
   })
+
+  // A cache hit can run synchronously inside a view effect. Diagnostics must
+  // never turn that effect into a subscriber to the counter it increments.
+  function recordCacheHit() {
+    state.cacheHits = untrack(() => state.cacheHits) + 1
+  }
 
   let accountGeneration = 0
   let refreshGeneration = 0
@@ -488,7 +495,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
           keys.every((key) => (listing[key].expires ?? Infinity) > Date.now())
         ) {
           retain()
-          state.cacheHits++
+          recordCacheHit()
           continue
         }
         fetchedAny = true
@@ -698,7 +705,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     const cached = loaded(selected) ? lists.get(selected.id)?.songs : owner && (await bounded(owner.read(selected)))
     if (mine !== accountGeneration || !current()) return
     if (cached && valid() && owner === cache) {
-      state.cacheHits++
+      recordCacheHit()
       if (cached.length) yield cached.map((song) => mapSong(selected, song))
       return
     }
@@ -708,7 +715,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     let exclusions = partial?.exclusions
     let offset = partial?.offset ?? 0
     if (collected.length) {
-      state.cacheHits++
+      recordCacheHit()
       yield collected.map((song) => mapSong(selected, song))
     }
     while (mine === accountGeneration && current()) {

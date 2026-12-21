@@ -271,13 +271,16 @@
 {#snippet songRow(track: Track, source: string, saved = false)}
   {@const current = player.song?.id === track.id}
   {@const listening = current && player.playing && !player.pending}
+  {@const restriction = track.available ? undefined : unavailableLabel(track)}
   <div class="song-row" class:current>
     <button
       class="song"
-      title={current ? 'Toggle playback' : 'Play from here and continue through these results'}
+      title={restriction ?? (current ? 'Toggle playback' : 'Play from here and continue through these results')}
       onclick={() => listen(track)}
       disabled={!track.available}
-      aria-label="{current && (player.playing || player.pending) ? 'Pause' : 'Play'} {track.title}"
+      aria-label={restriction
+        ? track.title + ' · ' + restriction
+        : (current && (player.playing || player.pending) ? 'Pause ' : 'Play ') + track.title}
     >
       <span class="song-cover" class:blank={!track.cover}>
         {#if track.cover && (!track.albumId || !hasRemix(track.albumId))}<img
@@ -314,9 +317,9 @@
         {track.title}<small>
           {#if saved}<strong>In library</strong> ·
           {/if}{track.artist || 'Unknown artist'}{#if track.album}
-            · {track.album}{/if}{#if !track.available}
-            · {unavailableLabel(track)}{/if}
+            · {track.album}{/if}
         </small>
+        {#if restriction}<span class="restriction">{restriction}</span>{/if}
       </span>
       <span class="song-source">{source}</span><span class="duration">{fmt(track.duration)}</span>
     </button>
@@ -553,6 +556,21 @@
     color: var(--ui-text-muted);
     font-size: 12px;
     margin-top: 3px;
+  }
+  .restriction {
+    display: block;
+    margin-top: 3px;
+    font-size: 12px;
+    line-height: 1.3;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .song:disabled {
+    opacity: 0.75;
+    cursor: not-allowed;
+  }
+  .song:disabled .song-state {
+    display: none;
   }
   .song-source,
   .duration {

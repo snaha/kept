@@ -1,3 +1,7 @@
+import { createRawSnippet, tick } from 'svelte'
+import { render, cleanup } from 'vitest-browser-svelte'
+import CollectionDetails from './CollectionDetails.svelte'
+import CatalogSearch from './CatalogSearch.svelte'
 import { catalogSearch, disposeCatalogSearch, startCatalogSearch } from './catalog-search.svelte'
 import { expect, test, vi } from 'vitest'
 import { library, mountCollections, setMode, songsOf, trackPages } from './library.svelte'
@@ -991,5 +995,96 @@ test('cached search reconciles unplayable songs and excluded rows without extra 
     dispose()
     await forgetCollections('spotify')
     vi.unstubAllGlobals()
+  }
+})
+
+test('opening a cached playlist does not subscribe the details view to its own hit counter', async () => {
+  await forgetCollections('spotify')
+  const tile: Collection = {
+    ...album,
+    id: 'spotify:playlist:fixture',
+    kind: 'playlist',
+    rawId: 'fixture',
+    revision: 'one',
+  }
+  const status = {
+    info,
+    connected: true,
+    account: 'fixture-details',
+    deviceId: '',
+    deviceName: '',
+    clientId: '',
+    error: '',
+  }
+  const cache = providerCache('spotify', status.account, info.cache)
+  await cache.save(tile, [song, song])
+  const read = vi.fn(async ({ kind }: { kind: string }) => ({ collections: kind === 'playlists' ? [tile] : [] }))
+  vi.stubGlobal('musicProviders', { spotify: { status: async () => status, library: read, onChange: () => () => {} } })
+  const dispose = initSpotify(mountCollections)
+  const original = spotifyProvider.pages
+  // Bound a regression so a reactive loop fails the assertion instead of hanging the browser.
+  const pages = vi
+    .spyOn(spotifyProvider, 'pages')
+    .mockImplementationOnce(original)
+    .mockImplementation(() => {
+      throw new Error('Unexpected repeated load')
+    })
+  try {
+    await vi.waitFor(() => expect(spotifyProvider.coverage.loaded).toBe(1))
+    const hits = spotify.cacheHits
+    render(CollectionDetails, { tile, onclose: () => {} })
+    await tick()
+    await vi.waitFor(() => expect(pages).toHaveBeenCalled())
+    await tick()
+    expect(pages).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(document.querySelectorAll('.track-row')).toHaveLength(2))
+    expect(spotify.cacheHits).toBe(hits + 1)
+    expect(read.mock.calls.some(([request]) => request.kind === 'playlist')).toBe(false)
+  } finally {
+    cleanup()
+    pages.mockRestore()
+    dispose()
+    await forgetCollections('spotify')
+    vi.unstubAllGlobals()
+  }
+})
+
+test('compact results keep the entire unavailable reason visible beside long metadata', async () => {
+  const long = 'Unusually long fixture metadata '.repeat(12)
+  const previous = catalogSearch.tracks
+  catalogSearch.tracks = [
+    {
+      ...song,
+      source: 'local',
+      rawId: song.id,
+      cover: '',
+      artist: long,
+      album: long,
+      available: false,
+      unavailableReason: 'market',
+    },
+  ]
+  try {
+    const card = createRawSnippet(() => ({ render: () => '<span></span>' }))
+    render(CatalogSearch, {
+      scope: 'Local',
+      broaderSearch: false,
+      kind: 'all',
+      top: 0,
+      card,
+      onartist: () => {},
+      onclear: () => {},
+    })
+    await tick()
+    const row = document.querySelector<HTMLButtonElement>('.song:disabled')!
+    expect(row).toBeTruthy()
+    const reason = row.querySelector<HTMLElement>('.restriction')!
+    expect(reason?.textContent?.trim()).toBe('Unavailable in your region')
+    expect(reason.offsetWidth).toBeGreaterThan(0)
+    expect(reason.scrollWidth).toBeLessThanOrEqual(reason.clientWidth)
+    expect(reason.scrollHeight).toBeLessThanOrEqual(reason.clientHeight)
+  } finally {
+    cleanup()
+    catalogSearch.tracks = previous
   }
 })
