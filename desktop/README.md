@@ -42,9 +42,12 @@ Without enabled library plugins, Rust owns the Mac queue and restores it paused.
 
 Install or enable a library plugin in **Settings → Plugins**, restart Kept and connect
 in **Settings → Online**. Both engines use the same profile's plugins and accounts.
-With a plugin enabled, Kept's desktop player owns the mixed queue. Rust still indexes
-and streams local files. Spotify plays on the selected Spotify device. Disabling all
-library plugins and restarting returns Rust to its separate native queue. Phone Control
+With a plugin enabled, Kept manages one mixed queue. In Rust mode, the native mixer
+plays consecutive local tracks and preloads the next decoder for gapless playback.
+Reordering the queue updates the upcoming tracks without restarting the current one.
+Spotify plays on the selected Spotify device. Switching providers can take time while
+the previous player pauses and the next one starts. Disabling all library plugins and
+restarting returns Rust to its separate native queue. Phone Control
 follows the desktop player, while Library streams local music independently. The
 standalone Pi player runs without the desktop plugin host.
 

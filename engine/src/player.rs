@@ -206,6 +206,10 @@ impl Player {
         mut library: tokio::sync::watch::Receiver<Arc<Catalog>>,
     ) -> store::Result<Self> {
         let db = store::player_db(path)?;
+        #[cfg(target_os = "macos")]
+        if path == Path::new(":memory:") {
+            db.execute_batch("CREATE TABLE player(id INTEGER PRIMARY KEY,state TEXT NOT NULL)")?;
+        }
         let saved: Option<String> = db
             .query_row("SELECT state FROM player WHERE id=1", [], |row| row.get(0))
             .optional()?;
@@ -323,7 +327,7 @@ impl Player {
                                     owner.persist()
                                 }
                             }
-                            let _ = reply.send(owner.state(cmd["revision"].as_u64()));
+                            let _ = reply.send(owner.response(&cmd));
                         }
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -522,10 +526,60 @@ impl Owner {
             .position(|(_, entry)| cmd[key] == *entry)
             .ok_or("Queue changed")
     }
+    // Only the contiguous local portion of the desktop queue crosses this boundary.
+    // Occurrence IDs distinguish repeated assets and survive edits to the mixed queue.
+    #[cfg(target_os = "macos")]
+    fn local_run(&mut self, cmd: &Value, follow: bool) -> Outcome {
+        let entries: Vec<(String, String)> =
+            serde_json::from_value(cmd["entries"].clone()).map_err(|_| "Invalid local run")?;
+        let first = entries.first().ok_or("Empty local run")?;
+        if entries.len() > MAX_ITEMS
+            || entries
+                .iter()
+                .any(|(id, entry)| entry.is_empty() || !self.catalog.files.contains_key(id))
+        {
+            return Err("Selection changed");
+        }
+        if follow {
+            // The decoder may already have consumed the prepared source. Never
+            // replace the audible occurrence with an edit for its predecessor.
+            if self.queue.entries.get(self.queue.index) != Some(first) {
+                return Ok(());
+            }
+            // Extending a run must not discard an already prepared, unchanged successor.
+            let revoke = self.queue.entries.get(self.queue.next()) != entries.get(1);
+            self.sync_pending(revoke);
+            if self.queue.entries.get(self.queue.index) != Some(first) {
+                return Ok(());
+            }
+        } else {
+            let volume = cmd["volume"]
+                .as_u64()
+                .filter(|v| *v <= u64::from(MAX_VOLUME))
+                .ok_or("Invalid volume")? as u8;
+            let sink = self.load(&first.0, Duration::ZERO)?;
+            self.queue.volume = volume;
+            sink.set_volume(f32::from(volume) / f32::from(MAX_VOLUME));
+            self.listen += 1;
+            self.sink = Some(sink);
+            self.sink.as_ref().unwrap().play();
+        }
+        self.queue.entries = entries;
+        self.queue.index = 0;
+        self.queue.reorder(Order::Normal);
+        self.revision += 1;
+        self.queue_dirty = true;
+        Ok(())
+    }
+
     fn command(&mut self, cmd: &Value) -> Outcome {
         let name = cmd["name"].as_str().ok_or("Missing command")?;
         let current = self.queue.index;
         match name {
+            #[cfg(target_os = "macos")]
+            "run" | "follow" => self.local_run(cmd, name == "follow")?,
+            #[cfg(target_os = "macos")]
+            "resume" => self.sink.as_ref().ok_or("Playback finished")?.play(),
             "pause" => {
                 if let Some(s) = &self.sink {
                     s.pause()
@@ -745,6 +799,17 @@ impl Owner {
         let id = &self.queue.entries.get(self.queue.index)?.0;
         self.catalog.songs.iter().find(|s| s["id"] == *id)
     }
+    fn response(&self, cmd: &Value) -> Value {
+        #[cfg(target_os = "macos")]
+        if cmd["mixed"] == true {
+            let mut state = self.state(Some(self.revision));
+            state["entryId"] = json!(self.queue.entries.get(self.queue.index).map(|e| &e.1));
+            state["ended"] = json!(self.sink.is_none());
+            return state;
+        }
+        self.state(cmd["revision"].as_u64())
+    }
+
     fn state(&self, revision: Option<u64>) -> Value {
         let mut data = json!({
             "playing":self.sink.as_ref().is_some_and(|s|!s.is_paused()),
@@ -822,6 +887,53 @@ mod tests {
             channels: TEST_CHANNELS,
             rate: TEST_RATE,
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mixed_edits_preserve_the_next_decoder_until_its_occurrence_changes() {
+        let first = ("tone".to_owned(), "first".to_owned());
+        let again = ("tone".to_owned(), "again".to_owned());
+        let prepared = queued(vec![0.25, -0.25]);
+        let mut owner = Owner {
+            queue: Queue {
+                entries: vec![first.clone(), again.clone()],
+                ..Queue::default()
+            },
+            catalog: Arc::new(Catalog {
+                files: [("tone".into(), Path::new("synthetic").into())].into(),
+                ..Catalog::default()
+            }),
+            pending: Some(Pending {
+                slot: prepared.slot.clone(),
+                preload_at: Duration::ZERO,
+            }),
+            simulated: true,
+            listen: 1,
+            output: None,
+            sink: None,
+            preload_at: None,
+            offset: Duration::ZERO,
+            db: rusqlite::Connection::open_in_memory().unwrap(),
+            revision: 1,
+            queue_dirty: false,
+            error: String::new(),
+        };
+        let other = ("tone".to_owned(), "other".to_owned());
+        owner
+            .local_run(&json!({"entries":[first, again, other]}), true)
+            .unwrap();
+        assert!(prepared.slot.lock().unwrap().is_some());
+        // A stale edit for another occurrence of the very same asset is ignored.
+        owner.local_run(&json!({"entries":[again]}), true).unwrap();
+        assert_eq!(owner.queue.entries.len(), 3);
+        assert!(prepared.slot.lock().unwrap().is_some());
+        owner
+            .local_run(&json!({"entries":[first, other]}), true)
+            .unwrap();
+        assert!(prepared.slot.lock().unwrap().is_none());
+        assert_eq!(owner.queue.entries[1], other);
+        assert_eq!(owner.listen, 1);
     }
 
     #[test]

@@ -17,6 +17,7 @@ export type DesktopStatus = {
   capabilities?: {
     sharedCatalog: boolean
     nativeAudio: boolean
+    mixedQueue?: boolean
     editLibrary: boolean
     lanShare: boolean
     playlists: boolean

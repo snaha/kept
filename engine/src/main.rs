@@ -43,6 +43,8 @@ struct Snapshot {
 }
 struct Engine {
     shared: bool,
+    #[cfg(target_os = "macos")]
+    mixed: bool,
     roots: Vec<PathBuf>,
     database: PathBuf,
     player: Option<player::Player>,
@@ -139,6 +141,12 @@ async fn rest(
         return reply(json!({"error":{"code":40,"message":"Invalid credentials"}}));
     };
     let method = method.trim_end_matches(".view");
+    #[cfg(target_os = "macos")]
+    if method == "ping" && engine.mixed {
+        return reply(
+            json!({"keptNative":false,"keptMixed":role == Access::Host,"keptShared":true}),
+        );
+    }
     if method == "startScan" {
         if engine.shared || role != Access::Host {
             return failed("Refresh the shared library in Kept on the Mac");
@@ -351,6 +359,12 @@ async fn transport(
     ) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    #[cfg(target_os = "macos")]
+    if (engine.mixed && sharing.is_some())
+        || (!engine.mixed && matches!(cmd["name"].as_str(), Some("run" | "follow" | "resume")))
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     let Some(player) = &engine.player else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -417,13 +431,24 @@ async fn main() -> store::Result<()> {
         snapshot
     };
     let (library, receiver) = tokio::sync::watch::channel(snapshot.catalog.clone());
+    #[cfg(target_os = "macos")]
+    let mixed = shared && env::var("KEPT_AUDIO").as_deref() == Ok("mixed");
     let player = match env::var("KEPT_AUDIO").as_deref() {
+        // The desktop owns the mixed queue. Never restore or overwrite the standalone queue.
+        #[cfg(target_os = "macos")]
+        Ok("mixed") if mixed => Some(player::Player::spawn(
+            std::path::Path::new(":memory:"),
+            false,
+            receiver,
+        )?),
         Ok("native") => Some(player::Player::spawn(&database, false, receiver)?),
         Ok("test-clock") => Some(player::Player::spawn(&database, true, receiver)?),
         Err(_) | Ok("browser") => None,
         _ => return Err("Expected native, test-clock or browser".into()),
     };
     let engine = Arc::new(Engine {
+        #[cfg(target_os = "macos")]
+        mixed,
         player,
         library,
         database,

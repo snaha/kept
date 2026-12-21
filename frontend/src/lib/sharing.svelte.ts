@@ -76,7 +76,7 @@ export async function shareLinks(signal?: AbortSignal) {
   if (status?.engine === 'rust' && d) {
     const link = (u: string, p: string) => {
       const params = new URLSearchParams({ u, p, s: server })
-      if (u === 'remote' && status.capabilities?.nativeAudio === false) {
+      if (u === 'remote' && status.capabilities?.mixedQueue) {
         params.set('m', 'control')
         params.set('c', p)
       }

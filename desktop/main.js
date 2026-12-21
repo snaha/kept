@@ -179,7 +179,7 @@ try {
 const rust = rustAvailable && config?.engine === 'rust'
 trialFeatures.rustEngine = rust
 // A provider can play on another device. Keep one queue owner for local and provider tracks.
-const nativeAudio = rust && !adapters.size
+const nativeQueue = rust && !adapters.size
 for (const id of adapters.keys()) trialFeatures[`provider-${id}`] = true
 app.on('second-instance', () => {
   const win = BrowserWindow.getAllWindows().find((window) => window.isVisible())
@@ -412,7 +412,8 @@ let sharedCovers = {}
 const desktopStatus = () => ({
   capabilities: {
     sharedCatalog: rust ? sharedCatalog : true,
-    nativeAudio,
+    nativeAudio: rust,
+    mixedQueue: rust && !nativeQueue,
     editLibrary: true,
     lanShare: true,
     playlists: true,
@@ -1230,7 +1231,7 @@ app
             if (missing > 0)
               startupWarning = missing + ' tracks could not be verified. Reconnect your drive and scan again.'
           }
-          const phonePort = rust && !nativeAudio ? await freePort() : st.webPort
+          const phonePort = rust && !nativeQueue ? await freePort() : st.webPort
           const child = startMusicServer(rust ? rustBin : navidromeBin, {
             stdio: snapshot ? ['pipe', 'pipe', 'inherit'] : 'inherit',
             env: rust
@@ -1238,12 +1239,12 @@ app
                   ...process.env,
                   KEPT_WEB: dist,
                   KEPT_WEB_PORT: String(phonePort),
-                  KEPT_LOOPBACK_ONLY: nativeAudio ? process.env.KEPT_LOOPBACK_ONLY : '1',
+                  KEPT_LOOPBACK_ONLY: nativeQueue ? process.env.KEPT_LOOPBACK_ONLY : '1',
                   KEPT_LISTEN_KEY: st.sharePassword,
                   KEPT_CONTROL_KEY: st.controlSecret,
                   KEPT_CATALOG_STDIN: snapshot ? '1' : undefined,
                   KEPT_DESKTOP_FOLDERS: JSON.stringify(folders.filter((folder) => existsSync(folder))),
-                  KEPT_AUDIO: nativeAudio ? 'native' : 'browser',
+                  KEPT_AUDIO: nativeQueue ? 'native' : 'mixed',
                   ND_PORT: String(st.port),
                   ND_DATAFOLDER: dataDir,
                   ND_DEVAUTOCREATEADMINPASSWORD: st.password,
@@ -1295,7 +1296,7 @@ app
           })
           await waitFor(`${local}/rest/ping`, child)
           musicDatabase = new MusicDatabase(path.join(profile.directory, 'music.sqlite'))
-          if (!nativeAudio) {
+          if (!nativeQueue) {
             frontendServer = rust ? createRustFrontend(phonePort) : createFrontend()
             control = attachControl(frontendServer, { controlSecret: st.controlSecret, hostPassword: st.password })
             await listenFrontend(

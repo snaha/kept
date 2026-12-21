@@ -285,7 +285,7 @@ it('routes Rust control links to the desktop queue when plugins own playback', a
   vi.stubGlobal('desktop', {
     status: async () => ({
       engine: 'rust',
-      capabilities: { nativeAudio: false },
+      capabilities: { nativeAudio: true, mixedQueue: true },
       url: BASE,
       username: 'admin',
       share: { password: PROFILE_PASSWORD, controlSecret, port: WEB_PORT, webPort: WEB_PORT },

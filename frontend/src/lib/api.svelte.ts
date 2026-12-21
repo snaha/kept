@@ -18,6 +18,7 @@ export const session = $state<{
   username: string
   sharedRust?: boolean
   nativeAudio: boolean
+  mixedAudio?: boolean
   admin: boolean
   error: string
   controlSecret?: string
@@ -106,12 +107,10 @@ async function signIn(c: Creds, share?: Partial<LanShare>, startup?: AbortSignal
     (window.desktop ? Boolean(startup && window.desktop.rustEngine) : base === location.origin) &&
     'keptNative' in r &&
     r.keptNative === true
-  if (
-    window.desktop?.rustEngine &&
-    !nativeAudio &&
-    !(window.musicProviders && 'keptShared' in r && r.keptShared === true)
+  const mixedAudio = Boolean(
+    startup && window.desktop?.rustEngine && window.musicProviders && 'keptMixed' in r && r.keptMixed === true,
   )
-    throw new Error('Native playback is unavailable.')
+  if (window.desktop?.rustEngine && !nativeAudio && !mixedAudio) throw new Error('Native playback is unavailable.')
   const desktopUser = startup ? ok(await api.getUser({ username: c.username })).user : undefined
   startup?.throwIfAborted()
   startup = undefined
@@ -135,6 +134,7 @@ async function signIn(c: Creds, share?: Partial<LanShare>, startup?: AbortSignal
   session.controlSecret = c.controlSecret
   session.sharedRust = 'keptShared' in r && r.keptShared === true
   session.nativeAudio = nativeAudio
+  session.mixedAudio = mixedAudio
   session.api = api
   const admin = (desktopUser ?? ok(await api.getUser({ username: c.username })).user).adminRole
   if (mine !== loginRevision) return
@@ -153,6 +153,7 @@ export function logout() {
   session.controlSecret = undefined
   session.sharedRust = false
   session.nativeAudio = false
+  session.mixedAudio = false
   session.api = null
 }
 
