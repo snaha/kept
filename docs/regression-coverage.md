@@ -339,3 +339,9 @@ artifact paths. Pending native/audio/performance checks stay explicitly pending.
 - The mixed output browser tests check distinct occurrences, trimming the local run at a plugin, edits to the next item, advancing without a second start, and a delayed poll after pause. The Mac Rust tests check preservation and revocation of a prepared decoder. The mixer test compares adjacent PCM frames across the handoff.
 - On a disposable signed-in profile, queue two local songs, a Spotify song and the first local song again. Seek near each end. Compare the desktop queue position with the engine occurrence, Spotify device state and browser stream requests. Confirm the local pair advances in the native mixer, Spotify starts only after Rust stops and Rust resumes on the last occurrence. Repeat with the tone plugin and move a plugin ahead of a prepared track before it ends.
 - Check phone Control against the desktop queue and independent Library playback separately. Transport checks cannot measure acoustic gaps or guarantee seamless transitions between devices.
+
+### Native queue and library changes
+
+- The standalone engine test covers unavailable neighbours, selection after a missing history entry, a wall over 10,000 tracks, sampled albums, paused Random restore, a stale seek and Next after a disappeared file. The Rust mixer test removes a future asset while retaining the current occurrence.
+- Desktop tests cover caching a verified version without pruning other hashes, retaining album identity as tracks arrive and detecting disconnected sources. The Mac inventory test restores a known AIFF recording after a folder reconnect and retires it only after deletion.
+- With two drives, disconnect one between launches, play a surviving album and reconnect the drive. Verify its edits remain after reopening. Remove the next mixed occurrence at a local transition and check the previous track does not restart. These physical timing checks remain manual.

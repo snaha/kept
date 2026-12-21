@@ -195,6 +195,7 @@ struct Owner {
     catalog: Arc<Catalog>,
     db: rusqlite::Connection,
     revision: u64,
+    blocked: Option<String>,
     queue_dirty: bool,
     error: String,
 }
@@ -266,6 +267,7 @@ impl Player {
                     offset: Duration::ZERO,
                     catalog: library.borrow_and_update().clone(),
                     revision,
+                    blocked: None,
                     queue_dirty: false,
                     error: String::new(),
                 };
@@ -300,7 +302,7 @@ impl Player {
                         owner.sink = None;
                         let next = owner.queue.next();
                         if next < owner.queue.entries.len()
-                            && let Err(e) = owner.start(next)
+                            && let Err(e) = owner.advance(next)
                         {
                             owner.error = e.into()
                         }
@@ -314,11 +316,22 @@ impl Player {
                             if cmd["name"] != "state" {
                                 owner.error.clear();
                                 let result = owner.command(&cmd);
+                                if result.is_ok() && edit {
+                                    owner.blocked = None;
+                                }
                                 #[cfg(all(target_os = "linux", target_arch = "arm"))]
                                 if let (Some(output), Some(sink)) = (&mut owner.output, &owner.sink) {
                                     output.set_paused(sink.is_paused());
                                 }
                                 if let Err(e) = result {
+                                    // A rejected seek belongs to its caller. The decoder
+                                    // may already be playing the following occurrence.
+                                    if cmd["name"] == "seek" {
+                                        let mut state = owner.response(&cmd);
+                                        state["error"] = json!(e);
+                                        let _ = reply.send(state);
+                                        continue;
+                                    }
                                     owner.error = e.into()
                                 } else if !matches!(
                                     cmd["name"].as_str(),
@@ -499,10 +512,18 @@ impl Owner {
             sink
         };
         sink.set_volume(f32::from(self.queue.volume) / f32::from(MAX_VOLUME));
+        self.blocked = None;
         self.pending = None;
         self.preload_at = Some(preload_at);
         self.offset = offset;
         Ok(sink)
+    }
+    fn advance(&mut self, index: usize) -> Outcome {
+        let result = self.start(index);
+        if result.is_err() {
+            self.blocked = self.queue.entries.get(index).map(|entry| entry.1.clone());
+        }
+        result
     }
     fn start(&mut self, index: usize) -> Outcome {
         let id = self
@@ -530,16 +551,25 @@ impl Owner {
     // Occurrence IDs distinguish repeated assets and survive edits to the mixed queue.
     #[cfg(target_os = "macos")]
     fn local_run(&mut self, cmd: &Value, follow: bool) -> Outcome {
-        let entries: Vec<(String, String)> =
+        let mut entries: Vec<(String, String)> =
             serde_json::from_value(cmd["entries"].clone()).map_err(|_| "Invalid local run")?;
         let first = entries.first().ok_or("Empty local run")?;
-        if entries.len() > MAX_ITEMS
-            || entries
-                .iter()
-                .any(|(id, entry)| entry.is_empty() || !self.catalog.files.contains_key(id))
-        {
+        if entries.len() > MAX_ITEMS || entries.iter().any(|(_, entry)| entry.is_empty()) {
+            return Err("Invalid local run");
+        }
+        if !follow && !self.catalog.files.contains_key(&first.0) {
             return Err("Selection changed");
         }
+        // A rescan can retire an upcoming asset. Preserve the playing
+        // occurrence and stop preloading at the gap, leaving the decision to Kept.
+        let length = entries
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, (id, _))| !self.catalog.files.contains_key(id))
+            .map_or(entries.len(), |(i, _)| i);
+        entries.truncate(length);
+        let first = &entries[0];
         if follow {
             // The decoder may already have consumed the prepared source. Never
             // replace the audible occurrence with an edit for its predecessor.
@@ -604,7 +634,22 @@ impl Owner {
                     self.queue_dirty = true;
                 }
             }
-            "next" => self.start(self.queue.next())?,
+            "next" => {
+                let next = self
+                    .blocked
+                    .as_ref()
+                    .and_then(|id| self.queue.entries.iter().position(|entry| &entry.1 == id))
+                    .map(|index| {
+                        self.queue
+                            .permutation
+                            .iter()
+                            .position(|i| *i == index)
+                            .unwrap_or(index)
+                    })
+                    .filter(|cursor| *cursor > self.queue.cursor())
+                    .map_or_else(|| self.queue.next(), |cursor| self.queue.at(cursor + 1));
+                self.advance(next)?;
+            }
             "prev" => self.start(self.queue.at(self.queue.cursor().saturating_sub(1)))?,
             "jump" => self.start(self.position(cmd, "entryId")?)?,
             "volume" => {
@@ -684,10 +729,28 @@ impl Owner {
                         .or_default()
                         .push(s["id"].as_str().unwrap());
                 }
-                for v in ids {
+                let selected = cmd["index"].as_u64().unwrap_or_default() as usize;
+                if !append && !random && selected >= ids.len() {
+                    return Err("Invalid selection");
+                }
+                let mut start = 0;
+                let mut selected_index = 0;
+                if ids.len() > MAX_ITEMS && !append && !random {
+                    start = selected;
+                }
+                for (i, v) in ids.iter().enumerate().skip(start) {
+                    let before = songs.len();
+                    if i == selected {
+                        selected_index = before;
+                    }
                     let id = v.as_str().ok_or("Invalid selection")?;
                     if let Some(group) = albums.get(id) {
-                        songs.extend_from_slice(group)
+                        if let Some(position) = cmd["samples"].get(i).and_then(Value::as_f64) {
+                            let index = (position * group.len() as f64) as usize;
+                            songs.push(*group.get(index).ok_or("Invalid sample")?);
+                        } else {
+                            songs.extend_from_slice(group)
+                        }
                     } else if let Some(list) = self.catalog.playlists.iter().find(|p| p["id"] == id)
                     {
                         songs.extend(
@@ -713,11 +776,20 @@ impl Owner {
                         }
                     } else if self.catalog.files.contains_key(id) {
                         songs.push(id)
-                    } else {
+                    }
+                    if songs.len() == before && (append || (!random && i == selected)) {
                         return Err("Selection changed");
                     }
-                    if songs.len() + if append { self.queue.entries.len() } else { 0 } > MAX_ITEMS {
+                    if append && songs.len() + self.queue.entries.len() > MAX_ITEMS {
                         return Err("Queue too large");
+                    }
+                    if songs.len() >= MAX_ITEMS && !append {
+                        if !random && i < selected {
+                            songs.clear();
+                            continue;
+                        }
+                        songs.truncate(MAX_ITEMS);
+                        break;
                     }
                 }
                 if songs.is_empty() {
@@ -742,15 +814,16 @@ impl Owner {
                             as usize
                             % entries.len()
                     } else {
-                        cmd["index"].as_u64().unwrap_or_default() as usize
+                        selected_index
                     };
                     // Enter Random without cutting off the current decoder.
-                    if name == "order" && self.sink.is_some() {
+                    if name == "order" && !self.queue.entries.is_empty() {
                         let current = self.queue.entries[current].clone();
                         if let Some(i) = entries.iter().position(|e| e.0 == current.0) {
                             entries.remove(i);
                         }
                         entries.insert(0, current);
+                        entries.truncate(MAX_ITEMS);
                         self.queue.entries = entries;
                         self.queue.index = 0;
                         self.queue.reorder(Order::Random);
@@ -916,6 +989,7 @@ mod tests {
             offset: Duration::ZERO,
             db: rusqlite::Connection::open_in_memory().unwrap(),
             revision: 1,
+            blocked: None,
             queue_dirty: false,
             error: String::new(),
         };
@@ -934,6 +1008,10 @@ mod tests {
         assert!(prepared.slot.lock().unwrap().is_none());
         assert_eq!(owner.queue.entries[1], other);
         assert_eq!(owner.listen, 1);
+        owner
+            .local_run(&json!({"entries":[first, ["gone","removed"],other]}), true)
+            .unwrap();
+        assert_eq!(owner.queue.entries, vec![first]);
     }
 
     #[test]

@@ -216,7 +216,11 @@ function nativeProgress(state: NativePosition) {
   if (state.entryId !== player.song.queueEntryId) {
     const index = player.queue.findIndex((track) => track.queueEntryId === state.entryId)
     if (index < 0) {
-      void start(player.index)
+      // The removed successor crossed the mixer boundary before the edit arrived.
+      playing(false)
+      nativeActivity(false)
+      void native?.pause().catch(() => {})
+      next()
       return
     }
     // The Rust mixer has already crossed this boundary. Adopt the occurrence

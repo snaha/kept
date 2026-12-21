@@ -24,14 +24,22 @@ type Snapshot = {
   error: string
 }
 
+function selection(items: Extract<ControlCommand, { name: 'displayed' }>['collections']) {
+  const samples = items.map((item) => item.samplePosition)
+  return {
+    ids: items.map((item) => item.rawId),
+    ...(samples.some((position) => position !== undefined) ? { samples } : {}),
+  }
+}
+
 function commandBody(command: ControlCommand) {
   switch (command.name) {
     case 'play':
     case 'add':
-      return { name: command.name === 'play' ? 'replace' : 'append', ids: [command.collection.rawId] }
+      return { name: command.name === 'play' ? 'replace' : 'append', ...selection([command.collection]) }
     case 'displayed': {
-      const ids = command.collections.map((item) => item.rawId)
-      return { name: 'replace', ids: [...ids.slice(command.index), ...ids.slice(0, command.index)] }
+      const items = command.collections
+      return { name: 'replace', ...selection([...items.slice(command.index), ...items.slice(0, command.index)]) }
     }
     case 'queue':
     case 'tracks':
@@ -47,7 +55,7 @@ function commandBody(command: ControlCommand) {
       return {
         name: command.name,
         order: command.name === 'order' ? command.order : undefined,
-        ids: command.collections.map((item) => item.rawId),
+        ...selection(command.collections),
       }
     default:
       return command

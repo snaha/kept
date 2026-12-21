@@ -234,6 +234,18 @@ test(
     const { send, api, status } = await launch()
     assert.equal(status.reused, 0)
     const [a, b] = (await api.search3({ query: '' })).searchResult3.song
+    const sample = await send('replace', { ids: [a.albumId, 'absent'], samples: [1 / 2] })
+    assert.deepEqual(
+      sample.queue.map((track) => track.id),
+      [b.id],
+    )
+    assert.ok((await send('replace', { ids: ['absent', a.id] })).error)
+    const recovered = await send('replace', { ids: ['absent', b.id, a.id], index: 1 })
+    assert.equal(recovered.queue[recovered.index].id, b.id)
+    const LIMIT = 10_000
+    const wall = await send('replace', { ids: Array(LIMIT / 2 + 1).fill(a.albumId) })
+    assert.equal(wall.queue.length, LIMIT)
+    assert.equal(wall.index, 0)
     // The short track already has a successor prepared. Revoke it, then
     // reorder duplicate occurrences while paused and let both short tracks end.
     const original = await send('replace', { ids: [a.id, b.id, b.id, a.id] })
@@ -303,5 +315,83 @@ test(
     assert.deepEqual(cursor.queue, jumped.queue)
     assert.equal(cursor.queue[cursor.index].entryId, third)
     assert.equal(cursor.volume, level)
+    assert.equal((await resumed.send('order', { order: 'random', ids: [a.id, b.id] })).playing, false)
+    await resumed.send('replace', { ids: [b.id, a.id, b.id], order: 'normal' })
+    assert.ok((await resumed.send('seek', { entryId: 'stale', value: 0, mixed: true })).error)
+    const healthy = await resumed.send('state', { mixed: true })
+    assert.equal(healthy.error, '')
+    assert.equal(healthy.playing, true)
+    await rm(join(music, 'one.flac'))
+    assert.ok((await resumed.send('next')).error)
+    const skipped = await resumed.send('next')
+    assert.equal(skipped.index, 2)
+    assert.ok(skipped.playing)
+  },
+)
+
+test(
+  'Mac inventory restores known audio outside the scanner formats and retires confirmed deletions',
+  { skip: process.platform !== 'darwin', timeout: TIMEOUT_MS },
+  async (t) => {
+    const { scanNative } = await import('../../../desktop/native-scan.js')
+    const { CatalogStore } = await import('../../../desktop/catalog-store.js')
+    const { folderSourceId, markUnavailableSources } = await import('../../../desktop/catalog-ingest.js')
+    const { hashAudioPayload } = await import('../../../desktop/audio-payload.js')
+    const dataDir = await mkdtemp(join(tmpdir(), 'kept-reconnect-'))
+    const catalog = new CatalogStore(':memory:')
+    t.after(async () => {
+      catalog.close()
+      await rm(dataDir, { recursive: true, force: true })
+    })
+    const folders = ['one', 'two'].map((name) => join(dataDir, name))
+    const scan = () =>
+      scanNative({
+        binary: process.env.KEPT_ENGINE ?? 'engine/target/debug/kept-engine',
+        dataDir,
+        folders,
+        catalog,
+        signal: new AbortController().signal,
+      })
+    const tone = (file, frequency) =>
+      execFileSync('ffmpeg', [
+        '-loglevel',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=' + frequency + ':duration=1',
+        file,
+      ])
+    const BASE_HZ = 400
+    for (const [index, folder] of folders.entries()) {
+      await mkdir(folder)
+      tone(join(folder, 'tone.flac'), BASE_HZ + index)
+    }
+    assert.equal(await scan(), 0)
+    const sourceId = folderSourceId(folders[1])
+    const file = join(folders[1], 'known.aiff')
+    tone(file, BASE_HZ * 2)
+    const { contentHash, size } = await hashAudioPayload(file)
+    catalog.ingestScan({
+      sourceId,
+      providerSourceId: sourceId,
+      rootAvailable: true,
+      complete: false,
+      observedAt: Date.now(),
+      files: [{ path: 'known.aiff', contentHash, size, providerAlbumId: 'fixture', tags: { album: 'Fixture' } }],
+    })
+    const albums = () => catalog.playbackSnapshot().albums.map((album) => album.id)
+    const saved = albums()
+    const disconnected = join(dataDir, 'offline')
+    await rename(folders[1], disconnected)
+    await markUnavailableSources({ catalog, folders })
+    assert.equal(albums().length, 1)
+    await rename(disconnected, folders[1])
+    assert.equal(await scan(), 0)
+    assert.deepEqual(albums(), saved)
+    assert.deepEqual(catalog.playbackSnapshot().offline, [])
+    await rm(file)
+    assert.equal(await scan(), 0)
+    assert.equal(albums().length, 2)
   },
 )
