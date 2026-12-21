@@ -130,7 +130,24 @@ export async function mainHarness({
     electron: `${access}
       import { EventEmitter } from 'node:events';
       export const app = state.app;
-      export const nativeImage = { createFromPath: file => ({ file, isEmpty: () => !!state.missingIcon }) }
+      export const nativeImage = {
+        createFromPath(file) {
+          state.iconSource = file
+          const size = 512
+          const bytesPerPixel = 4
+          const opaque = 255
+          return {
+            file,
+            isEmpty: () => !!state.missingIcon,
+            getSize: () => ({ width: size, height: size }),
+            toBitmap: () => Buffer.alloc(size * size * bytesPerPixel, opaque),
+          }
+        },
+        createFromBitmap(pixels, size) {
+          state.dockBitmap = { pixels, ...size }
+          return { file: state.iconSource }
+        },
+      }
       export class BrowserWindow extends EventEmitter {
         setIcon(image) { this.icon = image.file
           state.icon = image.file }

@@ -1,3 +1,4 @@
+import { dockIcon } from './dock-icon.js'
 import { albumDiscovery } from './musicbrainz.js'
 import {
   DEFAULT_APP_ICON,
@@ -350,7 +351,7 @@ function applyIcon(id) {
   const root = devServer ? path.resolve(here, '..', 'frontend', 'public') : dist
   const image = nativeImage.createFromPath(path.join(root, appIconPath(id)))
   if (image.isEmpty()) throw new Error('The app icon could not be loaded.')
-  if (process.platform === 'darwin') app.dock.setIcon(image)
+  if (process.platform === 'darwin') app.dock.setIcon(dockIcon(nativeImage, image, id))
   // During a frame change both the outgoing and replacement windows can be live.
   else for (const win of BrowserWindow.getAllWindows()) win.setIcon(image)
 }
