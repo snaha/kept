@@ -11,7 +11,7 @@ use std::{
 };
 
 const CHUNK: usize = 8192;
-const DEFAULT_KIB: u32 = 192;
+const DEFAULT_KIB: u32 = 128;
 const WINDOW: u64 = 64 * 1024;
 const INTERVAL: Duration = Duration::from_millis(250);
 const STALE: Duration = Duration::from_millis(1500);

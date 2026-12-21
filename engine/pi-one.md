@@ -74,7 +74,7 @@ rsync -rt --ignore-existing -e ./engine/target/pi-copy-ssh \
   --rsync-path='nice -n 15 rsync' "$MUSIC_ROOT/" "$PI_HOST:Music/"
 ```
 
-The example skips existing files and preserves timestamps. Pause or stop to lift the speed limit. Playback restores the 192 KiB/s ceiling. Override it with a positive integer in `KEPT_COPY_KIB` on the sender. The helper logs elapsed milliseconds, mode changes and cumulative bytes to stderr. Run one copy at a time and scan after copying. Other programs’ traffic is unaffected.
+The example skips existing files and preserves timestamps. Pause or stop to lift the speed limit. Playback restores the 128 KiB/s ceiling. Override it with a positive integer in `KEPT_COPY_KIB` on the sender. The helper logs elapsed milliseconds, mode changes and cumulative bytes to stderr. Run one copy at a time and scan after copying. Other programs’ traffic is unaffected.
 
 The sender forwards a temporary private socket through the rsync SSH connection. It checks a one-byte reply every 64 KiB or 250 ms of active sending, whichever comes first. This limits how much work can queue ahead of a resume. A missing, malformed or stale reply keeps the cap engaged. The sender retries a broken status connection after five seconds. Neither an application password nor a separate monitoring process is required. With an older Pi engine or unavailable socket, copying remains capped.
 
@@ -86,7 +86,11 @@ The first five-minute trial started with an unrestricted upload and switched to 
 
 The second trial had zero ALSA recoveries. A USB microphone at the headphones captured the output at 16 kHz. Normalized cross-correlation with the local references matched all 900 quarter-second windows outside the command intervals at a threshold of 0.13. No persistent timing jump was detected there. One page reload timed out on a player request and delayed a seek. The retry succeeded, as did ten further refreshes. The recording was processed in memory. This test cannot exclude brief artifacts, especially near intentional transitions.
 
-### Rust transfer benchmark
+### USB playback and mobile browsing
+
+With a 21 MiB Wi-Fi upload, a 390×844 browser session opened albums, reloaded the page, sought twice, switched tracks twice and paused and resumed playback from read-only USB. The browser connected through an SSH tunnel. The Pi used the service audio priority. At 192 KiB/s the driver recovered three times and the microphone showed unrequested timing changes. At 128 KiB/s all 91 measured one-second playback windows matched the source in a 95-second capture. Only the two seeks shifted adjacent same-track windows by more than 45 ms. A second run using the rebuilt sender matched 89 of 91 windows. One weak match was at a seek and the other had the same offset as both neighbors. Neither run logged driver recoveries. This check can miss shorter glitches and does not measure physical touch latency.
+
+### Earlier Rust transfer benchmark
 
 A first version sent playback changes without limiting outstanding data. One resume took 750 ms and logged two driver recoveries. It also kept the forwarded socket open after the remote rsync exited. The final transport requests status during the upload and releases the forward after 250 ms without input.
 
