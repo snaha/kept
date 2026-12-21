@@ -82,6 +82,8 @@ export function validateHistoryRequest(method, args) {
   } else if (!['clear', 'stats'].includes(method)) throw new Error('Unknown history operation')
   return args
 }
+// The stored ID 'default' remains the original violet record for existing profiles.
+export const DEFAULT_APP_ICON = 'stamp'
 export const APP_ICONS = {
   default: 'Original',
   stamp: 'Kept Stamp',

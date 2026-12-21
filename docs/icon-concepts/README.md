@@ -4,7 +4,7 @@ Open [the comparison board](index.html) locally to see each SVG at 64, 32 and 16
 
 ## Desktop shortlist
 
-In the desktop app, open **Settings → Appearance → App icon**. Each choice is saved with the active profile. Original restores the existing violet record. The running app can update its Dock icon on macOS and window icon on Linux. Installed shortcuts keep the packaged artwork.
+In the desktop app, open **Settings → Appearance → App icon**. Each choice is saved with the active profile. Kept Stamp is the default. Original selects the violet record. The running app can update its Dock icon on macOS and window icon on Linux. Installed shortcuts keep the packaged artwork.
 
 ![App icon picker showing First Pressing selected](picker.png)
 
@@ -132,7 +132,7 @@ The [print studies](print.png) (21–29) and [object studies](objects.png) (30�
 
 ## Design references
 
-The K and badge paths come from [Kept’s favicon](https://kept.music/favicon.svg). The charcoal surfaces and square covers follow [the app design](../../DESIGN.md). Violet comes from the [current desktop icon](../../desktop/build/icon.png).
+The K and badge paths come from [Kept’s favicon](https://kept.music/favicon.svg). The charcoal surfaces and square covers follow [the app design](../../DESIGN.md). Violet comes from the [original desktop icon](../../frontend/public/icon-512.png).
 
 [Andrei Marius’s record player](https://dribbble.com/shots/1379612-Vinyl-Record-Player-Icon) informed the physical music objects. [Jurgen Ploeger’s music player](https://dribbble.com/shots/26557246-Liquid-Glass-Music-Player) informed the translucent layers on dark surfaces.
 

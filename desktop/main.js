@@ -1,5 +1,11 @@
 import { albumDiscovery } from './musicbrainz.js'
-import { appIconPath, isAppIcon, validateDesktopRequest, validateHistoryEnvelope } from '../shared/contracts.js'
+import {
+  DEFAULT_APP_ICON,
+  appIconPath,
+  isAppIcon,
+  validateDesktopRequest,
+  validateHistoryEnvelope,
+} from '../shared/contracts.js'
 import {
   app,
   BrowserWindow,
@@ -339,7 +345,7 @@ function shareAddresses() {
   return { origin: new URL(`http://${ip}:${st.webPort}`).origin, server: new URL(`http://${ip}:${st.port}`).origin }
 }
 // The displayed icon can differ from the saved choice if an asset is missing at launch.
-let activeIcon = 'default'
+let activeIcon = DEFAULT_APP_ICON
 function applyIcon(id) {
   const root = devServer ? path.resolve(here, '..', 'frontend', 'public') : dist
   const image = nativeImage.createFromPath(path.join(root, appIconPath(id)))
@@ -750,13 +756,12 @@ app
           additionalArguments: [featureArgument(trialFeatures)],
         },
       })
-      if (isAppIcon(config.appIcon)) {
-        try {
-          applyIcon(config.appIcon)
-          activeIcon = config.appIcon
-        } catch (error) {
-          console.warn('Kept icon:', error.message)
-        }
+      const icon = isAppIcon(config.appIcon) ? config.appIcon : DEFAULT_APP_ICON
+      try {
+        applyIcon(icon)
+        activeIcon = icon
+      } catch (error) {
+        console.warn('Kept icon:', error.message)
       }
       const contents = win.webContents
       // Playback keeps Chromium timers active, so document.hidden cannot tell the

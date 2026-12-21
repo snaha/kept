@@ -420,6 +420,19 @@ test('music folders are added and removed while the app keeps running', async ()
   }
 })
 
+test('fresh and obsolete icon choices use Kept Stamp while explicit Original stays vinyl', async () => {
+  for (const appIcon of [undefined, 'retired', 'default']) {
+    const { state, dispose } = await mainHarness({ appIcon })
+    try {
+      const original = appIcon === 'default'
+      assert.equal((await state.invoke('status')).value.appIcon, original ? 'default' : 'stamp')
+      assert.equal(path.basename(state.icon), original ? 'icon-512.png' : 'stamp.png')
+    } finally {
+      await dispose()
+    }
+  }
+})
+
 test('switching icons preserves the window and rolls back a failed profile save', async (t) => {
   const { state, dispose } = await mainHarness()
   t.after(dispose)
@@ -450,13 +463,13 @@ test('hot reload restores and switches icons from the same public artwork as Vit
 })
 
 test('unavailable startup artwork falls back without erasing the saved preference', async (t) => {
-  const { state, dispose } = await mainHarness({ appIcon: 'stamp', missingIcon: true })
+  const { state, dispose } = await mainHarness({ appIcon: 'geode', missingIcon: true })
   t.after(dispose)
-  assert.equal((await state.invoke('status')).value.appIcon, 'default')
-  assert.equal(state.config.appIcon, 'stamp')
-  state.missingIcon = false
-  await state.invoke('set-icon', 'stamp')
   assert.equal((await state.invoke('status')).value.appIcon, 'stamp')
+  assert.equal(state.config.appIcon, 'geode')
+  state.missingIcon = false
+  await state.invoke('set-icon', 'geode')
+  assert.equal((await state.invoke('status')).value.appIcon, 'geode')
 })
 
 test('Linux icon changes and rollback include the replacement window loading behind the current one', async (t) => {
