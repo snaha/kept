@@ -259,3 +259,23 @@ describe('home network sharing', () => {
       .not.toBeInTheDocument()
   })
 })
+
+it('shares Rust audio and control separately without a Navidrome login', async () => {
+  const controlSecret = 'fixture-remote'
+  const origin = `http://192.0.2.10:${WEB_PORT}`
+  vi.stubGlobal('desktop', {
+    status: async () => ({
+      engine: 'rust',
+      url: BASE,
+      username: 'admin',
+      share: { password: PROFILE_PASSWORD, controlSecret, port: WEB_PORT, webPort: WEB_PORT },
+    }),
+    lanIp: async () => '192.0.2.10',
+  })
+  const links = await shareLinks()
+  expect(new URL(links.library).origin).toBe(origin)
+  expect(Object.fromEntries(params(links.library))).toEqual({ s: origin, u: 'listen', p: PROFILE_PASSWORD })
+  expect(Object.fromEntries(params(links.control!))).toEqual({ s: origin, u: 'remote', p: controlSecret })
+  expect(auth).not.toHaveBeenCalled()
+  expect(requests).toHaveLength(0)
+})

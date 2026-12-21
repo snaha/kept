@@ -46,7 +46,11 @@ and plays are scrobbled to Navidrome after half the track.
 
 ## Sharing
 
-Admins see a share icon in the bottom bar. Open it on the desktop and scan the QR code with a phone
+When the Mac uses Rust, **Share** has two QR codes. **Library** plays on the phone.
+**Control** drives the Mac's queue. The app serves authenticated audio and artwork on
+the same origin. Reset phone access in Library settings to invalidate both codes.
+
+With Navidrome, admins see a share icon in the bottom bar. Open it on the desktop and scan the QR code with a phone
 on the same home network. The phone opens its own player using a separate non-admin `share` account
 (created on first use). An existing administrator named `share` is rejected.
 

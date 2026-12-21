@@ -549,7 +549,10 @@ test('Rust starts only the native server with connected folders and protects the
   const { value, error } = await state.invoke('start')
   assert.equal(error, undefined)
   assert.equal(value.engine, 'rust')
-  assert.equal(value.share, undefined)
+  assert.equal(value.capabilities.lanShare, true)
+  assert.equal(value.share.port, value.share.webPort)
+  assert.notEqual(value.share.password, value.password)
+  assert.notEqual(value.share.password, value.share.controlSecret)
   assert.equal(state.children.length, 1)
   const [child] = state.children
   assert.equal(path.basename(child.file), 'kept-engine')

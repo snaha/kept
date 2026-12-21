@@ -73,6 +73,13 @@ export async function shareLinks(signal?: AbortSignal) {
   const server = catalog?.server ?? (d ? `http://${ip}:${d.port}` : serverUrl(lan(base)))
   serverUrl(frontend)
   serverUrl(server)
+  if (status?.engine === 'rust' && d) {
+    const link = (u: string, p: string) => frontend + '#' + new URLSearchParams({ u, p, s: server })
+    return {
+      library: link('listen', d.password),
+      control: d.controlSecret ? link('remote', d.controlSecret) : undefined,
+    }
+  }
   const key = `share.password.v2:${JSON.stringify([base, username])}`
   let password = d?.password ?? readPreference(key)
   if (!password) {

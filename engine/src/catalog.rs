@@ -144,7 +144,12 @@ impl Catalog {
                 let Some(modified) = child(metadata.modified(), &mut catalog.skipped)? else {
                     continue;
                 };
+                #[cfg(target_os = "macos")]
+                let stamp = crate::desktop::version(&metadata);
+                #[cfg(not(target_os = "macos"))]
                 let stamp = format!("{}:{modified:?}", metadata.len());
+                #[cfg(target_os = "macos")]
+                catalog.versions.insert(track_id.clone(), stamp.clone());
                 let (record, mut song) = if let Some(row) = cache.lookup(&track_id, &stamp)? {
                     catalog.reused += 1;
                     row

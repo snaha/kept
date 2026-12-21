@@ -48,6 +48,7 @@ interface Window {
     discoverAlbums?(albumId: string): Promise<string[]>
     status: () => Promise<DesktopStatus>
     start: (options?: {
+      engine?: 'rust'
       source?: 'folder' | 'empty'
       musicFolder?: string
       musicFolders?: string[]
@@ -72,6 +73,8 @@ interface Window {
     >
     readonly rustEngine?: boolean
     switchEngine?: (engine: 'rust' | 'navidrome') => Promise<void>
+    resetPhoneAccess?: () => Promise<void>
+    scanNative?: () => Promise<void>
     restart: () => Promise<void>
     plugin?: import('./lib/plugin-manager').PluginManager
     onChange: (callback: (status: DesktopStatus) => void) => () => void

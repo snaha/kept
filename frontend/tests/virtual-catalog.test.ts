@@ -120,6 +120,7 @@ test('lists albums in the artist order with covers, aliases and the fields brows
   assert.ok(
     tiles.every((tile) => tile.available && isVirtualCollection(tile) && tile.addedAt === new Date(T).toISOString()),
   )
+  assert.equal(isVirtualCollection({ kind: 'album', rawId: 'album:1', serverAlbum: true }), false)
   assert.equal(isVirtualCollection({ kind: 'album', rawId: 'nd-record' }), false)
   assert.equal(isVirtualCollection({ kind: 'playlist', rawId: 'album:1' }), false)
 })

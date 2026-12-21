@@ -305,7 +305,7 @@ artifact paths. Pending native/audio/performance checks stay explicitly pending.
 
 ### Mac music engine selection
 
-- Desktop main and preload tests check folder selection, isolated storage, no LAN share or catalog bridges under Rust, failed preference writes and server exits. Contract tests reject unknown engines. The native player test checks the desktop transport URL and cleanup.
+- Desktop main and preload tests check folder selection, isolated storage, separate Rust sharing credentials and limited catalog access, failed preference writes and server exits. Contract tests reject unknown engines. The native player test checks the desktop transport URL and cleanup.
 - With a disposable profile, add two synthetic albums in separate folders with equal file names. Switch via Settings → Library, play both, seek, pause and relaunch. Check that the Rust queue returns and the same folders remain selected after switching back. Stop only the test profile’s Rust child to verify recovery through **Restart with Navidrome**.
 - A real collection, physical audio quality and external drive reconnection require separate checks.
 
@@ -314,3 +314,9 @@ artifact paths. Pending native/audio/performance checks stay explicitly pending.
 - Compare the catalog projections, order, artwork references, observations, decisions including their timestamps, overrides and undo ledger before switching, in Rust and again in Navidrome. Use isolated SQLite backups. Keep private data outside source control.
 - Main process tests cover duplicate cover IDs, missing art, file replacements, disconnected roots, private delivery to the child and failed switches. The Rust snapshot test checks containment, file version and occurrence order. The virtual catalog test checks native asset routing. Identity tests prevent device preference replay from rewriting existing decisions.
 - Run the standalone ARMv6 executable with a separate synthetic test directory, credentials, data directory and port. At 390×844, switch tracks, seek and reconnect to the playing queue. The test clock does not measure audible output. Leave the live service and its queue untouched.
+
+### Rust scanning and phone access
+
+- The SQLite catalog test covers a native rescan preserving an existing album and its playback route, a new native album, partial scans and removal. Repeat a fresh import with **Open with Rust** and confirm no Navidrome process or database, then check **Restart and scan** against a separate edited profile.
+- The sharing tests check separate QR credentials and the Rust test checks host account isolation. Decode each code in a separate browser at 390×844. Check Library streams while the Mac stays paused, Control follows playback across reload and Library cannot POST player commands. Reset access and check that both old codes fail.
+- The virtual catalog regression checks phone albums with Kept IDs still load over HTTP. Check original artwork hashes separately from resized phone thumbnails. A browser viewport does not validate physical touch, audio quality or device codec support.

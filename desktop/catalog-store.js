@@ -835,13 +835,35 @@ export class CatalogStore {
         relocated = new Set()
       for (const file of snapshot.files) {
         const assetId = `asset:${file.contentHash}:${file.size}`
-        tagged.push({ assetId, tags: file.tags, path: file.path, track: file.track })
+        // Native scans use the folder itself as album authority. Keep existing
+        // Kept membership, provider routes and metadata for recognized recordings.
+        const native = source.kind === 'local-folder' && provider?.id === source.id
+        const anchored = native && this.albumOf(assetId)
+        const ownAlbum =
+          anchored &&
+          file.providerAlbumId &&
+          this.findLink(source.id, 'album', file.providerAlbumId)?.subject.id === anchored
+        if (!anchored || ownAlbum) tagged.push({ assetId, tags: file.tags, path: file.path, track: file.track })
         // A changed asset, duration, location or stream ID can change the projection.
         const located = this.get(
           'SELECT asset_id, availability, provider_source_id, provider_track_id, legacy_playback, seen_at FROM locations WHERE source_id=? AND path=?',
           source.id,
           file.path,
         )
+        if (anchored && located?.asset_id === assetId) {
+          seen.add(file.path)
+          if (located.availability !== 'available') {
+            this.run(
+              "UPDATE locations SET availability='available', seen_at=? WHERE source_id=? AND path=?",
+              snapshot.observedAt,
+              source.id,
+              file.path,
+            )
+            this.touch({ kind: 'asset', id: assetId })
+          }
+          assetIds.push(assetId)
+          continue
+        }
         if (located && located.asset_id !== assetId) {
           this.touch({ kind: 'asset', id: located.asset_id })
           relocated.add(located.asset_id)
@@ -853,7 +875,7 @@ export class CatalogStore {
           assetId,
           file.contentHash,
           file.size,
-          file.duration,
+          anchored ? undefined : file.duration,
         )
         const providerId = file.providerTrackId === undefined ? undefined : provider.id
         if (
@@ -888,7 +910,7 @@ export class CatalogStore {
         assetIds.push(assetId)
         if (file.providerTrackId !== undefined)
           this.putLink(provider, 'track', file.providerTrackId, { kind: 'asset', id: assetId }, snapshot.observedAt)
-        if (file.providerAlbumId !== undefined)
+        if (!anchored && file.providerAlbumId !== undefined)
           groups.set(file.providerAlbumId, [...(groups.get(file.providerAlbumId) ?? []), { ...file, assetId }])
       }
       for (const { path, asset_id: assetId } of known) {

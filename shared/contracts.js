@@ -106,6 +106,7 @@ export function validateDesktopRequest(name, args) {
     const options = args[0]
     if (
       !object(options) ||
+      (options.engine !== undefined && (options.engine !== 'rust' || options.source !== 'folder')) ||
       (options.source !== undefined && !['folder', 'empty'].includes(options.source)) ||
       (options.musicFolder !== undefined && !text(options.musicFolder)) ||
       (options.musicFolders !== undefined &&

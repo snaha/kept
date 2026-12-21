@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld('desktop', {
   switchProfile: (mode, name) => desktopCall('switch-profile', mode, name),
   showData: () => desktopCall('show-data'),
   changeFolder: (mode, folder) => desktopCall('change-folder', mode, folder),
+  resetPhoneAccess: rustEngine ? () => desktopCall('reset-phone-access') : undefined,
+  scanNative: rustEngine ? () => desktopCall('scan-native') : undefined,
   restart: () => desktopCall('restart'),
   rustEngine,
   library: rustEngine

@@ -14,6 +14,8 @@ use std::{
 struct Snapshot {
     albums: Vec<Value>,
     files: Vec<Location>,
+    #[serde(default)]
+    pictures: std::collections::HashMap<String, PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +40,11 @@ pub fn version(m: &Metadata) -> String {
 pub fn read(roots: &[PathBuf], input: impl std::io::Read) -> Result<Catalog> {
     let snapshot: Snapshot = serde_json::from_reader(input)?;
     let mut catalog = Catalog::default();
+    for (id, path) in snapshot.pictures {
+        if path.is_file() && path.canonicalize().as_ref().ok() == Some(&path) {
+            catalog.covers.insert(id, path);
+        }
+    }
     for file in snapshot.files {
         if catalog.files.contains_key(&file.asset) {
             continue;
@@ -123,4 +130,43 @@ fn private_snapshot_keeps_album_order_and_rejects_replaced_or_unapproved_files()
     assert_eq!(catalog.songs[1]["album"], "Edited");
     assert!(catalog.songs[0].get("path").is_none());
     fs::remove_dir_all(base).unwrap();
+}
+
+// A one-shot child of the Mac app. Inventory paths never enter the HTTP server.
+pub fn inventory(roots: &[PathBuf], namespace: &Path) -> Result<()> {
+    use lofty::{file::TaggedFileExt, probe::Probe};
+    let scratch = PathBuf::from(std::env::var_os("KEPT_INVENTORY").ok_or("Inventory directory")?);
+    let database = crate::store::database(namespace)?;
+    let mut catalog = Catalog::scan(roots, &database)?;
+    let mut pictures = std::collections::HashMap::new();
+    for song in &mut catalog.songs {
+        let path = &catalog.files[song["id"].as_str().ok_or("Track ID")?];
+        if !allowed(path, roots) {
+            return Err("File moved during scan".into());
+        }
+        let album = song["albumId"].as_str().ok_or("Album ID")?;
+        if !pictures.contains_key(album) {
+            if let Some(cover) = catalog.covers.get(album) {
+                if !allowed(cover, roots) {
+                    return Err("Artwork moved during scan".into());
+                }
+                pictures.insert(album.to_owned(), cover.clone());
+            } else if let Ok(file) = Probe::open(path).and_then(|p| p.read())
+                && let Some(picture) = file.tags().iter().find_map(|tag| tag.pictures().first())
+            {
+                let target = scratch.join(pictures.len().to_string());
+                std::fs::write(&target, picture.data())?;
+                pictures.insert(album.to_owned(), target);
+            }
+        }
+        song["file"] = json!(path);
+        song["version"] = json!(catalog.versions[song["id"].as_str().ok_or("Track ID")?]);
+    }
+    serde_json::to_writer(
+        std::io::stdout().lock(),
+        &json!({
+            "songs":catalog.songs,"albums":catalog.albums,"pictures":pictures,"skipped":catalog.skipped
+        }),
+    )?;
+    Ok(())
 }

@@ -16,6 +16,7 @@ export const session = $state<{
   base: string
   authQs: string
   username: string
+  sharedRust?: boolean
   nativeAudio: boolean
   admin: boolean
   error: string
@@ -127,6 +128,7 @@ async function signIn(c: Creds, share?: Partial<LanShare>, startup?: AbortSignal
   session.username = c.username
   session.admin = false
   session.controlSecret = c.controlSecret
+  session.sharedRust = 'keptShared' in r && r.keptShared === true
   session.nativeAudio = nativeAudio
   session.api = api
   const admin = (desktopUser ?? ok(await api.getUser({ username: c.username })).user).adminRole
@@ -144,6 +146,7 @@ export function logout() {
   if (!window.desktop) playbackResolver.clear()
   writePreference('creds', null)
   session.controlSecret = undefined
+  session.sharedRust = false
   session.nativeAudio = false
   session.api = null
 }
@@ -197,7 +200,7 @@ export async function restore() {
 }
 
 export const coverUrl = (id: string | undefined, size = 300) =>
-  isUploadedCover(id)
+  isUploadedCover(id) && (window.desktop || !session.sharedRust)
     ? uploadedCoverPath(id)
     : id
       ? window.desktop?.rustEngine && desktop.status?.capabilities?.sharedCatalog

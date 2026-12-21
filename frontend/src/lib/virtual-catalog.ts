@@ -24,9 +24,9 @@ export const virtualTrackId = (occurrenceId: string) => localId('track', occurre
 const isListed = (track: CatalogTrack) => track.availability !== 'unavailable'
 const isPlayable = (availability: string) => availability === 'available' || availability === 'partial'
 
-// An anchor ID always has a colon and a music server ID never does, so a collection tells
-// which catalog it came from, also after the app has fallen back to the other one.
-export const isVirtualCollection = (collection: Pick<Collection, 'kind' | 'rawId'>) =>
+// The Rust server also returns Kept album IDs. Phone clients read those albums over HTTP.
+export const isVirtualCollection = (collection: Pick<Collection, 'kind' | 'rawId' | 'serverAlbum'>) =>
+  !collection.serverAlbum &&
   collection.kind !== 'playlist' &&
   (collection.rawId.startsWith(ALBUM_ID_PREFIX) || collection.rawId.startsWith(ARTIST_ID_PREFIX))
 

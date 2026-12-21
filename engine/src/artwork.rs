@@ -58,8 +58,9 @@ fn png_preview(file: BufReader<std::fs::File>) -> Option<Vec<u8>> {
 }
 
 fn thumbnail(path: &Path) -> Option<Vec<u8>> {
-    let input = BufReader::new(std::fs::File::open(path).ok()?);
-    if path.extension()?.eq_ignore_ascii_case("png") {
+    use std::io::BufRead;
+    let mut input = BufReader::new(std::fs::File::open(path).ok()?);
+    if input.fill_buf().ok()?.starts_with(b"\x89PNG") {
         return png_preview(input);
     }
     let mut decoder = jpeg_decoder::Decoder::new(input);
@@ -75,6 +76,7 @@ fn thumbnail(path: &Path) -> Option<Vec<u8>> {
 
 async fn cache_path(engine: &Engine, path: &Path) -> Option<PathBuf> {
     let relative = match engine.roots.as_slice() {
+        _ if engine.shared => path,
         [root] => path.strip_prefix(root).ok()?,
         _ => path,
     };

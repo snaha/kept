@@ -85,8 +85,15 @@ fn param<'a>(q: &'a Params, name: &str) -> &'a str {
 fn number(q: &Params, name: &str, default: usize) -> usize {
     param(q, name).parse().unwrap_or(default)
 }
-fn authenticated(q: &Params, password: &str) -> bool {
-    param(q, "u") == "admin"
+#[derive(Clone)]
+struct Sharing {
+    listen: String,
+    control: String,
+}
+
+fn authenticated(q: &Params, password: &str, user: &str) -> bool {
+    !password.is_empty()
+        && param(q, "u") == user
         && (param(q, "p") == password
             || (!param(q, "s").is_empty()
                 && param(q, "t")
@@ -105,19 +112,36 @@ fn failed(message: &str) -> Response {
     reply(json!({"error":{"code":0,"message":message}}))
 }
 
+// Only the second listener receives this extension. Never accept host credentials there.
+#[derive(PartialEq, Debug)]
+enum Access {
+    Host,
+    Listen,
+    Control,
+}
+fn access(q: &Params, host: &str, sharing: Option<&Sharing>) -> Option<Access> {
+    match sharing {
+        None if authenticated(q, host, "admin") => Some(Access::Host),
+        Some(keys) if authenticated(q, &keys.listen, "listen") => Some(Access::Listen),
+        Some(keys) if authenticated(q, &keys.control, "remote") => Some(Access::Control),
+        _ => None,
+    }
+}
+
 async fn rest(
     State(engine): State<Arc<Engine>>,
     Path(method): Path<String>,
+    sharing: Option<axum::Extension<Sharing>>,
     Query(q): Query<Params>,
     req: Request,
 ) -> Response {
-    if !authenticated(&q, &engine.password) {
+    let Some(role) = access(&q, &engine.password, sharing.as_ref().map(|s| &s.0)) else {
         return reply(json!({"error":{"code":40,"message":"Invalid credentials"}}));
-    }
+    };
     let method = method.trim_end_matches(".view");
     if method == "startScan" {
-        if engine.shared {
-            return failed("Refresh the shared library in Navidrome");
+        if engine.shared || role != Access::Host {
+            return failed("Refresh the shared library in Kept on the Mac");
         }
         engine.scan()
     }
@@ -141,10 +165,12 @@ async fn rest(
     };
     let id = param(&q, "id");
     match method {
-        "ping" => reply(json!({"keptNative":engine.player.is_some()})),
-        "getUser" => {
-            reply(json!({"user":{"username":"admin","adminRole":false,"streamRole":true}}))
-        }
+        "ping" => reply(
+            json!({"keptNative":engine.player.is_some() && role != Access::Listen, "keptShared":engine.shared}),
+        ),
+        "getUser" => reply(
+            json!({"user":{"username":param(&q,"u"),"adminRole":engine.shared && role == Access::Host,"streamRole":true}}),
+        ),
         "getPlaylists" => reply(json!({"playlists":{"playlist":[]}})),
         "getStarred2" => reply(json!({"starred2":{"album":[],"song":[],"artist":[]}})),
         "getAlbumList2" => {
@@ -224,6 +250,7 @@ async fn rest(
             // Never flood the audio device's shared network bus with an
             // oversized original when a sized request cannot be decoded.
             if sized
+                && !engine.shared
                 && tokio::fs::metadata(path)
                     .await
                     .is_ok_and(|m| m.len() > artwork::MAX_PREVIEW_BYTES as u64)
@@ -242,10 +269,14 @@ async fn rest(
 
 async fn transport(
     State(engine): State<Arc<Engine>>,
+    sharing: Option<axum::Extension<Sharing>>,
     Query(q): Query<Params>,
     Json(cmd): Json<Value>,
 ) -> Response {
-    if !authenticated(&q, &engine.password) {
+    if !matches!(
+        access(&q, &engine.password, sharing.as_ref().map(|s| &s.0)),
+        Some(Access::Host | Access::Control)
+    ) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let Some(player) = &engine.player else {
@@ -276,8 +307,14 @@ async fn main() -> store::Result<()> {
             .canonicalize()?;
         (vec![root.clone()], root)
     };
-    if roots.is_empty() || roots.iter().any(|path| !path.is_dir()) {
+    if (roots.is_empty() && env::var_os("KEPT_CATALOG_STDIN").is_none())
+        || roots.iter().any(|path| !path.is_dir())
+    {
         return Err("Expected a music folder".into());
+    }
+    #[cfg(target_os = "macos")]
+    if desktop.is_some() && env::var_os("KEPT_INVENTORY").is_some() {
+        return desktop::inventory(&roots, &namespace);
     }
     let password = env::var("ND_DEVAUTOCREATEADMINPASSWORD")?;
     if password.is_empty() {
@@ -337,6 +374,29 @@ async fn main() -> store::Result<()> {
             ),
         )
         .with_state(engine);
+    if shared {
+        let keys = Sharing {
+            listen: env::var("KEPT_LISTEN_KEY")?,
+            control: env::var("KEPT_CONTROL_KEY")?,
+        };
+        let address = if env::var("KEPT_LOOPBACK_ONLY").as_deref() == Ok("1") {
+            "127.0.0.1"
+        } else {
+            "0.0.0.0"
+        };
+        let web =
+            tokio::net::TcpListener::bind((address, env::var("KEPT_WEB_PORT")?.parse::<u16>()?))
+                .await?;
+        let phone = app
+            .clone()
+            .layer(axum::Extension(keys))
+            .fallback_service(ServeDir::new(env::var("KEPT_WEB")?));
+        tokio::spawn(async move {
+            if let Err(error) = axum::serve(web, phone).await {
+                eprintln!("Phone service stopped: {error}")
+            }
+        });
+    }
     if desktop.is_some() {
         use axum::http::{Method, header::CONTENT_TYPE};
         app = app.layer(
@@ -358,4 +418,24 @@ async fn main() -> store::Result<()> {
     });
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+#[test]
+fn phone_accounts_are_scoped_to_their_listener() {
+    let keys = Sharing {
+        listen: "one".into(),
+        control: "two".into(),
+    };
+    let query = |u: &str, p: &str| Params::from([("u".into(), u.into()), ("p".into(), p.into())]);
+    assert_eq!(access(&query("admin", "host"), "host", Some(&keys)), None);
+    assert_eq!(access(&query("remote", "one"), "host", Some(&keys)), None);
+    assert_eq!(
+        access(&query("listen", "one"), "host", Some(&keys)),
+        Some(Access::Listen)
+    );
+    assert_eq!(
+        access(&query("remote", "two"), "host", Some(&keys)),
+        Some(Access::Control)
+    );
+    assert_eq!(access(&query("remote", "two"), "host", None), None);
 }

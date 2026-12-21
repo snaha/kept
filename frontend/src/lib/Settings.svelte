@@ -253,9 +253,7 @@
       >
         {#if activeTab === 'library'}
           {#if desktop.status?.engine}<EngineSwitch />{/if}
-          {#if window.desktop && !window.desktop.rustEngine}<LibraryFolders
-              advanced={catalogOffered ? albumChoice : undefined}
-            />{/if}
+          {#if window.desktop}<LibraryFolders advanced={catalogOffered ? albumChoice : undefined} />{/if}
           {#if manageOffered || (catalogOffered && !desktop.status)}
             <SettingGroup title="Songs & albums">
               {#if manageOffered}

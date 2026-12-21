@@ -30,18 +30,24 @@ The choice belongs to the current profile. Switching stops playback. Kept starts
 and reads the existing folders in place. To test a copy of the stable profile, quit stable
 Kept and choose **Copy existing profile** on the preview welcome screen.
 
-The two engines use the same Kept catalog. Index the library in Navidrome first. The switch
-copies server artwork into Kept's content-addressed cover store, retaining user-selected covers.
-Rust receives the saved album order, metadata and verified file locations through a private pipe.
-It uses the Mac audio output and listens only on loopback. Missing or replaced files are skipped.
-Reconnect missing drives and restart, or rescan with Navidrome to refresh the library.
+Choose **Open with Rust** on a fresh Mac profile to index folders without starting Navidrome.
+For an existing profile, switching from Navidrome copies server artwork into Kept's cover store
+and retains user-selected covers. Rust uses the same saved album order, metadata and verified
+file locations. The scanner passes its inventory over a private pipe. File paths stay off the network.
 
-The Mac Rust queue is now keyed to this profile's asset IDs. A queue from an earlier folder-based
-Rust preview is not imported. Use Navidrome for folder changes, metadata editing, plugins,
-playlists and network sharing. If an earlier Rust preview lacks cached artwork or an index,
-choose **Restart with Navidrome** on the recovery screen and switch back after the scan.
+In Rust mode, **Settings → Library → Restart and scan** checks for added or removed files.
+Folder changes also restart Kept and stop playback. An incomplete scan keeps existing entries.
+Reconnect a missing drive and scan again. The Mac player has its own queue. Use Navidrome
+for metadata editing, plugins and server playlists.
 
-For isolated validation set `KEPT_LOOPBACK_ONLY=1` to keep both Navidrome and its frontend
+Open **Share** and scan **Control** to drive this Mac's player or **Library** for independent
+playback on a phone. Keep Kept running. The Rust host account is restricted to loopback.
+The phone listener serves the app and authenticated media on one port. Each QR code grants
+a different permission and stays valid across restarts. Treat both codes as passwords.
+**Settings → Library → Phone access → Reset and restart** revokes both links on every phone.
+Use a trusted LAN or Tailscale. Ordinary HTTP does not encrypt credentials or music.
+
+For isolated validation set `KEPT_LOOPBACK_ONLY=1` to keep all music and frontend listeners
 on this computer. Use a disposable data directory with `--data-dir`.
 
 `pnpm dev` also builds the frontend into the desktop output folder and builds the sandboxed preload bridge.

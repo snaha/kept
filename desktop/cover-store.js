@@ -8,7 +8,7 @@ import { COVER_PATH, coverHash, uploadedCover } from '../shared/covers.js'
 
 export const MAX_COVER_BYTES = 6 * 1024 * 1024
 // Only the bundled server can supply originals larger than the upload limit.
-const MAX_SERVER_COVER_BYTES = 16 * 1024 * 1024
+export const MAX_SERVER_COVER_BYTES = 16 * 1024 * 1024
 const HTTP_OK = 200,
   HTTP_NOT_FOUND = 404
 const TYPES = [
