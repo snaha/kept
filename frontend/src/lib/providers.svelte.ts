@@ -374,22 +374,27 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
           let offset = 0
           while (true) {
             const key = kind + '/' + offset
-            const previous = listing[key]
+            const cachedPage = listing[key]
+            const previous = cachedPage?.expires && cachedPage.expires <= Date.now() ? undefined : cachedPage
             const request = { kind, offset, ...(previous?.validator ? { validator: previous.validator } : {}) }
             const page = await readPage(request, () => mine === refreshGeneration)
             if (!page || mine !== refreshGeneration) return
             if (page.unchanged && !previous?.validator) throw new Error('Unexpected unchanged page')
             if (!page.unchanged && !page.collections) throw new Error('Incomplete library page')
-            const result = page.unchanged
-              ? previous
-              : {
-                  collections: page.collections ?? [],
-                  next: page.next,
-                  validator: page.validator,
-                }
+            const result =
+              page.unchanged && previous
+                ? previous
+                : {
+                    collections: page.collections ?? [],
+                    next: page.next,
+                    validator: page.validator,
+                  }
             const lifetime = state.info.cache?.collectionsMs
+            const fetched = Date.now()
             incoming[key] =
-              typeof lifetime === 'number' && background ? { ...result, expires: Date.now() + lifetime } : result
+              typeof lifetime === 'number' && background && !page.unchanged
+                ? { ...result, fetched, expires: fetched + lifetime }
+                : result
             for (const list of page.included ?? []) included.set(list.id, list.songs)
             for (const tile of result.collections) {
               const old = index.get(tile.id)
@@ -493,6 +498,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     let remaining = budget
     for (const tile of tiles) {
       if (!current() || !remaining || tile.kind === 'artist') return
+      const started = Date.now()
       let offset = 0
       const songs: Song[] = []
       try {
@@ -502,7 +508,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
           if (!page?.tracks || !current()) return
           songs.push(...page.tracks)
           if (page.next === undefined) {
-            void owner.save(tile, songs)
+            void owner.save(tile, songs, started)
             break
           }
           offset = page.next
@@ -530,6 +536,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
       if (cached.length) yield cached.map((song) => mapSong(selected, song))
       return
     }
+    const started = Date.now()
     const collected: Song[] = []
     let offset = 0
     while (mine === accountGeneration) {
@@ -545,7 +552,8 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
       if (page.next === undefined) break
       offset = page.next
     }
-    if (mine === accountGeneration && valid() && owner === cache && current()) void owner?.save(selected, collected)
+    if (mine === accountGeneration && valid() && owner === cache && current())
+      void owner?.save(selected, collected, started)
   }
 
   // A deliberate refresh reads past the cache, preserving the previous list
@@ -572,6 +580,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     try {
       for (const tile of ordered.slice(0, owner.maxLists)) {
         if (remaining <= 0) break
+        const started = Date.now()
         const songs: Song[] = []
         let offset = 0
         let pages = 0
@@ -589,7 +598,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
           if (total > owner.maxTracks)
             throw new Error('Track cache limit reached. Open a collection to load it directly.')
           if (page.next === undefined) {
-            await owner.save(tile, songs)
+            await owner.save(tile, songs, started)
             break
           }
           offset = page.next

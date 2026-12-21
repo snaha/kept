@@ -658,3 +658,83 @@ test('a blocked playlist inventory preserves existing playlists while new albums
     vi.unstubAllGlobals()
   }
 })
+
+const DAY_MS = 86_400_000
+const THIRTY_DAYS_MS = 30 * DAY_MS
+test('a longer track policy preserves age across restarts and snapshot checks, and resets only replaced playlists', async () => {
+  const source = 'plugin:monthly'
+  const first: Collection = { ...album, source, kind: 'playlist', id: 'first', revision: 'r1' }
+  const second = { ...first, id: 'second' }
+  const expired = { ...first, id: 'expired' }
+  const pending = { ...first, id: 'partial' }
+  const start = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+  const open = (tracksMs = THIRTY_DAYS_MS) =>
+    providerCache(source, 'owner', { tracksMs, collectionsMs: THIRTY_DAYS_MS })
+  try {
+    const old = open(2 * DAY_MS)
+    await old.save(first, [song])
+    await old.save(second, [song])
+    await old.save(expired, [song], start - DAY_MS)
+    await old.checkpoint(pending, { offset: 1, pages: 1, songs: [song], started: start })
+    clock.mockReturnValue(start + DAY_MS)
+    const upgrade = open()
+    await upgrade.hydrate()
+    expect(await upgrade.read(expired)).toBeUndefined()
+    clock.mockReturnValue(start + THIRTY_DAYS_MS - DAY_MS)
+    await purgeExpired()
+    const cache = open()
+    await cache.hydrate()
+    expect(cache.resume(pending)?.offset).toBe(1)
+    const sync = (tiles: Collection[]) =>
+      cache.commit({ 'playlists/0': { collections: tiles } }, new Map(tiles.map((tile) => [tile.id, tile])))
+    expect(await sync([first, second, pending])).toEqual([])
+    expect(await cache.read(first)).toEqual([song])
+    const replacement = { ...second, revision: 'r2' }
+    expect(await sync([first, replacement, pending])).toEqual([replacement])
+    expect(await cache.read(second)).toBeUndefined()
+    await cache.save(replacement, [song])
+    clock.mockReturnValue(start + THIRTY_DAYS_MS)
+    await purgeExpired()
+    const restarted = open()
+    await restarted.hydrate()
+    expect(restarted.resume(pending)).toBeUndefined()
+    expect(await restarted.read(first)).toBeUndefined()
+    expect(await restarted.read(replacement)).toEqual([song])
+    clock.mockReturnValue(start + THIRTY_DAYS_MS * 2 - DAY_MS)
+    expect(await restarted.read(replacement)).toBeUndefined()
+  } finally {
+    clock.mockRestore()
+    await forgetCollections(source)
+  }
+})
+
+test('legacy inventory survives a blocked refresh without a sliding deadline', async () => {
+  const source = 'plugin:monthly-listing'
+  const start = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+  const legacyListingMaxMs = 2 * DAY_MS
+  const listing = { 'albums/0': { collections: [album], expires: start + DAY_MS } }
+  const items = new Map([[album.id, album]])
+  const open = () =>
+    providerCache(source, 'owner', {
+      collectionsMs: THIRTY_DAYS_MS,
+      indexIntervalMs: INDEX_INTERVAL,
+      legacyListingMaxMs,
+    })
+  try {
+    await providerCache(source, 'owner', { collectionsMs: legacyListingMaxMs }).commit(listing, items)
+    const cache = open()
+    const pages = await cache.restore()
+    expect(pages?.['albums/0'].expires).toBe(start + THIRTY_DAYS_MS - DAY_MS)
+    await cache.commit(pages ?? {}, items, new Set(['albums']))
+    clock.mockReturnValue(start + legacyListingMaxMs)
+    const restored = await open().restore()
+    expect(restored?.['albums/0'].expires).toBe(start + THIRTY_DAYS_MS - DAY_MS)
+    clock.mockReturnValue(start + THIRTY_DAYS_MS - DAY_MS)
+    expect(await open().restore()).toBeUndefined()
+  } finally {
+    clock.mockRestore()
+    await forgetCollections(source)
+  }
+})

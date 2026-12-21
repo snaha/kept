@@ -2,7 +2,13 @@ import type { Progress } from './library-index'
 import type { CachePolicy, Retention, Song } from '../../../plugins/library-plugin'
 import type { Collection, ProviderSource } from './music'
 
-export type ListingPage = { expires?: number; collections: Collection[]; next?: number; validator?: string }
+export type ListingPage = {
+  fetched?: number
+  expires?: number
+  collections: Collection[]
+  next?: number
+  validator?: string
+}
 export type Listing = Record<string, ListingPage>
 export type CachedList = { id: string; revision?: string; songs: Song[]; expires: number }
 type Payload = { pages: Listing; visibility?: string } | { songs: Song[]; revision?: string }
@@ -134,8 +140,17 @@ export function providerCache(
           pages = Object.fromEntries(
             Object.entries(entry.pages).filter(([, page]) => !page.expires || page.expires > Date.now()),
           )
-        if (entry && pages && policy.indexIntervalMs)
-          for (const page of Object.values(pages)) page.expires ??= entry.expires
+        if (entry && pages && policy.indexIntervalMs) {
+          for (const page of Object.values(pages)) {
+            page.expires ??= entry.expires
+            // A failed refresh can save old pages alongside new ones. The
+            // enclosing record's save time is not their original fetch time.
+            if (page.fetched === undefined && policy.legacyListingMaxMs && typeof policy.collectionsMs === 'number') {
+              page.fetched = page.expires - policy.legacyListingMaxMs
+              page.expires = Math.max(page.expires, page.fetched + policy.collectionsMs)
+            }
+          }
+        }
       }
       return () => pages
     })
@@ -244,7 +259,7 @@ export function providerCache(
 
   function save(tile: Collection, songs: Song[], started = Date.now()) {
     const limit = policy.tracksMs
-    if (!account || !limit || songs.length > MAX_TRACKS) return
+    if (!account || !limit || songs.length > MAX_TRACKS || deadline(started, limit) <= Date.now()) return
     if (!songs.length && tile.count) {
       changed?.(tile.id)
       recent.delete(tile.id)
@@ -304,6 +319,13 @@ export function providerCache(
     })
   }
 
+  // A longer finite policy applies only to still-valid versioned data.
+  // Never start the clock over at sign-in, on a cache hit or on a snapshot check.
+  function trackDeadline(start: number, expires: number) {
+    const limit = deadline(start, policy.tracksMs)
+    return typeof policy.tracksMs === 'number' && expires > Date.now() ? limit : Math.min(expires, limit)
+  }
+
   // Read once on account activation, never issue a transaction per keystroke.
   function hydrate() {
     if (!account || !policy.tracksMs) return
@@ -322,20 +344,24 @@ export function providerCache(
             slot === PARTIAL &&
             value.expires > Date.now() &&
             value.expires <= deadline(value.started, policy.tracksMs)
-          )
-            partial.set(key, value)
-          else cursor.delete()
+          ) {
+            const expires = trackDeadline(value.started, value.expires)
+            if (expires !== value.expires) cursor.update({ ...value, expires })
+            partial.set(key, { ...value, expires })
+          } else cursor.delete()
           cursor.continue()
           return
         }
         const entry: Entry = cursor.value
         const [, id] = cursor.key as [string, string]
         if ('songs' in entry && entry.revision && readable(entry, policy.tracksMs)) {
+          const expires = trackDeadline(entry.saved, entry.expires)
+          if (expires > entry.expires) cursor.update({ ...entry, expires })
           lists.push({
             id,
             revision: entry.revision,
             songs: entry.songs,
-            expires: Math.min(entry.expires, deadline(entry.saved, policy.tracksMs)),
+            expires,
           })
         }
         cursor.continue()

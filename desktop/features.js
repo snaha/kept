@@ -126,6 +126,7 @@ function cachePolicy(policy) {
   const result = {}
   for (const key of [
     'collectionsMs',
+    'legacyListingMaxMs',
     'tracksMs',
     'sessionTracksMs',
     'maxSyncIntervalMs',
