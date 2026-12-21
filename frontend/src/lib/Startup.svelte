@@ -201,6 +201,11 @@
         </div>
       {/if}
     {/if}
+    {#if problem && status?.engine === 'rust'}
+      <Button onclick={() => window.desktop?.switchEngine?.('navidrome').catch((failure) => (error = failure.message))}>
+        Restart with Navidrome
+      </Button>
+    {/if}
     {#if problem}<p class="error" role="alert">{problem}</p>{/if}
   </div>
 </main>

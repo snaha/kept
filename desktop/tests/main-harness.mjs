@@ -20,6 +20,7 @@ export async function until(predicate, message) {
 // and credential files. Keep every file and resource inside this temporary fixture.
 export async function mainHarness({
   setupComplete = false,
+  engine,
   appIcon,
   missingIcon = false,
   platform = process.platform,
@@ -32,6 +33,10 @@ export async function mainHarness({
   features,
 } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'music-main-'))
+  if (engine) {
+    await mkdir(path.join(directory, 'bin'))
+    await writeFile(path.join(directory, 'bin', 'kept-engine'), '')
+  }
   if (features !== undefined) {
     await mkdir(path.join(directory, 'profile'), { recursive: true })
     await writeFile(path.join(directory, 'profile', 'features.json'), JSON.stringify(features))
@@ -49,7 +54,7 @@ export async function mainHarness({
     children: [],
     databases: [],
     catalogs: [],
-    config: { setupComplete, appIcon, musicFolders, musicFolder: '', source: 'empty' },
+    config: { setupComplete, engine, appIcon, musicFolders, musicFolder: '', source: 'empty' },
     listeners: new Map(),
     songSources: {},
     profile: {
@@ -231,6 +236,7 @@ export async function mainHarness({
         Object.assign(child, { pid: 100 + state.children.length, exitCode: null, signalCode: null,
           kill() { this.exitCode = 0; this.emit('close'); return true; },
         });
+        child.file = _file
         child.options = options
         state.children.push(child);
         return child;

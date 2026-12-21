@@ -74,7 +74,10 @@ fn thumbnail(path: &Path) -> Option<Vec<u8>> {
 }
 
 async fn cache_path(engine: &Engine, path: &Path) -> Option<PathBuf> {
-    let relative = path.strip_prefix(&engine.root).ok()?;
+    let relative = match engine.roots.as_slice() {
+        [root] => path.strip_prefix(root).ok()?,
+        _ => path,
+    };
     let metadata = tokio::fs::metadata(path).await.ok()?;
     let modified = metadata
         .modified()

@@ -301,3 +301,10 @@ artifact paths. Pending native/audio/performance checks stay explicitly pending.
 - Known gap. A "refreshing" label can stay when a refresh changes nothing.
 - Suggestion tests cover an album's folder read once for all its tracks, an unreadable file retried alone, two jobs sharing one read, a search stopped before it starts, a file name never sent as a title unless the file's own tag says the same, MusicBrainz tracks matched by length without using a track twice or contradicting written titles, a placeholder or a track number never offered as the artist, and a damaged copy's repair kept out of an album-wide accept. Component tests cover suggestions arriving under an open summary, which wait until it closes.
 - The tagging lab (`docs/tagging-lab.md`) measures fixes and wrong changes on invented, damaged libraries, and its baseline test fails when a split gets worse. Live MusicBrainz answers stay unmeasured: the lab's online run uses an invented release list.
+
+
+### Mac music engine selection
+
+- Desktop main and preload tests check folder selection, isolated storage, no LAN share or catalog bridges under Rust, failed preference writes and server exits. Contract tests reject unknown engines. The native player test checks the desktop transport URL and cleanup.
+- With a disposable profile, add two synthetic albums in separate folders with equal file names. Switch via Settings → Library, play both, seek, pause and relaunch. Check that the Rust queue returns and the same folders remain selected after switching back. Stop only the test profile’s Rust child to verify recovery through **Restart with Navidrome**.
+- A real collection, physical audio quality and external drive reconnection require separate checks.

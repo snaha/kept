@@ -1,6 +1,6 @@
 # Kept desktop app
 
-Electron shell that runs a bundled Navidrome in the background and shows the frontend in a
+Electron shell that runs bundled Navidrome by default and shows the frontend in a
 window with the OS's native frame (switchable to frameless under Settings → Appearance; the
 window is rebuilt, since a frame can't be added to an open one). Fresh startup selects your system Music folder and offers **Add music folder**, **Open my library**, and **Explore first**. It creates an admin account with a
 random password and logs the frontend in silently. Existing installations retain their library and preferences.
@@ -12,11 +12,30 @@ ordinary Wi-Fi traffic is unencrypted. See [phone sharing](../frontend/README.md
     pnpm navidrome          # downloads the navidrome binary for this platform into bin/
     pnpm ffmpeg             # builds the audio-only LGPL ffmpeg into bin/ (a C compiler and make; about a minute)
     pnpm models             # puts the OpenL3 sound model into models/ (KEPT_OPENL3_DIR, or python3 to export it)
+    pnpm build:engine       # Apple Silicon development with Rust 1.88+ and the aarch64-apple-darwin target
     pnpm build:frontend     # builds ../frontend into dist/
     pnpm dev                # runs the app from source
     pnpm dev:hot            # same, with the frontend hot-reloading from a Vite dev server
     pnpm dev:app            # macOS: prepare the repository-local app bundle
     pnpm dist               # all of the above, then AppImage and .deb into release/
+
+### Compare engines on Apple Silicon
+
+Mac packages include both engines. For development from source, run `pnpm build:engine` in
+`desktop` before `pnpm dev`. Use a recent Rust toolchain, for example
+`RUSTUP_TOOLCHAIN=1.92.0 pnpm build:engine` if rustup has that version installed.
+
+Choose **Settings → Library → Music engine** and restart with Rust or Navidrome.
+The choice belongs to the current profile. Switching stops playback. Kept starts one server
+and reads the existing folders in place. To test a copy of the stable profile, quit stable
+Kept and choose **Copy existing profile** on the preview welcome screen.
+
+Rust plays through the Mac audio output and listens only on loopback. Its index and saved
+queue live under the profile’s `rust` directory, keyed by the connected folders at launch.
+Restart after reconnecting a drive. Rust uses file tags and groups by directory and album,
+so duplicate files and edited albums can appear differently. Use Navidrome for desktop
+catalog edits, playlists, plugins, network sharing and folder changes. If Rust fails to start,
+choose **Restart with Navidrome** on the recovery screen.
 
 `pnpm dev` also builds the frontend into the desktop output folder and builds the sandboxed preload bridge.
 

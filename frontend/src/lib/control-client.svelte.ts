@@ -53,7 +53,7 @@ function applyState(state: ControlState, preserveError: boolean) {
   player.loadingCollectionId = state.loadingCollectionId
 }
 export function startControlClient(socket: (url: string) => WebSocket = (url) => new WebSocket(url)) {
-  if (window.desktop) return () => {}
+  if (window.desktop && !window.desktop.rustEngine) return () => {}
   readShareMode()
   let ws: WebSocket | undefined
   let retry: ReturnType<typeof setTimeout> | undefined
@@ -177,7 +177,7 @@ export function startControlClient(socket: (url: string) => WebSocket = (url) =>
           disposePlayback()
           player.visOpen = false
           resetPlayer()
-          return startNativePlayer(credentials)
+          return startNativePlayer(credentials, window.desktop?.rustEngine ? session.base : '')
         })
         return () => {
           stopNative()

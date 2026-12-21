@@ -49,6 +49,9 @@ test('desktop command boundary accepts valid setup and rejects invalid profile/f
     validateDesktopRequest('start', [{ source: 'folder', musicFolders: ['/Music', '/Archive'] }]),
   )
   assert.throws(() => validateDesktopRequest('start', [{ musicFolders: [123] }]))
+  validateDesktopRequest('switch-engine', ['rust'])
+  validateDesktopRequest('switch-engine', ['navidrome'])
+  assert.throws(() => validateDesktopRequest('switch-engine', ['other']))
   assert.throws(() => validateDesktopRequest('switch-profile', ['invalid']))
   assert.throws(() => validateDesktopRequest('change-folder', ['erase', '/Music']))
   assert.throws(() => validateDesktopRequest('set-frame', ['yes']))

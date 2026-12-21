@@ -97,6 +97,8 @@ const dist = path.join(here, 'dist')
 const navidromeBin = app.isPackaged
   ? path.join(process.resourcesPath, 'navidrome')
   : path.join(here, 'bin', 'navidrome')
+const rustBin = path.join(app.isPackaged ? process.resourcesPath : path.join(here, 'bin'), 'kept-engine')
+const rustAvailable = process.platform === 'darwin' && existsSync(rustBin)
 const page = 'app://music/'
 // Kept is offline by default: Navidrome never calls out; consented lookups are Kept's own.
 const OFFLINE_ENV = {
@@ -171,6 +173,8 @@ try {
     app.setPath('sessionData', scratch)
   }
 }
+const rust = rustAvailable && config?.engine === 'rust'
+trialFeatures.rustEngine = rust
 app.on('second-instance', () => {
   const win = BrowserWindow.getAllWindows().find((window) => window.isVisible())
   if (win?.isMinimized()) win.restore()
@@ -296,7 +300,7 @@ async function waitFor(url, child) {
     } catch {}
     await new Promise((r) => setTimeout(r, 250))
   }
-  throw new Error('navidrome did not start')
+  throw new Error('The music server did not start')
 }
 
 let navidrome
@@ -357,6 +361,7 @@ function applyIcon(id) {
 }
 const desktopStatus = () => ({
   phase,
+  engine: rustAvailable ? (rust ? 'rust' : 'navidrome') : undefined,
   error: startupError,
   warning: startupWarning,
   onboarding: !config.setupComplete,
@@ -365,9 +370,10 @@ const desktopStatus = () => ({
   password: st?.password || '',
   frame: st?.frame ?? true,
   appIcon: activeIcon,
-  share: st
-    ? { webPort: st.webPort, port: st.port, password: st.sharePassword, controlSecret: st.controlSecret }
-    : undefined,
+  share:
+    st && !rust
+      ? { webPort: st.webPort, port: st.port, password: st.sharePassword, controlSecret: st.controlSecret }
+      : undefined,
   build,
   profile: {
     name: profile.name,
@@ -452,293 +458,299 @@ app
         return new Response('Not found', { status: 404 })
       return net.fetch(pathToFileURL(file).href)
     })
-    const dataDir = path.join(profile.directory, 'navidrome')
+    const dataDir = path.join(profile.directory, rust ? 'rust' : 'navidrome')
     mkdirSync(dataDir, { recursive: true, mode: 0o700 })
     st = readJSON(path.join(dataDir, 'credentials.json'), null)
     phase = config.setupComplete ? 'starting' : 'setup'
-    catalogDatabase = new CatalogDatabase(path.join(profile.directory, 'library.sqlite'))
-    featureDatabase = new FeatureDatabase(path.join(profile.directory, 'features.sqlite'))
-    const method = currentMethod()
-    const features = createFeatureSource({ features: featureDatabase.store, method })
-    // Tools read the history of the signed-in account and the sound features the analyser has stored.
-    const toolRunner = createToolRunner({
-      catalog: catalogDatabase.service,
-      features,
-      history: createHistoryStats({
-        stats: async () =>
-          musicDatabase && st ? musicDatabase.call('stats', { scope: `desktop:${st.username}` }) : {},
-      }),
-    })
-    const locations = { packaged: app.isPackaged, resources: process.resourcesPath, desktop: here }
-    // Recognising songs by their sound: off until the user adds a key and agrees.
-    const sound = createSoundSettings({
-      directory: profile.directory,
-      safeStorage,
-      fpcalc: resolveFpcalc(locations),
-      client: ACOUSTID_APPLICATION_KEY,
-    })
-    const trackSuggestions = createTrackSuggestions({
-      store: catalogDatabase.store,
-      enqueue: (jobs) => library.worker.enqueue(jobs),
-      folders: () => profileMusicFolders(config),
-      sound: sound.tools,
-    })
-    catalogBridge = createCatalogBridge(catalogDatabase.service, {
-      songs: catalogDatabase.store,
-      tools: toolRunner,
-      estimates: createEstimatedTraits({ features: featureDatabase.store, method }),
-      soundSimilarity: createSoundSimilarity({
+    // The catalog worker, provider adapters and history all use Navidrome identities.
+    if (!rust) initializeCatalog()
+    function initializeCatalog() {
+      catalogDatabase = new CatalogDatabase(path.join(profile.directory, 'library.sqlite'))
+      featureDatabase = new FeatureDatabase(path.join(profile.directory, 'features.sqlite'))
+      const method = currentMethod()
+      const features = createFeatureSource({ features: featureDatabase.store, method })
+      // Tools read the history of the signed-in account and the sound features the analyser has stored.
+      const toolRunner = createToolRunner({
         catalog: catalogDatabase.service,
-        features: featureDatabase.store,
-        method,
-      }),
-      // What MusicBrainz and Tagsmith say about a track: kept answers at once, the rest fetched by background jobs that wait for playback.
-      suggestions: trackSuggestions.suggestions,
-    })
-    lanCatalog = createLanCatalog({ bridge: catalogBridge, sharePassword: () => st?.sharePassword, shareAddresses })
-    // A drive that is not connected keeps its albums, edits and playlists: its songs are left out until it is back.
-    void followFolders().catch((error) => console.error('Kept folders:', error.message))
-    for (const [operation, method] of Object.entries(CATALOG_BRIDGE_METHODS))
-      ipcMain.handle(`catalog:${operation}`, async (event, ...args) => {
-        trusted(event)
-        try {
-          const request = validateCatalogBridgeRequest(operation, args)
-          const value = await catalogBridge[method](request)
-          // An undo, a correction or a lock changes what every window shows: titles, provenance and the Activity list.
-          if (CATALOG_CHANGING_OPERATIONS.includes(operation) && (value.status === 'undone' || value.applied))
-            for (const win of BrowserWindow.getAllWindows()) win.webContents.send('catalog:changed')
-          if (operation === 'set-consent') {
-            if (request.consent === 'online-lookups' && request.value === 'denied') {
-              for (const discovery of discoveries.values()) discovery.cancel()
-            }
-            // Running jobs must drop their saved permission and reread the cluster.
-            if (LOOKUP_CONSENTS.includes(request.consent) && request.value === 'denied')
-              await Promise.all([library.reconstruct.interrupt(), library.suggest.interrupt()])
-            void queueReconstruction()
-          }
-          return { value }
-        } catch (error) {
-          return { error: error.message }
-        }
+        features,
+        history: createHistoryStats({
+          stats: async () =>
+            musicDatabase && st ? musicDatabase.call('stats', { scope: `desktop:${st.username}` }) : {},
+        }),
       })
-    // Background jobs wait for playback: the window reports its audio element, the library worker obeys.
-    // Measuring the policy against its absence: KEPT_JOBS_POLICY=off lets background work run at full tilt.
-    const policy = new ResourcePolicy()
-    policy.enabled = process.env.KEPT_JOBS_POLICY !== 'off'
-    // Sound analysis: its own low-priority process, the bundled decoder and a model that never leaves this computer.
-    // KEPT_ANALYSIS=off leaves it out, to measure the app without it.
-    const analysis =
-      process.env.KEPT_ANALYSIS === 'off'
-        ? undefined
-        : createAnalysis({
-            catalog: catalogDatabase.store,
-            features: featureDatabase.store,
-            folders: () => profileMusicFolders(config),
-            ffmpeg: resolveFfmpeg(locations)?.file,
-            modelDir: resolveModelDir(locations),
-            onError: (error) => console.error('Kept analysis:', error.message),
-          })
-    if (analysis?.missing) console.error(`Kept analysis: off, ${analysis.missing}`)
-    library = createLibraryService({
-      store: catalogDatabase.store,
-      fork: electronFork,
-      policy,
-      appVersion: app.getVersion(),
-      analysis,
-      sound: sound.tools,
-      onProgress: (status) => sendToWindows('jobs:changed', status),
-      onCatalogChange: broadcastRepairs,
-      onSuggestionsChange: (assetId) => {
-        if (!shuttingDown) sendToWindows('catalog:suggestions-changed', { assetId })
-      },
-      onError: (error, context) => {
-        console.error('Kept jobs:', error.message)
-        if (context?.job) tidy?.jobFailed(context.job.id)
-      },
-    })
-    tidy = createTidyUp({
-      store: catalogDatabase.store,
-      service: catalogDatabase.service,
-      library,
-      suggestions: trackSuggestions,
-      folders: () => profileMusicFolders(config),
-      onChange: () => sendTidy(),
-      onCatalogChange: broadcastRepairs,
-      onError: (error) => console.error('Kept tidy-up:', error.message),
-    })
-    // Songs without an album were grouped by their folder: said once, with what it did, until it is put away.
-    const groupingFile = path.join(profile.directory, 'folder-groups.json')
-    try {
-      grouping = readJSON(groupingFile)
-    } catch {
-      /* not said yet */
-    }
-    noteGrouping = (found) => {
-      if (grouping?.batch) return
-      grouping = { ...found, open: true }
-      writeJSON(groupingFile, grouping)
-      sendTidy()
-    }
-    const tidyStatus = () => ({
-      ...tidy.status(),
-      grouping: grouping?.open ? { songs: grouping.songs, albums: grouping.albums, batch: grouping.batch } : undefined,
-    })
-    const sendTidy = () => {
-      if (!shuttingDown) sendToWindows('tidy:changed', tidyStatus())
-    }
-    const tidyRequests = {
-      status: () => tidy.status(),
-      start: (request) => tidy.start(tidyRequest(request)),
-      stop: () => tidy.stop(),
-      resume: () => tidy.resume(),
-      close: () => tidy.close(),
-      'close-grouping': () => {
-        grouping = { ...grouping, open: false }
-        writeJSON(groupingFile, grouping)
-      },
-    }
-    for (const [name, call] of Object.entries(tidyRequests))
-      ipcMain.handle(`tidy:${name}`, async (event, request) => {
-        trusted(event)
-        try {
-          await call(request)
-          return { value: tidyStatus() }
-        } catch (error) {
-          return { error: error.message }
-        }
-      })
-    // The user can pause sound analysis; the choice lasts across launches. The queue is kept while paused.
-    const analysisSettingsFile = path.join(profile.directory, 'analysis.json')
-    const readAnalysisSettings = () => {
-      try {
-        const settings = readJSON(analysisSettingsFile)
-        if (
-          settings &&
-          typeof settings === 'object' &&
-          !Array.isArray(settings) &&
-          typeof settings.paused === 'boolean'
-        )
-          return settings
-      } catch {
-        /* Use the default when the preference cannot be read. */
-      }
-      return { paused: false }
-    }
-    // What earlier launches left unanalysed is queued again at once; a finished scan queues what is new.
-    void library
-      .pauseAnalysis(readAnalysisSettings().paused)
-      .then(() => library.start())
-      .then(() => library.analyse())
-      .catch((error) => console.error('Kept jobs:', error.message))
-    // A cover the user chose. It shows once an edit names it.
-    ipcMain.handle('covers:save', async (event, bytes) => {
-      trusted(event)
-      try {
-        return { value: await covers.save(bytes) }
-      } catch (error) {
-        return { error: error.message }
-      }
-    })
-    ipcMain.on('jobs:playback', (event, report) => {
-      try {
-        trusted(event)
-        library.reportPlayback(report)
-      } catch (error) {
-        console.error('Kept jobs:', error.message)
-      }
-    })
-    ipcMain.handle('jobs:status', async (event) => {
-      trusted(event)
-      try {
-        return { value: await library.status() }
-      } catch (error) {
-        return { error: error.message }
-      }
-    })
-    const soundRequests = { status: () => sound.status(), save: (key) => sound.save(key), clear: () => sound.clear() }
-    for (const [name, call] of Object.entries(soundRequests))
-      ipcMain.handle(`sound:${name}`, async (event, request) => {
-        trusted(event)
-        try {
-          return { value: await call(request) }
-        } catch (error) {
-          return { error: error.message }
-        }
-      })
-    const analysisRequests = {
-      coverage: () => library.analysisCoverage(),
-      pause: async (paused) => {
-        if (typeof paused !== 'boolean') throw new Error('Pause takes true or false.')
-        writeJSON(analysisSettingsFile, { ...readAnalysisSettings(), paused })
-        await library.pauseAnalysis(paused)
-        return library.status()
-      },
-      restart: async () => {
-        await library.restartAnalysis()
-        return library.analysisCoverage()
-      },
-    }
-    for (const [name, call] of Object.entries(analysisRequests))
-      ipcMain.handle(`analysis:${name}`, async (event, request) => {
-        trusted(event)
-        try {
-          return { value: await call(request) }
-        } catch (error) {
-          return { error: error.message }
-        }
-      })
-    // The optional assistant: off until the user opts in, called from here with a key that only this process can read.
-    const assistantService = createAssistantService({
-      settings: createAssistantSettings({ directory: profile.directory, safeStorage }),
-      assistant: createAssistant({ runner: toolRunner }),
-      folders: () => profileMusicFolders(config),
-    })
-    const assistantRequests = {
-      status: () => assistantService.status(),
-      save: (change) => assistantService.save(change),
-      ask: (request, sender) => assistantService.ask(request, sender),
-      cancel: (id, sender) => assistantService.cancel(id, sender),
-    }
-    for (const [name, call] of Object.entries(assistantRequests))
-      ipcMain.handle(`assistant:${name}`, async (event, request) => {
-        trusted(event)
-        try {
-          return { value: await call(request, event.sender) }
-        } catch (error) {
-          return { error: error.message }
-        }
-      })
-    for (const [id, load] of adapters) {
-      const channel = `provider-${id}`
-      const provider = startAdapter(id, load, {
-        directory: providerDirectory(profile.directory, id),
+      const locations = { packaged: app.isPackaged, resources: process.resourcesPath, desktop: here }
+      // Recognising songs by their sound: off until the user adds a key and agrees.
+      const sound = createSoundSettings({
+        directory: profile.directory,
         safeStorage,
-        openExternal: (url) => shell.openExternal(url),
-        onChange: (status) => sendToWindows(`${channel}:changed`, status),
-        onConsent: async (value) => {
-          if (id !== 'spotify') return
-          await catalogDatabase.service.registerSource(SPOTIFY_SOURCE)
-          await catalogDatabase.service.setConsent({ consent: SPOTIFY_CONSENT, value, decidedAt: Date.now() })
-        },
+        fpcalc: resolveFpcalc(locations),
+        client: ACOUSTID_APPLICATION_KEY,
       })
-      providers.push(provider)
-      for (const [name, call] of Object.entries(provider.operations))
-        ipcMain.handle(`${channel}:${name}`, async (event, request) => {
+      const trackSuggestions = createTrackSuggestions({
+        store: catalogDatabase.store,
+        enqueue: (jobs) => library.worker.enqueue(jobs),
+        folders: () => profileMusicFolders(config),
+        sound: sound.tools,
+      })
+      catalogBridge = createCatalogBridge(catalogDatabase.service, {
+        songs: catalogDatabase.store,
+        tools: toolRunner,
+        estimates: createEstimatedTraits({ features: featureDatabase.store, method }),
+        soundSimilarity: createSoundSimilarity({
+          catalog: catalogDatabase.service,
+          features: featureDatabase.store,
+          method,
+        }),
+        // What MusicBrainz and Tagsmith say about a track: kept answers at once, the rest fetched by background jobs that wait for playback.
+        suggestions: trackSuggestions.suggestions,
+      })
+      lanCatalog = createLanCatalog({ bridge: catalogBridge, sharePassword: () => st?.sharePassword, shareAddresses })
+      // A drive that is not connected keeps its albums, edits and playlists: its songs are left out until it is back.
+      void followFolders().catch((error) => console.error('Kept folders:', error.message))
+      for (const [operation, method] of Object.entries(CATALOG_BRIDGE_METHODS))
+        ipcMain.handle(`catalog:${operation}`, async (event, ...args) => {
           trusted(event)
           try {
-            return { value: await call(await provider.ready, request) }
+            const request = validateCatalogBridgeRequest(operation, args)
+            const value = await catalogBridge[method](request)
+            // An undo, a correction or a lock changes what every window shows: titles, provenance and the Activity list.
+            if (CATALOG_CHANGING_OPERATIONS.includes(operation) && (value.status === 'undone' || value.applied))
+              for (const win of BrowserWindow.getAllWindows()) win.webContents.send('catalog:changed')
+            if (operation === 'set-consent') {
+              if (request.consent === 'online-lookups' && request.value === 'denied') {
+                for (const discovery of discoveries.values()) discovery.cancel()
+              }
+              // Running jobs must drop their saved permission and reread the cluster.
+              if (LOOKUP_CONSENTS.includes(request.consent) && request.value === 'denied')
+                await Promise.all([library.reconstruct.interrupt(), library.suggest.interrupt()])
+              void queueReconstruction()
+            }
+            return { value }
           } catch (error) {
             return { error: error.message }
           }
         })
-    }
-    for (const method of ['write', 'list', 'clear', 'stats'])
-      ipcMain.handle(`music-history:${method}`, async (event, args) => {
-        trusted(event)
-        validateHistoryEnvelope(method, args)
-        if (!musicDatabase) throw new Error('Your library is still starting.')
-        return musicDatabase.call(method, args)
+      // Background jobs wait for playback: the window reports its audio element, the library worker obeys.
+      // Measuring the policy against its absence: KEPT_JOBS_POLICY=off lets background work run at full tilt.
+      const policy = new ResourcePolicy()
+      policy.enabled = process.env.KEPT_JOBS_POLICY !== 'off'
+      // Sound analysis: its own low-priority process, the bundled decoder and a model that never leaves this computer.
+      // KEPT_ANALYSIS=off leaves it out, to measure the app without it.
+      const analysis =
+        process.env.KEPT_ANALYSIS === 'off'
+          ? undefined
+          : createAnalysis({
+              catalog: catalogDatabase.store,
+              features: featureDatabase.store,
+              folders: () => profileMusicFolders(config),
+              ffmpeg: resolveFfmpeg(locations)?.file,
+              modelDir: resolveModelDir(locations),
+              onError: (error) => console.error('Kept analysis:', error.message),
+            })
+      if (analysis?.missing) console.error(`Kept analysis: off, ${analysis.missing}`)
+      library = createLibraryService({
+        store: catalogDatabase.store,
+        fork: electronFork,
+        policy,
+        appVersion: app.getVersion(),
+        analysis,
+        sound: sound.tools,
+        onProgress: (status) => sendToWindows('jobs:changed', status),
+        onCatalogChange: broadcastRepairs,
+        onSuggestionsChange: (assetId) => {
+          if (!shuttingDown) sendToWindows('catalog:suggestions-changed', { assetId })
+        },
+        onError: (error, context) => {
+          console.error('Kept jobs:', error.message)
+          if (context?.job) tidy?.jobFailed(context.job.id)
+        },
       })
+      tidy = createTidyUp({
+        store: catalogDatabase.store,
+        service: catalogDatabase.service,
+        library,
+        suggestions: trackSuggestions,
+        folders: () => profileMusicFolders(config),
+        onChange: () => sendTidy(),
+        onCatalogChange: broadcastRepairs,
+        onError: (error) => console.error('Kept tidy-up:', error.message),
+      })
+      // Songs without an album were grouped by their folder: said once, with what it did, until it is put away.
+      const groupingFile = path.join(profile.directory, 'folder-groups.json')
+      try {
+        grouping = readJSON(groupingFile)
+      } catch {
+        /* not said yet */
+      }
+      noteGrouping = (found) => {
+        if (grouping?.batch) return
+        grouping = { ...found, open: true }
+        writeJSON(groupingFile, grouping)
+        sendTidy()
+      }
+      const tidyStatus = () => ({
+        ...tidy.status(),
+        grouping: grouping?.open
+          ? { songs: grouping.songs, albums: grouping.albums, batch: grouping.batch }
+          : undefined,
+      })
+      const sendTidy = () => {
+        if (!shuttingDown) sendToWindows('tidy:changed', tidyStatus())
+      }
+      const tidyRequests = {
+        status: () => tidy.status(),
+        start: (request) => tidy.start(tidyRequest(request)),
+        stop: () => tidy.stop(),
+        resume: () => tidy.resume(),
+        close: () => tidy.close(),
+        'close-grouping': () => {
+          grouping = { ...grouping, open: false }
+          writeJSON(groupingFile, grouping)
+        },
+      }
+      for (const [name, call] of Object.entries(tidyRequests))
+        ipcMain.handle(`tidy:${name}`, async (event, request) => {
+          trusted(event)
+          try {
+            await call(request)
+            return { value: tidyStatus() }
+          } catch (error) {
+            return { error: error.message }
+          }
+        })
+      // The user can pause sound analysis; the choice lasts across launches. The queue is kept while paused.
+      const analysisSettingsFile = path.join(profile.directory, 'analysis.json')
+      const readAnalysisSettings = () => {
+        try {
+          const settings = readJSON(analysisSettingsFile)
+          if (
+            settings &&
+            typeof settings === 'object' &&
+            !Array.isArray(settings) &&
+            typeof settings.paused === 'boolean'
+          )
+            return settings
+        } catch {
+          /* Use the default when the preference cannot be read. */
+        }
+        return { paused: false }
+      }
+      // What earlier launches left unanalysed is queued again at once; a finished scan queues what is new.
+      void library
+        .pauseAnalysis(readAnalysisSettings().paused)
+        .then(() => library.start())
+        .then(() => library.analyse())
+        .catch((error) => console.error('Kept jobs:', error.message))
+      // A cover the user chose. It shows once an edit names it.
+      ipcMain.handle('covers:save', async (event, bytes) => {
+        trusted(event)
+        try {
+          return { value: await covers.save(bytes) }
+        } catch (error) {
+          return { error: error.message }
+        }
+      })
+      ipcMain.on('jobs:playback', (event, report) => {
+        try {
+          trusted(event)
+          library.reportPlayback(report)
+        } catch (error) {
+          console.error('Kept jobs:', error.message)
+        }
+      })
+      ipcMain.handle('jobs:status', async (event) => {
+        trusted(event)
+        try {
+          return { value: await library.status() }
+        } catch (error) {
+          return { error: error.message }
+        }
+      })
+      const soundRequests = { status: () => sound.status(), save: (key) => sound.save(key), clear: () => sound.clear() }
+      for (const [name, call] of Object.entries(soundRequests))
+        ipcMain.handle(`sound:${name}`, async (event, request) => {
+          trusted(event)
+          try {
+            return { value: await call(request) }
+          } catch (error) {
+            return { error: error.message }
+          }
+        })
+      const analysisRequests = {
+        coverage: () => library.analysisCoverage(),
+        pause: async (paused) => {
+          if (typeof paused !== 'boolean') throw new Error('Pause takes true or false.')
+          writeJSON(analysisSettingsFile, { ...readAnalysisSettings(), paused })
+          await library.pauseAnalysis(paused)
+          return library.status()
+        },
+        restart: async () => {
+          await library.restartAnalysis()
+          return library.analysisCoverage()
+        },
+      }
+      for (const [name, call] of Object.entries(analysisRequests))
+        ipcMain.handle(`analysis:${name}`, async (event, request) => {
+          trusted(event)
+          try {
+            return { value: await call(request) }
+          } catch (error) {
+            return { error: error.message }
+          }
+        })
+      // The optional assistant: off until the user opts in, called from here with a key that only this process can read.
+      const assistantService = createAssistantService({
+        settings: createAssistantSettings({ directory: profile.directory, safeStorage }),
+        assistant: createAssistant({ runner: toolRunner }),
+        folders: () => profileMusicFolders(config),
+      })
+      const assistantRequests = {
+        status: () => assistantService.status(),
+        save: (change) => assistantService.save(change),
+        ask: (request, sender) => assistantService.ask(request, sender),
+        cancel: (id, sender) => assistantService.cancel(id, sender),
+      }
+      for (const [name, call] of Object.entries(assistantRequests))
+        ipcMain.handle(`assistant:${name}`, async (event, request) => {
+          trusted(event)
+          try {
+            return { value: await call(request, event.sender) }
+          } catch (error) {
+            return { error: error.message }
+          }
+        })
+      for (const [id, load] of adapters) {
+        const channel = `provider-${id}`
+        const provider = startAdapter(id, load, {
+          directory: providerDirectory(profile.directory, id),
+          safeStorage,
+          openExternal: (url) => shell.openExternal(url),
+          onChange: (status) => sendToWindows(`${channel}:changed`, status),
+          onConsent: async (value) => {
+            if (id !== 'spotify') return
+            await catalogDatabase.service.registerSource(SPOTIFY_SOURCE)
+            await catalogDatabase.service.setConsent({ consent: SPOTIFY_CONSENT, value, decidedAt: Date.now() })
+          },
+        })
+        providers.push(provider)
+        for (const [name, call] of Object.entries(provider.operations))
+          ipcMain.handle(`${channel}:${name}`, async (event, request) => {
+            trusted(event)
+            try {
+              return { value: await call(await provider.ready, request) }
+            } catch (error) {
+              return { error: error.message }
+            }
+          })
+      }
+      for (const method of ['write', 'list', 'clear', 'stats'])
+        ipcMain.handle(`music-history:${method}`, async (event, args) => {
+          trusted(event)
+          validateHistoryEnvelope(method, args)
+          if (!musicDatabase) throw new Error('Your library is still starting.')
+          return musicDatabase.call(method, args)
+        })
+    }
     // a frame can't be added to or removed from an open window, so the window is built anew for it
     async function open(bounds, maximized, initializing = false) {
       const win = new BrowserWindow({
@@ -895,6 +907,25 @@ app
     })
     handleDesktop('profiles', () => listProfiles(profile))
     handleDesktop('show-data', () => shell.openPath(profile.directory))
+    handleDesktop('switch-engine', (_event, engine) => {
+      if (!rustAvailable || (engine === 'rust' && !profileMusicFolders(config).length))
+        throw new Error('Choose a music folder before switching engines.')
+      if (startPromise || switchingProfile) throw new Error('Wait for the current operation to finish.')
+      const previous = config.engine
+      switchingProfile = true
+      try {
+        config.engine = engine
+        saveProfile(profile, config)
+        scheduleRelaunch(
+          profile.existing ? ['--use-existing'] : ['--data-dir', profile.root, '--profile', profile.name],
+        )
+      } catch (error) {
+        switchingProfile = false
+        config.engine = previous
+        saveProfile(profile, config)
+        throw error
+      }
+    })
     handleDesktop('restart', () =>
       scheduleRelaunch(profile.existing ? ['--use-existing'] : ['--data-dir', profile.root, '--profile', profile.name]),
     )
@@ -989,32 +1020,41 @@ app
           // An older build does not take our profile lock. Its saved listening ports
           // provide a conservative guard against opening its live databases.
           if (profile.existing) {
-            const old = readJSON(path.join(dataDir, 'credentials.json'), {})
+            const old = readJSON(path.join(profile.directory, 'navidrome', 'credentials.json'), {})
             if ((old.port && !(await isFree(old.port))) || (old.webPort && !(await isFree(old.webPort))))
               throw new Error('Another Kept version is using this profile. Quit it before continuing.')
           }
-          await followFolders()
-          const music = prepareMusicRoot(profile.directory, folders)
+          if (!rust) await followFolders()
+          const music = rust ? undefined : prepareMusicRoot(profile.directory, folders)
           st = await state(dataDir)
           local = `http://127.0.0.1:${st.port}`
-          const child = startMusicServer(navidromeBin, {
+          const child = startMusicServer(rust ? rustBin : navidromeBin, {
             stdio: 'inherit',
-            env: {
-              ...process.env,
-              ND_ADDRESS: '0.0.0.0',
-              ND_PORT: String(st.port),
-              ND_DATAFOLDER: dataDir,
-              ND_CACHEFOLDER: path.join(dataDir, 'cache'),
-              ND_MUSICFOLDER: music,
-              ND_DEVAUTOCREATEADMINPASSWORD: st.password,
-              ND_ENABLEINSIGHTSCOLLECTOR: 'false',
-              ...OFFLINE_ENV,
-              ...artwork.env,
-              ND_SCANNER_SCHEDULE: '1h',
-              ND_SCANNER_FOLLOWSYMLINKS: 'true',
-              ND_SUBSONIC_DEFAULTREPORTREALPATH: 'true',
-              ND_LOGLEVEL: 'warn',
-            },
+            env: rust
+              ? {
+                  ...process.env,
+                  KEPT_DESKTOP_FOLDERS: JSON.stringify(folders.filter((folder) => existsSync(folder))),
+                  KEPT_AUDIO: 'native',
+                  ND_PORT: String(st.port),
+                  ND_DATAFOLDER: dataDir,
+                  ND_DEVAUTOCREATEADMINPASSWORD: st.password,
+                }
+              : {
+                  ...process.env,
+                  ND_ADDRESS: '0.0.0.0',
+                  ND_PORT: String(st.port),
+                  ND_DATAFOLDER: dataDir,
+                  ND_CACHEFOLDER: path.join(dataDir, 'cache'),
+                  ND_MUSICFOLDER: music,
+                  ND_DEVAUTOCREATEADMINPASSWORD: st.password,
+                  ND_ENABLEINSIGHTSCOLLECTOR: 'false',
+                  ...OFFLINE_ENV,
+                  ...artwork.env,
+                  ND_SCANNER_SCHEDULE: '1h',
+                  ND_SCANNER_FOLLOWSYMLINKS: 'true',
+                  ND_SUBSONIC_DEFAULTREPORTREALPATH: 'true',
+                  ND_LOGLEVEL: 'warn',
+                },
           })
           navidrome = child
           child.on('error', (error) => {
@@ -1031,11 +1071,13 @@ app
             }
           })
           await waitFor(`${local}/rest/ping`, child)
-          frontendServer = createFrontend()
-          control = attachControl(frontendServer, { controlSecret: st.controlSecret, hostPassword: st.password })
-          await listenFrontend(frontendServer, st.webPort)
-          musicDatabase = new MusicDatabase(path.join(profile.directory, 'music.sqlite'))
-          if (folders.length) startCatalog(music, folders)
+          if (!rust) {
+            frontendServer = createFrontend()
+            control = attachControl(frontendServer, { controlSecret: st.controlSecret, hostPassword: st.password })
+            await listenFrontend(frontendServer, st.webPort)
+            musicDatabase = new MusicDatabase(path.join(profile.directory, 'music.sqlite'))
+            if (folders.length) startCatalog(music, folders)
+          }
           phase = 'ready'
           if (options.source) config.setupComplete = true
           saveProfile(profile, config)
@@ -1145,6 +1187,7 @@ app
       return next
     }
     handleDesktop('change-folder', async (event, mode = 'replace', folder) => {
+      if (rust) throw new Error('Switch to Navidrome to edit folders.')
       if (!['replace', 'add', 'remove'].includes(mode)) throw new Error('Choose how to update your music folders.')
       let chosen
       if (mode !== 'remove') {

@@ -40,7 +40,7 @@ struct Snapshot {
     completed: Option<String>,
 }
 struct Engine {
-    root: PathBuf,
+    roots: Vec<PathBuf>,
     database: PathBuf,
     player: Option<player::Player>,
     library: tokio::sync::watch::Sender<Arc<Catalog>>,
@@ -57,9 +57,9 @@ impl Engine {
         state.scanning = true;
         let engine = self.clone();
         tokio::spawn(async move {
-            let root = engine.root.clone();
+            let roots = engine.roots.clone();
             let db = engine.database.clone();
-            let result = tokio::task::spawn_blocking(move || Catalog::scan(&root, &db)).await;
+            let result = tokio::task::spawn_blocking(move || Catalog::scan(&roots, &db)).await;
             let mut state = engine.snapshot.lock().unwrap();
             state.scanning = false;
             if let Ok(Ok(catalog)) = result {
@@ -242,16 +242,31 @@ async fn transport(
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> store::Result<()> {
-    let root =
-        PathBuf::from(env::var_os("ND_MUSICFOLDER").ok_or("Set ND_MUSICFOLDER")?).canonicalize()?;
-    if !root.is_dir() {
+    let desktop = env::var_os("KEPT_DESKTOP_FOLDERS");
+    let (roots, namespace) = if let Some(value) = &desktop {
+        let mut roots =
+            serde_json::from_str::<Vec<PathBuf>>(value.to_str().ok_or("Invalid folder list")?)?
+                .into_iter()
+                .map(|path| path.canonicalize())
+                .collect::<std::io::Result<Vec<_>>>()?;
+        roots.sort();
+        roots.dedup();
+        // Keep a different cache and saved queue if the selected drives change.
+        let key = PathBuf::from(serde_json::to_string(&roots)?);
+        (roots, key)
+    } else {
+        let root = PathBuf::from(env::var_os("ND_MUSICFOLDER").ok_or("Set ND_MUSICFOLDER")?)
+            .canonicalize()?;
+        (vec![root.clone()], root)
+    };
+    if roots.is_empty() || roots.iter().any(|path| !path.is_dir()) {
         return Err("Expected a music folder".into());
     }
     let password = env::var("ND_DEVAUTOCREATEADMINPASSWORD")?;
     if password.is_empty() {
         return Err("Set a nonempty password".into());
     }
-    let database = store::database(&root)?;
+    let database = store::database(&namespace)?;
     let (library, receiver) = tokio::sync::watch::channel(Arc::default());
     let player = match env::var("KEPT_AUDIO").as_deref() {
         Ok("native") => Some(player::Player::spawn(&database, false, receiver)?),
@@ -263,7 +278,7 @@ async fn main() -> store::Result<()> {
         player,
         library,
         database,
-        root,
+        roots,
         password,
         snapshot: Mutex::default(),
         artwork: tokio::sync::Semaphore::new(1),
@@ -285,7 +300,15 @@ async fn main() -> store::Result<()> {
             ),
         )
         .with_state(engine);
-    if let Some(web) = env::var_os("KEPT_WEB") {
+    if desktop.is_some() {
+        use axum::http::{Method, header::CONTENT_TYPE};
+        app = app.layer(
+            tower_http::cors::CorsLayer::new()
+                .allow_origin("app://music".parse::<axum::http::HeaderValue>()?)
+                .allow_methods([Method::GET, Method::POST])
+                .allow_headers([CONTENT_TYPE]),
+        );
+    } else if let Some(web) = env::var_os("KEPT_WEB") {
         app = app.fallback_service(ServeDir::new(web).precompressed_gzip())
     }
     println!("Kept listening on http://{}", listener.local_addr()?);

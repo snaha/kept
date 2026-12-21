@@ -58,6 +58,8 @@ interface Window {
     switchProfile: (mode: 'fresh' | 'copy' | 'continue' | 'existing', name?: string) => Promise<void>
     showData: () => Promise<string>
     changeFolder: (mode?: 'replace' | 'add' | 'remove', folder?: string) => Promise<void>
+    readonly rustEngine?: boolean
+    switchEngine?: (engine: 'rust' | 'navidrome') => Promise<void>
     restart: () => Promise<void>
     plugin?: import('./lib/plugin-manager').PluginManager
     onChange: (callback: (status: DesktopStatus) => void) => () => void

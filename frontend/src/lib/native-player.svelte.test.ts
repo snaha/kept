@@ -143,3 +143,31 @@ it('ignores a rejected request for credentials that have already changed', async
     vi.unstubAllGlobals()
   }
 })
+
+it('routes desktop native commands to the bundled server and stops polling on teardown', async () => {
+  const base = 'http://127.0.0.1:12345'
+  const request = vi.fn(async () => Response.json({ playing: false, queue: [], index: -1, time: 0, volume: 1 }))
+  vi.stubGlobal('desktop', { rustEngine: true })
+  vi.stubGlobal('fetch', request)
+  session.base = base
+  session.api = {} as never
+  session.nativeAudio = true
+  session.authQs = 'u=admin'
+  const stop = startControlClient()
+  try {
+    await tick()
+    await vi.waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        base + '/player?u=admin',
+        expect.objectContaining({ method: 'POST', redirect: 'error' }),
+      ),
+    )
+  } finally {
+    stop()
+    session.base = ''
+    session.nativeAudio = false
+    session.authQs = ''
+    vi.unstubAllGlobals()
+  }
+  expect(remote.send).toBeUndefined()
+})

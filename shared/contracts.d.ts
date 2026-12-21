@@ -14,6 +14,7 @@ export const APP_ICONS: Readonly<Record<string, string>>
 export function appIconPath(id: string): string
 export function isAppIcon(id: unknown): id is string
 export type DesktopStatus = {
+  engine?: 'rust' | 'navidrome'
   phase: 'setup' | 'starting' | 'ready' | 'error'
   error: string
   warning?: string

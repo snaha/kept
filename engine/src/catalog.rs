@@ -57,26 +57,29 @@ fn verify_root(path: &Path, original: (u64, u64)) -> crate::store::Result<()> {
 }
 
 impl Catalog {
-    pub fn scan(root: &Path, database: &Path) -> crate::store::Result<Self> {
-        Self::scan_with(root, database, || {})
+    pub fn scan(roots: &[PathBuf], database: &Path) -> crate::store::Result<Self> {
+        Self::scan_with(roots, database, || {})
     }
 
     fn scan_with(
-        root: &Path,
+        roots: &[PathBuf],
         database: &Path,
         after_walk: impl FnOnce(),
     ) -> crate::store::Result<Self> {
         #[cfg(unix)]
-        let original = root_identity(root)?;
+        let originals = roots
+            .iter()
+            .map(|root| root_identity(root))
+            .collect::<std::io::Result<Vec<_>>>()?;
         let mut cache = crate::store::Cache::begin(database)?;
         let mut updates = Vec::new();
         let mut catalog = Self::default();
         let mut groups = HashMap::new();
-        let mut pending = vec![root.to_owned()];
+        let mut pending = roots.to_vec();
         while let Some(dir) = pending.pop() {
             let mut audio = Vec::new();
             let mut covers = Vec::new();
-            let entries = if dir == root {
+            let entries = if roots.contains(&dir) {
                 fs::read_dir(&dir)?
             } else if let Some(entries) = child(fs::read_dir(&dir), &mut catalog.skipped)? {
                 entries
@@ -92,7 +95,9 @@ impl Catalog {
                 };
                 let path = entry.path();
                 if kind.is_dir() {
-                    pending.push(path);
+                    if !roots.contains(&path) {
+                        pending.push(path);
+                    }
                     continue;
                 }
                 if !kind.is_file() {
@@ -125,7 +130,11 @@ impl Catalog {
             for path in audio {
                 #[cfg(target_arch = "arm")]
                 std::thread::yield_now();
-                let relative = path.strip_prefix(root).expect("walked child");
+                // Include the folder namespace when two libraries contain the same relative path.
+                let relative = match roots {
+                    [root] => path.strip_prefix(root).expect("walked child"),
+                    _ => path.as_path(),
+                };
                 let track_id = id("track", relative.as_os_str().as_encoded_bytes());
                 let Some(metadata) = child(path.metadata(), &mut catalog.skipped)? else {
                     continue;
@@ -244,7 +253,9 @@ impl Catalog {
         // Unmounting a USB drive can expose an empty directory at the same path.
         // Check before deleting unseen cache entries or publishing the catalog.
         #[cfg(unix)]
-        verify_root(root, original)?;
+        for (root, original) in roots.iter().zip(originals) {
+            verify_root(root, original)?;
+        }
         cache.save(updates)?;
         Ok(catalog)
     }
@@ -277,6 +288,34 @@ mod tests {
     }
 
     #[test]
+    fn equal_names_in_different_folders_keep_distinct_tracks_and_albums() {
+        let base = std::env::temp_dir().join(format!("kept-folders-{}", std::process::id()));
+        fs::create_dir(&base).unwrap();
+        let roots = [base.join("one"), base.join("two")];
+        let database = base.join("test.sqlite");
+        rusqlite::Connection::open(&database)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE tags(id TEXT PRIMARY KEY,stamp TEXT,album TEXT,song TEXT);",
+            )
+            .unwrap();
+        // One second of synthetic, silent, mono PCM at 8 kHz.
+        let mut wav = b"RIFF\xa4\x3e\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x80\x3e\0\0".to_vec();
+        wav.resize(wav.len() + 16000, 0);
+        for root in &roots {
+            fs::create_dir_all(root.join("album")).unwrap();
+            fs::write(root.join("album/tone.wav"), &wav).unwrap();
+        }
+        let first = Catalog::scan(&roots, &database).unwrap();
+        assert_eq!(first.albums.len(), 2);
+        assert_eq!(first.files.len(), 2);
+        let again = Catalog::scan(&roots, &database).unwrap();
+        assert_eq!(again.reused, 2);
+        assert_eq!(first.files, again.files);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn root_replaced_before_commit_preserves_cached_tags() {
         let base = std::env::temp_dir().join(format!("kept-root-{}", std::process::id()));
         fs::create_dir(&base).unwrap();
@@ -297,14 +336,14 @@ mod tests {
             .unwrap()
         };
 
-        let result = Catalog::scan_with(&music, &database, || {
+        let result = Catalog::scan_with(std::slice::from_ref(&music), &database, || {
             fs::rename(&music, &retired).unwrap();
             fs::create_dir(&music).unwrap();
         });
         assert!(result.is_err());
         assert_eq!(count(), 1);
         // A successful scan of the same empty directory really would prune it.
-        Catalog::scan(&music, &database).unwrap();
+        Catalog::scan(std::slice::from_ref(&music), &database).unwrap();
         assert_eq!(count(), 0);
         drop(db);
         fs::remove_file(database).unwrap();

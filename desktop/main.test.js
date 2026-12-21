@@ -515,3 +515,32 @@ test('Mac Dock replacements center the artwork with transparent margins on launc
     checkMargins(id === 'geode' ? GEODE_INSET : TILE_INSET)
   }
 })
+
+test('Rust starts only the native server with connected folders and protects the saved profile on failure', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'kept-switch-'))
+  const folders = [root, path.join(root, 'missing')]
+  const { state, dispose } = await mainHarness({ platform: 'darwin', engine: 'rust', musicFolders: folders })
+  t.after(async () => {
+    await dispose()
+    await rm(root, { recursive: true, force: true })
+  })
+  state.finishMigration()
+  const { value, error } = await state.invoke('start')
+  assert.equal(error, undefined)
+  assert.equal(value.engine, 'rust')
+  assert.equal(value.share, undefined)
+  assert.equal(state.children.length, 1)
+  const [child] = state.children
+  assert.equal(path.basename(child.file), 'kept-engine')
+  assert.equal(child.options.env.KEPT_AUDIO, 'native')
+  assert.deepEqual(JSON.parse(child.options.env.KEPT_DESKTOP_FOLDERS), [root])
+  assert.equal(child.options.env.ND_DATAFOLDER, path.join(state.profile.directory, 'rust'))
+  assert.equal(state.databases.length, 0)
+  assert.deepEqual(state.config.musicFolders, folders)
+  state.saveError = new Error('Cannot save')
+  assert.match((await state.invoke('switch-engine', 'navidrome')).error, /Cannot save/)
+  assert.equal(state.config.engine, 'rust')
+  child.emit('exit', 1)
+  assert.equal((await state.invoke('status')).value.phase, 'error')
+  assert.equal((await state.invoke('status')).value.engine, 'rust')
+})

@@ -46,7 +46,7 @@ function commandBody(command: ControlCommand) {
 
 // The engine owns playback across browser lifetimes. Serialize reads and writes so
 // a slow snapshot cannot overwrite the acknowledgement of a later command.
-export function startNativePlayer(credentials: string) {
+export function startNativePlayer(credentials: string, base = '') {
   const owner = new AbortController()
   let revision: number | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -74,7 +74,8 @@ export function startNativePlayer(credentials: string) {
       if (pendingVolume === slider) pendingVolume = undefined
       const next = slider?.command ?? command
       try {
-        const response = await fetch('/player?' + credentials, {
+        const response = await fetch(base + '/player?' + credentials, {
+          redirect: 'error',
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: AbortSignal.any([owner.signal, AbortSignal.timeout(TIMEOUT_MS)]),

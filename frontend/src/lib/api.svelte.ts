@@ -100,6 +100,11 @@ async function signIn(c: Creds, share?: Partial<LanShare>, startup?: AbortSignal
   const u = new URL(await api.getCoverArtURL({ id: '-' }))
   u.searchParams.delete('id')
   if (mine !== loginRevision) return
+  const nativeAudio =
+    (window.desktop ? Boolean(startup && window.desktop.rustEngine) : base === location.origin) &&
+    'keptNative' in r &&
+    r.keptNative === true
+  if (window.desktop?.rustEngine && !nativeAudio) throw new Error('Native playback is unavailable.')
   const desktopUser = startup ? ok(await api.getUser({ username: c.username })).user : undefined
   startup?.throwIfAborted()
   startup = undefined
@@ -121,7 +126,7 @@ async function signIn(c: Creds, share?: Partial<LanShare>, startup?: AbortSignal
   session.username = c.username
   session.admin = false
   session.controlSecret = c.controlSecret
-  session.nativeAudio = !window.desktop && base === location.origin && 'keptNative' in r && r.keptNative === true
+  session.nativeAudio = nativeAudio
   session.api = api
   const admin = (desktopUser ?? ok(await api.getUser({ username: c.username })).user).adminRole
   if (mine !== loginRevision) return
