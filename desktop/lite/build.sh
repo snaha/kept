@@ -7,7 +7,7 @@ resources="$contents/Resources"
 mkdir -p "$resources" "$contents/MacOS"
 pnpm build:engine
 pnpm build:frontend
-swiftc -Osize lite/main.swift -o "$contents/MacOS/kept-lite"
+swiftc -target "$(uname -m)-apple-macosx14.0" -Osize lite/main.swift -o "$contents/MacOS/kept-lite"
 cp bin/kept-engine "$resources/"
 cp build/icon-mac.icns "$resources/"
 rsync -a --delete dist/ "$resources/web/"
