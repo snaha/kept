@@ -305,7 +305,10 @@ test('plugin cache policy and conditional library responses cross the bridge exp
     const bundled = await host.operations.library(
       {
         library: () => ({
-          collections: [{ id: 'list', revision: 'v1', title: 'List', tracks: [{ id: 'entry', title: 'Entry' }] }],
+          collections: [
+            { id: 'list', revision: 'v1', title: 'List', tracks: [{ id: 'entry', title: 'Entry' }] },
+            { id: 'session', title: 'Session', tracks: [{ id: 'saved', title: 'Saved' }] },
+          ],
         }),
       },
       request,
@@ -313,6 +316,9 @@ test('plugin cache policy and conditional library responses cross the bridge exp
     assert.equal(bundled.collections[0].tracks, undefined)
     assert.equal(bundled.included[0].id, bundled.collections[0].id)
     assert.equal(bundled.included[0].songs[0].id, 'entry')
+    assert.equal(bundled.collections[1].tracks, undefined)
+    assert.equal(bundled.collections[1].revision, undefined)
+    assert.equal(bundled.included[1].songs[0].id, 'saved')
     const limited = {
       library() {
         throw Object.assign(new Error('limited'), { retryAfterMs: 1, code: 'quota' })

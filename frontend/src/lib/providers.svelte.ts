@@ -474,8 +474,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
           if (
             songs &&
             tile.available &&
-            tile.revision &&
-            items.get(tile.id)?.revision === tile.revision &&
+            (tile.revision ? items.get(tile.id)?.revision === tile.revision : items.get(tile.id) === tile) &&
             (!loaded(tile) || (lists.get(tile.id)?.expires ?? 0) <= Date.now() + syncDelay)
           )
             await owner.save(tile, songs)

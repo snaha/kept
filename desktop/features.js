@@ -292,7 +292,7 @@ export function startAdapter(id, load, context) {
         const collections = page.collections.map((row) => collection(source, kind.slice(0, -1), row))
         // Keep complete track lists out of the collection snapshot and its longer retention policy.
         const included = page.collections.flatMap((row, i) =>
-          collections[i].revision && Array.isArray(row.tracks) && row.tracks.length
+          Array.isArray(row.tracks) && row.tracks.length
             ? [{ id: collections[i].id, songs: row.tracks.map(track) }]
             : [],
         )

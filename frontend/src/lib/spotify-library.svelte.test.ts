@@ -738,3 +738,44 @@ test('legacy inventory survives a blocked refresh without a sliding deadline', a
     await forgetCollections(source)
   }
 })
+
+test('complete unversioned lists are immediately searchable with no track request and stay session-only', async () => {
+  const account = 'fixture-session-bundle'
+  const cache = { ...info.cache, indexIntervalMs: INDEX_INTERVAL }
+  const status = {
+    info: { ...info, search: false, cache },
+    connected: true,
+    account,
+    deviceId: '',
+    deviceName: '',
+    clientId: '',
+    error: '',
+  }
+  const tile: Collection = { ...album, kind: 'playlist', rawId: 'saved', id: 'spotify:playlist:saved', count: 1 }
+  let saved = song
+  const page = vi.fn(async ({ kind }: { kind: string }) => {
+    if (kind === 'playlists') return { collections: [tile], included: [{ id: tile.id, songs: [saved] }] }
+    if (kind === 'albums') return { collections: [] }
+    throw new Error('Unexpected track request')
+  })
+  vi.stubGlobal('musicProviders', { spotify: { status: async () => status, library: page, onChange: () => () => {} } })
+  const dispose = initSpotify(mountCollections)
+  try {
+    await vi.waitFor(() =>
+      expect(spotify.account === account && !spotify.refreshing && spotifyProvider.coverage.loaded === 1).toBe(true),
+    )
+    expect(spotifyProvider.known.map((t) => t.rawId)).toEqual([song.id])
+    expect(await songsOf(tile)).toHaveLength(1)
+    saved = { ...song, id: 'replacement' }
+    await refreshSpotifyLibrary()
+    expect(spotifyProvider.known.map((t) => t.rawId)).toEqual([saved.id])
+    expect(page.mock.calls.map(([r]) => r.kind)).toEqual(['albums', 'playlists', 'albums', 'playlists'])
+    const changed = vi.fn()
+    await providerCache('spotify', account, cache, [], changed).hydrate()
+    expect(changed).not.toHaveBeenCalled()
+  } finally {
+    dispose()
+    await forgetCollections('spotify')
+    vi.unstubAllGlobals()
+  }
+})
