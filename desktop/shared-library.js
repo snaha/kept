@@ -1,0 +1,110 @@
+import { createHash, randomBytes } from 'node:crypto'
+import { realpath } from 'node:fs/promises'
+import path from 'node:path'
+import { audioFileVersion, hashAudioPayload } from './audio-payload.js'
+import { musicFolderLinkName } from './music-folders.js'
+import { isUploadedCover, uploadedCoverPath } from '../shared/covers.js'
+import { NAVIDROME_SOURCE_ID } from '../shared/catalog-bridge.js'
+
+const COVER_TIMEOUT_MS = 10000
+const MAX_COVER_SIZE = 2048
+const WORKERS = 3
+
+export function albumCover(album) {
+  const link = album.links.find((link) => link.sourceId === NAVIDROME_SOURCE_ID)
+  return album.cover ?? (album.artless || !link ? undefined : 'al-' + link.externalId)
+}
+
+// The server owns its artwork IDs. Freeze the actual bytes before stopping it.
+// Use the same content-addressed store as uploaded covers, without editing the ledger.
+export async function collectArtwork(albums, covers, connection, read = fetch) {
+  const ids = [...new Set(albums.map(albumCover).filter(Boolean))]
+  const saved = new Map()
+  const pending = ids.values()
+  async function copy() {
+    for (const id of pending) {
+      if (isUploadedCover(id)) {
+        if (!(await covers.respond(uploadedCoverPath(id))).ok) throw new Error('A custom cover is missing.')
+        continue
+      }
+      const salt = randomBytes(8).toString('hex')
+      const token = createHash('md5')
+        .update(connection.password + salt)
+        .digest('hex')
+      const query = new URLSearchParams({ u: connection.username, t: token, s: salt, c: 'kept', v: '1.16.1', id })
+      for (const size of [0, MAX_COVER_SIZE]) {
+        if (size) query.set('size', String(size))
+        try {
+          const response = await read(connection.url + '/rest/getCoverArt?' + query, {
+            redirect: 'error',
+            signal: AbortSignal.timeout(COVER_TIMEOUT_MS),
+          })
+          if (response.ok && response.headers.get('content-type')?.startsWith('image/')) {
+            saved.set(id, await covers.save(new Uint8Array(await response.arrayBuffer())))
+            break
+          }
+          await response.body?.cancel()
+        } catch {
+          // A full-size original can exceed the cover limit. Try a display copy.
+        }
+      }
+      if (!saved.has(id)) throw new Error('Could not preserve an album cover. Rescan your library and try again.')
+    }
+  }
+  // Finish all in-flight saves before allowing another switch.
+  const results = await Promise.allSettled(Array.from({ length: WORKERS }, copy))
+  const failure = results.find((result) => result.status === 'rejected')
+  if (failure) throw failure.reason
+  return Object.fromEntries(saved)
+}
+
+// Reuse the catalog's payload identity only for the same file version. A replaced
+// file must never inherit the old track's saved queue entries or corrections.
+export async function playbackSnapshot({ albums, locations }, folders) {
+  const roots = new Map()
+  for (const folder of folders) {
+    const root = await realpath(folder).catch(() => undefined)
+    if (root) roots.set(musicFolderLinkName(folder), root)
+  }
+  const files = []
+  const found = new Set()
+  for (const row of locations) {
+    const root = roots.get(row.source_id)
+    if (!root || found.has(row.asset_id)) continue
+    const file = path.resolve(root, row.path)
+    if (!file.startsWith(root + path.sep)) continue
+    try {
+      if ((await realpath(file)) !== file) continue
+      const { fileVersion } = await audioFileVersion(file)
+      if (fileVersion !== row.file_version) {
+        const payload = await hashAudioPayload(file, { fileVersion })
+        if (!payload || 'asset:' + payload.contentHash + ':' + payload.size !== row.asset_id) continue
+      }
+      files.push({ asset: row.asset_id, path: file, version: fileVersion })
+      found.add(row.asset_id)
+    } catch {
+      // A detached drive or unreadable copy cannot invalidate the other copies.
+    }
+  }
+  const records = albums.map((album) => ({
+    id: album.id,
+    name: album.title ?? album.folder ?? 'Unknown album',
+    artist: album.artist ?? '',
+    year: album.year,
+    genre: album.genre,
+    addedAt: album.addedAt,
+    coverArt: albumCover(album),
+    tracks: album.tracks
+      .filter((track) => track.availability === 'available')
+      .map(({ id, assetId, title, artist, disc, track, duration }) => ({
+        id,
+        assetId,
+        title,
+        artist,
+        disc,
+        track,
+        duration,
+      })),
+  }))
+  return { albums: records, files }
+}

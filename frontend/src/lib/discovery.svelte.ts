@@ -176,7 +176,7 @@ async function drainDecisions() {
   draining = false
 }
 function writeDecisions(id: string, before: AlbumMetadata | undefined, after: AlbumMetadata) {
-  const bridge = window.musicCatalog,
+  const bridge = window.musicCatalog ?? window.desktop?.library,
     album = albumTarget(id)
   if (!bridge || !album) return
   edited.set(id, ++editClock)
@@ -223,7 +223,7 @@ const sameTraits = (a: Partial<Traits> | undefined, b: Partial<Traits>) =>
  * their device values and are migrated by a later run.
  */
 export async function syncDecisions() {
-  const bridge = window.musicCatalog,
+  const bridge = window.musicCatalog ?? window.desktop?.library,
     key = storageKey
   if (!bridge || !key) return
   const revision = ++syncRevision,

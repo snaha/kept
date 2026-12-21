@@ -1,5 +1,7 @@
 mod artwork;
 mod catalog;
+#[cfg(target_os = "macos")]
+mod desktop;
 mod player;
 mod store;
 use axum::{
@@ -40,6 +42,7 @@ struct Snapshot {
     completed: Option<String>,
 }
 struct Engine {
+    shared: bool,
     roots: Vec<PathBuf>,
     database: PathBuf,
     player: Option<player::Player>,
@@ -50,6 +53,9 @@ struct Engine {
 }
 impl Engine {
     fn scan(self: &Arc<Self>) {
+        if self.shared {
+            return;
+        }
         let mut state = self.snapshot.lock().unwrap();
         if state.scanning {
             return;
@@ -110,6 +116,9 @@ async fn rest(
     }
     let method = method.trim_end_matches(".view");
     if method == "startScan" {
+        if engine.shared {
+            return failed("Refresh the shared library in Navidrome");
+        }
         engine.scan()
     }
     let catalog = {
@@ -200,6 +209,14 @@ async fn rest(
             if tokio::fs::canonicalize(path).await.as_ref().ok() != Some(path) {
                 return StatusCode::NOT_FOUND.into_response();
             }
+            #[cfg(target_os = "macos")]
+            if let Some(expected) = catalog.versions.get(id)
+                && !tokio::fs::metadata(path)
+                    .await
+                    .is_ok_and(|m| desktop::version(&m) == *expected)
+            {
+                return StatusCode::NOT_FOUND.into_response();
+            }
             let sized = cover && number(&q, "size", 0) > 0;
             if sized && let Some(response) = artwork::preview(&engine, path).await {
                 return response;
@@ -266,8 +283,27 @@ async fn main() -> store::Result<()> {
     if password.is_empty() {
         return Err("Set a nonempty password".into());
     }
-    let database = store::database(&namespace)?;
-    let (library, receiver) = tokio::sync::watch::channel(Arc::default());
+    #[cfg(target_os = "macos")]
+    let shared = desktop.is_some() && env::var_os("KEPT_CATALOG_STDIN").is_some();
+    #[cfg(not(target_os = "macos"))]
+    let shared = false;
+    let database = store::database(if shared {
+        std::path::Path::new("kept-desktop-v1")
+    } else {
+        &namespace
+    })?;
+    let snapshot = Snapshot::default();
+    #[cfg(target_os = "macos")]
+    let snapshot = if shared {
+        Snapshot {
+            catalog: Arc::new(desktop::read(&roots, std::io::stdin().lock())?),
+            completed: Some(httpdate::fmt_http_date(std::time::SystemTime::now())),
+            ..snapshot
+        }
+    } else {
+        snapshot
+    };
+    let (library, receiver) = tokio::sync::watch::channel(snapshot.catalog.clone());
     let player = match env::var("KEPT_AUDIO").as_deref() {
         Ok("native") => Some(player::Player::spawn(&database, false, receiver)?),
         Ok("test-clock") => Some(player::Player::spawn(&database, true, receiver)?),
@@ -279,8 +315,9 @@ async fn main() -> store::Result<()> {
         library,
         database,
         roots,
+        shared,
         password,
-        snapshot: Mutex::default(),
+        snapshot: Mutex::new(snapshot),
         artwork: tokio::sync::Semaphore::new(1),
     });
     let port = env::var("ND_PORT")

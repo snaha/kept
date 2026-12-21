@@ -30,12 +30,19 @@ The choice belongs to the current profile. Switching stops playback. Kept starts
 and reads the existing folders in place. To test a copy of the stable profile, quit stable
 Kept and choose **Copy existing profile** on the preview welcome screen.
 
-Rust plays through the Mac audio output and listens only on loopback. Its index and saved
-queue live under the profile’s `rust` directory, keyed by the connected folders at launch.
-Restart after reconnecting a drive. Rust uses file tags and groups by directory and album,
-so duplicate files and edited albums can appear differently. Use Navidrome for desktop
-catalog edits, playlists, plugins, network sharing and folder changes. If Rust fails to start,
-choose **Restart with Navidrome** on the recovery screen.
+The two engines use the same Kept catalog. Index the library in Navidrome first. The switch
+copies server artwork into Kept's content-addressed cover store, retaining user-selected covers.
+Rust receives the saved album order, metadata and verified file locations through a private pipe.
+It uses the Mac audio output and listens only on loopback. Missing or replaced files are skipped.
+Reconnect missing drives and restart, or rescan with Navidrome to refresh the library.
+
+The Mac Rust queue is now keyed to this profile's asset IDs. A queue from an earlier folder-based
+Rust preview is not imported. Use Navidrome for folder changes, metadata editing, plugins,
+playlists and network sharing. If an earlier Rust preview lacks cached artwork or an index,
+choose **Restart with Navidrome** on the recovery screen and switch back after the scan.
+
+For isolated validation set `KEPT_LOOPBACK_ONLY=1` to keep both Navidrome and its frontend
+on this computer. Use a disposable data directory with `--data-dir`.
 
 `pnpm dev` also builds the frontend into the desktop output folder and builds the sandboxed preload bridge.
 

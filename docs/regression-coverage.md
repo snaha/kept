@@ -308,3 +308,9 @@ artifact paths. Pending native/audio/performance checks stay explicitly pending.
 - Desktop main and preload tests check folder selection, isolated storage, no LAN share or catalog bridges under Rust, failed preference writes and server exits. Contract tests reject unknown engines. The native player test checks the desktop transport URL and cleanup.
 - With a disposable profile, add two synthetic albums in separate folders with equal file names. Switch via Settings → Library, play both, seek, pause and relaunch. Check that the Rust queue returns and the same folders remain selected after switching back. Stop only the test profile’s Rust child to verify recovery through **Restart with Navidrome**.
 - A real collection, physical audio quality and external drive reconnection require separate checks.
+
+### Shared desktop library
+
+- Compare the catalog projections, order, artwork references, observations, decisions including their timestamps, overrides and undo ledger before switching, in Rust and again in Navidrome. Use isolated SQLite backups. Keep private data outside source control.
+- Main process tests cover duplicate cover IDs, missing art, file replacements, disconnected roots, private delivery to the child and failed switches. The Rust snapshot test checks containment, file version and occurrence order. The virtual catalog test checks native asset routing. Identity tests prevent device preference replay from rewriting existing decisions.
+- Run the standalone ARMv6 executable with a separate synthetic test directory, credentials, data directory and port. At 390×844, switch tracks, seek and reconnect to the playing queue. The test clock does not measure audible output. Leave the live service and its queue untouched.

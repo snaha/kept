@@ -2,7 +2,7 @@ For an original Raspberry Pi Model B, see the [Pi 1 build, network setup and boa
 
 # Kept for ARM64 Linux · native playback prototype
 
-Kept runs its own player, library and SQLite database on the Pi. The existing Svelte frontend controls playback from a browser on the same device. **Closing every tab leaves the engine playing.** Reopening the player reconnects to the current queue. The regular Electron desktop package still uses Navidrome and its own profiles.
+Kept runs its own player, library and SQLite database on the Pi. The existing Svelte frontend controls playback from a browser on the same device. **Closing every tab leaves the engine playing.** Reopening the player reconnects to the current queue. The [Mac desktop package](../desktop/README.md#compare-engines-on-apple-silicon) can also run Rust with a private snapshot of the Kept catalog. The standalone player below scans its own folders.
 
 ## Run on a 64-bit Pi
 

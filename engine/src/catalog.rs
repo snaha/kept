@@ -18,6 +18,8 @@ pub struct Catalog {
     pub albums: Vec<Value>,
     pub songs: Vec<Value>,
     pub files: HashMap<String, PathBuf>,
+    #[cfg(target_os = "macos")]
+    pub versions: HashMap<String, String>,
     pub covers: HashMap<String, PathBuf>,
     pub modified: HashMap<String, SystemTime>,
     pub skipped: usize,

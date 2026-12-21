@@ -193,7 +193,7 @@ impl Player {
                     pending: None,
                     preload_at: None,
                     offset: Duration::ZERO,
-                    catalog: Arc::default(),
+                    catalog: library.borrow_and_update().clone(),
                     revision,
                     queue_dirty: false,
                     error: String::new(),
@@ -372,8 +372,16 @@ impl Owner {
         if path.canonicalize().as_ref().ok() != Some(path) {
             return Err("Track unavailable");
         }
-        Decoder::try_from(File::open(path).map_err(|_| "Track unavailable")?)
-            .map_err(|_| "Unable to decode track")
+        let file = File::open(path).map_err(|_| "Track unavailable")?;
+        #[cfg(target_os = "macos")]
+        if let Some(expected) = self.catalog.versions.get(id)
+            && !file
+                .metadata()
+                .is_ok_and(|m| crate::desktop::version(&m) == *expected)
+        {
+            return Err("File changed. Rescan the library before playing this track.");
+        }
+        Decoder::try_from(file).map_err(|_| "Unable to decode track")
     }
 
     fn load(&mut self, id: &str, offset: Duration) -> Result<Sink, &'static str> {

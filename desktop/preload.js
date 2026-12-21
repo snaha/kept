@@ -8,6 +8,11 @@ const desktopCall = async (name, ...args) => {
   if (reply.error) throw new Error(reply.error)
   return reply.value
 }
+const catalogCall = async (operation, ...args) => {
+  const reply = await ipcRenderer.invoke(`catalog:${operation}`, ...args)
+  if (reply.error) throw new Error(reply.error)
+  return reply.value
+}
 // The visualizer can mount long after the last show or minimize event.
 let windowVisible = false
 const visibilityListeners = new Set()
@@ -34,6 +39,18 @@ contextBridge.exposeInMainWorld('desktop', {
   changeFolder: (mode, folder) => desktopCall('change-folder', mode, folder),
   restart: () => desktopCall('restart'),
   rustEngine,
+  library: rustEngine
+    ? {
+        albums: () => catalogCall('albums'),
+        setTrait: (request) => catalogCall('set-trait', request),
+        setFavorite: (request) => catalogCall('set-favorite', request),
+        migrate: (request) => catalogCall('migrate', request),
+        catalogAlbums: (request) => catalogCall('catalog-albums', ...(request === undefined ? [] : [request])),
+        catalogAlbum: (request) => catalogCall('catalog-album', request),
+        catalogSearch: (request) => catalogCall('catalog-search', request),
+        playbackLinks: (request) => catalogCall('playback-links', request),
+      }
+    : undefined,
   switchEngine: (engine) => desktopCall('switch-engine', engine),
   plugin: rustEngine ? undefined : (action, value) => desktopCall('plugin', action, value),
   lanIp: () => desktopCall('lan-ip'),
@@ -47,7 +64,7 @@ contextBridge.exposeInMainWorld('desktop', {
   },
 })
 
-// Rust supplies its own catalog and transport. Navidrome IDs must never enter its queue.
+// Native playback has a narrower catalog bridge and no Navidrome background services.
 if (!rustEngine) exposeCatalog()
 
 function exposeCatalog() {
@@ -59,11 +76,6 @@ function exposeCatalog() {
   })
 
   // The identity spine: decisions and consent, the catalog the window browses, and the review of its fields.
-  const catalogCall = async (operation, ...args) => {
-    const reply = await ipcRenderer.invoke(`catalog:${operation}`, ...args)
-    if (reply.error) throw new Error(reply.error)
-    return reply.value
-  }
   contextBridge.exposeInMainWorld('musicCatalog', {
     albums: () => catalogCall('albums'),
     setTrait: (request) => catalogCall('set-trait', request),

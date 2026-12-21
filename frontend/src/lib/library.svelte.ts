@@ -48,7 +48,7 @@ function indexAlbums(items: Tile[]) {
 export const MODES = ['albums', 'playlists'] as const
 export type Mode = (typeof MODES)[number]
 // Dig is an album browser, never a separate provider catalog.
-export const BROWSE_MODES = [...MODES, 'dig'] as const
+export const BROWSE_MODES = window.desktop?.rustEngine ? (['albums', 'dig'] as const) : ([...MODES, 'dig'] as const)
 class LibraryState {
   mode = $state<Mode>('albums')
   tiles = $state.raw<Tile[]>([])

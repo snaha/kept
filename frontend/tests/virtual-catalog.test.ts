@@ -303,3 +303,18 @@ test('late search cannot erase a newer stream or restore an offline one', async 
   await releaseOnline()
   assert.equal(resolver.resolve(ref), undefined)
 })
+
+test('native playback preserves the projected track order and routes by asset without a server stream', async () => {
+  const { bridge, resolver, recordId, assetIds } = await seed()
+  const native = createVirtualCatalog({ resolver, playbackSourceId: 'navidrome', cover, native: true })
+  const tracks = await native.tracksOf(bridge, recordId)
+  assert.deepEqual(
+    tracks.map((track) => track.rawId),
+    assetIds.slice(0, 2),
+  )
+  for (const track of tracks)
+    assert.deepEqual(resolver.resolve({ kind: 'asset', id: track.rawId }), {
+      kind: 'native-asset',
+      assetId: track.rawId,
+    })
+})

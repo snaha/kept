@@ -11,7 +11,7 @@ const TIMEOUT_MS = 5000
 
 type Snapshot = {
   revision: number
-  queue?: (Child & { entryId: string; missing?: boolean })[]
+  queue?: (Child & { entryId: string; missing?: boolean; occurrence?: string })[]
   index: number
   time: number
   volume: number
@@ -96,6 +96,9 @@ export function startNativePlayer(credentials: string, base = '') {
         if (state.queue) {
           player.queue = state.queue.map((song) => ({
             ...localTrack(song),
+            ...(window.desktop?.rustEngine && song.occurrence
+              ? { id: 'local:track:' + song.occurrence, catalogRef: { kind: 'asset' as const, id: song.id } }
+              : {}),
             queueEntryId: song.entryId,
             available: !song.missing,
           }))

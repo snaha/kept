@@ -98,6 +98,7 @@
       "catalog-store-worker.js",
       "catalog-database.js",
       "catalog-ingest.js",
+      "shared-library.js",
       "tool-services.js",
       "assistant.js",
       "assistant-constraints.js",

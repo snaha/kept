@@ -83,6 +83,7 @@ export const CATALOG_METHODS = Object.freeze([
 // analysisCandidates is the analyser's view of the assets.
 export const STORE_METHODS = Object.freeze([
   ...CATALOG_METHODS,
+  'playbackSnapshot',
   'fileHashes',
   'storeFileHashes',
   'songSources',
@@ -529,7 +530,7 @@ export class CatalogStore {
   }
 
   // Latest decision per (kind, subject, trait). A replay of an older decision changes nothing.
-  decide(kind, subject, trait, value, decidedAt) {
+  decide(kind, subject, trait, value, decidedAt, ifAbsent = false) {
     return this.transaction(() => {
       const current = this.get(
         'SELECT * FROM user_decisions WHERE kind=? AND subject_kind=? AND subject_id=? AND trait=?',
@@ -538,7 +539,7 @@ export class CatalogStore {
         subject.id,
         trait,
       )
-      if (current && current.decided_at > decidedAt) return decisionOf(current)
+      if (current && (ifAbsent || current.decided_at > decidedAt)) return decisionOf(current)
       const id = current?.id ?? `decision:${randomUUID()}`
       const stored = value === undefined ? SQL_NULL : JSON.stringify(value)
       if (!current || current.decided_at !== decidedAt || current.value !== stored) {
@@ -994,11 +995,25 @@ export class CatalogStore {
     }
     if (input.kind === 'favorite') {
       if (typeof input.value !== 'boolean') throw invalid('favorite')
-      return this.decide('favorite', this.requireSubject(input.subject), '', input.value, input.decidedAt)
+      return this.decide(
+        'favorite',
+        this.requireSubject(input.subject),
+        '',
+        input.value,
+        input.decidedAt,
+        input.ifAbsent,
+      )
     }
     if (input.kind !== 'trait' || !TRAIT_NAMES.includes(input.trait) || !optional(input.value, isTraitValue))
       throw invalid('decision')
-    return this.decide('trait', this.requireSubject(input.subject), input.trait, input.value, input.decidedAt)
+    return this.decide(
+      'trait',
+      this.requireSubject(input.subject),
+      input.trait,
+      input.value,
+      input.decidedAt,
+      input.ifAbsent,
+    )
   }
   getAlbum(request) {
     const id = request?.albumId
@@ -1305,6 +1320,16 @@ export class CatalogStore {
   }
 
   // The read model. Rows are written by flush() in the transaction that changed them.
+  // Private to the desktop parent. No disk paths cross the renderer bridge.
+  playbackSnapshot() {
+    const albums = this.all(
+      'SELECT body FROM album_projection WHERE playable>0 ORDER BY sort_artist,sort_title,album_id',
+    ).map((row) => JSON.parse(row.body))
+    const locations = this.all(`SELECT l.source_id,l.path,l.asset_id,h.file_version FROM locations l
+      LEFT JOIN file_hashes h ON h.source_id=l.source_id AND h.path=l.path AND l.asset_id='asset:'||h.content_hash||':'||h.payload_size
+      WHERE l.availability='available' ORDER BY l.source_id,l.path`)
+    return { albums, locations, version: this.version() }
+  }
   listCatalogAlbums(request = {}) {
     const { offset = 0, limit = DEFAULT_ALBUM_PAGE, sort = 'artist', artist, all = false } = request
     if (

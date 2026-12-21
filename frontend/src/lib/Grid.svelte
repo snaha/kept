@@ -1157,7 +1157,9 @@
                 { value: 'song', label: 'Songs' },
                 { value: 'album', label: 'Albums' },
                 { value: 'artist', label: 'Artists' },
-                { value: 'playlist', label: 'Playlists' },
+                ...(desktop.status?.capabilities?.playlists === false
+                  ? []
+                  : [{ value: 'playlist', label: 'Playlists' }]),
               ]}
             />
           </div>

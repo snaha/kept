@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { COVER_PATH, coverHash, uploadedCover } from '../shared/covers.js'
@@ -57,7 +57,7 @@ export function createCoverStore(directory) {
         file = fileOf(hash)
       if (!(await stat(file).catch(() => undefined))) {
         await mkdir(directory, { recursive: true, mode: 0o700 })
-        const partial = `${file}.${process.pid}.part`
+        const partial = `${file}.${randomUUID()}.part`
         await writeFile(partial, bytes, { mode: 0o600 })
         await rename(partial, file)
       }

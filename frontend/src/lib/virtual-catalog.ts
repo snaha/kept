@@ -31,6 +31,7 @@ export const isVirtualCollection = (collection: Pick<Collection, 'kind' | 'rawId
   (collection.rawId.startsWith(ALBUM_ID_PREFIX) || collection.rawId.startsWith(ARTIST_ID_PREFIX))
 
 export type VirtualCatalogOptions = {
+  native?: boolean
   resolver: PlaybackResolver
   // The source whose links name the stream an asset plays through and the cover of an album (Navidrome today).
   playbackSourceId: string
@@ -71,9 +72,13 @@ export function createVirtualCatalog(options: VirtualCatalogOptions) {
     const catalogRef = { kind: 'asset', id: item.assetId } as const
     // Registered as it is handed out, so playing it never waits on the catalog.
     const playback =
-      songId !== undefined && item.availability === 'available'
-        ? ({ kind: 'navidrome-stream', songId } as const)
-        : undefined
+      item.availability !== 'available'
+        ? undefined
+        : options.native
+          ? ({ kind: 'native-asset', assetId: item.assetId } as const)
+          : songId !== undefined
+            ? ({ kind: 'navidrome-stream', songId } as const)
+            : undefined
     resolver.update(catalogRef, playback, version)
     return {
       id: localId('track', item.id),

@@ -1,3 +1,4 @@
+import { collectArtwork, playbackSnapshot } from './shared-library.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mainHarness, until } from './tests/main-harness.mjs'
@@ -6,6 +7,7 @@ import { mkdir, mkdtemp, readdir, readlink, rm, writeFile } from 'node:fs/promis
 import path from 'node:path'
 import os from 'node:os'
 import { readFileSync, realpathSync } from 'node:fs'
+import { audioFileVersion } from './audio-payload.js'
 import { folderSourceId } from './catalog-ingest.js'
 
 const HTTP_OK = 200
@@ -517,13 +519,32 @@ test('Mac Dock replacements center the artwork with transparent margins on launc
 })
 
 test('Rust starts only the native server with connected folders and protects the saved profile on failure', async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'kept-switch-'))
+  const root = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'kept-switch-')))
   const folders = [root, path.join(root, 'missing')]
   const { state, dispose } = await mainHarness({ platform: 'darwin', engine: 'rust', musicFolders: folders })
   t.after(async () => {
     await dispose()
     await rm(root, { recursive: true, force: true })
   })
+  const file = path.join(root, 'tone.flac')
+  await writeFile(file, 'synthetic')
+  state.snapshot = {
+    albums: [
+      {
+        id: 'album:one',
+        links: [],
+        tracks: [{ id: 'occurrence', assetId: 'asset:one', availability: 'available', title: 'Corrected' }],
+      },
+    ],
+    locations: [
+      {
+        source_id: folderSourceId(root),
+        path: 'tone.flac',
+        asset_id: 'asset:one',
+        file_version: (await audioFileVersion(file)).fileVersion,
+      },
+    ],
+  }
   state.finishMigration()
   const { value, error } = await state.invoke('start')
   assert.equal(error, undefined)
@@ -533,6 +554,11 @@ test('Rust starts only the native server with connected folders and protects the
   const [child] = state.children
   assert.equal(path.basename(child.file), 'kept-engine')
   assert.equal(child.options.env.KEPT_AUDIO, 'native')
+  assert.equal(value.capabilities.sharedCatalog, true)
+  assert.equal(child.snapshot.files[0].asset, 'asset:one')
+  assert.equal(child.snapshot.albums[0].tracks[0].title, 'Corrected')
+  assert.equal(state.handlers.has('catalog:edit-songs'), false)
+  assert.equal(state.handlers.has('catalog:catalog-albums'), true)
   assert.deepEqual(JSON.parse(child.options.env.KEPT_DESKTOP_FOLDERS), [root])
   assert.equal(child.options.env.ND_DATAFOLDER, path.join(state.profile.directory, 'rust'))
   assert.equal(state.databases.length, 0)
@@ -543,4 +569,53 @@ test('Rust starts only the native server with connected folders and protects the
   child.emit('exit', 1)
   assert.equal((await state.invoke('status')).value.phase, 'error')
   assert.equal((await state.invoke('status')).value.engine, 'rust')
+})
+
+test('the native snapshot rejects changed recordings, outside paths and stale copies without disturbing album order', async (t) => {
+  const root = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'kept-shared-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const file = path.join(root, 'tone.wav')
+  await writeFile(file, 'synthetic')
+  const { fileVersion } = await audioFileVersion(file)
+  const source_id = folderSourceId(root)
+  const locations = [
+    { source_id, path: 'tone.wav', file_version: fileVersion, asset_id: 'a' },
+    { source_id, path: '../outside', asset_id: 'b' },
+  ]
+  const albums = [
+    { id: 'one', links: [], tracks: ['b', 'a'].map((assetId) => ({ assetId, availability: 'available' })) },
+  ]
+  const snapshot = await playbackSnapshot({ albums, locations }, [root])
+  assert.deepEqual(
+    snapshot.files.map((x) => x.asset),
+    ['a'],
+  )
+  assert.deepEqual(
+    snapshot.albums[0].tracks.map((x) => x.assetId),
+    ['b', 'a'],
+  )
+  await writeFile(file, 'different audio')
+  assert.deepEqual((await playbackSnapshot({ albums, locations }, [root])).files, [])
+})
+
+test('shared artwork retains uploaded covers, deduplicates server IDs and rejects missing images', async () => {
+  const saved = 'kept:' + 'a'.repeat(64)
+  const albums = [
+    { links: [], cover: saved },
+    { links: [], artless: true },
+    ...Array(2).fill({ links: [{ sourceId: 'navidrome', externalId: 'one' }] }),
+  ]
+  const covers = { respond: async () => new Response(), save: async () => saved }
+  const connection = { username: 'test', password: 'test', url: 'http://127.0.0.1' }
+  let calls = 0
+  const artwork = await collectArtwork(albums, covers, connection, async () => {
+    calls++
+    return new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/jpeg' } })
+  })
+  assert.deepEqual(artwork, { 'al-one': saved })
+  assert.equal(calls, 1)
+  await assert.rejects(
+    collectArtwork(albums, covers, connection, async () => new Response('missing', { status: HTTP_NOT_FOUND })),
+    /preserve/,
+  )
 })

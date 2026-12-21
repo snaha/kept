@@ -208,7 +208,7 @@ export async function mainHarness({
         constructor(file) {
           this.file = file
           this.calls = []
-          const answers = { getConsent: { 'online-lookups': 'not-asked', acoustid: 'not-asked' }, listSources: { sources: [] }, listAlbums: { albums: [], total: 0 }, listCatalogAlbums: { albums: [], total: 0, version: 0 } }
+          const answers = {get playbackSnapshot(){return state.snapshot}, getConsent: { 'online-lookups': 'not-asked', acoustid: 'not-asked' }, listSources: { sources: [] }, listAlbums: { albums: [], total: 0 }, listCatalogAlbums: { albums: [], total: 0, version: 0 } }
           this.service = new Proxy({}, { get: (_target, method) => async request => { this.calls.push([method, request]); if (method === 'songSources') return { sourceIds: state.songSources[request.externalId] ?? [] }; return answers[method] ?? {} } })
           this.store = this.service
           state.catalogs.push(this)
@@ -236,6 +236,7 @@ export async function mainHarness({
         Object.assign(child, { pid: 100 + state.children.length, exitCode: null, signalCode: null,
           kill() { this.exitCode = 0; this.emit('close'); return true; },
         });
+        child.stdin = Object.assign(new EventEmitter(), {end: data=>{child.snapshot = JSON.parse(data)}})
         child.file = _file
         child.options = options
         state.children.push(child);
