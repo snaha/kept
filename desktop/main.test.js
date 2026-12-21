@@ -485,7 +485,7 @@ test('Linux icon changes and rollback include the replacement window loading beh
   assert.equal(path.basename(replacement.icon), 'stamp.png')
 })
 
-test('Mac Dock replacements center the artwork with transparent margins on launch, change and reset', async (t) => {
+test('Mac Dock replacements center the artwork with transparent margins on launch, change and Original selection', async (t) => {
   const { state, dispose } = await mainHarness({ platform: 'darwin' })
   t.after(dispose)
   const SOURCE_SIZE = 512
@@ -507,6 +507,7 @@ test('Mac Dock replacements center the artwork with transparent margins on launc
   const GEODE_INSET = 45
   checkMargins(STAMP_INSET)
   for (const id of ['sapphire', 'triple-track', 'geode', 'default']) {
+    state.dockBitmap = undefined
     assert.equal((await state.invoke('set-icon', id)).error, undefined)
     checkMargins(id === 'geode' ? GEODE_INSET : TILE_INSET)
   }

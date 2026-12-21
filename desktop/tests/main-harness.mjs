@@ -77,6 +77,7 @@ export async function mainHarness({
     dock: {
       setIcon(image) {
         state.icon = image.file
+        state.dockBitmap = image.bitmap
       },
     },
     setName(name) {
@@ -144,8 +145,7 @@ export async function mainHarness({
           }
         },
         createFromBitmap(pixels, size) {
-          state.dockBitmap = { pixels, ...size }
-          return { file: state.iconSource }
+          return { file: state.iconSource, bitmap: { pixels, ...size } }
         },
       }
       export class BrowserWindow extends EventEmitter {

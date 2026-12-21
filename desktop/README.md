@@ -222,3 +222,21 @@ CSC_NAME='Developer ID Application: Your Name (TEAMID)' APPLE_KEYCHAIN_PROFILE=k
 For development without distribution credentials, use `pnpm --dir desktop dev:app`. This creates `.local-app/Kept.app` with an ad-hoc signature for this Mac; it is not a download to share. Published builds target Apple Silicon; Intel Macs require a separate Electron target and matching Navidrome binary.
 
 Native release check: download the new DMG through a browser, drag Kept Preview to Applications, and launch it with quarantine intact. An unnotarized preview must show the expected warning and work after the documented Open Anyway approval. Repeat for the stable Kept app. A notarized build should show no “Apple could not verify” warning. Verify the existing preview library/settings remain available. Repeat with the extracted portable launcher using its adjacent Data folder. CI checks Gatekeeper and the staple; Finder's first-launch flow still needs this physical-Mac check.
+
+### Rebuild the packaged Mac Stamp
+
+The Mac icon uses 822 visible pixels on a 1024 px canvas. The current cross-platform Stamp has 992 visible pixels, so scaling its canvas to 848 px before centering restores that margin. If the source margins change, remeasure them first.
+
+Run from the repository root on macOS with ImageMagick installed. Generate each size from the master and use Apple's icon compiler to preserve the Retina sizes.
+
+```sh
+work=$(mktemp -d)
+mkdir "$work/stamp.iconset"
+magick desktop/build/icon.png -resize 848x848 -gravity center -background none -extent 1024x1024 "$work/master.png"
+for size in 16 32 128 256 512; do
+  base="$work/stamp.iconset/icon_${size}x${size}"
+  sips -z "$size" "$size" "$work/master.png" --out "$base.png"
+  sips -z "$((size * 2))" "$((size * 2))" "$work/master.png" --out "$base@2x.png"
+done
+iconutil -c icns "$work/stamp.iconset" -o desktop/build/icon-mac.icns
+```
