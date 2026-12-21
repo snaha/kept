@@ -2,7 +2,8 @@
 export type Manifest = { apiVersion: 2; id: string; name: string }
 type Result<T> = T | Promise<T>
 export type PluginSetting = { type: 'toggle'; key: string; label: string; help?: string; value: boolean }
-export type ApiUsage = Partial<Record<'sessionPlayback' | 'stateReads' | 'commands' | 'deviceHits' | 'sharedPlayback' | 'playbackLimited' | 'playbackQuota', number>> & Record<'inventory' | 'tracks' | 'saved' | 'search' | 'playback' | 'devices' | 'other' | 'shared' | 'reused' | 'limited', number>
+export type PlaybackPurpose = 'active' | 'idle' | 'control'
+export type ApiUsage = Partial<Record<'sessionPlayback' | 'sessionActiveReads' | 'sessionIdleReads' | 'stateReads' | 'commands' | 'deviceHits' | 'sharedPlayback' | 'playbackLimited' | 'playbackQuota', number>> & Record<'inventory' | 'tracks' | 'saved' | 'search' | 'playback' | 'devices' | 'other' | 'shared' | 'reused' | 'limited', number>
 export type Status = { usage?: ApiUsage; settings?: PluginSetting[]; connected: boolean; account?: string; error?: string; deviceId?: string; deviceName?: string }
 export type Context = {
   supportsSettings?: boolean
@@ -46,8 +47,8 @@ export type LibraryPlugin = {
   release?(): Result<void>
   dispose?(): Result<void>
 } & ({
-  playback(): Result<(Playback & { deviceId: string }) | { retryAfterMs: number } | undefined>
+  playback(purpose: PlaybackPurpose): Result<(Playback & { deviceId: string }) | { retryAfterMs: number } | undefined>
   devices(refresh?: boolean): Result<{ id: string; name: string; type?: string }[]>
   selectDevice(id: string): Result<Status>
-} | { playback(): Result<Playback | { retryAfterMs: number } | undefined>; devices?: never; selectDevice?: never })
+} | { playback(purpose: PlaybackPurpose): Result<Playback | { retryAfterMs: number } | undefined>; devices?: never; selectDevice?: never })
 export type CreateAdapter = (context: Context) => LibraryPlugin

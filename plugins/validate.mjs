@@ -94,7 +94,7 @@ test('load the distribution and exercise a synthetic account through the desktop
       const command = (action, value) => api.command(service, { action, value, session: kind })
       const device = await command('play', track.id)
       async function check(playing) {
-        const state = await api.playback(service, kind)
+        const state = await api.playback(service, { session: kind, purpose: 'control' })
         assert.equal(state?.deviceId, device, 'Fixture must settle immediately on the commanded device')
         assert.equal(state.trackId, track.id)
         assert.equal(state.playing, playing)
@@ -111,7 +111,7 @@ test('load the distribution and exercise a synthetic account through the desktop
       await check(true)
       await command('pause')
       await api.release(service, kind)
-      assert.equal(await api.playback(service, kind), undefined)
+      assert.equal(await api.playback(service, { session: kind, purpose: 'control' }), undefined)
       await assert.rejects(command('resume', 2), /session changed/)
     }
     assert.equal((await api.disconnect(service)).connected, false)

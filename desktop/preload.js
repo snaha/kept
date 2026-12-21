@@ -199,7 +199,7 @@ function providerBridge(channel) {
       if (action === 'play') session = crypto.randomUUID()
       return call('command', { action, value, session })
     },
-    playback: () => call('playback', session),
+    playback: (purpose) => call('playback', { session, purpose }),
     release: () => call('release', session),
     onChange: (callback) => {
       const listener = (_event, status) => callback(status)

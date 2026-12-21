@@ -22,7 +22,17 @@
   const MS_PER_SECOND = 1000
   const MS_PER_HOUR = 3_600_000
   let now = $state(Date.now())
-  let paired = $state.raw<{ account: string; listeningMs: number; requests: number }>()
+  const MIN_SAMPLE_MS = 60_000
+  const rate = (reads: number, ms: number) =>
+    ms >= MIN_SAMPLE_MS ? ' · ' + Math.round((reads * MS_PER_HOUR) / ms) + ' reads/hour' : ''
+  let paired = $state.raw<{
+    account: string
+    listeningMs: number
+    idleMs: number
+    active: number
+    idle: number
+    control: number
+  }>()
   const stats = $derived(session.playbackStats)
   const cooldown = $derived(stats ? Math.max(0, stats.blockedMs - Math.max(0, stats.blockedUntil - now)) : 0)
   const usage = $derived(session.usage)
@@ -53,8 +63,23 @@
           status.usage
         ) {
           session.usage = status.usage
-          if (sample === session.playbackStats && sample?.listeningMs && status.usage.sessionPlayback !== undefined)
-            paired = { account, listeningMs: sample.listeningMs, requests: status.usage.sessionPlayback }
+          const { sessionPlayback, sessionActiveReads: active, sessionIdleReads: idle } = status.usage
+          if (sample === session.playbackStats && sample) {
+            paired =
+              sessionPlayback !== undefined &&
+              active !== undefined &&
+              idle !== undefined &&
+              active + idle <= sessionPlayback
+                ? {
+                    account,
+                    listeningMs: sample.listeningMs,
+                    idleMs: sample.idleMs,
+                    active,
+                    idle,
+                    control: sessionPlayback - active - idle,
+                  }
+                : undefined
+          }
         }
       } catch {
         // A transient bridge failure must not disturb sign-in or playback.
@@ -266,16 +291,17 @@
               · Retry after {timestamp(stats.blockedUntil)}{/if}
           </p>
           <p class="setting-help">
-            This app session · Listening {Math.round(stats.listeningMs / MS_PER_SECOND)}s
-            {#if stats.listeningMs}
-              · {Math.round((stats.playingChecks * MS_PER_HOUR) / stats.listeningMs)} checks per playing hour{/if}
-            · State checks {stats.checks} · Command checks {stats.confirmations} · Track-end checks {stats.boundaries}
+            This app session · Listening {Math.round(stats.listeningMs / MS_PER_SECOND)}s · Paused {Math.round(
+              stats.idleMs / MS_PER_SECOND,
+            )}s · State checks {stats.checks} · Active checks {stats.playingChecks} · Idle checks {stats.idleChecks} · Command
+            checks {stats.confirmations} · Track-end checks {stats.boundaries}
           </p>
           {#if paired && paired.account === session.account}
             <p class="setting-help">
-              Playback API requests per listening hour {Math.round(
-                (paired.requests * MS_PER_HOUR) / paired.listeningMs,
-              )} including commands and paused checks
+              Active playback · {paired.active} API reads{rate(paired.active, paired.listeningMs)}<br />
+              Paused · {paired.idle} API reads{rate(paired.idle, paired.idleMs)}<br />
+              Commands and verification · {paired.control} API requests<br />
+              Rates appear after one minute in each state. Command traffic is excluded from both rates.
             </p>
           {/if}
           <p class="setting-help">

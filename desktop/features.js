@@ -186,6 +186,9 @@ export function startAdapter(id, load, context) {
                 'shared',
                 'limited',
                 ...(value.usage.sessionPlayback === undefined ? [] : ['sessionPlayback']),
+                ...(value.usage.sessionActiveReads === undefined || value.usage.sessionIdleReads === undefined
+                  ? []
+                  : ['sessionActiveReads', 'sessionIdleReads']),
                 ...(value.usage.stateReads === undefined
                   ? []
                   : ['stateReads', 'commands', 'deviceHits', 'sharedPlayback', 'playbackLimited', 'playbackQuota']),
@@ -360,9 +363,10 @@ export function startAdapter(id, load, context) {
       session = undefined
       await provider.release?.()
     },
-    playback: async (provider, token) => {
+    playback: async (provider, { session: token, purpose }) => {
       if (!session || token !== session) return
-      const state = await provider.playback()
+      if (!['active', 'idle', 'control'].includes(purpose)) throw new Error('Invalid playback purpose')
+      const state = await provider.playback(purpose)
       if (token !== session) return
       if (!state) return undefined
       if (Number.isFinite(state.retryAfterMs)) return { retryAfterMs: state.retryAfterMs }

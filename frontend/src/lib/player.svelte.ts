@@ -283,7 +283,7 @@ function playbackFor(provider: Provider) {
     name: () => state.info.name,
     commands: {
       command: (action, value) => bridge().command(action, value),
-      playback: () => bridge().playback(),
+      playback: (purpose) => bridge().playback(purpose),
       deviceAvailable: async (id) =>
         state.info.devices ? (await bridge().devices(true)).some((device) => device.id === id) : undefined,
       release: async () => provider.bridge()?.release?.(),

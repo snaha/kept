@@ -37,6 +37,7 @@ async function fixture(hidden = () => false, deviceAvailable?: (id: string) => P
   let now = 0
   let timer: (() => void) | undefined
   let snapshot: ProviderPlayback | Promise<ProviderPlayback>
+  const purposes: string[] = []
   let request = 0
   const messages: string[] = []
   const events: (string | number)[] = []
@@ -49,7 +50,10 @@ async function fixture(hidden = () => false, deviceAvailable?: (id: string) => P
     commands: {
       deviceAvailable,
       command: async (action) => (action === 'play' ? 'device' : undefined),
-      playback: async () => snapshot,
+      playback: async (purpose) => {
+        purposes.push(purpose)
+        return snapshot
+      },
     },
     observer: {
       progress: (_, seconds) => events.push(seconds),
@@ -93,6 +97,10 @@ async function fixture(hidden = () => false, deviceAvailable?: (id: string) => P
   await adapter.start(track)
   return {
     adapter,
+    purposes,
+    supersede: () => {
+      request++
+    },
     messages,
     events,
     poll,
@@ -327,4 +335,44 @@ test('transition estimates exclude progress already played when the successor is
   assert.equal(f.stats()?.transitions, 1)
   assert.equal(f.stats()?.gapMs, SECOND)
   assert.equal(f.stats()?.endDelayMs, 0)
+})
+
+test('terminal reports retain the last playing observation only for the automatic successor', async () => {
+  const delay = SECOND / 2
+  for (const superseded of [false, true]) {
+    const f = await fixture()
+    await f.poll(sample(1))
+    await f.poll(sample(NEAR_END))
+    await f.poll(sample(DURATION, { playing: false }), SECOND + delay)
+    assert.equal(f.stats()?.endDelayMs, delay)
+    const listened = f.stats()?.listeningMs
+    if (superseded) f.supersede()
+    f.advance(SECOND)
+    await f.adapter.start(track)
+    await f.poll(sample(1))
+    assert.equal(f.stats()?.transitions, superseded ? 0 : 1)
+    assert.equal(f.stats()?.gapMs, superseded ? 0 : SECOND + delay)
+    assert.equal(f.stats()?.listeningMs, listened)
+  }
+})
+
+test('paused polls and command confirmations never inflate active listening rates', async () => {
+  const f = await fixture()
+  const interval = 5 * SECOND
+  const idle = 10 * SECOND
+  await f.poll(sample(1))
+  await f.poll(sample(1 + interval / SECOND), interval)
+  await f.adapter.pause()
+  const paused = sample(1 + interval / SECOND, { playing: false })
+  await f.poll(paused)
+  await f.poll(paused, idle)
+  await f.poll(paused, idle)
+  await f.adapter.resume()
+  await f.poll(sample(2 + interval / SECOND))
+  assert.deepEqual(f.purposes, ['control', 'active', 'control', 'idle', 'idle', 'control'])
+  assert.equal(f.stats()?.listeningMs, interval)
+  assert.equal(f.stats()?.idleMs, 2 * idle)
+  assert.equal(f.stats()?.playingChecks, 1)
+  assert.equal(f.stats()?.idleChecks, 2)
+  assert.equal(f.stats()?.confirmations, 3)
 })

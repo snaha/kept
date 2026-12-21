@@ -171,18 +171,19 @@ test('capabilities restrict dispatch and multi-device playback needs an identity
     await assert.rejects(operations.command(plugin, { action: 'seek', value: 1 }), /cannot seek/)
     await assert.rejects(operations.library(plugin, { kind: 'album', offset: 0 }), /Unsupported/)
     await operations.command(plugin, { action: 'play', value: 'same', session: 'one' })
-    assert.equal(await operations.playback(plugin, 'one'), undefined)
+    assert.equal(await operations.playback(plugin, { session: 'one', purpose: 'active' }), undefined)
+    await assert.rejects(operations.playback(plugin, { session: 'one', purpose: 'invalid' }), /purpose/)
     const snapshot = plugin.playback()
     plugin.playback = () => ({ ...snapshot, deviceId: 'device' })
-    assert.equal((await operations.playback(plugin, 'one')).ended, true)
+    assert.equal((await operations.playback(plugin, { session: 'one', purpose: 'active' })).ended, true)
     const delayed = Promise.withResolvers()
     plugin.playback = () => delayed.promise
-    const stale = operations.playback(plugin, 'one')
+    const stale = operations.playback(plugin, { session: 'one', purpose: 'active' })
     await operations.command(plugin, { action: 'play', value: 'same', session: 'two' })
     delayed.resolve({ ...snapshot, deviceId: 'device' })
     assert.equal(await stale, undefined)
     await operations.release(plugin, 'one')
-    assert.equal((await operations.playback(plugin, 'two')).ended, true)
+    assert.equal((await operations.playback(plugin, { session: 'two', purpose: 'active' })).ended, true)
     await operations.release(plugin, 'two')
     await assert.rejects(operations.command(plugin, { action: 'pause', session: 'two' }), /session changed/)
   } finally {
@@ -280,7 +281,15 @@ test('plugin cache policy and conditional library responses cross the bridge exp
           capabilities: { cache, manualSearch: true },
           status: () => ({
             connected: true,
-            usage: { search: 2, inventory: -1, stateReads: 2, commands: -1, unknown: 'ignored' },
+            usage: {
+              search: 2,
+              inventory: -1,
+              stateReads: 2,
+              sessionActiveReads: 1,
+              sessionIdleReads: -1,
+              commands: -1,
+              unknown: 'ignored',
+            },
           }),
           connect() {},
           disconnect() {},
@@ -306,6 +315,8 @@ test('plugin cache policy and conditional library responses cross the bridge exp
     assert.equal(status.info.manualSearch, true)
     assert.equal(status.usage.search, 2)
     assert.equal(status.usage.stateReads, 2)
+    assert.equal(status.usage.sessionActiveReads, 1)
+    assert.equal(status.usage.sessionIdleReads, 0)
     assert.equal(status.usage.commands, 0)
     const refreshes = []
     const picker = {

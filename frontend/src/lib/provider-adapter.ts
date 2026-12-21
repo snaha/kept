@@ -1,3 +1,4 @@
+import type { PlaybackPurpose } from '../../../plugins/library-plugin'
 import type { PlaybackAdapter } from './playback-controller'
 import type { Track } from './music'
 import type { PlaybackRef } from './playback-ref'
@@ -17,7 +18,7 @@ export type ProviderCommands = {
   command(action: 'play' | 'pause' | 'resume' | 'seek', value?: string | number): Promise<string | undefined>
   deviceAvailable?(id: string): Promise<boolean | undefined>
   release?(): Promise<void>
-  playback(): Promise<ProviderPlayback>
+  playback(purpose: PlaybackPurpose): Promise<ProviderPlayback>
 }
 export type ProviderObserver = {
   notice?(message: string): void
@@ -54,6 +55,8 @@ export type PlaybackStats = {
   interval: number
   observedAt: number
   listeningMs: number
+  idleMs: number
+  idleChecks: number
   playingChecks: number
   checks: number
   confirmations: number
@@ -145,6 +148,8 @@ export function createProviderAdapter({
     interval: 0,
     observedAt: 0,
     listeningMs: 0,
+    idleMs: 0,
+    idleChecks: 0,
     playingChecks: 0,
     checks: 0,
     confirmations: 0,
@@ -193,20 +198,23 @@ export function createProviderAdapter({
   let last: { progress: number; playing: boolean; at: number } | undefined
 
   function accountTime() {
+    if (observed && last && !last.playing) {
+      stats.idleMs += Math.max(0, Math.min(LONG_INTERVAL_MS + MAX_OBSERVATION_GAP_MS, clock() - last.at))
+    }
     if (observed && last?.playing) {
       const remaining = current?.duration ? (current.duration - last.progress) * MS_PER_SECOND : Infinity
       stats.listeningMs += Math.max(0, Math.min(MAX_ESTIMATE_MS, remaining, clock() - last.at))
     }
     observed = false
   }
-  function finish() {
+  function finish(hadObservation = observed) {
     if (!current) return
     if (last && current.duration > 0) {
       stats.ends++
       stats.endDelayMs += Math.max(0, clock() - last.at - (current.duration - last.progress) * MS_PER_SECOND)
     }
     const end =
-      last && current.duration > 0 && observed
+      last?.playing && current.duration > 0 && hadObservation && clock() - last.at <= MAX_OBSERVATION_GAP_MS
         ? Math.min(clock(), last.at + (current.duration - last.progress) * MS_PER_SECOND)
         : undefined
     const request = requestId?.()
@@ -304,15 +312,18 @@ export function createProviderAdapter({
       if (retryAt > wallTime()) return schedule(mine, 0)
       polling = true
       stats.checks++
-      if (last?.playing) stats.playingChecks++
-      if (pendingSince !== undefined) stats.confirmations++
+      const purpose: PlaybackPurpose =
+        pendingSince !== undefined || reconciling ? 'control' : last?.playing ? 'active' : 'idle'
+      if (purpose === 'control') stats.confirmations++
+      else if (purpose === 'active') stats.playingChecks++
+      else stats.idleChecks++
       if (mode === 'Track ending') stats.boundaries++
-      void poll(mine).finally(() => {
+      void poll(mine, purpose).finally(() => {
         if (mine === owner) polling = false
       })
     }, stats.interval)
   }
-  async function poll(mine: number) {
+  async function poll(mine: number, purpose: PlaybackPurpose) {
     if (mine !== owner || !current) return
     const expected = current
     if (!connected()) {
@@ -322,7 +333,7 @@ export function createProviderAdapter({
     }
     let state: ProviderPlayback
     try {
-      state = await commands.playback()
+      state = await commands.playback(purpose)
     } catch {
       if (mine === owner) {
         record('error')
@@ -429,6 +440,8 @@ export function createProviderAdapter({
       stats.recoveries++
       record('recovered')
     }
+    // accountTime consumes the last observation before a matching terminal reply reaches finish.
+    const hadObservation = observed
     const smoothing = observed && !samples && pendingSince === undefined
     candidate = ''
     samples = 0
@@ -466,7 +479,7 @@ export function createProviderAdapter({
       if (recovering || (last && !last.playing)) observer.resumed(state.trackId)
       observer.progress(state.trackId, state.progress + drift, state.duration || expected.duration)
     } else if (!recovering && last?.playing && terminal) {
-      finish()
+      finish(hadObservation)
       return
     } else {
       if (last?.playing) {
