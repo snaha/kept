@@ -11,6 +11,10 @@ pnpm --dir desktop/tauri build
 
 The Mac build produces a locally signed `desktop/.local-app/Kept Tauri.app`. Linux produces `desktop/.local-app/kept-tauri-linux/kept-tauri`. Keep the Linux directory together. Build on each target architecture. The platform supplies WebKit, GTK on Linux, and the audio drivers. These are development packages with no updater or notarization.
 
+### Linux software rendering
+
+Use the standard `kept-tauri` launcher by default. For Linux VMs using Mesa LLVMpipe, try `./kept-tauri-llvmpipe /absolute/music/folder` with the same arguments. It sets [Mesa’s rendering thread count](https://docs.mesa3d.org/envvars.html#envvar-LP_NUM_THREADS) to five unless already set. Driver selection stays with the system. Compare CPU and frame times on the target machine. The five-thread setting was measured in a ten-core ARM64 VM without a GPU. It does not imply a benefit on smaller machines or physical GPUs.
+
 ## Spotify
 
 To include Spotify, set `KEPT_SPOTIFY_PROFILE` to an absolute Kept profile directory with an enabled, trusted API v2 Spotify plugin when running the build command. Only the adapter module and integrity marker are copied from the profile. The plugin runs as trusted code in an optional Node.js helper. The checksum detects torn installations and does not authenticate a publisher. Respect the adapter's distribution terms.

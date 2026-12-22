@@ -17,6 +17,7 @@ case "$(uname)" in
     bin='../.local-app/kept-tauri-linux'
     resources="$bin"
     mkdir -p "$bin"
+    install -m 755 kept-tauri-llvmpipe "$bin/"
     ;;
   *) echo "Expected macOS or Linux" >&2; exit 1 ;;
 esac
