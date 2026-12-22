@@ -72,6 +72,7 @@ import {
   collectArtwork,
   collectPlaylists,
   mergePlaylists,
+  nativeHistory,
   recoverArtwork,
   playbackSnapshot,
 } from './shared-library.js'
@@ -873,7 +874,8 @@ app
           trusted(event)
           validateHistoryEnvelope(method, args)
           if (!musicDatabase) throw new Error('Your library is still starting.')
-          return musicDatabase.call(method, args)
+          const result = await musicDatabase.call(method, args)
+          return rust && method === 'list' ? nativeHistory(result, catalogDatabase.store) : result
         })
     }
     // a frame can't be added to or removed from an open window, so the window is built anew for it
@@ -1523,7 +1525,7 @@ app
     })
     const IMPORT_WARNING =
       'Some playlists could not be imported. Reconnect your drives and scan again, or open the compatibility edition.'
-    async function recoverLibrary(catalog, scannedArt) {
+    async function recoverLibrary(catalog, scannedArt, folders) {
       const recovered = recoverArtwork(catalog.albums, scannedArt, sharedCovers)
       if (Object.keys(recovered).length > Object.keys(sharedCovers).length) {
         writeJSON(path.join(dataDir, 'artwork.json'), recovered)
@@ -1534,8 +1536,13 @@ app
       try {
         if (existsSync(file)) {
           const old = readJSON(path.join(previousServer, 'credentials.json'), {})
-          const imported = await catalogDatabase.store.legacyPlaylists({ file, username: old.username || 'admin' })
-          const assets = await catalogDatabase.store.playlistAssets({ ids: imported.flatMap((list) => list.entries) })
+          const imported = await catalogDatabase.store.legacyPlaylists({
+            file,
+            username: old.username || 'admin',
+            roots: folders.map((folder) => [folder, folderSourceId(folder)]),
+            combinedRoot: path.join(profile.directory, 'music-folders'),
+          })
+          const assets = await catalogDatabase.store.legacyAssets({ ids: imported.flatMap((list) => list.entries) })
           scanLifetime.signal.throwIfAborted()
           if (switchingProfile) return
           const result = mergePlaylists(assets, imported, playlists)
@@ -1603,7 +1610,7 @@ app
         const snapshot = await catalogDatabase.store.playbackSnapshot()
         scanLifetime.signal.throwIfAborted()
         if (switchingProfile || child !== navidrome) return
-        await recoverLibrary(snapshot, scannedArt)
+        await recoverLibrary(snapshot, scannedArt, profileMusicFolders(next ?? config))
       }
       scanLifetime.signal.throwIfAborted()
       if (switchingProfile || child !== navidrome) return

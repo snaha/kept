@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createCatalogBridge } from '../shared/catalog-bridge.js'
 import { runCatalogContractSuite } from '../shared/catalog-contract-suite.js'
 import { CatalogDatabase } from './catalog-database.js'
+import { nativeHistory, mergePlaylists } from './shared-library.js'
 import { CATALOG_SCHEMA_VERSION, CatalogStore } from './catalog-store.js'
 
 const T1 = 1000,
@@ -387,6 +388,14 @@ test('legacy import reads only the signed-in account and preserves repeated posi
   const file = path.join(root, 'old.db')
   const source = new DatabaseSync(file)
   source.exec(`
+    CREATE TABLE library(id INTEGER, path TEXT);
+    CREATE TABLE media_file(id TEXT, path TEXT, library_id INTEGER, size INTEGER, updated_at TEXT, missing INTEGER);
+    INSERT INTO library VALUES (1,'direct'), (2,'combined');
+    INSERT INTO media_file VALUES
+      ('x','one.flac',1,${SIZE},'1970-01-01 00:00:01.000000000+00:00',0),
+      ('y','folder-a/one.flac',2,${SIZE},'1970-01-01 00:00:01+00:00',0),
+      ('changed','one.flac',1,${SIZE},'1970-01-01 00:00:02+00:00',0),
+      ('other','folder-b/one.flac',2,${SIZE},'1970-01-01 00:00:01+00:00',0);
     CREATE TABLE user(id TEXT, user_name TEXT);
     CREATE TABLE playlist(id TEXT, name TEXT, owner_id TEXT, song_count INTEGER, updated_at TEXT);
     CREATE TABLE playlist_tracks(id INTEGER, playlist_id TEXT, media_file_id TEXT);
@@ -401,7 +410,36 @@ test('legacy import reads only the signed-in account and preserves repeated posi
     rmSync(root, { recursive: true, force: true })
   })
   assert.equal(catalog.service.legacyPlaylists, undefined)
-  const lists = await catalog.store.legacyPlaylists({ file, username: 'admin' })
+  await catalog.store.registerSource(folder)
+  const song = { ...snapshot.files[0], path: 'one.flac', providerTrackId: undefined }
+  const {
+    assetIds: [id],
+  } = await catalog.store.ingestScan({ ...snapshot, providerSourceId: folder.id, files: [song] })
+  await catalog.store.storeFileHashes({ sourceId: folder.id, entries: [{ ...song, fileSize: SIZE, modifiedMs: T1 }] })
+  const lists = await catalog.store.legacyPlaylists({
+    file,
+    username: 'admin',
+    roots: [['direct', folder.id]],
+    combinedRoot: 'combined',
+  })
+  const pairs = await catalog.store.legacyAssets({ ids: ['x', 'y', 'changed', 'other'] })
+  assert.deepEqual(pairs, [
+    ['x', id],
+    ['y', id],
+  ])
+  assert.deepEqual(mergePlaylists(pairs, lists, []).lists[0].ids, [id, id, id])
+  const track = { rawId: 'x', source: 'local', available: true }
+  const queue = [track, { ...track, rawId: 'changed' }, { ...track }, { ...track, source: 'spotify' }]
+  const context = { queue, permutation: [2, 0, 1, 3], order: 'shuffle' }
+  const page = await nativeHistory({ entries: [{ context, index: 2 }] }, catalog.store)
+  const [played] = page.entries
+  assert.deepEqual(played.context.permutation, [2, 0, 1, 3])
+  assert.deepEqual(played.context.queue[played.index].catalogRef, { kind: 'asset', id })
+  assert.deepEqual(
+    queue.map((song) => song.rawId),
+    [id, 'changed', id, 'x'],
+  )
+  assert.equal(queue[1].available, false)
   assert.deepEqual(
     lists.map((list) => list.entries),
     [['x', 'y', 'x']],
@@ -423,7 +461,7 @@ test('playlist recovery keeps provider identities through a native rename and an
   await store.ingestScan({ ...snapshot, providerSourceId: folder.id, observedAt: T2, files })
   const ids = ['nd-one', 'missing']
   const expected = [['nd-one', assetIds[0]]]
-  assert.deepEqual(await store.playlistAssets({ ids }), expected)
+  assert.deepEqual(await store.legacyAssets({ ids }), expected)
   await store.ingestScan({ ...snapshot, rootAvailable: false, files: [], observedAt: T2 + 1 })
-  assert.deepEqual(await store.playlistAssets({ ids }), expected)
+  assert.deepEqual(await store.legacyAssets({ ids }), expected)
 })

@@ -1,3 +1,4 @@
+import { NAVIDROME_SOURCE } from './catalog-ingest.js'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { JOB_METHODS, JOB_MIGRATION, JobQueue } from './job-queue.js'
@@ -85,7 +86,7 @@ export const STORE_METHODS = Object.freeze([
   ...CATALOG_METHODS,
   'playbackSnapshot',
   'legacyPlaylists',
-  'playlistAssets',
+  'legacyAssets',
   'fileHashes',
   'storeFileHashes',
   'songSources',
@@ -1368,7 +1369,7 @@ export class CatalogStore {
   // Read only the previous desktop account's lists. Never send paths or
   // credentials to the renderer or expose this method on CatalogService.
   // Playback links require a current location. Playlist membership survives a move or offline drive.
-  playlistAssets({ ids }) {
+  legacyAssets({ ids }) {
     const assets = []
     for (const id of new Set(ids)) {
       if (typeof id !== 'string' || !id) continue
@@ -1378,9 +1379,45 @@ export class CatalogStore {
     return assets
   }
 
-  legacyPlaylists({ file, username }) {
+  // 0.7 predates the catalog. Only attach an old ID to the same unchanged file,
+  // never by title, basename or playlist position. Keep stronger existing links.
+  recoverLegacyLinks(source, roots, combinedRoot) {
+    const folders = new Map(roots)
+    const allowed = new Set(folders.values())
+    const rows = source.prepare(`SELECT m.id,m.path,m.size,m.updated_at,l.path AS root
+      FROM media_file m JOIN library l ON l.id=m.library_id WHERE m.missing=0`)
+    this.transaction(() => {
+      const provider = this.findSource(NAVIDROME_SOURCE_ID) ?? this.registerSource(NAVIDROME_SOURCE)
+      const now = Date.now()
+      for (const row of rows.iterate()) {
+        if (!isCatalogId(row.id) || this.findLink(provider.id, 'track', row.id)) continue
+        let sourceId = folders.get(row.root)
+        let relative = row.path
+        if (row.root === combinedRoot) {
+          const slash = relative.indexOf('/')
+          if (slash < 1) continue
+          sourceId = relative.slice(0, slash)
+          relative = relative.slice(slash + 1)
+        }
+        if (!allowed.has(sourceId)) continue
+        const match = this.get(
+          `SELECT l.asset_id,h.modified_ms FROM locations l JOIN file_hashes h
+           ON l.source_id=h.source_id AND l.path=h.path AND l.asset_id='asset:'||h.content_hash||':'||h.payload_size
+           WHERE l.source_id=? AND l.path=? AND l.availability='available' AND h.file_size=?`,
+          sourceId,
+          relative,
+          row.size,
+        )
+        if (!match || Math.floor(match.modified_ms) !== Date.parse(row.updated_at)) continue
+        this.putLink(provider, 'track', row.id, { kind: 'asset', id: match.asset_id }, now)
+      }
+    })
+  }
+
+  legacyPlaylists({ file, username, roots, combinedRoot }) {
     const source = new DatabaseSync(file, { readOnly: true })
     try {
+      if (roots?.length) this.recoverLegacyLinks(source, roots, combinedRoot)
       const lists = new Map()
       for (const row of source
         .prepare(

@@ -141,6 +141,29 @@ export async function playbackSnapshot({ albums, locations }, folders, catalog, 
   return { albums: records, files, roots: [...roots.values()] }
 }
 
+// Translate only the returned history page. The saved queue remains usable by either engine.
+export async function nativeHistory(page, store) {
+  const contexts = new Set(page.entries.map((entry) => entry.context))
+  const legacy = []
+  for (const context of contexts)
+    for (const track of context.queue) {
+      if (track.source !== 'local' || (track.catalogRef && track.catalogRef.kind !== 'navidrome')) continue
+      if (track.rawId.startsWith('asset:')) track.catalogRef = { kind: 'asset', id: track.rawId }
+      else legacy.push(track)
+    }
+  if (!legacy.length) return page
+  const assets = new Map(await store.legacyAssets({ ids: [...new Set(legacy.map((track) => track.rawId))] }))
+  for (const track of legacy) {
+    const id = assets.get(track.rawId)
+    if (!id) track.available = false
+    else {
+      track.rawId = id
+      track.catalogRef = { kind: 'asset', id }
+    }
+  }
+  return page
+}
+
 // Import only complete lists. An unresolved song must never shift the remaining positions.
 // Keep the provider ID for subsequent imports, including repeated occurrences of one asset.
 export async function collectPlaylists(store, connection, previous = [], read = fetch) {
@@ -165,7 +188,7 @@ export async function collectPlaylists(store, connection, previous = [], read = 
     if (!playlist) throw new Error('Could not read playlist.')
     imported.push({ ...playlist, id: item.id, entries: playlist.entry?.map((song) => song.id) ?? [] })
   }
-  const assets = await store.playlistAssets({ ids: imported.flatMap((list) => list.entries) })
+  const assets = await store.legacyAssets({ ids: imported.flatMap((list) => list.entries) })
   return mergePlaylists(assets, imported, previous)
 }
 

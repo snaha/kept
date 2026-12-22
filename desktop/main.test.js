@@ -662,7 +662,7 @@ test('shared artwork retains uploaded covers, deduplicates server IDs and reject
 
 test('playlist imports preserve duplicates and the last complete copy across refreshes', async () => {
   const store = {
-    playlistAssets: async () => [
+    legacyAssets: async () => [
       ['a', 'one'],
       ['b', 'two'],
     ],
