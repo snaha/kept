@@ -14,7 +14,7 @@ For a lightweight Raspberry Pi experiment, the [standalone Rust prototype](engin
 2. Choose **Open my library**. Covers appear as the scan progresses, so you can start listening while Kept indexes the rest. Choose **Explore first** if you want to look around before adding music.
 3. Open a cover to see its tracks. Play the whole album, start at a particular song, or use **+ Queue** to line up a track for later.
 
-Kept starts and stops [Navidrome](https://www.navidrome.org/) for you. Your local library works without a streaming account. Change the folders Kept scans in **Settings → Library**.
+Kept plays local music with its built-in Rust engine. The optional [compatibility edition](desktop/README.md#desktop-engines) also includes Navidrome. Your local library works without a streaming account. Change the folders Kept scans in **Settings → Library**.
 
 ## Find something to play
 
@@ -129,7 +129,7 @@ See [publishing previews](desktop/README.md#share-a-preview-with-github-actions)
 
 **Playback skips on a Raspberry Pi.** Compare playback during a library import and after it finishes. The [Raspberry Pi playback guide](desktop/README.md#playback-on-raspberry-pi) explains how to check PipeWire errors and scheduling.
 
-**Navidrome stopped.** Quit every copy of Kept, including any still running in the Mac Dock, then reopen the app. If the problem persists, try a fresh profile and keep your existing data for troubleshooting.
+**Music engine stopped.** Quit every copy of Kept, including any still running in the Mac Dock, then reopen the app. If the problem persists, try a fresh profile and keep your existing data for troubleshooting.
 
 **The visualizer stays black.** Check WebGL 2 support and update your graphics drivers.
 
@@ -148,6 +148,6 @@ Older versions used a folder named `Music`. Kept migrates its own data on startu
 
 ## Building from source
 
-Kept uses Electron, Svelte and Navidrome. See the [desktop setup](desktop/README.md) for native dependencies and packaging, or the [frontend setup](frontend/README.md) for running the browser UI against an existing server.
+Kept uses Electron, Svelte and Rust. See the [desktop setup](desktop/README.md) for native dependencies and packaging, or the [frontend setup](frontend/README.md) for running the browser UI against an existing server.
 
 Run `pnpm --dir desktop validate` for the full automated build gate. The [testing guide](docs/testing.md) covers prerequisites, the synthetic library and manual device checks. Use synthetic data in contributions and keep real music, library metadata and credentials out of Git.

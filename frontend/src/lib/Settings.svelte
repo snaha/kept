@@ -4,6 +4,7 @@
   import { isElementVisible } from './dom'
   import Button from './ui/button.svelte'
   import ProfileSettings from './ProfileSettings.svelte'
+  import LocalPlaylists from './local-playlists.svelte'
   import EngineSwitch from './engine-switch.svelte'
   import LibraryFolders from './library-folders.svelte'
   import { MediaQuery } from 'svelte/reactivity'
@@ -253,6 +254,7 @@
       >
         {#if activeTab === 'library'}
           {#if desktop.status?.engine}<EngineSwitch />{/if}
+          {#if desktop.status?.phase === 'ready' && window.desktop?.localPlaylists}<LocalPlaylists />{/if}
           {#if window.desktop}<LibraryFolders advanced={catalogOffered ? albumChoice : undefined} />{/if}
           {#if manageOffered || (catalogOffered && !desktop.status)}
             <SettingGroup title="Songs & albums">

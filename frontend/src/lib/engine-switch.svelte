@@ -4,6 +4,7 @@
   import SettingGroup from './setting-group.svelte'
   import SettingRow from './setting-row.svelte'
 
+  const selectable = $derived(desktop.status?.canSwitchEngine)
   const rust = $derived(desktop.status?.engine === 'rust')
   const needsFolder = $derived(!rust && !desktop.status?.musicFolders.length)
   let pending = $state(false)
@@ -25,18 +26,22 @@
 
 <SettingGroup title="Music engine">
   <SettingRow
-    label={rust ? 'Rust (preview)' : 'Navidrome'}
+    label={rust ? 'Kept Native (Rust)' : 'Navidrome'}
     state={error || (pending ? (rust ? 'Restarting Kept…' : 'Preparing your library and artwork…') : '')}
     stateRole={error ? 'alert' : 'status'}
-    help={needsFolder
-      ? 'Add a music folder to try Rust.'
-      : 'Switching stops playback and restarts Kept. Both engines read the same folders and keep separate queues.'}
-    details="Rust scans your folders and plays on this Mac. Use Share to listen on a phone or control this Mac. Scan for changes while music plays. Plugins work with either engine. Switch to Navidrome to refresh imported playlists."
+    help={!selectable
+      ? 'Native playback and gapless local queues.'
+      : needsFolder
+        ? 'Add a music folder to try Rust.'
+        : 'Switching stops playback and restarts Kept. Both engines read the same folders and keep separate queues.'}
+    details="Use Share to listen on a phone or control this computer. Scan for changes while music plays."
   >
     {#snippet control()}
-      <Button size="sm" disabled={pending || needsFolder} onclick={() => switchEngine()}>
-        Restart with {rust ? 'Navidrome' : 'Rust'}
-      </Button>
+      {#if selectable}
+        <Button size="sm" disabled={pending || needsFolder} onclick={() => switchEngine()}>
+          Restart with {rust ? 'Navidrome' : 'Rust'}
+        </Button>
+      {/if}
     {/snippet}
   </SettingRow>
   {#if rust && window.desktop?.resetPhoneAccess}

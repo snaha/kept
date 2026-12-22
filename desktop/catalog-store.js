@@ -1,3 +1,5 @@
+import { NAVIDROME_SOURCE } from './catalog-ingest.js'
+import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { JOB_METHODS, JOB_MIGRATION, JobQueue } from './job-queue.js'
@@ -11,7 +13,7 @@ import {
   SUGGESTION_MIGRATION,
   SuggestionStore,
 } from './suggestion-store.js'
-import { MAX_PLAYBACK_LINKS } from '../shared/catalog-bridge.js'
+import { MAX_PLAYBACK_LINKS, NAVIDROME_SOURCE_ID } from '../shared/catalog-bridge.js'
 import {
   APPROVING_CLASSES,
   CONSENT_KEYS,
@@ -84,6 +86,8 @@ export const CATALOG_METHODS = Object.freeze([
 export const STORE_METHODS = Object.freeze([
   ...CATALOG_METHODS,
   'playbackSnapshot',
+  'legacyPlaylists',
+  'legacyAssets',
   'fileHashes',
   'storeFileHashes',
   'songSources',
@@ -1363,6 +1367,89 @@ export class CatalogStore {
 
   // The read model. Rows are written by flush() in the transaction that changed them.
   // Private to the desktop parent. No disk paths cross the renderer bridge.
+  // Read only the previous desktop account's lists. Never send paths or
+  // credentials to the renderer or expose this method on CatalogService.
+  // Playback links require a current location. Playlist membership survives a move or offline drive.
+  legacyAssets({ ids }) {
+    const assets = []
+    for (const id of new Set(ids)) {
+      if (typeof id !== 'string' || !id) continue
+      const subject = this.findLink(NAVIDROME_SOURCE_ID, 'track', id)?.subject
+      if (subject?.kind === 'asset') assets.push([id, subject.id])
+    }
+    return assets
+  }
+
+  // 0.7 predates the catalog. Only attach an old ID to the same unchanged file,
+  // never by title, basename or playlist position. Keep stronger existing links.
+  recoverLegacyLinks(source, roots) {
+    const folders = new Map(roots)
+    const allowed = new Set(folders.values())
+    const rows = source.prepare(`SELECT m.id,m.path,m.size,m.updated_at,l.path AS root
+      FROM media_file m JOIN library l ON l.id=m.library_id WHERE m.missing=0`)
+    return this.transaction(() => {
+      let pending = false
+      const provider = this.findSource(NAVIDROME_SOURCE_ID) ?? this.registerSource(NAVIDROME_SOURCE)
+      const now = Date.now()
+      for (const row of rows.iterate()) {
+        if (!isCatalogId(row.id) || this.findLink(provider.id, 'track', row.id)) continue
+        let sourceId = folders.get(row.root)
+        let relative = row.path
+        // The profile can move from Music to Kept. Only trust a configured folder key below the old root.
+        if (!sourceId && path.basename(row.root) === 'music-folders') {
+          const slash = relative.indexOf('/')
+          if (slash < 1) continue
+          sourceId = relative.slice(0, slash)
+          relative = relative.slice(slash + 1)
+        }
+        if (!allowed.has(sourceId)) continue
+        const match = this.get(
+          `SELECT l.asset_id,h.modified_ms FROM locations l JOIN file_hashes h
+           ON l.source_id=h.source_id AND l.path=h.path AND l.asset_id='asset:'||h.content_hash||':'||h.payload_size
+           WHERE l.source_id=? AND l.path=? AND l.availability='available' AND h.file_size=?`,
+          sourceId,
+          relative,
+          row.size,
+        )
+        if (!match) {
+          pending = true
+          continue
+        }
+        if (Math.floor(match.modified_ms) !== Date.parse(row.updated_at)) continue
+        this.putLink(provider, 'track', row.id, { kind: 'asset', id: match.asset_id }, now)
+      }
+      return pending
+    })
+  }
+
+  legacyPlaylists({ file, username, roots, historyOnly }) {
+    const source = new DatabaseSync(file, { readOnly: true })
+    try {
+      const pending = roots?.length ? this.recoverLegacyLinks(source, roots) : true
+      if (historyOnly) return { pending, lists: [] }
+      const lists = new Map()
+      for (const row of source
+        .prepare(
+          `SELECT p.id,p.name,p.song_count,p.updated_at,t.media_file_id FROM playlist p
+        JOIN user u ON u.id=p.owner_id LEFT JOIN playlist_tracks t ON t.playlist_id=p.id
+        WHERE u.user_name=? ORDER BY p.id,t.id`,
+        )
+        .iterate(username)) {
+        if (!lists.has(row.id))
+          lists.set(row.id, {
+            id: row.id,
+            name: row.name,
+            songCount: row.song_count,
+            changed: row.updated_at,
+            entries: [],
+          })
+        if (row.media_file_id) lists.get(row.id).entries.push(row.media_file_id)
+      }
+      return { lists: [...lists.values()], pending }
+    } finally {
+      source.close()
+    }
+  }
   playbackSnapshot() {
     const albums = this.all(
       'SELECT body FROM album_projection WHERE playable>0 ORDER BY sort_artist,sort_title,album_id',

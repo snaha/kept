@@ -48,7 +48,7 @@ export function musicServerCommand(binary, platform = process.platform, priority
 }
 
 export function startMusicServer(binary, options) {
-  const [command, args] = musicServerCommand(binary)
+  const [command, args] = options.env?.KEPT_CATALOG_STDIN === '1' ? [binary, []] : musicServerCommand(binary)
   return spawn(command, args, options)
 }
 

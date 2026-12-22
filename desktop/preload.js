@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('desktop', {
   showData: () => desktopCall('show-data'),
   changeFolder: (mode, folder) => desktopCall('change-folder', mode, folder),
   resetPhoneAccess: rustEngine ? () => desktopCall('reset-phone-access') : undefined,
+  localPlaylists: rustEngine ? (request) => desktopCall('local-playlists', request) : undefined,
   scanNative: rustEngine ? () => desktopCall('scan-native') : undefined,
   restart: () => desktopCall('restart'),
   rustEngine,

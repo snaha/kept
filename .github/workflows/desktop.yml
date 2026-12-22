@@ -12,6 +12,11 @@ on:
         type: choice
         options: [mac, linux, both]
         default: mac
+      edition:
+        description: Engines to include in a private preview artifact
+        type: choice
+        options: [native, compat]
+        default: native
       publish:
         description: Publish a preview download page
         type: boolean
@@ -31,6 +36,7 @@ permissions:
   contents: read
 env:
   # on a pull request github.sha is the temporary merge commit; name builds after the branch commit instead
+  KEPT_EDITION: ${{ inputs.edition || 'native' }}
   MUSIC_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
 jobs:
   prepare:
@@ -64,7 +70,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
         working-directory: tagsmith
       - run: pnpm --dir frontend exec playwright install --with-deps chromium
-      - run: pnpm --dir desktop validate
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config ffmpeg
+      - run: cargo test --manifest-path engine/Cargo.toml --locked --features desktop
+      - run: KEPT_TEST_COMPAT=1 pnpm --dir desktop validate
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -119,7 +127,7 @@ jobs:
           JS
       - uses: actions/upload-artifact@v4
         with:
-          name: Kept-mac-arm64-${{ steps.package.outputs.notarized == 'true' && 'notarized' || 'not-notarized' }}-${{ env.MUSIC_COMMIT }}
+          name: Kept-mac-arm64-${{ env.KEPT_EDITION }}-${{ steps.package.outputs.notarized == 'true' && 'notarized' || 'not-notarized' }}-${{ env.MUSIC_COMMIT }}
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 0 }}
           if-no-files-found: error
           path: |
@@ -151,16 +159,26 @@ jobs:
       - run: pnpm install --frozen-lockfile
         working-directory: tagsmith
       # pnpm ffmpeg builds the bundled decoder (nasm for its x86 assembly); pnpm models exports the sound model with PyTorch.
-      - if: matrix.arch == 'x64'
-        run: sudo apt-get update && sudo apt-get install -y nasm
+      - run: sudo apt-get update && sudo apt-get install -y nasm libasound2-dev pkg-config
       - uses: actions/setup-python@v5
         with: { python-version: '3.13' }
       # The required checks job ran the complete validation for this checkout.
       - run: pnpm dist:package
         working-directory: desktop
+      - name: Check packaged player against Ubuntu 22.04 glibc
+        shell: bash
+        run: |
+          set -euo pipefail
+          players=(desktop/release/linux*-unpacked/resources/kept-engine)
+          test -x "${players[0]}"
+          for player in "${players[@]}"; do
+            highest=$(objdump -T "$player" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
+            echo "$player requires $highest"
+            printf '%s\n' "$highest" GLIBC_2.35 | sort -VC
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: Kept-linux-${{ matrix.arch }}-${{ env.MUSIC_COMMIT }}
+          name: Kept-linux-${{ matrix.arch }}-${{ env.KEPT_EDITION }}-${{ env.MUSIC_COMMIT }}
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 0 }}
           if-no-files-found: error
           path: |

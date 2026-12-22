@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { audioFileVersion, hashAudioPayload } from './audio-payload.js'
@@ -14,6 +14,19 @@ const HASH_BATCH = 32
 export function albumCover(album) {
   const link = album.links.find((link) => link.sourceId === NAVIDROME_SOURCE_ID)
   return album.cover ?? (album.artless || !link ? undefined : 'al-' + link.externalId)
+}
+
+// Existing linked albums keep their server identity. Recover a missing
+// picture only when matching recordings agree and no custom art was set.
+export function recoverArtwork(albums, scannedArt, previous) {
+  const recovered = { ...previous }
+  for (const album of albums) {
+    const key = albumCover(album)
+    if (!key || isUploadedCover(key) || recovered[key]) continue
+    const pictures = new Set(album.tracks.map((track) => scannedArt.get(track.assetId)).filter(Boolean))
+    if (pictures.size === 1) recovered[key] = pictures.values().next().value
+  }
+  return recovered
 }
 
 // The server owns its artwork IDs. Freeze the actual bytes before stopping it.
@@ -128,15 +141,33 @@ export async function playbackSnapshot({ albums, locations }, folders, catalog, 
   return { albums: records, files, roots: [...roots.values()] }
 }
 
+// Translate only the returned history page. The saved queue remains usable by either engine.
+export async function nativeHistory(page, store) {
+  const contexts = new Set(page.entries.map((entry) => entry.context))
+  const legacy = []
+  for (const context of contexts)
+    for (const track of context.queue) {
+      if (track.source !== 'local' || (track.catalogRef && track.catalogRef.kind !== 'navidrome')) continue
+      if (track.rawId.startsWith('asset:')) track.catalogRef = { kind: 'asset', id: track.rawId }
+      else legacy.push(track)
+    }
+  if (!legacy.length) return page
+  const assets = new Map(await store.legacyAssets({ ids: [...new Set(legacy.map((track) => track.rawId))] }))
+  for (const track of legacy) {
+    const id = assets.get(track.rawId)
+    if (!id) track.available = false
+    else {
+      track.rawId = id
+      track.catalogRef = { kind: 'asset', id }
+    }
+  }
+  return page
+}
+
 // Import only complete lists. An unresolved song must never shift the remaining positions.
 // Keep the provider ID for subsequent imports, including repeated occurrences of one asset.
-export async function collectPlaylists(albums, connection, previous = [], read = fetch) {
-  const assets = new Map()
-  for (const album of albums)
-    for (const track of album.tracks)
-      for (const link of track.links ?? [])
-        if (link.sourceId === NAVIDROME_SOURCE_ID) assets.set(link.externalId, track.assetId)
-  const lists = new Map(previous.map((list) => [list.id, list]))
+export async function collectPlaylists(store, connection, previous = [], read = fetch) {
+  const imported = []
   async function get(method, params = {}) {
     const s = randomBytes(8).toString('hex')
     const t = createHash('md5')
@@ -154,10 +185,52 @@ export async function collectPlaylists(albums, connection, previous = [], read =
   }
   for (const item of (await get('getPlaylists')).playlists?.playlist ?? []) {
     const { playlist } = await get('getPlaylist', { id: item.id })
-    const ids = playlist?.entry?.map((song) => assets.get(song.id))
-    if (!ids?.length || ids.some((id) => !id) || ids.length !== playlist.songCount) continue
-    const id = 'playlist:' + item.id
+    if (!playlist) throw new Error('Could not read playlist.')
+    imported.push({ ...playlist, id: item.id, entries: playlist.entry?.map((song) => song.id) ?? [] })
+  }
+  const assets = await store.legacyAssets({ ids: imported.flatMap((list) => list.entries) })
+  return mergePlaylists(assets, imported, previous)
+}
+
+export function mergePlaylists(entries, imported, previous) {
+  const assets = new Map(entries)
+  const lists = new Map(previous.map((list) => [list.id, list]))
+  let incomplete = false
+  for (const playlist of imported) {
+    if (!playlist.songCount && !playlist.entries.length) continue
+    const ids = playlist.entries.map((song) => assets.get(song))
+    if (!ids.length || ids.some((id) => !id) || ids.length !== playlist.songCount) {
+      incomplete = true
+      continue
+    }
+    const id = 'playlist:' + playlist.id
     lists.set(id, { id, name: playlist.name, ids, changed: playlist.changed })
   }
-  return [...lists.values()]
+  return { lists: [...lists.values()], incomplete }
+}
+
+// Only Kept-owned lists are editable. A later server import cannot replace these.
+const MAX_PLAYLIST_TRACKS = 50000
+const MAX_PLAYLIST_NAME = 120
+export function changePlaylists(lists, request, assets) {
+  const { action, name, ids, id, revision } = request
+  const current = lists.find((list) => list.id === id)
+  if (action !== 'create' && (!current || current.revision !== revision))
+    throw new Error('This playlist changed. Reopen Settings and try again.')
+  if (action === 'delete') return lists.filter((list) => list !== current)
+  if (!['create', 'rename', 'replace'].includes(action)) throw new Error('Unknown playlist action.')
+  if (typeof name !== 'string' || !name.trim() || name.length > MAX_PLAYLIST_NAME)
+    throw new Error('Enter a playlist name.')
+  if (
+    action !== 'rename' &&
+    (!Array.isArray(ids) || !ids.length || ids.length > MAX_PLAYLIST_TRACKS || !ids.every((asset) => assets.has(asset)))
+  )
+    throw new Error('Use a queue of up to 50,000 available local songs.')
+  const list = {
+    id: action === 'create' ? 'kept-list:' + randomUUID() : id,
+    name: name.trim(),
+    ids: action === 'rename' ? current.ids : ids,
+    revision: randomUUID(),
+  }
+  return action === 'create' ? [...lists, list] : lists.map((item) => (item === current ? list : item))
 }

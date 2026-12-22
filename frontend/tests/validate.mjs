@@ -158,8 +158,21 @@ try {
   await pnpm('frontend', 'test:unit', 'components')
   await pnpm('desktop', 'test', 'desktop-and-helpers')
   await pnpm('frontend', 'audit:test', 'fixture-contract')
-  await pnpm('desktop', 'navidrome')
-  await pnpm('desktop', 'test:integration', 'real-navidrome')
+  await pnpm('desktop', 'build:engine', 'build-engine')
+  await stage(
+    'real-native',
+    () =>
+      launch(
+        process.execPath,
+        ['--test', 'frontend/tests/engine/standalone.mjs', 'frontend/tests/engine/desktop.mjs'],
+        'real-native',
+        { env: { ...env, KEPT_ENGINE: path.join(ROOT, 'desktop/bin/kept-engine'), KEPT_TEST_DESKTOP: '1' } },
+      ).completion,
+  )
+  if (env.KEPT_EDITION === 'compat' || env.KEPT_TEST_COMPAT === '1') {
+    await pnpm('desktop', 'navidrome')
+    await pnpm('desktop', 'test:integration', 'real-navidrome')
+  }
   await pnpm('desktop', 'build:preload', 'build-preload')
   await pnpm('desktop', 'build:frontend', 'build-frontend')
   await stage('application-journey', async () => {

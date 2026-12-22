@@ -1,6 +1,6 @@
 mod artwork;
 mod catalog;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", feature = "desktop"))]
 mod desktop;
 mod player;
 mod store;
@@ -43,7 +43,7 @@ struct Snapshot {
 }
 struct Engine {
     shared: bool,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", feature = "desktop"))]
     mixed: bool,
     roots: Vec<PathBuf>,
     database: PathBuf,
@@ -141,7 +141,7 @@ async fn rest(
         return reply(json!({"error":{"code":40,"message":"Invalid credentials"}}));
     };
     let method = method.trim_end_matches(".view");
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", feature = "desktop"))]
     if method == "ping" && engine.mixed {
         return reply(
             json!({"keptNative":false,"keptMixed":role == Access::Host,"keptShared":true}),
@@ -149,7 +149,7 @@ async fn rest(
     }
     if method == "startScan" {
         if engine.shared || role != Access::Host {
-            return failed("Refresh the shared library in Kept on the Mac");
+            return failed("Refresh the shared library on the computer running Kept");
         }
         engine.scan()
     }
@@ -315,7 +315,7 @@ async fn rest(
             if tokio::fs::canonicalize(path).await.as_ref().ok() != Some(path) {
                 return StatusCode::NOT_FOUND.into_response();
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", feature = "desktop"))]
             if let Some(expected) = catalog.versions.get(id)
                 && !tokio::fs::metadata(path)
                     .await
@@ -359,7 +359,7 @@ async fn transport(
     ) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", feature = "desktop"))]
     if (engine.mixed && sharing.is_some())
         || (!engine.mixed && matches!(cmd["name"].as_str(), Some("run" | "follow" | "resume")))
     {
@@ -376,6 +376,15 @@ async fn transport(
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> store::Result<()> {
+    #[cfg(feature = "desktop")]
+    if env::var_os("KEPT_LITE_PIPE").is_some() && env::var_os("KEPT_CATALOG_STDIN").is_none() {
+        std::thread::Builder::new()
+            .name("kept-parent".into())
+            .spawn(|| {
+                let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+                std::process::exit(0);
+            })?;
+    }
     let desktop = env::var_os("KEPT_DESKTOP_FOLDERS");
     let (roots, namespace) = if let Some(value) = &desktop {
         let mut roots =
@@ -398,7 +407,7 @@ async fn main() -> store::Result<()> {
     {
         return Err("Expected a music folder".into());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", feature = "desktop"))]
     if desktop.is_some() && env::var_os("KEPT_INVENTORY").is_some() {
         return desktop::inventory(&roots, &namespace);
     }
@@ -406,9 +415,9 @@ async fn main() -> store::Result<()> {
     if password.is_empty() {
         return Err("Set a nonempty password".into());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", feature = "desktop"))]
     let shared = desktop.is_some() && env::var_os("KEPT_CATALOG_STDIN").is_some();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", feature = "desktop")))]
     let shared = false;
     let database = store::database(if shared {
         std::path::Path::new("kept-desktop-v1")
@@ -416,7 +425,7 @@ async fn main() -> store::Result<()> {
         &namespace
     })?;
     let snapshot = Snapshot::default();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", feature = "desktop"))]
     let snapshot = if shared {
         Snapshot {
             catalog: {
@@ -431,11 +440,11 @@ async fn main() -> store::Result<()> {
         snapshot
     };
     let (library, receiver) = tokio::sync::watch::channel(snapshot.catalog.clone());
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", feature = "desktop"))]
     let mixed = shared && env::var("KEPT_AUDIO").as_deref() == Ok("mixed");
     let player = match env::var("KEPT_AUDIO").as_deref() {
         // The desktop owns the mixed queue. Never restore or overwrite the standalone queue.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", feature = "desktop"))]
         Ok("mixed") if mixed => Some(player::Player::spawn(
             std::path::Path::new(":memory:"),
             false,
@@ -447,7 +456,7 @@ async fn main() -> store::Result<()> {
         _ => return Err("Expected native, test-clock or browser".into()),
     };
     let engine = Arc::new(Engine {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", feature = "desktop"))]
         mixed,
         player,
         library,
@@ -458,7 +467,7 @@ async fn main() -> store::Result<()> {
         snapshot: Mutex::new(snapshot),
         artwork: tokio::sync::Semaphore::new(1),
     });
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", feature = "desktop"))]
     if shared {
         desktop::watch(Arc::downgrade(&engine))?;
     }

@@ -98,6 +98,10 @@ const KEPT_ENTRIES = new Set([
   'music.sqlite',
   'library.sqlite',
   'features.sqlite',
+  'covers',
+  'folder-groups.json',
+  'adapters',
+  'rust',
   'navidrome',
   'spotify',
   'music-folders',
@@ -149,6 +153,7 @@ const isLink = (file) => {
 }
 const isKeptProfile = (directory) =>
   existsSync(path.join(directory, '.music-profile.lock')) ||
+  existsSync(path.join(directory, 'rust', 'credentials.json')) ||
   existsSync(path.join(directory, 'navidrome', 'credentials.json'))
 const previewProfiles = (root) => {
   try {

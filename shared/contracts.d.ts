@@ -22,6 +22,8 @@ export type DesktopStatus = {
     lanShare: boolean
     playlists: boolean
   }
+  nativeIndexing?: number
+  canSwitchEngine?: boolean
   engine?: 'rust' | 'navidrome'
   phase: 'setup' | 'starting' | 'ready' | 'error'
   error: string

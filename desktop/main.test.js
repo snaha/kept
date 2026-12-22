@@ -1,4 +1,10 @@
-import { collectArtwork, collectPlaylists, playbackSnapshot } from './shared-library.js'
+import {
+  changePlaylists,
+  collectArtwork,
+  collectPlaylists,
+  playbackSnapshot,
+  recoverArtwork,
+} from './shared-library.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mainHarness, until } from './tests/main-harness.mjs'
@@ -559,6 +565,17 @@ test('Rust starts only the native server with connected folders and protects the
   assert.equal(child.options.env.KEPT_AUDIO, 'native')
   assert.equal(value.capabilities.sharedCatalog, true)
   assert.equal(child.snapshot.files[0].asset, 'asset:one')
+  const ids = ['asset:one', 'asset:one']
+  const request = { action: 'create', name: 'Local test', ids }
+  const created = await state.invoke('local-playlists', request)
+  assert.equal(created.error, undefined)
+  assert.deepEqual(child.snapshot.playlists[0].ids, ids)
+  const fileName = path.join(state.profile.directory, 'rust', 'local-playlists.json')
+  assert.deepEqual(JSON.parse(readFileSync(fileName, 'utf8')), child.snapshot.playlists)
+  state.writeError = new Error('Storage unavailable')
+  assert.match((await state.invoke('local-playlists', request)).error, /Storage unavailable/)
+  state.writeError = undefined
+  assert.deepEqual((await state.invoke('local-playlists')).value.lists, created.value.lists)
   assert.equal(child.snapshot.albums[0].tracks[0].title, 'Corrected')
   assert.equal(state.handlers.has('catalog:edit-songs'), true)
   assert.equal(state.handlers.has('catalog:catalog-albums'), true)
@@ -644,8 +661,12 @@ test('shared artwork retains uploaded covers, deduplicates server IDs and reject
 })
 
 test('playlist imports preserve duplicates and the last complete copy across refreshes', async () => {
-  const track = (assetId, externalId) => ({ assetId, links: [{ sourceId: 'navidrome', externalId }] })
-  const albums = [{ tracks: [track('one', 'a'), track('two', 'b')] }]
+  const store = {
+    legacyAssets: async () => [
+      ['a', 'one'],
+      ['b', 'two'],
+    ],
+  }
   const connection = { username: 'test', password: 'test', url: 'http://127.0.0.1' }
   let entry = [{ id: 'a' }, { id: 'b' }, { id: 'a' }]
   const read = async (url) =>
@@ -656,14 +677,15 @@ test('playlist imports preserve duplicates and the last complete copy across ref
         playlist: { name: 'Mix', songCount: entry.length, entry },
       },
     })
-  const original = await collectPlaylists(albums, connection, [], read)
+  const { lists: original, incomplete } = await collectPlaylists(store, connection, [], read)
+  assert.equal(incomplete, false)
   assert.deepEqual(
     original.map((list) => list.ids),
     [['one', 'two', 'one']],
   )
-  assert.deepEqual(await collectPlaylists(albums, connection, original, read), original)
+  assert.deepEqual(await collectPlaylists(store, connection, original, read), { lists: original, incomplete: false })
   entry = [{ id: 'unknown' }]
-  assert.deepEqual(await collectPlaylists(albums, connection, original, read), original)
+  assert.deepEqual(await collectPlaylists(store, connection, original, read), { lists: original, incomplete: true })
 })
 
 test('Rust with Spotify starts one shared player and keeps its phone backend private', async (t) => {
@@ -692,4 +714,68 @@ test('Rust with Spotify starts one shared player and keeps its phone backend pri
   assert.deepEqual(page.value.collections, [])
   const response = await fetch(`http://127.0.0.1:${value.share.webPort}/player`, { method: 'POST' })
   assert.equal(response.status, HTTP_BAD_REQUEST)
+})
+
+for (const platform of ['darwin', 'linux']) {
+  for (const compatibility of [false, true]) {
+    test(`${platform} starts native first with compatibility=${compatibility}`, async (t) => {
+      const { state, dispose } = await mainHarness({ platform, native: true, compatibility })
+      t.after(dispose)
+      state.finishMigration()
+      state.snapshot = { albums: [], locations: [] }
+      const { value, error } = await state.invoke('start', { source: 'empty' })
+      assert.equal(error, undefined)
+      assert.equal(value.engine, 'rust')
+      assert.equal(value.canSwitchEngine, compatibility)
+      assert.equal(state.children.length, 1)
+      assert.equal(path.basename(state.children[0].file), 'kept-engine')
+      if (!compatibility) assert.match((await state.invoke('switch-engine', 'navidrome')).error, /only one/)
+    })
+  }
+}
+
+test('local playlists preserve repeats and reject stale edits or missing tracks', () => {
+  const assets = new Set(['a', 'b'])
+  const ids = ['a', 'b', 'a']
+  const first = changePlaylists([], { action: 'create', name: 'Test list', ids }, assets)
+  const original = first[0]
+  assert.deepEqual(original.ids, ids)
+  const renamed = changePlaylists(first, { ...original, action: 'rename', name: 'Renamed' }, new Set())
+  assert.equal(renamed[0].name, 'Renamed')
+  assert.deepEqual(renamed[0].ids, ids)
+  assert.throws(() => changePlaylists(renamed, { ...original, action: 'delete' }, assets), /changed/)
+  const replace = { ...renamed[0], action: 'replace', ids: ['b'] }
+  assert.throws(() => changePlaylists(renamed, replace, new Set()), /available local/)
+  const updated = changePlaylists(renamed, replace, assets)
+  assert.deepEqual(updated[0].ids, ['b'])
+  assert.deepEqual(changePlaylists(updated, { ...updated[0], action: 'delete' }, assets), [])
+})
+
+test('cover recovery leaves custom, ambiguous and previously imported artwork alone', () => {
+  const album = {
+    links: [{ sourceId: 'navidrome', externalId: 'first' }],
+    tracks: [{ assetId: 'a' }, { assetId: 'b' }],
+  }
+  const pictures = new Map([
+    ['a', 'one'],
+    ['b', 'two'],
+  ])
+  assert.deepEqual(recoverArtwork([album], pictures, {}), {})
+  pictures.delete('b')
+  const uploaded = 'kept:' + 'a'.repeat(64)
+  assert.deepEqual(recoverArtwork([{ ...album, cover: uploaded }], pictures, {}), {})
+  assert.deepEqual(recoverArtwork([{ ...album, cover: 'mf-track' }], pictures, {}), { 'mf-track': 'one' })
+  const prior = { 'al-first': 'imported' }
+  assert.deepEqual(recoverArtwork([album], pictures, prior), prior)
+})
+
+test('native setup retains a pending import for an older library with no connected folders', async (t) => {
+  const { state, dispose } = await mainHarness({ native: true, compatibility: false, previousServer: true })
+  t.after(dispose)
+  state.finishMigration()
+  state.snapshot = { albums: [], locations: [] }
+  const { value, error } = await state.invoke('start', { source: 'empty' })
+  assert.equal(error, undefined)
+  assert.equal(value.engine, 'rust')
+  assert.equal(state.config.importPending, true)
 })

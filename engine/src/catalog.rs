@@ -19,11 +19,12 @@ pub struct Catalog {
     pub playlists: Vec<Value>,
     pub songs: Vec<Value>,
     pub files: HashMap<String, PathBuf>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", feature = "desktop"))]
     pub versions: HashMap<String, String>,
     pub covers: HashMap<String, PathBuf>,
     pub modified: HashMap<String, SystemTime>,
     pub skipped: usize,
+    pub unsupported: usize,
     pub reused: usize,
 }
 
@@ -117,6 +118,16 @@ impl Catalog {
                     continue;
                 };
                 let path = entry.path();
+                // The desktop inventory is UTF-8 JSON. Keep the rest of a
+                // drive usable if one legacy filename cannot be represented.
+                #[cfg(any(target_os = "macos", feature = "desktop"))]
+                if path.to_str().is_none() {
+                    catalog.skipped += 1;
+                    if kind.is_file() {
+                        catalog.unsupported += 1;
+                    }
+                    continue;
+                }
                 if kind.is_dir() {
                     if !roots.contains(&path) {
                         pending.push(path);
@@ -137,15 +148,22 @@ impl Catalog {
                         | "folder.png"
                 ) {
                     covers.push(path)
-                } else if matches!(
-                    path.extension()
+                } else {
+                    let extension = path
+                        .extension()
                         .and_then(|x| x.to_str())
                         .unwrap_or_default()
-                        .to_ascii_lowercase()
-                        .as_str(),
-                    "mp3" | "flac" | "m4a" | "ogg" | "opus" | "wav"
-                ) {
-                    audio.push(path)
+                        .to_ascii_lowercase();
+                    match extension.as_str() {
+                        "mp3" | "flac" | "m4a" | "m4b" | "aac" | "ogg" | "oga" | "wav" | "aif"
+                        | "aiff" => audio.push(path),
+                        "opus" if cfg!(feature = "opus") => audio.push(path),
+                        "opus" | "wma" | "ape" | "dsf" | "dff" | "wv" | "mpc" => {
+                            catalog.skipped += 1;
+                            catalog.unsupported += 1
+                        }
+                        _ => {}
+                    }
                 }
             }
             covers.sort();
@@ -165,27 +183,30 @@ impl Catalog {
                 let Some(modified) = child(metadata.modified(), &mut catalog.skipped)? else {
                     continue;
                 };
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", feature = "desktop"))]
                 let stamp = crate::desktop::version(&metadata);
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(not(any(target_os = "macos", feature = "desktop")))]
                 let stamp = format!("{}:{modified:?}", metadata.len());
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", feature = "desktop"))]
                 catalog.versions.insert(track_id.clone(), stamp.clone());
                 let (record, mut song) = if let Some(row) = cache.lookup(&track_id, &stamp)? {
                     catalog.reused += 1;
                     row
                 } else {
                     let file = Probe::open(&path)
+                        .and_then(|probe| Ok(probe.guess_file_type()?))
                         .map(|p| p.options(ParseOptions::new().read_cover_art(false)))
                         .and_then(|p| p.read())
                         .ok();
-                    // Some AAC containers play correctly even when Lofty cannot read tags.
+                    // Some containers play correctly even when Lofty cannot read tags.
                     let duration = file
                         .as_ref()
                         .map(|f| f.properties().duration())
-                        .or_else(|| m4a_duration(&path));
+                        .or_else(|| decoder_duration(&path));
                     let Some(duration) = duration else {
+                        // This file failed decoding, but the directory listing is still valid.
                         catalog.skipped += 1;
+                        catalog.unsupported += 1;
                         continue;
                     };
                     let tag = file
@@ -289,8 +310,11 @@ impl Catalog {
     }
 }
 
-fn m4a_duration(path: &Path) -> Option<std::time::Duration> {
-    if !path.extension()?.eq_ignore_ascii_case("m4a") {
+fn decoder_duration(path: &Path) -> Option<std::time::Duration> {
+    if !["m4a", "m4b", "aac", "oga"].iter().any(|ext| {
+        path.extension()
+            .is_some_and(|value| value.eq_ignore_ascii_case(ext))
+    }) {
         return None;
     }
     let mut decoder = Decoder::try_from(fs::File::open(path).ok()?).ok()?;

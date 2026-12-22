@@ -55,8 +55,12 @@ test('the regular app moves only its own data out of Music, leaving Apple Musicâ
       kept = path.join(appData, 'Kept')
     keptData(music)
     writeJSON(path.join(music, 'navidrome', 'credentials.json'), { username: 'fixture' })
-    for (const file of ['music.sqlite', 'music.sqlite-wal', 'Cookies-journal'])
+    for (const file of ['music.sqlite', 'music.sqlite-wal', 'Cookies-journal', 'folder-groups.json'])
       await writeFile(path.join(music, file), file)
+    for (const folder of ['covers', 'adapters']) {
+      await mkdir(path.join(music, folder))
+      await writeFile(path.join(music, folder, 'fixture'), folder)
+    }
     await mkdir(path.join(music, 'Local Storage', 'leveldb'), { recursive: true })
     await mkdir(path.join(music, 'PlaybackSessions', 'IT-1.playbackSessionArchive'), { recursive: true })
     await writeFile(path.join(music, 'unrecognised.bin'), 'not ours to move')
@@ -76,8 +80,10 @@ test('the regular app moves only its own data out of Music, leaving Apple Musicâ
     assert.equal(stable.directory, kept)
     assert.deepEqual(readJSON(path.join(kept, 'navidrome', 'credentials.json')), { username: 'fixture' })
     assert.deepEqual(readJSON(path.join(kept, 'profile.json')), { setupComplete: true })
-    for (const file of ['music.sqlite', 'music.sqlite-wal', 'Cookies-journal'])
+    for (const file of ['music.sqlite', 'music.sqlite-wal', 'Cookies-journal', 'folder-groups.json'])
       assert.equal(await readFile(path.join(kept, file), 'utf8'), file)
+    for (const folder of ['covers', 'adapters'])
+      assert.equal(await readFile(path.join(kept, folder, 'fixture'), 'utf8'), folder)
     assert.equal(existsSync(path.join(kept, 'Local Storage', 'leveldb')), true)
     assert.deepEqual((await readdir(music)).sort(), [
       'PlaybackSessions',

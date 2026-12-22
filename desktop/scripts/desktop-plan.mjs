@@ -30,7 +30,9 @@ export function desktopPlan(event, payload, ref) {
     channel,
     mac: platforms === 'both' || platforms === 'mac',
     linux: platforms === 'both' || platforms === 'linux',
-    publish: tagged || (manual && channel === 'preview' && payload.inputs.publish === 'true'),
+    publish:
+      tagged ||
+      (manual && payload.inputs.edition !== 'compat' && channel === 'preview' && payload.inputs.publish === 'true'),
   }
 }
 

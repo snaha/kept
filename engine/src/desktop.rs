@@ -1,4 +1,4 @@
-// The Mac parent owns the library. It sends a private, ordered snapshot on stdin.
+// The desktop parent owns the library. It sends a private, ordered snapshot on stdin.
 // Paths and file versions never enter the Subsonic responses.
 use crate::{catalog::Catalog, store::Result};
 use serde::Deserialize;
@@ -140,7 +140,7 @@ fn private_snapshot_keeps_album_order_and_rejects_replaced_or_unapproved_files()
     fs::remove_dir_all(base).unwrap();
 }
 
-// A one-shot child of the Mac app. Inventory paths never enter the HTTP server.
+// A one-shot child of the desktop app. Inventory paths never enter the HTTP server.
 pub fn inventory(roots: &[PathBuf], namespace: &Path) -> Result<()> {
     use lofty::{file::TaggedFileExt, probe::Probe};
     let scratch = PathBuf::from(std::env::var_os("KEPT_INVENTORY").ok_or("Inventory directory")?);
@@ -159,7 +159,7 @@ pub fn inventory(roots: &[PathBuf], namespace: &Path) -> Result<()> {
                     return Err("Artwork moved during scan".into());
                 }
                 pictures.insert(album.to_owned(), cover.clone());
-            } else if let Ok(file) = Probe::open(path).and_then(|p| p.read())
+            } else if let Ok(file) = Probe::open(path).and_then(|p| p.guess_file_type()?.read())
                 && let Some(picture) = file.tags().iter().find_map(|tag| tag.pictures().first())
             {
                 let target = scratch.join(pictures.len().to_string());
@@ -173,16 +173,17 @@ pub fn inventory(roots: &[PathBuf], namespace: &Path) -> Result<()> {
     serde_json::to_writer(
         std::io::stdout().lock(),
         &json!({
-            "songs":catalog.songs,"albums":catalog.albums,"pictures":pictures,"skipped":catalog.skipped
+            "songs":catalog.songs,"albums":catalog.albums,"pictures":pictures,"skipped":catalog.skipped,
+            "unsupported":catalog.unsupported
         }),
     )?;
     Ok(())
 }
 
-// This pipe is inherited from the Mac parent. A network client can never set a file path.
+// This pipe is inherited from the desktop parent. A network client can never set a file path.
 // Parse and verify on a separate thread. A failed refresh retains the last complete catalog.
 pub fn watch(engine: std::sync::Weak<crate::Engine>) -> Result<()> {
-    use std::io::BufRead;
+    use std::io::{BufRead, Write};
     std::thread::Builder::new()
         .name("kept-catalog".into())
         .spawn(move || {
@@ -190,16 +191,22 @@ pub fn watch(engine: std::sync::Weak<crate::Engine>) -> Result<()> {
                 let (Ok(line), Some(engine)) = (line, engine.upgrade()) else {
                     break;
                 };
-                if let Ok(catalog) = read(&engine.roots, line.as_bytes()) {
+                let response = if let Ok(catalog) = read(&engine.roots, line.as_bytes()) {
                     let mut state = engine.snapshot.lock().unwrap();
                     state.catalog = std::sync::Arc::new(catalog);
                     state.completed = Some(httpdate::fmt_http_date(std::time::SystemTime::now()));
                     engine.library.send_replace(state.catalog.clone());
-                    println!("catalog ready");
+                    "catalog ready"
                 } else {
-                    println!("catalog failed");
+                    "catalog failed"
+                };
+                if writeln!(std::io::stdout().lock(), "{response}").is_err() {
+                    break;
                 }
             }
+            // The desktop owns this server. Losing its only writer must
+            // also release the audio device, queue and private listeners.
+            std::process::exit(0);
         })?;
     Ok(())
 }

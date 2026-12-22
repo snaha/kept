@@ -316,10 +316,23 @@ export async function searchHistory(query = listeningHistory.query, more = false
       return
     }
     const contexts = new Map(listeningHistory.entries.map((entry) => [entry.context.id, entry.context]))
-    const entries = result.entries.map((entry) => ({
-      ...entry,
-      context: contexts.get(entry.context.id) || entry.context,
-    }))
+    const refreshed = new Set<string>()
+    const entries = result.entries.map((entry) => {
+      const context = contexts.get(entry.context.id) ?? entry.context
+      // An upgrade can resolve old server IDs after the first page was loaded.
+      // Keep the live context and any appended occurrences owned by the queue.
+      if (window.desktop?.rustEngine && context !== entry.context && !refreshed.has(context.id)) {
+        refreshed.add(context.id)
+        entry.context.queue.forEach((track, index) => {
+          const saved = context.queue[index]
+          if (saved?.source !== 'local' || saved.id !== track.id || track.catalogRef?.kind !== 'asset') return
+          saved.rawId = track.rawId
+          saved.catalogRef = track.catalogRef
+          saved.available = track.available
+        })
+      }
+      return { ...entry, context }
+    })
     const existingIds = new Set(listeningHistory.entries.map((entry) => entry.id))
     filteredDirty = false
     listeningHistory.entries = offset
