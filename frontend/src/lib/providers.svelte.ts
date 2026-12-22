@@ -336,6 +336,7 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
     return [...songs.values()]
   })
   let listing: Listing = {}
+  let restoring: { read: Promise<Listing | undefined>; missing: Set<Inventory> } | undefined
   let index = new Map<string, Collection>()
   let revision = 0
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -411,6 +412,7 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
   function stopReads() {
     stopIndexing()
     clearTimeout(timer)
+    restoring = undefined
     accountGeneration++
     refreshGeneration++
     for (const wake of waiting) wake()
@@ -473,20 +475,26 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
     const policy = state.info.cache
     const separate = !!policy?.fastIndexMs
     const savedIds = new Set<string>()
-    try {
-      if (restore && cache) {
-        const saved = await bounded(cache.restore())
-        if (mine !== refreshGeneration) return
-        if (saved) {
-          listing = saved
-          for (const page of Object.values(saved)) {
-            for (const tile of page.collections)
-              if (state.info[tile.kind === 'album' ? 'albums' : 'playlists'] !== false) index.set(tile.id, tile)
-          }
-          if (index.size) publishVisible([...index.values()])
-        }
+    const failed = new Set<string>()
+    const pending = restoring
+    function restoreMissing(saved: Listing | undefined) {
+      if (!pending || restoring !== pending || mine !== refreshGeneration) return
+      restoring = undefined
+      if (!saved) return
+      for (const [key, page] of Object.entries(saved)) {
+        if (![...pending.missing].some((kind) => key.startsWith(kind + '/'))) continue
+        if (page.expires && page.expires <= Date.now()) continue
+        listing[key] = page
+        for (const tile of page.collections) if (!index.has(tile.id)) index.set(tile.id, tile)
       }
-      const failed = new Set<string>()
+      if (index.size) publishVisible([...index.values()])
+    }
+    try {
+      if (pending) {
+        const saved = await bounded(pending.read)
+        if (mine !== refreshGeneration) return
+        if (saved) restoreMissing(saved)
+      }
       let changed = false
       let fetchedAny = false
       for (const kind of inventories()) {
@@ -606,7 +614,13 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
         } catch (error) {
           if (mine !== refreshGeneration) return
           const expiredLimit = listingLimits.get(kind)
-          if (expiredLimit && expiredLimit.until <= Date.now()) listingLimits.delete(kind)
+          if (expiredLimit && expiredLimit.until <= Date.now()) {
+            const label = kind === 'saved' ? 'saved tracks' : kind
+            listingLimits.set(kind, {
+              ...expiredLimit,
+              message: `${state.info.name} could not refresh ${label}. Kept will retry automatically.`,
+            })
+          }
           if (!background) throw error
           failed.add(kind)
           state.libraryError ||= errorMessage(error)
@@ -638,7 +652,13 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
       if (separate && !failed.size) syncDelay = policy?.maxSyncIntervalMs ?? base
       revision++
       listing = incoming
-      const committed = cache?.commit(incoming, items, failed)
+      // A slow cache must not overwrite live results (including an empty
+      // inventory), or lose blocked kinds to a partial network snapshot.
+      if (restoring) {
+        for (const kind of restoring.missing) if (!failed.has(kind)) restoring.missing.delete(kind)
+        if (!restoring.missing.size) restoring = undefined
+      }
+      const committed = restoring ? undefined : cache?.commit(incoming, items, failed)
       const ids = [...items.keys()]
       if (
         publishedSize !== items.size &&
@@ -680,6 +700,13 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
         }
       }
       if (mine === refreshGeneration) {
+        if (pending && restoring === pending) {
+          void pending.read.then((saved) => {
+            if (mine !== refreshGeneration || restoring !== pending) return
+            restoreMissing(saved)
+            if (failed.size) void owner?.commit(listing, index, failed)
+          })
+        }
         state.refreshing = false
         schedule()
         resumeBackground(true)
@@ -960,8 +987,11 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
             },
           })
         }
+        // Restore the small inventory before scanning all cached tracks.
+        restoring = reset ? { read: owner.restore(), missing: new Set(inventories()) } : undefined
         void owner.hydrate()
       } else {
+        restoring = undefined
         cache = undefined
         void forgetCollections(source)
       }
