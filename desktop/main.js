@@ -195,9 +195,9 @@ try {
 }
 const previousServer = profile && path.join(profile.directory, 'navidrome')
 const legacy = Boolean(
-  config?.setupComplete && config.engine !== 'rust' && existsSync(path.join(previousServer, 'credentials.json')),
+  previousServer && config?.engine !== 'rust' && existsSync(path.join(previousServer, 'credentials.json')),
 )
-const rust = !compatibility || (rustAvailable && !legacy && config?.engine !== 'navidrome')
+const rust = !compatibility || (rustAvailable && !(legacy && config?.setupComplete) && config?.engine !== 'navidrome')
 trialFeatures.rustEngine = rust
 // A provider can play on another device. Keep one queue owner for local and provider tracks.
 const nativeQueue = rust && !adapters.size
@@ -1051,7 +1051,7 @@ app
             snapshot.albums,
             { url: local, username: st.username, password: st.password },
             prior,
-          ).catch(() => prior)
+          ).catch(() => ({ lists: prior, incomplete: true }))
           const artwork = await collectArtwork(snapshot.albums, covers, {
             url: local,
             username: st.username,
@@ -1064,8 +1064,9 @@ app
           )
             throw new Error('Your library changed. Try switching again when the scan finishes.')
           writeJSON(path.join(profile.directory, 'rust', 'artwork.json'), artwork)
-          writeJSON(listPath, imported)
-          if (imported !== prior) delete config.importPending
+          writeJSON(listPath, imported.lists)
+          if (imported.incomplete) config.importPending = 'manual'
+          else delete config.importPending
         }
         config.frame ??= st?.frame ?? true
         config.engine = engine

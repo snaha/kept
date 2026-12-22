@@ -673,14 +673,15 @@ test('playlist imports preserve duplicates and the last complete copy across ref
         playlist: { name: 'Mix', songCount: entry.length, entry },
       },
     })
-  const original = await collectPlaylists(albums, connection, [], read)
+  const { lists: original, incomplete } = await collectPlaylists(albums, connection, [], read)
+  assert.equal(incomplete, false)
   assert.deepEqual(
     original.map((list) => list.ids),
     [['one', 'two', 'one']],
   )
-  assert.deepEqual(await collectPlaylists(albums, connection, original, read), original)
+  assert.deepEqual(await collectPlaylists(albums, connection, original, read), { lists: original, incomplete: false })
   entry = [{ id: 'unknown' }]
-  assert.deepEqual(await collectPlaylists(albums, connection, original, read), original)
+  assert.deepEqual(await collectPlaylists(albums, connection, original, read), { lists: original, incomplete: true })
 })
 
 test('Rust with Spotify starts one shared player and keeps its phone backend private', async (t) => {
@@ -757,7 +758,20 @@ test('cover recovery leaves custom, ambiguous and previously imported artwork al
   ])
   assert.deepEqual(recoverArtwork([album], pictures, {}), {})
   pictures.delete('b')
-  assert.deepEqual(recoverArtwork([{ ...album, cover: 'chosen' }], pictures, {}), {})
+  const uploaded = 'kept:' + 'a'.repeat(64)
+  assert.deepEqual(recoverArtwork([{ ...album, cover: uploaded }], pictures, {}), {})
+  assert.deepEqual(recoverArtwork([{ ...album, cover: 'mf-track' }], pictures, {}), { 'mf-track': 'one' })
   const prior = { 'al-first': 'imported' }
   assert.deepEqual(recoverArtwork([album], pictures, prior), prior)
+})
+
+test('native setup retains a pending import for an older library with no connected folders', async (t) => {
+  const { state, dispose } = await mainHarness({ native: true, compatibility: false, previousServer: true })
+  t.after(dispose)
+  state.finishMigration()
+  state.snapshot = { albums: [], locations: [] }
+  const { value, error } = await state.invoke('start', { source: 'empty' })
+  assert.equal(error, undefined)
+  assert.equal(value.engine, 'rust')
+  assert.equal(state.config.importPending, true)
 })

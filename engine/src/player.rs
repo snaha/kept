@@ -546,7 +546,7 @@ impl Owner {
         } else {
             if self.output.is_none() {
                 self.output =
-                    Some(open_output().map_err(|_| "No audio output. Check the Pi audio device.")?);
+                    Some(open_output().map_err(|_| "No audio output. Check your audio device.")?);
             }
             #[cfg(all(target_os = "linux", target_arch = "arm"))]
             let sink = self.output.as_mut().unwrap().connect();

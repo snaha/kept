@@ -20,6 +20,7 @@ export async function until(predicate, message) {
 // and credential files. Keep every file and resource inside this temporary fixture.
 export async function mainHarness({
   setupComplete = false,
+  previousServer = false,
   engine,
   native = Boolean(engine),
   compatibility = true,
@@ -39,6 +40,11 @@ export async function mainHarness({
   if (compatibility) await writeFile(path.join(directory, 'bin', 'navidrome'), '')
   if (native) {
     await writeFile(path.join(directory, 'bin', 'kept-engine'), '')
+  }
+  if (previousServer) {
+    const server = path.join(directory, 'profile', 'navidrome')
+    await mkdir(server, { recursive: true })
+    await writeFile(path.join(server, 'credentials.json'), '{}')
   }
   if (features !== undefined) {
     await mkdir(path.join(directory, 'profile'), { recursive: true })

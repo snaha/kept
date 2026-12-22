@@ -16,6 +16,8 @@ Component cases below live in
 
 | Fixed error / protected invariant | Maintained check | Boundary / remaining check |
 | --- | --- | --- |
+| Native upgrade skips song covers or loses pending playlists | `desktop/main.test.js` covers song cover IDs, custom artwork, incomplete imports and initial setup with legacy credentials. | Reconnect a drive and rescan. Confirm prior playlists, repeats and artwork survive. |
+| Linux package needs a newer runtime | Desktop packaging checks the bundled player's glibc symbol versions on both architectures. | Start the downloaded player on Ubuntu 22.04 and inventory a test folder. |
 | Standard and compatibility editions start exactly one native server by default | `desktop/main.test.js`, `desktop/packaging.test.js` | Verify each installed bundle on the target OS |
 | Local playlist edits preserve duplicate occurrences and reject stale edits, missing songs and failed writes | `desktop/main.test.js`, `desktop/catalog-store.test.js` | Imported playlists require matching asset links. A disconnected drive can leave the import incomplete |
 | The animated playback indicator keeps its size and stops when paused | `frontend/src/lib/ui/controls.svelte.test.ts` | Compare scroll CPU while a local track plays in WebKit and Chromium at the same window size and refresh rate. Check that the indicator moves, respects reduced motion and switches to Pause on hover. |

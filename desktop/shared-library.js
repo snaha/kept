@@ -22,7 +22,7 @@ export function recoverArtwork(albums, scannedArt, previous) {
   const recovered = { ...previous }
   for (const album of albums) {
     const key = albumCover(album)
-    if (!key || album.cover || recovered[key]) continue
+    if (!key || isUploadedCover(key) || recovered[key]) continue
     const pictures = new Set(album.tracks.map((track) => scannedArt.get(track.assetId)).filter(Boolean))
     if (pictures.size === 1) recovered[key] = pictures.values().next().value
   }
@@ -162,9 +162,10 @@ export async function collectPlaylists(albums, connection, previous = [], read =
   }
   for (const item of (await get('getPlaylists')).playlists?.playlist ?? []) {
     const { playlist } = await get('getPlaylist', { id: item.id })
-    if (playlist) imported.push({ ...playlist, id: item.id, entries: playlist.entry?.map((song) => song.id) ?? [] })
+    if (!playlist) throw new Error('Could not read playlist.')
+    imported.push({ ...playlist, id: item.id, entries: playlist.entry?.map((song) => song.id) ?? [] })
   }
-  return mergePlaylists(albums, imported, previous).lists
+  return mergePlaylists(albums, imported, previous)
 }
 
 export function mergePlaylists(albums, imported, previous) {

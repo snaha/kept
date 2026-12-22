@@ -165,6 +165,17 @@ jobs:
       # The required checks job ran the complete validation for this checkout.
       - run: pnpm dist:package
         working-directory: desktop
+      - name: Check packaged player against Ubuntu 22.04 glibc
+        shell: bash
+        run: |
+          set -euo pipefail
+          players=(desktop/release/linux*-unpacked/resources/kept-engine)
+          test -x "${players[0]}"
+          for player in "${players[@]}"; do
+            highest=$(objdump -T "$player" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
+            echo "$player requires $highest"
+            printf '%s\n' "$highest" GLIBC_2.35 | sort -VC
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: Kept-linux-${{ matrix.arch }}-${{ env.KEPT_EDITION }}-${{ env.MUSIC_COMMIT }}
