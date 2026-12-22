@@ -1001,6 +1001,10 @@ app
         },
         (url) => shell.openExternal(url),
       )
+      // The current renderer still needs the adapter to release playback.
+      // A replacement window must not reactivate it after confirmed removal.
+      if (action === 'remove' && !result.plugins.some((item) => item.id === value))
+        delete trialFeatures[`provider-${value}`]
       return clearCache ? { ...result, clearCache } : result
     })
     handleDesktop('cancel-discovery', (event) => discoveries.get(event.sender)?.cancel())

@@ -180,7 +180,7 @@ export async function mainHarness({
       export const utilityProcess = { fork() { throw new Error('No worker process in this fixture'); } };
       export const protocol = { registerSchemesAsPrivileged() {}, handle() {} };
       export const Menu = { buildFromTemplate: () => [], setApplicationMenu() {} };
-      export const dialog = { showErrorBox(_title, message) { state.fatal = message; }, async showOpenDialog() { return { canceled: !state.chosen, filePaths: [state.chosen] }; } };
+      export const dialog = { showMessageBox(_window, options) { return state.confirmPlugin(options) }, showErrorBox(_title, message) { state.fatal = message; }, async showOpenDialog() { return { canceled: !state.chosen, filePaths: [state.chosen] }; } };
       export const net = { fetch: async () => ({ ok: true }) };
       export const session = { defaultSession: { flushStorageData() {} } };
       export const shell = {};

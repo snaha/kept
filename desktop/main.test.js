@@ -84,6 +84,34 @@ test('the renderer’s first Spotify status waits for the profile client ID', as
   }
 })
 
+test('removing a provider keeps it out of replacement windows until restart', async (t) => {
+  const { state, dispose } = await mainHarness({
+    previousServer: true,
+    spotifyClientId: 'a'.repeat(SPOTIFY_CLIENT_ID_LENGTH),
+  })
+  t.after(dispose)
+  state.spotifyConfig.resolve()
+  state.finishMigration()
+  await until(() => state.windows[0].url === 'app://music/', 'Library document did not load')
+  const original = state.windows[0]
+  original.getNormalBounds = () => ({})
+  original.isMaximized = () => false
+  original.destroy = () => original.emit('closed')
+  const enabled = (win) => featuresFromArgv(win.options.webPreferences.additionalArguments).has('provider-spotify')
+  assert.equal(enabled(original), true)
+  state.confirmPlugin = (options) => {
+    assert.equal(options.checkboxChecked, false)
+    return { response: 1, checkboxChecked: true }
+  }
+  const removed = await state.invoke('plugin', 'remove', 'spotify')
+  assert.equal(removed.value?.clearCache, true, removed.error)
+  assert.deepEqual(removed.value.plugins, [])
+  const frame = await state.invoke('set-frame', false)
+  assert.equal(frame.error, undefined)
+  assert.equal(state.windows.length, 2)
+  assert.equal(enabled(state.windows.at(-1)), false)
+})
+
 test('Spotify stays out of a profile that has not turned it on', async () => {
   for (const [features, enabled] of [
     [undefined, false],
