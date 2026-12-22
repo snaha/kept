@@ -1048,7 +1048,7 @@ app
           const listPath = path.join(profile.directory, 'rust', 'playlists.json')
           const prior = readJSON(listPath, [])
           const imported = await collectPlaylists(
-            snapshot.albums,
+            catalogDatabase.store,
             { url: local, username: st.username, password: st.password },
             prior,
           ).catch(() => ({ lists: prior, incomplete: true }))
@@ -1535,9 +1535,10 @@ app
         if (existsSync(file)) {
           const old = readJSON(path.join(previousServer, 'credentials.json'), {})
           const imported = await catalogDatabase.store.legacyPlaylists({ file, username: old.username || 'admin' })
+          const assets = await catalogDatabase.store.playlistAssets({ ids: imported.flatMap((list) => list.entries) })
           scanLifetime.signal.throwIfAborted()
           if (switchingProfile) return
-          const result = mergePlaylists(catalog.albums, imported, playlists)
+          const result = mergePlaylists(assets, imported, playlists)
           writeJSON(path.join(dataDir, 'playlists.json'), result.lists)
           playlists = result.lists
           if (result.incomplete) throw new Error('Incomplete import')

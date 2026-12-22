@@ -11,7 +11,7 @@ import {
   SUGGESTION_MIGRATION,
   SuggestionStore,
 } from './suggestion-store.js'
-import { MAX_PLAYBACK_LINKS } from '../shared/catalog-bridge.js'
+import { MAX_PLAYBACK_LINKS, NAVIDROME_SOURCE_ID } from '../shared/catalog-bridge.js'
 import {
   APPROVING_CLASSES,
   CONSENT_KEYS,
@@ -85,6 +85,7 @@ export const STORE_METHODS = Object.freeze([
   ...CATALOG_METHODS,
   'playbackSnapshot',
   'legacyPlaylists',
+  'playlistAssets',
   'fileHashes',
   'storeFileHashes',
   'songSources',
@@ -1366,6 +1367,17 @@ export class CatalogStore {
   // Private to the desktop parent. No disk paths cross the renderer bridge.
   // Read only the previous desktop account's lists. Never send paths or
   // credentials to the renderer or expose this method on CatalogService.
+  // Playback links require a current location. Playlist membership survives a move or offline drive.
+  playlistAssets({ ids }) {
+    const assets = []
+    for (const id of new Set(ids)) {
+      if (typeof id !== 'string' || !id) continue
+      const subject = this.findLink(NAVIDROME_SOURCE_ID, 'track', id)?.subject
+      if (subject?.kind === 'asset') assets.push([id, subject.id])
+    }
+    return assets
+  }
+
   legacyPlaylists({ file, username }) {
     const source = new DatabaseSync(file, { readOnly: true })
     try {

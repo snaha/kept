@@ -661,8 +661,12 @@ test('shared artwork retains uploaded covers, deduplicates server IDs and reject
 })
 
 test('playlist imports preserve duplicates and the last complete copy across refreshes', async () => {
-  const track = (assetId, externalId) => ({ assetId, links: [{ sourceId: 'navidrome', externalId }] })
-  const albums = [{ tracks: [track('one', 'a'), track('two', 'b')] }]
+  const store = {
+    playlistAssets: async () => [
+      ['a', 'one'],
+      ['b', 'two'],
+    ],
+  }
   const connection = { username: 'test', password: 'test', url: 'http://127.0.0.1' }
   let entry = [{ id: 'a' }, { id: 'b' }, { id: 'a' }]
   const read = async (url) =>
@@ -673,15 +677,15 @@ test('playlist imports preserve duplicates and the last complete copy across ref
         playlist: { name: 'Mix', songCount: entry.length, entry },
       },
     })
-  const { lists: original, incomplete } = await collectPlaylists(albums, connection, [], read)
+  const { lists: original, incomplete } = await collectPlaylists(store, connection, [], read)
   assert.equal(incomplete, false)
   assert.deepEqual(
     original.map((list) => list.ids),
     [['one', 'two', 'one']],
   )
-  assert.deepEqual(await collectPlaylists(albums, connection, original, read), { lists: original, incomplete: false })
+  assert.deepEqual(await collectPlaylists(store, connection, original, read), { lists: original, incomplete: false })
   entry = [{ id: 'unknown' }]
-  assert.deepEqual(await collectPlaylists(albums, connection, original, read), { lists: original, incomplete: true })
+  assert.deepEqual(await collectPlaylists(store, connection, original, read), { lists: original, incomplete: true })
 })
 
 test('Rust with Spotify starts one shared player and keeps its phone backend private', async (t) => {

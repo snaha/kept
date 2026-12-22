@@ -143,7 +143,7 @@ export async function playbackSnapshot({ albums, locations }, folders, catalog, 
 
 // Import only complete lists. An unresolved song must never shift the remaining positions.
 // Keep the provider ID for subsequent imports, including repeated occurrences of one asset.
-export async function collectPlaylists(albums, connection, previous = [], read = fetch) {
+export async function collectPlaylists(store, connection, previous = [], read = fetch) {
   const imported = []
   async function get(method, params = {}) {
     const s = randomBytes(8).toString('hex')
@@ -165,15 +165,12 @@ export async function collectPlaylists(albums, connection, previous = [], read =
     if (!playlist) throw new Error('Could not read playlist.')
     imported.push({ ...playlist, id: item.id, entries: playlist.entry?.map((song) => song.id) ?? [] })
   }
-  return mergePlaylists(albums, imported, previous)
+  const assets = await store.playlistAssets({ ids: imported.flatMap((list) => list.entries) })
+  return mergePlaylists(assets, imported, previous)
 }
 
-export function mergePlaylists(albums, imported, previous) {
-  const assets = new Map()
-  for (const album of albums)
-    for (const track of album.tracks)
-      for (const link of track.links ?? [])
-        if (link.sourceId === NAVIDROME_SOURCE_ID) assets.set(link.externalId, track.assetId)
+export function mergePlaylists(entries, imported, previous) {
+  const assets = new Map(entries)
   const lists = new Map(previous.map((list) => [list.id, list]))
   let incomplete = false
   for (const playlist of imported) {

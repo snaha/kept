@@ -123,6 +123,9 @@ impl Catalog {
                 #[cfg(any(target_os = "macos", feature = "desktop"))]
                 if path.to_str().is_none() {
                     catalog.skipped += 1;
+                    if kind.is_file() {
+                        catalog.unsupported += 1;
+                    }
                     continue;
                 }
                 if kind.is_dir() {
@@ -201,7 +204,9 @@ impl Catalog {
                         .map(|f| f.properties().duration())
                         .or_else(|| decoder_duration(&path));
                     let Some(duration) = duration else {
+                        // This file failed decoding, but the directory listing is still valid.
                         catalog.skipped += 1;
+                        catalog.unsupported += 1;
                         continue;
                     };
                     let tag = file

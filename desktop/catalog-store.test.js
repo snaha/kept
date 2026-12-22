@@ -407,3 +407,23 @@ test('legacy import reads only the signed-in account and preserves repeated posi
     [['x', 'y', 'x']],
   )
 })
+
+test('playlist recovery keeps provider identities through a native rename and an offline drive', async (t) => {
+  const root = temporary()
+  const catalog = new CatalogDatabase(path.join(root, 'catalog.sqlite'))
+  t.after(async () => {
+    await catalog.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const { store } = catalog
+  await store.registerSource(folder)
+  await store.registerSource(navidrome)
+  const { assetIds } = await store.ingestScan(snapshot)
+  const files = [{ ...snapshot.files[0], path: 'renamed.flac', providerTrackId: undefined }]
+  await store.ingestScan({ ...snapshot, providerSourceId: folder.id, observedAt: T2, files })
+  const ids = ['nd-one', 'missing']
+  const expected = [['nd-one', assetIds[0]]]
+  assert.deepEqual(await store.playlistAssets({ ids }), expected)
+  await store.ingestScan({ ...snapshot, rootAvailable: false, files: [], observedAt: T2 + 1 })
+  assert.deepEqual(await store.playlistAssets({ ids }), expected)
+})
