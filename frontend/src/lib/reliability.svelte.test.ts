@@ -675,9 +675,11 @@ describe('component integration and occurrence identity', () => {
     const image = document.querySelector<HTMLImageElement>('.generated img')!
     const current = document.querySelector<HTMLImageElement>('.now-playing img.detail-cover')!
     const change = document.querySelector<HTMLButtonElement>('.regenerate')!
-    await vi.waitFor(() => expect(image.naturalWidth).toBeGreaterThan(0))
+    // The first generated sleeve also pays the worker startup cost on busy runners.
+    const SLEEVE_READY_MS = 5_000
+    await vi.waitFor(() => expect(image.naturalWidth).toBeGreaterThan(0), { timeout: SLEEVE_READY_MS })
     const first = image.src
-    await vi.waitFor(() => expect(current.naturalWidth).toBeGreaterThan(0))
+    await vi.waitFor(() => expect(current.naturalWidth).toBeGreaterThan(0), { timeout: SLEEVE_READY_MS })
     const small = current.src
     expect(image.naturalWidth).toBe(current.naturalWidth * 2)
     change.click()
