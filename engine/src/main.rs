@@ -347,6 +347,30 @@ async fn rest(
     }
 }
 
+// Only the standalone desktop host can subscribe. The HTTP body owns the
+// stream, so closing the web view drops the timer without a background task.
+#[cfg(feature = "desktop")]
+async fn positions(State(engine): State<Arc<Engine>>, Query(q): Query<Params>) -> Response {
+    use axum::response::{Sse, sse::Event};
+    use std::{convert::Infallible, time::Duration};
+
+    const PERIOD: Duration = Duration::from_millis(150);
+    if engine.shared || !engine.mixed || access(&q, &engine.password, None) != Some(Access::Host) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let stream = futures_util::stream::unfold(engine, |engine| async move {
+        tokio::time::sleep(PERIOD).await;
+        let state = engine
+            .player
+            .as_ref()?
+            .request(json!({"mixed":true,"name":"state"}))
+            .await?;
+        let event = Event::default().json_data(state).ok()?;
+        Some((Ok::<_, Infallible>(event), engine))
+    });
+    Sse::new(stream).into_response()
+}
+
 async fn transport(
     State(engine): State<Arc<Engine>>,
     sharing: Option<axum::Extension<Sharing>>,
@@ -478,8 +502,10 @@ async fn main() -> store::Result<()> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     artwork::warm(&engine);
     engine.scan();
-    let mut app = Router::new()
-        .route("/rest/{method}", get(rest))
+    let app = Router::new().route("/rest/{method}", get(rest));
+    #[cfg(feature = "desktop")]
+    let app = app.route("/player/positions", get(positions));
+    let mut app = app
         .route(
             "/player",
             axum::routing::post(transport).layer(

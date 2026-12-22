@@ -10,6 +10,7 @@ export type NativePosition = {
 }
 
 const POLL_MS = 150
+const STREAM_STALL_MS = 750
 const REQUEST_MS = 5000
 
 export function mixedOutput(url: string, publish: (state: NativePosition) => void, failed: (error: unknown) => void) {
@@ -18,6 +19,9 @@ export function mixedOutput(url: string, publish: (state: NativePosition) => voi
   let generation = 0
   let windowKey = ''
   let active = false
+  let stream: EventSource | undefined
+  let seeking = 0
+  let resubscribe = false
 
   // Polls, queue edits and transport commands share one lane, including the
   // final pause before a provider is allowed to start.
@@ -41,10 +45,16 @@ export function mixedOutput(url: string, publish: (state: NativePosition) => voi
     )
     return task
   }
+  function closeStream() {
+    stream?.close()
+    stream = undefined
+    clearTimeout(timer)
+  }
   function stop() {
     generation++
     active = false
-    clearTimeout(timer)
+    resubscribe = false
+    closeStream()
   }
   function interrupt(owner: number, error: unknown) {
     if (owner !== generation) return
@@ -66,6 +76,40 @@ export function mixedOutput(url: string, publish: (state: NativePosition) => voi
       }
     }, POLL_MS)
   }
+  // Keep the 150 ms playback clock without a new cross-origin WebKit
+  // request on every tick. A failed stream falls back for this session.
+  function observe(owner: number) {
+    if (owner !== generation || !active) return
+    if (!window.keptLite?.spotify || typeof EventSource === 'undefined') return poll(owner)
+    let source: EventSource
+    try {
+      source = new EventSource(url.replace('/player?', '/player/positions?'))
+    } catch {
+      return poll(owner)
+    }
+    stream = source
+    const fallback = () => {
+      if (source !== stream) return
+      closeStream()
+      poll(owner)
+    }
+    source.onerror = fallback
+    timer = setTimeout(fallback, STREAM_STALL_MS)
+    source.onmessage = ({ data }) => {
+      if (source !== stream || owner !== generation) return
+      let state: NativePosition
+      try {
+        state = JSON.parse(data)
+      } catch {
+        return fallback()
+      }
+      if (state.error) return interrupt(owner, new Error(state.error))
+      clearTimeout(timer)
+      if (state.ended) stop()
+      else timer = setTimeout(fallback, STREAM_STALL_MS)
+      publish(state)
+    }
+  }
   async function begin(name: string, params: object = {}) {
     stop()
     const owner = generation
@@ -73,7 +117,7 @@ export function mixedOutput(url: string, publish: (state: NativePosition) => voi
     if (owner !== generation) return
     if (!state.playing) throw new Error('Rust could not start playback.')
     active = true
-    poll(owner)
+    observe(owner)
   }
   return {
     start(entries: LocalEntry[], volume: number) {
@@ -96,7 +140,21 @@ export function mixedOutput(url: string, publish: (state: NativePosition) => voi
       })
     },
     async seek(entryId: string, value: number) {
-      await send('seek', { entryId, value })
+      // A buffered pre-seek sample must never move the playhead back.
+      const owner = generation
+      const mine = ++seeking
+      if (stream) {
+        resubscribe = true
+        closeStream()
+      }
+      try {
+        await send('seek', { entryId, value })
+      } finally {
+        if (owner === generation && resubscribe && mine === seeking) {
+          resubscribe = false
+          observe(owner)
+        }
+      }
     },
     async pause() {
       stop()

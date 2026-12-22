@@ -263,6 +263,21 @@ test('Tauri can mix from a standalone folder without enabling a shared catalog',
   const status = (await ping.json())['subsonic-response']
   assert.equal(status.keptMixed, true)
   assert.equal(status.keptShared, false)
+  const endpoint = url + '/player/positions'
+  const unauthorized = await fetch(endpoint, { signal })
+  assert.equal(unauthorized.status, 401)
+  const stream = await fetch(endpoint + '?u=admin&p=' + password, { headers: { origin }, signal })
+  assert.equal(stream.headers.get('access-control-allow-origin'), origin)
+  assert.match(stream.headers.get('content-type'), /text\/event-stream/)
+  const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader()
+  let text = ''
+  while (!text.includes('\n\n')) {
+    const { value, done } = await reader.read()
+    assert.equal(done, false)
+    text += value
+  }
+  assert.equal(JSON.parse(text.split('\n')[0].replace(/^data: */, '')).ended, true)
+  await reader.cancel()
   const exit = once(child, 'exit', { signal })
   child.stdin.end()
   assert.equal((await exit)[0], 0)
