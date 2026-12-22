@@ -2,7 +2,6 @@
   import Notification from './notification.svelte'
   import { onMount, tick } from 'svelte'
   import { providerFor } from './providers.svelte'
-  import { forgetCollections } from './provider-cache'
   import Button from './ui/button.svelte'
   import SettingGroup from './setting-group.svelte'
   import type { Change, Installation, Review } from './plugin-manager'
@@ -59,7 +58,7 @@
       // The native confirmation also returns the installation list on Cancel.
       if (action === 'remove' && value && !installation.plugins.some((item) => item.id === value)) {
         const source = value === 'spotify' ? 'spotify' : (`plugin:${value}` as const)
-        await (providerFor(source)?.removePlugin() ?? forgetCollections(source))
+        await providerFor(source)?.removePlugin()
       }
       if (action === 'apply') repo = ''
     })

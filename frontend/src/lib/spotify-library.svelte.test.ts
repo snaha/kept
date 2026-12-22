@@ -5,7 +5,7 @@ import CatalogSearch from './CatalogSearch.svelte'
 import { catalogSearch, disposeCatalogSearch, startCatalogSearch } from './catalog-search.svelte'
 import { expect, test, vi } from 'vitest'
 import { library, mountCollections, setMode, songsOf, trackPages } from './library.svelte'
-import { spotifyProvider } from './providers.svelte'
+import { createProvider, spotifyProvider } from './providers.svelte'
 import { initSpotify, refreshSpotifyLibrary, spotify, type SpotifyStatus } from './spotify.svelte'
 import { forgetCollections, providerCache, purgeExpired } from './provider-cache'
 import type { Song } from '../../../plugins/library-plugin'
@@ -516,7 +516,7 @@ test('a long listing cooldown releases refresh controls and retains track loadin
     limited = true
     await refreshSpotifyLibrary()
     expect(spotify.refreshing).toBe(false)
-    expect(spotify.libraryError).toContain('library refresh. Retry after')
+    expect(spotify.libraryError).toContain('albums. Kept will retry automatically after')
     expect(spotifyProvider.coverage).toEqual({ loaded: 0, total: 1 })
     await spotifyProvider.indexLibrary()
     expect(spotifyProvider.coverage).toEqual({ loaded: 1, total: 1 })
@@ -1135,5 +1135,84 @@ test('a full persisted library stays searchable across refreshes without rotatin
     vi.useRealTimers()
     vi.unstubAllGlobals()
     await forgetCollections('spotify')
+  }
+})
+
+test('reinstall restores same-account playlists and tracks under quota until automatic retry succeeds', async () => {
+  const account = 'fixture-reinstall'
+  const cache = { collectionsMs: DAY_MS, tracksMs: DAY_MS, syncIntervalMs: interval }
+  const status = {
+    info: { ...info, cache, albums: false },
+    connected: true,
+    account,
+    deviceId: '',
+    deviceName: '',
+    clientId: '',
+    error: '',
+  }
+  const tile: Collection = { ...album, kind: 'playlist', id: 'spotify:playlist:fixture', revision: 'original' }
+  const owner = providerCache('spotify', account, cache)
+  const open = () => createProvider('spotify', 'Spotify', () => window.musicProviders?.spotify)
+  const retry = INDEX_COOLDOWN
+  const page = vi.fn().mockResolvedValue({ quota: true, retryAfterMs: retry })
+  vi.stubGlobal('musicProviders', { spotify: { status: async () => status, library: page, onChange: () => () => {} } })
+  await forgetCollections('spotify')
+  await owner.commit({ 'playlists/0': { collections: [tile] } }, new Map([[tile.id, tile]]))
+  await owner.save(tile, [song])
+  let dispose = () => {}
+  try {
+    const locked = open()
+    status.connected = false
+    status.account = ''
+    const hidden = vi.fn()
+    dispose = locked.init(hidden)
+    await vi.waitFor(() => expect(locked.state.info.cache).toEqual(cache))
+    expect(hidden.mock.calls.flat(2)).toEqual([])
+    expect(locked.known).toEqual([])
+    dispose()
+    status.connected = true
+    status.account = account
+    const installed = open()
+    dispose = installed.init()
+    await vi.waitFor(() => expect(installed.state.libraryError).toContain('quota'))
+    await installed.removePlugin()
+    expect(installed.state.collectionCount).toBe(0)
+    dispose()
+    vi.useFakeTimers()
+    const started = Date.now()
+    const reinstalled = open()
+    const publish = vi.fn()
+    dispose = reinstalled.init(publish)
+    await vi.waitFor(() => expect(reinstalled.libraryNotice).toContain('quota reached for playlists'))
+    expect(reinstalled.libraryNotice).toContain('retry automatically after')
+    expect(publish).toHaveBeenLastCalledWith([tile])
+    expect(reinstalled.known.map((t) => t.rawId)).toEqual([song.id])
+    page.mockClear()
+    await reinstalled.refresh()
+    expect(page).not.toHaveBeenCalled()
+    const updated = { ...tile, title: 'Updated fixture' }
+    page.mockResolvedValue({ collections: [updated] })
+    expect(reinstalled.state.nextSync).toBeLessThanOrEqual(started + retry + INDEX_INTERVAL)
+    await vi.advanceTimersByTimeAsync(reinstalled.state.nextSync - Date.now() - 1)
+    expect(page).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    await vi.waitFor(() => expect(publish).toHaveBeenLastCalledWith([updated]))
+    expect(page).toHaveBeenCalledOnce()
+    expect(reinstalled.libraryNotice).toBeUndefined()
+    dispose()
+    vi.useRealTimers()
+    status.account = 'fixture-unrelated'
+    page.mockResolvedValue({ quota: true, retryAfterMs: retry })
+    const other = open()
+    const otherPublish = vi.fn()
+    dispose = other.init(otherPublish)
+    await vi.waitFor(() => expect(other.libraryNotice).toContain('quota'))
+    expect(otherPublish.mock.calls.flat(2)).toEqual([])
+    expect(other.known).toEqual([])
+  } finally {
+    dispose()
+    vi.useRealTimers()
+    await forgetCollections('spotify')
+    vi.unstubAllGlobals()
   }
 })

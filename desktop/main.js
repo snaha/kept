@@ -988,7 +988,7 @@ app
             type: 'warning',
             message: `${review.mode} ${review.name}?`,
             detail: removing
-              ? 'This removes the plugin files. Saved credentials and preferences remain in this profile. Sign out first to clear credentials.'
+              ? 'This removes the plugin files. Your sign-in, preferences and unexpired library cache stay in this profile. Sign out first to clear your sign-in and cached library.'
               : `${review.repo}\nCommit ${review.sha}\n\nPlugins run with Kept’s full desktop permissions, including access to files and the network. Only proceed if you trust this code.`,
             buttons: ['Cancel', removing ? 'Remove' : `Trust and ${review.mode.toLowerCase()}`],
             defaultId: 0,

@@ -1,4 +1,5 @@
 import { untrack } from 'svelte'
+import { SvelteMap } from 'svelte/reactivity'
 import { libraryIndex, mergeExclusions, renewalAt } from './library-index'
 import {
   excludedCount,
@@ -95,7 +96,7 @@ type LibraryPage = {
 }
 
 // A separate session owns each provider's library, device list and outstanding operations.
-function createProvider(source: ProviderSource, name: string, bridgeFor: () => ProviderBridge | undefined) {
+export function createProvider(source: ProviderSource, name: string, bridgeFor: () => ProviderBridge | undefined) {
   const state = $state({
     info: { name, devices: source === 'spotify', search: true, open: source === 'spotify' } as ProviderInfo,
     available: false,
@@ -192,9 +193,12 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
             ? 'library refresh'
             : 'track loading'
         const issue = page.quota ? 'quota reached for' : 'is rate-limiting'
-        const message = `${state.info.name} ${issue} ${action}. Retry after ${when}.`
-        if (request.kind === 'albums' || request.kind === 'playlists' || request.kind === 'saved')
+        let message = `${state.info.name} ${issue} ${action}. Retry after ${when}.`
+        if (request.kind === 'albums' || request.kind === 'playlists' || request.kind === 'saved') {
+          const label = request.kind === 'saved' ? 'saved tracks' : request.kind
+          message = `${state.info.name} ${issue} ${label}. Kept will retry automatically after ${when}.`
           listingLimits.set(request.kind, { until, message })
+        }
         throw new Error(message)
       }
       while (current() && Date.now() < until) {
@@ -336,7 +340,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
   let timer: ReturnType<typeof setTimeout> | undefined
   let removed = $state(false)
 
-  const listingLimits = new Map<string, { until: number; message: string }>()
+  const listingLimits = new SvelteMap<Inventory, { until: number; message: string }>()
   let syncDelay = 0
   function inventories(): Inventory[] {
     const kinds: Inventory[] = []
@@ -350,22 +354,27 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
   function schedule() {
     clearTimeout(timer)
     const interval = state.info.cache?.syncIntervalMs
-    if (!interval || removed || !state.connected) return
-    const waits = [...listingLimits.values()].map((limit) => limit.until - Date.now()).filter((wait) => wait > 0)
+    if ((!interval && !listingLimits.size) || removed || !state.connected) {
+      state.nextSync = 0
+      return
+    }
     const now = Date.now()
+    const waits = [...listingLimits.values()].map(({ until }) => (until > now ? until - now : MIN_SYNC_MS))
     const due = inventories()
       .map((kind) => listing[kind + '/0']?.due ?? 0)
       .filter((time) => time > now)
       .map((time) => time - now)
-    const delay = Math.min(syncDelay || interval, ...waits, ...due)
-    state.nextSync = now + Math.max(MIN_SYNC_MS, delay, busyUntil - now)
+    // A provider deadline can precede both the regular polling floor and a cached page's due date.
+    const regular = Math.max(MIN_SYNC_MS, Math.min(syncDelay || interval || Infinity, ...due))
+    const delay = Math.max(busyUntil - now, Math.min(regular, ...waits))
+    state.nextSync = now + delay
     timer = setTimeout(
       function scheduleAfterPlayback() {
         if (busyUntil > Date.now()) timer = setTimeout(scheduleAfterPlayback, busyUntil - Date.now())
         else if (navigator.onLine === false || (document.hidden && !background) || state.signingOut) schedule()
         else void refresh(false, true)
       },
-      Math.min(MAX_TIMER_MS, Math.max(MIN_SYNC_MS, delay, busyUntil - Date.now())),
+      Math.min(MAX_TIMER_MS, delay),
     )
   }
 
@@ -377,7 +386,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     // Removal keeps credentials, so do not call the service's disconnect method.
     const retiring = release?.()
     clearLibrary()
-    const clearing = forgetCollections(source)
+    // Keep unexpired, account-scoped metadata for reinstall. Sign-out still deletes it.
     await retiring
     state.available = state.connected = false
     state.busy = state.connecting = state.signingOut = false
@@ -385,7 +394,6 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     deviceSearch++
     state.results = []
     state.devices = []
-    await bounded(clearing)
   }
 
   let indexingGeneration = 0
@@ -496,6 +504,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
         }
         if (
           separate &&
+          !listingLimits.has(kind) &&
           (restore || automatic) &&
           prior?.checked &&
           prior.checked <= Date.now() &&
@@ -813,7 +822,9 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
   let deviceSearch = 0
   const apply = (status: ProviderStatus, disposing = false) => {
     if (removed && !disposing) return
-    if (!disposing && (!status.connected || !status.account || (state.connected && state.account !== status.account)))
+    // A cold start without Keychain access is not a logout. Keep the cache
+    // private until the provider confirms the same account again.
+    if (!disposing && state.connected && (!status.connected || !status.account || state.account !== status.account))
       forgetCollections(source)
     const policyChanged =
       status.info &&
@@ -1165,6 +1176,9 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     },
     get known() {
       return known
+    },
+    get libraryNotice() {
+      return [...listingLimits.values()].sort((a, b) => a.until - b.until)[0]?.message
     },
     get removed() {
       return removed
