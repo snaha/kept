@@ -7,8 +7,11 @@ resources="$contents/Resources"
 mkdir -p "$resources" "$contents/MacOS"
 pnpm build:engine
 pnpm build:frontend
-swiftc -target "$(uname -m)-apple-macosx14.0" -Osize lite/main.swift -o "$contents/MacOS/kept-lite"
-cp bin/kept-engine "$resources/"
+swiftc -target "$(uname -m)-apple-macosx14.0" -Osize lite/main.swift -o "$contents/MacOS/kept-lite.new-$$"
+# Replace the signed executables instead of overwriting them in place.
+mv -f "$contents/MacOS/kept-lite.new-$$" "$contents/MacOS/kept-lite"
+cp bin/kept-engine "$resources/kept-engine.new-$$"
+mv -f "$resources/kept-engine.new-$$" "$resources/kept-engine"
 cp build/icon-mac.icns "$resources/"
 rsync -a --delete dist/ "$resources/web/"
 cat > "$contents/Info.plist" <<'PLIST'

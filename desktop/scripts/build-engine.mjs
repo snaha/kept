@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync } from 'node:fs'
+import { copyFileSync, mkdirSync, renameSync } from 'node:fs'
 import path from 'node:path'
 
 const desktop = path.resolve(import.meta.dirname, '..')
@@ -20,4 +20,7 @@ execFileSync(
   },
 )
 mkdirSync(path.join(desktop, 'bin'), { recursive: true })
-copyFileSync(path.join(cwd, 'target', target, 'release/kept-engine'), path.join(desktop, 'bin/kept-engine'))
+const output = path.join(desktop, 'bin/kept-engine')
+const temporary = output + '.new-' + process.pid
+copyFileSync(path.join(cwd, 'target', target, 'release/kept-engine'), temporary)
+renameSync(temporary, output)

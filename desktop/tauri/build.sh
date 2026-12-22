@@ -20,8 +20,11 @@ case "$(uname)" in
     ;;
   *) echo "Expected macOS or Linux" >&2; exit 1 ;;
 esac
-cp target/release/kept-tauri "$bin/"
-cp ../bin/kept-engine "$resources/"
+# Replacing the inode avoids macOS retaining a prior executable's code signature.
+cp target/release/kept-tauri "$bin/kept-tauri.new-$$"
+mv -f "$bin/kept-tauri.new-$$" "$bin/kept-tauri"
+cp ../bin/kept-engine "$resources/kept-engine.new-$$"
+mv -f "$resources/kept-engine.new-$$" "$resources/kept-engine"
 rm -rf "$resources/spotify"
 rm -f "$resources/features.js" "$resources/package.json"
 if [ -n "${KEPT_SPOTIFY_PROFILE:-}" ]; then
