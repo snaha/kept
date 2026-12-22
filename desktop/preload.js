@@ -1,4 +1,3 @@
-import { providerBridge } from '../shared/provider-bridge.js'
 // Credentials and startup state are read after the selected profile is ready.
 import { contextBridge, ipcRenderer } from 'electron'
 import { featuresFromArgv } from './feature-argument.js'
@@ -200,25 +199,41 @@ function exposeCatalog() {
     clear: () => soundCall('clear'),
   })
 
-  function preloadProvider(channel) {
-    return providerBridge(
-      async (operation, request) => {
-        const reply = await ipcRenderer.invoke(`${channel}:${operation}`, request)
-        if (reply.error) throw new Error(reply.error)
-        return reply.value
+  function providerBridge(channel) {
+    let session
+    const call = async (operation, request) => {
+      const reply = await ipcRenderer.invoke(`${channel}:${operation}`, request)
+      if (reply.error) throw new Error(reply.error)
+      return reply.value
+    }
+    return {
+      status: () => call('status'),
+      connect: (clientId) => call('connect', clientId),
+      disconnect: () => call('disconnect'),
+      devices: (refresh) => call('devices', refresh === true),
+      setSetting: (key, value) => call('set-setting', { key, value }),
+      selectDevice: (id) => call('select-device', id),
+      open: (ref) => call('open', ref),
+      library: (page) => call('library', page),
+      search: (query, offset = 0) => call('search', { query, offset }),
+      command: (action, value) => {
+        if (action === 'play') session = crypto.randomUUID()
+        return call('command', { action, value, session })
       },
-      (callback) => {
+      playback: (purpose) => call('playback', { session, purpose }),
+      release: () => call('release', session),
+      onChange: (callback) => {
         const listener = (_event, status) => callback(status)
         ipcRenderer.on(`${channel}:changed`, listener)
         return () => ipcRenderer.removeListener(`${channel}:changed`, listener)
       },
-    )
+    }
   }
 
   const channels = [...features].filter((key) => key.startsWith('provider-'))
   if (channels.length)
     contextBridge.exposeInMainWorld(
       'musicProviders',
-      Object.fromEntries(channels.map((channel) => [channel.slice('provider-'.length), preloadProvider(channel)])),
+      Object.fromEntries(channels.map((channel) => [channel.slice('provider-'.length), providerBridge(channel)])),
     )
 }

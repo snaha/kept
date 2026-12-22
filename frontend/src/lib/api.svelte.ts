@@ -103,19 +103,14 @@ async function signIn(c: Creds, share?: Partial<LanShare>, startup?: AbortSignal
   const u = new URL(await api.getCoverArtURL({ id: '-' }))
   u.searchParams.delete('id')
   if (mine !== loginRevision) return
-  const lite = window.keptLite?.url === base
   const nativeAudio =
-    (window.desktop ? Boolean(startup && window.desktop.rustEngine) : lite || base === location.origin) &&
+    (window.desktop ? Boolean(startup && window.desktop.rustEngine) : base === location.origin) &&
     'keptNative' in r &&
     r.keptNative === true
   const mixedAudio = Boolean(
-    (lite || (startup && window.desktop?.rustEngine)) &&
-    window.musicProviders &&
-    'keptMixed' in r &&
-    r.keptMixed === true,
+    startup && window.desktop?.rustEngine && window.musicProviders && 'keptMixed' in r && r.keptMixed === true,
   )
-  if ((lite || window.desktop?.rustEngine) && !nativeAudio && !mixedAudio)
-    throw new Error('Native playback is unavailable.')
+  if (window.desktop?.rustEngine && !nativeAudio && !mixedAudio) throw new Error('Native playback is unavailable.')
   const desktopUser = startup ? ok(await api.getUser({ username: c.username })).user : undefined
   startup?.throwIfAborted()
   startup = undefined
@@ -144,11 +139,10 @@ async function signIn(c: Creds, share?: Partial<LanShare>, startup?: AbortSignal
   const admin = (desktopUser ?? ok(await api.getUser({ username: c.username })).user).adminRole
   if (mine !== loginRevision) return
   session.admin = admin
-  if (!lite)
-    writePreference(
-      'creds',
-      JSON.stringify({ url: c.url, username: c.username, password: c.password, controlSecret: c.controlSecret, lan }),
-    )
+  writePreference(
+    'creds',
+    JSON.stringify({ url: c.url, username: c.username, password: c.password, controlSecret: c.controlSecret, lan }),
+  )
 }
 
 export function logout() {
@@ -175,11 +169,6 @@ export async function restore() {
     await attempt.catch((error) => {
       if (mine === loginRevision) failed(error)
     })
-  }
-  if (window.keptLite) {
-    const { url, password } = window.keptLite
-    await restoreAccount({ url, username: 'admin', password })
-    return
   }
   // HTTP links are supported for the user's trusted home network or Tailscale.
   const h = new URLSearchParams(location.hash.slice(1))

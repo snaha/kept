@@ -1,9 +1,0 @@
-{
-  "name": "kept-tauri-host",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "build": "sh build.sh",
-    "test": "cargo build --manifest-path provider/Cargo.toml --release --locked && cargo test --manifest-path provider/Cargo.toml --release --locked && node --test host.test.mjs"
-  }
-}

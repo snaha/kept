@@ -13,4 +13,3 @@ desktop/tagsmith-read.js
 
 # The evaluation budget depends on the exact bytes of these fixtures.
 desktop/tagging-lab/sealed/
-desktop/tauri/target/

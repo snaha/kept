@@ -144,7 +144,7 @@ async fn rest(
     #[cfg(any(target_os = "macos", feature = "desktop"))]
     if method == "ping" && engine.mixed {
         return reply(
-            json!({"keptNative":false,"keptMixed":role == Access::Host,"keptShared":engine.shared}),
+            json!({"keptNative":false,"keptMixed":role == Access::Host,"keptShared":true}),
         );
     }
     if method == "startScan" {
@@ -347,30 +347,6 @@ async fn rest(
     }
 }
 
-// Only the standalone desktop host can subscribe. The HTTP body owns the
-// stream, so closing the web view drops the timer without a background task.
-#[cfg(feature = "desktop")]
-async fn positions(State(engine): State<Arc<Engine>>, Query(q): Query<Params>) -> Response {
-    use axum::response::{Sse, sse::Event};
-    use std::{convert::Infallible, time::Duration};
-
-    const PERIOD: Duration = Duration::from_millis(150);
-    if engine.shared || !engine.mixed || access(&q, &engine.password, None) != Some(Access::Host) {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
-    let stream = futures_util::stream::unfold(engine, |engine| async move {
-        tokio::time::sleep(PERIOD).await;
-        let state = engine
-            .player
-            .as_ref()?
-            .request(json!({"mixed":true,"name":"state"}))
-            .await?;
-        let event = Event::default().json_data(state).ok()?;
-        Some((Ok::<_, Infallible>(event), engine))
-    });
-    Sse::new(stream).into_response()
-}
-
 async fn transport(
     State(engine): State<Arc<Engine>>,
     sharing: Option<axum::Extension<Sharing>>,
@@ -465,8 +441,7 @@ async fn main() -> store::Result<()> {
     };
     let (library, receiver) = tokio::sync::watch::channel(snapshot.catalog.clone());
     #[cfg(any(target_os = "macos", feature = "desktop"))]
-    let mixed = (shared || (desktop.is_some() && env::var_os("KEPT_LITE_PIPE").is_some()))
-        && env::var("KEPT_AUDIO").as_deref() == Ok("mixed");
+    let mixed = shared && env::var("KEPT_AUDIO").as_deref() == Ok("mixed");
     let player = match env::var("KEPT_AUDIO").as_deref() {
         // The desktop owns the mixed queue. Never restore or overwrite the standalone queue.
         #[cfg(any(target_os = "macos", feature = "desktop"))]
@@ -502,10 +477,8 @@ async fn main() -> store::Result<()> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     artwork::warm(&engine);
     engine.scan();
-    let app = Router::new().route("/rest/{method}", get(rest));
-    #[cfg(feature = "desktop")]
-    let app = app.route("/player/positions", get(positions));
-    let mut app = app
+    let mut app = Router::new()
+        .route("/rest/{method}", get(rest))
         .route(
             "/player",
             axum::routing::post(transport).layer(
@@ -540,14 +513,9 @@ async fn main() -> store::Result<()> {
     }
     if desktop.is_some() {
         use axum::http::{Method, header::CONTENT_TYPE};
-        let origin = if !shared && env::var_os("KEPT_LITE_PIPE").is_some() {
-            "tauri://localhost"
-        } else {
-            "app://music"
-        };
         app = app.layer(
             tower_http::cors::CorsLayer::new()
-                .allow_origin(origin.parse::<axum::http::HeaderValue>()?)
+                .allow_origin("app://music".parse::<axum::http::HeaderValue>()?)
                 .allow_methods([Method::GET, Method::POST])
                 .allow_headers([CONTENT_TYPE]),
         );

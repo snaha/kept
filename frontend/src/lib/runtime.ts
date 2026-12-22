@@ -1,5 +1,4 @@
 import { refreshOnFocus } from './server-favorites.svelte'
-import { watchMixedQueue } from './mixed-queue.svelte'
 import { initPlayback, disposePlayback } from './player.svelte'
 import { watchScan, watchCatalog, disposeLibrary } from './library.svelte'
 import { disposeCatalogSearch } from './catalog-search.svelte'
@@ -29,7 +28,6 @@ export function startRuntime() {
     watchQueueMetadata(),
     startControlHost(),
     startControlClient(),
-    watchMixedQueue(),
   ]
   let active = true
   dispose = () => {

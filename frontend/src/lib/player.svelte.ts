@@ -95,7 +95,7 @@ const queueEntry = (track: Track): Track => ({ ...track, queueEntryId: randomId(
 let localTrack: Track | undefined,
   scrobbled = false
 let intent = 0,
-  perm: Uint32Array = $state.raw(new Uint32Array(0)),
+  perm: Uint32Array = new Uint32Array(0),
   cursor = -1
 let randomGrid: Grid | undefined,
   randomDraw = 0
@@ -878,30 +878,6 @@ export function isQueuePermutation(value: unknown, length: number): value is num
     value.every((index) => Number.isInteger(index) && index >= 0 && index < length)
   )
 }
-export function queuePermutation() {
-  return player.order === 'shuffle' ? [...perm] : []
-}
-
-// A newly opened window has no transport owner. Leave the first play to the user.
-export function restorePausedQueue(context: ListeningContext, index: number) {
-  if (remote.send || player.queue.length || player.playing || player.pending || player.requesting) return
-  const queue = context.queue.map((track) => queueEntry(historyTrack(track)))
-  if (!queue.length || index < -1 || index >= queue.length || !Number.isInteger(index)) return
-  freshHistoryContext()
-  queueVersion++
-  player.queue = queue
-  player.index = index
-  player.time = 0
-  player.duration = player.song?.duration ?? 0
-  player.blockedIndex = -1
-  player.suspended = true
-  player.order = context.order === 'shuffle' ? 'shuffle' : 'normal'
-  if (player.order === 'shuffle') {
-    perm = Uint32Array.from(historyShuffle(context.permutation, queue.length, index))
-    cursor = perm.indexOf(index)
-  }
-}
-
 function historyShuffle(permutation: number[], length: number, index: number) {
   return isQueuePermutation(permutation, length) ? permutation : [...shuffle(length, index)]
 }

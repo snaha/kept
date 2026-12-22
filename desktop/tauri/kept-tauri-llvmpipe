@@ -1,7 +1,0 @@
-#!/bin/sh
-set -eu
-# Optional Mesa software-rendering profile. Keep the system's driver selection.
-DEFAULT_RENDER_THREADS=5
-export LP_NUM_THREADS="${LP_NUM_THREADS:-$DEFAULT_RENDER_THREADS}"
-launcher=$(readlink -f -- "$0")
-exec "$(dirname -- "$launcher")/kept-tauri" "$@"
