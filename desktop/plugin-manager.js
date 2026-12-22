@@ -319,6 +319,11 @@ export function pluginManager(profile, loaded, request = github) {
         if (await confirm({ name: item.name, mode: 'Remove' })) {
           if (fingerprint(await read(value)) !== fingerprint(item))
             throw new Error('The installation changed. Review it again.')
+          // A plugin can cache a library without writing credentials. Keep a
+          // directory so the next installation still requests reuse consent.
+          const data = providerDirectory(profile, value)
+          if (value !== 'spotify') await directory(path.dirname(data))
+          if (!(await directory(data))) await mkdir(data, { recursive: true, mode: 0o700 })
           await replace(value, undefined)
           // The renderer retired this provider. Reinstalling identical bytes
           // cannot reactivate its old session until the desktop restarts.

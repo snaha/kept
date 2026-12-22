@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { render, cleanup } from 'vitest-browser-svelte'
 import { spotifyProvider } from './providers.svelte'
+import { providerCache } from './provider-cache'
 import PluginManager from './plugin-manager.svelte'
 
 afterEach(() => {
@@ -73,4 +74,21 @@ test('a plugin update reports its download, review, installation and restart in 
   installed()
   await expect.element(view.getByRole('button', { name: 'Restart Kept' })).toBeVisible()
   expect(plugin).toHaveBeenCalledWith('apply', 'candidate')
+})
+
+test.each([true, false])('disabled plugin removal respects clear cache choice %s', async (clearCache) => {
+  const item = { id: 'disabled', name: 'Disabled', enabled: false, verified: true }
+  const cache = providerCache('plugin:disabled', 'fixture-disabled', { collectionsMs: 'persistent' })
+  const pages = { 'playlists/0': { collections: [] } }
+  await cache.commit(pages, new Map())
+  const plugin = vi
+    .fn()
+    .mockResolvedValueOnce({ plugins: [item], restart: false })
+    .mockResolvedValue({ plugins: [], restart: false, clearCache })
+  vi.stubGlobal('desktop', { plugin })
+  const view = render(PluginManager)
+  await view.getByRole('button', { name: 'Remove' }).click()
+  await vi.waitFor(() => expect(plugin).toHaveBeenCalledWith('remove', item.id))
+  await vi.waitFor(() => expect(document.body.innerText).not.toContain('Disabled'))
+  expect(await cache.restore()).toEqual(clearCache ? undefined : pages)
 })

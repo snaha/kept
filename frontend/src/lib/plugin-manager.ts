@@ -10,7 +10,7 @@ export type Plugin = {
   previousSha?: string
   error?: string
 }
-export type Installation = { plugins: Plugin[]; restart: boolean }
+export type Installation = { plugins: Plugin[]; restart: boolean; clearCache?: boolean }
 export type Review = {
   id: string
   name: string

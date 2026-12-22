@@ -1169,6 +1169,7 @@ test('reinstall restores same-account playlists and tracks under quota until aut
     await vi.waitFor(() => expect(locked.state.info.cache).toEqual(cache))
     expect(hidden.mock.calls.flat(2)).toEqual([])
     expect(locked.known).toEqual([])
+    await locked.removePlugin()
     dispose()
     status.connected = true
     status.account = account

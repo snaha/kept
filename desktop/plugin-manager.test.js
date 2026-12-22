@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -227,10 +227,9 @@ test('reinstalling a removed running module still requires a restart', async (t)
   assert.equal((await launch()('list')).restart, false)
 })
 
-test('a new repository cannot silently inherit a removed plugin’s saved data', async (t) => {
-  const { profile, apply, manage, launch } = await fixture(t)
+test('a new repository needs reuse consent even when a removed plugin wrote only browser cache', async (t) => {
+  const { apply, manage, launch } = await fixture(t)
   await apply()
-  await mkdir(path.join(profile, 'provider-data', id), { recursive: true })
   await manage('remove', id, approve)
   const next = launch()
   const review = await next('review', 'another/synth')

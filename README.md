@@ -51,7 +51,7 @@ If you used the earlier Spotify trial, the old feature flag no longer enables pl
 - **Settings → Plugins → Check for updates** shows the latest commit on the repository’s default branch. Review the change and choose **Update**. Restart if prompted. Use **Restore** to roll back when a previous revision is available.
 - **Settings → Online → Refresh library** checks the connected service for library changes. Plugins can allow Kept to cache metadata across restarts and check for changes in the background. The library cache contains no audio.
 - **Sign out** hides that source’s collections and clears its library cache. Queue and history references can remain. Other libraries stay connected.
-- **Disable** keeps the plugin installed. **Remove** in **Settings → Plugins** keeps your sign-in and unexpired cache for the same account. Sign out first to clear both.
+- **Disable** keeps the plugin installed. **Remove** in **Settings → Plugins** keeps your sign-in and unexpired cache for the same account. Select **Also clear cached library** during removal to discard it even while disabled. Sign out first to clear both the sign-in and the cache.
 
 ### Build a plugin
 
