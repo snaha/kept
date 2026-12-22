@@ -231,7 +231,8 @@
       <p class="setting-help">No plugins installed in this profile.</p>
     {/each}
     <p class="setting-help">
-      Connect and sign out of services in Online. Sign out before removal to clear saved credentials.
+      Connect and sign out of services in Online. Sign out before removal to clear saved credentials and the cached
+      library.
     </p>
   </SettingGroup>
 {/if}

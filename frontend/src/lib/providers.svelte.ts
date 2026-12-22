@@ -188,17 +188,18 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
       const until = Date.now() + Math.max(CHECK_OWNER_MS, page.retryAfterMs)
       if (page.quota || !wait || until > deadline) {
         const when = new Date(until).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' })
-        const action =
-          request.kind === 'albums' || request.kind === 'playlists' || request.kind === 'saved'
-            ? 'library refresh'
-            : 'track loading'
         const issue = page.quota ? 'quota reached for' : 'is rate-limiting'
-        let message = `${state.info.name} ${issue} ${action}. Retry after ${when}.`
-        if (request.kind === 'albums' || request.kind === 'playlists' || request.kind === 'saved') {
-          const label = request.kind === 'saved' ? 'saved tracks' : request.kind
-          message = `${state.info.name} ${issue} ${label}. Kept will retry automatically after ${when}.`
-          listingLimits.set(request.kind, { until, message })
-        }
+        if (request.kind !== 'albums' && request.kind !== 'playlists' && request.kind !== 'saved')
+          throw new Error(`${state.info.name} ${issue} track loading. Retry after ${when}.`)
+        const label = request.kind === 'saved' ? 'saved tracks' : request.kind
+        const message = `${state.info.name} ${issue} ${label}. Kept will retry automatically after ${when}.`
+        const previous = listingLimits.get(request.kind)
+        listingLimits.set(request.kind, {
+          until,
+          message,
+          dismissed: previous?.dismissed ?? false,
+          quota: !!page.quota,
+        })
         throw new Error(message)
       }
       while (current() && Date.now() < until) {
@@ -340,7 +341,10 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
   let timer: ReturnType<typeof setTimeout> | undefined
   let removed = $state(false)
 
-  const listingLimits = new SvelteMap<Inventory, { until: number; message: string }>()
+  const listingLimits = new SvelteMap<
+    Inventory,
+    { until: number; message: string; dismissed: boolean; quota: boolean }
+  >()
   let syncDelay = 0
   function inventories(): Inventory[] {
     const kinds: Inventory[] = []
@@ -359,7 +363,9 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
       return
     }
     const now = Date.now()
-    const waits = [...listingLimits.values()].map(({ until }) => (until > now ? until - now : MIN_SYNC_MS))
+    const waits = [...listingLimits.values()].map(({ until, quota }) =>
+      quota && until > now ? until - now : Math.max(MIN_SYNC_MS, until - now),
+    )
     const due = inventories()
       .map((kind) => listing[kind + '/0']?.due ?? 0)
       .filter((time) => time > now)
@@ -521,7 +527,6 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
         try {
           const limit = listingLimits.get(kind)
           if (limit && limit.until > Date.now()) throw new Error(limit.message)
-          listingLimits.delete(kind)
           let offset = 0
           while (true) {
             const key = kind + '/' + offset
@@ -577,6 +582,7 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
             if (result.next === undefined) break
             offset = result.next
           }
+          listingLimits.delete(kind)
           if (separate) {
             const first = incoming[kind + '/0']
             const checked = Date.now()
@@ -599,6 +605,8 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
           }
         } catch (error) {
           if (mine !== refreshGeneration) return
+          const expiredLimit = listingLimits.get(kind)
+          if (expiredLimit && expiredLimit.until <= Date.now()) listingLimits.delete(kind)
           if (!background) throw error
           failed.add(kind)
           state.libraryError ||= errorMessage(error)
@@ -1041,7 +1049,10 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
     run(
       async (bridge) => {
         stopReads()
+        // Own erasure before the disconnect reply can be superseded by removal.
+        const erase = forgetCollections(source)
         await release?.()
+        await bounded(erase)
         return bridge.disconnect()
       },
       apply,
@@ -1178,7 +1189,15 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
       return known
     },
     get libraryNotice() {
-      return [...listingLimits.values()].sort((a, b) => a.until - b.until)[0]?.message
+      return (
+        [...listingLimits.values()]
+          .filter((limit) => !limit.dismissed)
+          .map((limit) => limit.message)
+          .join(' ') || undefined
+      )
+    },
+    dismissLibraryNotice() {
+      for (const [kind, limit] of listingLimits) listingLimits.set(kind, { ...limit, dismissed: true })
     },
     get removed() {
       return removed
@@ -1217,8 +1236,9 @@ export const installedProviders = () => providers.filter((provider) => !provider
 
 export function initProviders(publish: (items: Collection[]) => void) {
   const installed = installedProviders()
-  if (installed.length || window.desktop) void purgeExpired()
-  const cleanup = installed.length ? setInterval(() => void purgeExpired(), MIN_SYNC_MS) : undefined
+  const maintainCache = installed.length || window.desktop
+  if (maintainCache) void purgeExpired()
+  const cleanup = maintainCache ? setInterval(() => void purgeExpired(), MIN_SYNC_MS) : undefined
   const snapshots = new Map<Source, Collection[]>()
   const disposers = installed.map((provider) =>
     provider.init((items) => {

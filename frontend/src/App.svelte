@@ -26,7 +26,6 @@
 
   let ready = $state(false),
     idle = $state(false)
-  let dismissedLimits = $state<Record<string, string>>({})
   let dismissedStartupWarning = $state('')
   let idleTimer: ReturnType<typeof setTimeout>
 
@@ -225,11 +224,11 @@
 {/if}
 {#each providers as provider (provider.source)}
   {@const notice = provider.libraryNotice}
-  {#if notice && dismissedLimits[provider.source] !== notice}
+  {#if notice}
     <Notification title={provider.state.info.name + ' sync paused'} expanded>
       <p role="status">{notice}</p>
       {#snippet actions()}
-        <button onclick={() => (dismissedLimits[provider.source] = notice)}>Dismiss</button>
+        <button onclick={provider.dismissLibraryNotice}>Dismiss</button>
       {/snippet}
     </Notification>
   {/if}

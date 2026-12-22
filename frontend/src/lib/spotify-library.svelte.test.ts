@@ -1216,3 +1216,110 @@ test('reinstall restores same-account playlists and tracks under quota until aut
     vi.unstubAllGlobals()
   }
 })
+
+test('removing a plugin during sign-out cannot keep its cached listing', async () => {
+  const account = 'fixture-removing'
+  const status = { info, connected: true, account, deviceId: '', deviceName: '', clientId: '', error: '' }
+  const owner = providerCache('spotify', account, info.cache)
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const disconnect = vi.fn(async () => {
+    await held
+    return { ...status, connected: false, account: '' }
+  })
+  const provider = createProvider('spotify', 'Spotify', () => window.musicProviders?.spotify)
+  const page = async ({ kind }: { kind: string }) => ({ collections: kind === 'albums' ? [album] : [] })
+  vi.stubGlobal('musicProviders', {
+    spotify: { status: async () => status, library: page, disconnect, onChange: () => () => {} },
+  })
+  const dispose = provider.init()
+  try {
+    await vi.waitFor(() => expect(provider.state.collectionCount).toBe(1))
+    expect(await owner.restore()).toBeDefined()
+    const pending = provider.disconnect()
+    await vi.waitFor(() => expect(disconnect).toHaveBeenCalledOnce())
+    await provider.removePlugin()
+    release()
+    await pending
+    expect(await owner.restore()).toBeUndefined()
+  } finally {
+    release()
+    dispose()
+    await forgetCollections('spotify')
+    vi.unstubAllGlobals()
+  }
+})
+
+test('sign-out clears a queued listing write without deleting the next session', async () => {
+  const source = 'plugin:queued'
+  const cache = providerCache(source, 'fixture-queued', info.cache)
+  const write = () => cache.commit({ 'albums/0': { collections: [album] } }, new Map([[album.id, album]]))
+  void write()
+  await forgetCollections(source)
+  expect(await cache.restore()).toBeUndefined()
+  void forgetCollections(source)
+  await write()
+  expect(await cache.restore()).toBeDefined()
+  await forgetCollections(source)
+})
+
+test('interrupted logout is retried before a restarted cache can read private data', async () => {
+  const source = 'plugin:interrupted'
+  const account = 'fixture-aborted'
+  const cache = providerCache(source, account, info.cache)
+  await cache.commit({ 'albums/0': { collections: [album] } }, new Map([[album.id, album]]))
+  expect(await cache.restore()).toBeDefined()
+  const abort = vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementationOnce(function (this: IDBObjectStore) {
+    this.transaction.abort()
+    throw new Error('injected storage failure')
+  })
+  try {
+    expect(await forgetCollections(source)).toBeUndefined()
+    expect(abort).toHaveBeenCalledOnce()
+  } finally {
+    abort.mockRestore()
+  }
+  vi.resetModules()
+  const fresh = await import('./provider-cache')
+  expect(await fresh.providerCache(source, account, info.cache).restore()).toBeUndefined()
+  await forgetCollections(source)
+})
+
+test('dismissed quota notices stay quiet across extensions until each inventory recovers', async () => {
+  vi.useFakeTimers()
+  const retry = INDEX_COOLDOWN
+  const status = {
+    info: { ...info, cache: { ...info.cache, indexIntervalMs: INDEX_INTERVAL } },
+    connected: true,
+    account: 'fixture-notices',
+    clientId: '',
+    deviceId: '',
+    deviceName: '',
+    error: '',
+  }
+  const page = vi.fn().mockResolvedValue({ quota: true, retryAfterMs: retry })
+  const provider = createProvider('spotify', 'Spotify', () => window.musicProviders?.spotify)
+  vi.stubGlobal('musicProviders', { spotify: { status: async () => status, library: page, onChange: () => () => {} } })
+  const dispose = provider.init()
+  try {
+    await vi.waitFor(() => expect(provider.libraryNotice).toContain('playlists'))
+    expect(provider.libraryNotice).toContain('albums')
+    provider.dismissLibraryNotice()
+    await vi.advanceTimersByTimeAsync(retry)
+    await vi.waitFor(() => expect(page).toHaveBeenCalledTimes(4))
+    expect(provider.libraryNotice).toBeUndefined()
+    page.mockResolvedValue({ collections: [] })
+    await vi.advanceTimersByTimeAsync(retry)
+    await vi.waitFor(() => expect(provider.state.libraryError).toBe(''))
+    page.mockResolvedValue({ quota: true, retryAfterMs: retry })
+    await provider.refresh()
+    expect(provider.libraryNotice).toContain('playlists')
+  } finally {
+    dispose()
+    vi.useRealTimers()
+    await forgetCollections('spotify')
+    vi.unstubAllGlobals()
+  }
+})
