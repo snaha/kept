@@ -4,6 +4,7 @@ import { cleanup, render } from 'vitest-browser-svelte'
 import '../../components.css'
 import Button from './button.svelte'
 import Slider from './slider.svelte'
+import Icon from './icon.svelte'
 
 afterEach(cleanup)
 
@@ -47,4 +48,20 @@ test('slider forwards caller classes and keyboard changes to the owning control'
   await expect.element(thumb).toHaveFocus()
   await userEvent.keyboard('{ArrowRight}')
   expect(onValueChange).toHaveBeenCalledWith(2)
+})
+
+test('the listening meter keeps the play icon footprint and releases its animations on pause', async () => {
+  const size = 20
+  const lines = 4
+  const view = render(Icon, { name: 'play', size })
+  const bounds = () => view.container.firstElementChild!.getBoundingClientRect()
+  const original = bounds()
+  await view.rerender({ name: 'listening', size })
+  expect(bounds().width).toBe(original.width)
+  expect(bounds().height).toBe(original.height)
+  expect(view.container.firstElementChild).toHaveAttribute('aria-hidden', 'true')
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+  expect(view.container.getAnimations({ subtree: true })).toHaveLength(reduced ? 0 : lines)
+  await view.rerender({ name: 'pause', size })
+  expect(view.container.getAnimations({ subtree: true })).toHaveLength(0)
 })
