@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 const [command, profile, id, file] = process.argv.slice(2)
@@ -32,6 +32,14 @@ if (command === 'install') {
   await replace(target, bytes)
   await replace(existsSync(disabled) ? disabled : marker, createHash('sha256').update(bytes).digest('hex'))
 } else {
+  // The desktop checks this directory for reuse consent even when the
+  // plugin only stored collections in the browser cache.
+  if (existsSync(target)) {
+    const parent = path.join(profile, 'provider-data')
+    await mkdir(parent, { recursive: true, mode: 0o700 })
+    if (!(await lstat(parent)).isDirectory()) throw new Error('Unexpected plugin data path.')
+    await mkdir(path.join(parent, id), { recursive: true, mode: 0o700 })
+  }
   await rm(disabled, { force: true })
   await rm(marker, { force: true })
   await rm(target, { force: true })

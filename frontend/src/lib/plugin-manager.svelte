@@ -59,7 +59,9 @@
       // The native confirmation also returns the installation list on Cancel.
       if (action === 'remove' && value && !installation.plugins.some((item) => item.id === value)) {
         const source = value === 'spotify' ? 'spotify' : (`plugin:${value}` as const)
-        await (providerFor(source)?.removePlugin() ?? forgetCollections(source))
+        const retiring = providerFor(source)?.removePlugin()
+        if (installation.clearCache) void forgetCollections(source)
+        await retiring
       }
       if (action === 'apply') repo = ''
     })
@@ -232,7 +234,8 @@
       <p class="setting-help">No plugins installed in this profile.</p>
     {/each}
     <p class="setting-help">
-      Connect and sign out of services in Online. Sign out before removal to clear saved credentials.
+      Connect and sign out of services in Online. Sign out before removal to clear saved credentials and the cached
+      library.
     </p>
   </SettingGroup>
 {/if}

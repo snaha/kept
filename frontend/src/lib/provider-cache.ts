@@ -27,7 +27,7 @@ const MAX_TRACKS = 50_000
 const SESSION_MS = 600_000
 const NEVER = Number.MAX_SAFE_INTEGER
 const deadline = (saved: number, limit?: Retention) => (limit === 'persistent' ? NEVER : saved + (limit ?? 0))
-const keys = (source: ProviderSource) => IDBKeyRange.bound([source], [source, []])
+const keys = (source: string) => IDBKeyRange.bound([source], [source, []])
 
 // Queue all operations on one store, including sign-out and account changes.
 // Version one contained snapshots without provider permission or page validators.
@@ -62,14 +62,53 @@ function open() {
   }))
 }
 
-async function access<T>(action: (store: IDBObjectStore) => () => T) {
+// Keep only the source ID outside IndexedDB. A quit or aborted transaction
+// must not turn a requested sign-out into a warm cache on the next launch.
+const ERASE_PREFIX = 'kept:erase-library:'
+const pendingErasures = new Map<string, symbol>()
+try {
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith(ERASE_PREFIX)) pendingErasures.set(key.slice(ERASE_PREFIX.length), Symbol())
+  }
+} catch {
+  // With local storage disabled the in-memory retry still works.
+}
+
+// Serialize across the commit callback as well as the database write. Two
+// queued operations must not both replay the same pending deletion.
+let committed = Promise.resolve()
+function access<T>(action: (store: IDBObjectStore) => () => T) {
+  // An older queued write must never claim a later sign-out's erase.
+  const requested = [...pendingErasures]
+  const result = committed.then(() => transact(action, requested))
+  committed = result.then(() => undefined)
+  return result
+}
+
+async function transact<T>(action: (store: IDBObjectStore) => () => T, requested: [string, symbol][]) {
   try {
     const db = await open()
     return await new Promise<T>((resolve, reject) => {
       const transaction = db.transaction(STORE, 'readwrite')
       transaction.onabort = () => reject(transaction.error)
-      const result = action(transaction.objectStore(STORE))
-      transaction.oncomplete = () => resolve(result())
+      const store = transaction.objectStore(STORE)
+      // Queue erasures before reads in the same transaction. An aborted erase
+      // also aborts the read, so it cannot expose a signed-out collection.
+      const erasing = requested.filter(([source, token]) => pendingErasures.get(source) === token)
+      for (const [source] of erasing) store.delete(keys(source))
+      const result = action(store)
+      transaction.oncomplete = () => {
+        for (const [source, token] of erasing) {
+          if (pendingErasures.get(source) !== token) continue
+          pendingErasures.delete(source)
+          try {
+            localStorage.removeItem(ERASE_PREFIX + source)
+          } catch {
+            // Repeating an erase on restart is safe.
+          }
+        }
+        resolve(result())
+      }
     })
   } catch {
     // Storage unavailable or quota exhausted. Live reads remain usable.
@@ -78,10 +117,13 @@ async function access<T>(action: (store: IDBObjectStore) => () => T) {
 }
 
 export function forgetCollections(source: ProviderSource) {
-  return access((store) => {
-    store.delete(keys(source))
-    return () => undefined
-  })
+  pendingErasures.set(source, Symbol())
+  try {
+    localStorage.setItem(ERASE_PREFIX + source, '1')
+  } catch {
+    // Deletion itself does not depend on local storage.
+  }
+  return access(() => () => true)
 }
 
 export function purgeExpired() {

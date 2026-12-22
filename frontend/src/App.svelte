@@ -5,7 +5,7 @@
   import { connectLocalServer, restore, session } from './lib/api.svelte'
   import { mountCollections, library, BROWSE_MODES, pick, setMode, tileIdOf } from './lib/library.svelte'
   import { next, player, prev, toggle } from './lib/player.svelte'
-  import { initProviders } from './lib/providers.svelte'
+  import { initProviders, providers } from './lib/providers.svelte'
   import { phone, mobileLibrary } from './lib/mobile.svelte'
   import { wideQueue } from './lib/queue-layout'
   import Bar from './lib/Bar.svelte'
@@ -222,6 +222,17 @@
     {/snippet}
   </Notification>
 {/if}
+{#each providers as provider (provider.source)}
+  {@const notice = provider.libraryNotice}
+  {#if notice}
+    <Notification title={provider.state.info.name + ' sync paused'} expanded>
+      <p role="status">{notice}</p>
+      {#snippet actions()}
+        <button onclick={provider.dismissLibraryNotice}>Dismiss</button>
+      {/snippet}
+    </Notification>
+  {/if}
+{/each}
 {#if desktop.status?.warning && dismissedStartupWarning !== desktop.status.warning}
   <Notification title="Startup warning" state="failed" expanded>
     <p role="alert">{desktop.status?.warning}</p>

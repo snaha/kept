@@ -1,4 +1,5 @@
 import { untrack } from 'svelte'
+import { SvelteMap } from 'svelte/reactivity'
 import { libraryIndex, mergeExclusions, renewalAt } from './library-index'
 import {
   excludedCount,
@@ -95,7 +96,7 @@ type LibraryPage = {
 }
 
 // A separate session owns each provider's library, device list and outstanding operations.
-function createProvider(source: ProviderSource, name: string, bridgeFor: () => ProviderBridge | undefined) {
+export function createProvider(source: ProviderSource, name: string, bridgeFor: () => ProviderBridge | undefined) {
   const state = $state({
     info: { name, devices: source === 'spotify', search: true, open: source === 'spotify' } as ProviderInfo,
     available: false,
@@ -187,14 +188,18 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
       const until = Date.now() + Math.max(CHECK_OWNER_MS, page.retryAfterMs)
       if (page.quota || !wait || until > deadline) {
         const when = new Date(until).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' })
-        const action =
-          request.kind === 'albums' || request.kind === 'playlists' || request.kind === 'saved'
-            ? 'library refresh'
-            : 'track loading'
         const issue = page.quota ? 'quota reached for' : 'is rate-limiting'
-        const message = `${state.info.name} ${issue} ${action}. Retry after ${when}.`
-        if (request.kind === 'albums' || request.kind === 'playlists' || request.kind === 'saved')
-          listingLimits.set(request.kind, { until, message })
+        if (request.kind !== 'albums' && request.kind !== 'playlists' && request.kind !== 'saved')
+          throw new Error(`${state.info.name} ${issue} track loading. Retry after ${when}.`)
+        const label = request.kind === 'saved' ? 'saved tracks' : request.kind
+        const message = `${state.info.name} ${issue} ${label}. Kept will retry automatically after ${when}.`
+        const previous = listingLimits.get(request.kind)
+        listingLimits.set(request.kind, {
+          until,
+          message,
+          dismissed: previous?.dismissed ?? false,
+          quota: !!page.quota,
+        })
         throw new Error(message)
       }
       while (current() && Date.now() < until) {
@@ -331,12 +336,16 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     return [...songs.values()]
   })
   let listing: Listing = {}
+  let restoring: { read: Promise<Listing | undefined>; missing: Set<Inventory> } | undefined
   let index = new Map<string, Collection>()
   let revision = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let removed = $state(false)
 
-  const listingLimits = new Map<string, { until: number; message: string }>()
+  const listingLimits = new SvelteMap<
+    Inventory,
+    { until: number; message: string; dismissed: boolean; quota: boolean }
+  >()
   let syncDelay = 0
   function inventories(): Inventory[] {
     const kinds: Inventory[] = []
@@ -350,22 +359,29 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
   function schedule() {
     clearTimeout(timer)
     const interval = state.info.cache?.syncIntervalMs
-    if (!interval || removed || !state.connected) return
-    const waits = [...listingLimits.values()].map((limit) => limit.until - Date.now()).filter((wait) => wait > 0)
+    if ((!interval && !listingLimits.size) || removed || !state.connected) {
+      state.nextSync = 0
+      return
+    }
     const now = Date.now()
+    const waits = [...listingLimits.values()].map(({ until, quota }) =>
+      quota && until > now ? until - now : Math.max(MIN_SYNC_MS, until - now),
+    )
     const due = inventories()
       .map((kind) => listing[kind + '/0']?.due ?? 0)
       .filter((time) => time > now)
       .map((time) => time - now)
-    const delay = Math.min(syncDelay || interval, ...waits, ...due)
-    state.nextSync = now + Math.max(MIN_SYNC_MS, delay, busyUntil - now)
+    // A provider deadline can precede both the regular polling floor and a cached page's due date.
+    const regular = Math.max(MIN_SYNC_MS, Math.min(syncDelay || interval || Infinity, ...due))
+    const delay = Math.max(busyUntil - now, Math.min(regular, ...waits))
+    state.nextSync = now + delay
     timer = setTimeout(
       function scheduleAfterPlayback() {
         if (busyUntil > Date.now()) timer = setTimeout(scheduleAfterPlayback, busyUntil - Date.now())
         else if (navigator.onLine === false || (document.hidden && !background) || state.signingOut) schedule()
         else void refresh(false, true)
       },
-      Math.min(MAX_TIMER_MS, Math.max(MIN_SYNC_MS, delay, busyUntil - Date.now())),
+      Math.min(MAX_TIMER_MS, delay),
     )
   }
 
@@ -377,7 +393,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     // Removal keeps credentials, so do not call the service's disconnect method.
     const retiring = release?.()
     clearLibrary()
-    const clearing = forgetCollections(source)
+    // Keep unexpired, account-scoped metadata for reinstall. Sign-out still deletes it.
     await retiring
     state.available = state.connected = false
     state.busy = state.connecting = state.signingOut = false
@@ -385,7 +401,6 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     deviceSearch++
     state.results = []
     state.devices = []
-    await bounded(clearing)
   }
 
   let indexingGeneration = 0
@@ -397,6 +412,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
   function stopReads() {
     stopIndexing()
     clearTimeout(timer)
+    restoring = undefined
     accountGeneration++
     refreshGeneration++
     for (const wake of waiting) wake()
@@ -459,20 +475,26 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     const policy = state.info.cache
     const separate = !!policy?.fastIndexMs
     const savedIds = new Set<string>()
-    try {
-      if (restore && cache) {
-        const saved = await bounded(cache.restore())
-        if (mine !== refreshGeneration) return
-        if (saved) {
-          listing = saved
-          for (const page of Object.values(saved)) {
-            for (const tile of page.collections)
-              if (state.info[tile.kind === 'album' ? 'albums' : 'playlists'] !== false) index.set(tile.id, tile)
-          }
-          if (index.size) publishVisible([...index.values()])
-        }
+    const failed = new Set<string>()
+    const pending = restoring
+    function restoreMissing(saved: Listing | undefined) {
+      if (!pending || restoring !== pending || mine !== refreshGeneration) return
+      restoring = undefined
+      if (!saved) return
+      for (const [key, page] of Object.entries(saved)) {
+        if (![...pending.missing].some((kind) => key.startsWith(kind + '/'))) continue
+        if (page.expires && page.expires <= Date.now()) continue
+        listing[key] = page
+        for (const tile of page.collections) if (!index.has(tile.id)) index.set(tile.id, tile)
       }
-      const failed = new Set<string>()
+      if (index.size) publishVisible([...index.values()])
+    }
+    try {
+      if (pending) {
+        const saved = await bounded(pending.read)
+        if (mine !== refreshGeneration) return
+        if (saved) restoreMissing(saved)
+      }
       let changed = false
       let fetchedAny = false
       for (const kind of inventories()) {
@@ -496,6 +518,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
         }
         if (
           separate &&
+          !listingLimits.has(kind) &&
           (restore || automatic) &&
           prior?.checked &&
           prior.checked <= Date.now() &&
@@ -512,7 +535,6 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
         try {
           const limit = listingLimits.get(kind)
           if (limit && limit.until > Date.now()) throw new Error(limit.message)
-          listingLimits.delete(kind)
           let offset = 0
           while (true) {
             const key = kind + '/' + offset
@@ -568,6 +590,7 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
             if (result.next === undefined) break
             offset = result.next
           }
+          listingLimits.delete(kind)
           if (separate) {
             const first = incoming[kind + '/0']
             const checked = Date.now()
@@ -590,6 +613,14 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
           }
         } catch (error) {
           if (mine !== refreshGeneration) return
+          const expiredLimit = listingLimits.get(kind)
+          if (expiredLimit && expiredLimit.until <= Date.now()) {
+            const label = kind === 'saved' ? 'saved tracks' : kind
+            listingLimits.set(kind, {
+              ...expiredLimit,
+              message: `${state.info.name} could not refresh ${label}. Kept will retry automatically.`,
+            })
+          }
           if (!background) throw error
           failed.add(kind)
           state.libraryError ||= errorMessage(error)
@@ -621,7 +652,13 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
       if (separate && !failed.size) syncDelay = policy?.maxSyncIntervalMs ?? base
       revision++
       listing = incoming
-      const committed = cache?.commit(incoming, items, failed)
+      // A slow cache must not overwrite live results (including an empty
+      // inventory), or lose blocked kinds to a partial network snapshot.
+      if (restoring) {
+        for (const kind of restoring.missing) if (!failed.has(kind)) restoring.missing.delete(kind)
+        if (!restoring.missing.size) restoring = undefined
+      }
+      const committed = restoring ? undefined : cache?.commit(incoming, items, failed)
       const ids = [...items.keys()]
       if (
         publishedSize !== items.size &&
@@ -663,6 +700,13 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
         }
       }
       if (mine === refreshGeneration) {
+        if (pending && restoring === pending) {
+          void pending.read.then((saved) => {
+            if (mine !== refreshGeneration || restoring !== pending) return
+            restoreMissing(saved)
+            if (failed.size) void owner?.commit(listing, index, failed)
+          })
+        }
         state.refreshing = false
         schedule()
         resumeBackground(true)
@@ -813,7 +857,9 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
   let deviceSearch = 0
   const apply = (status: ProviderStatus, disposing = false) => {
     if (removed && !disposing) return
-    if (!disposing && (!status.connected || !status.account || (state.connected && state.account !== status.account)))
+    // A cold start without Keychain access is not a logout. Keep the cache
+    // private until the provider confirms the same account again.
+    if (!disposing && state.connected && (!status.connected || !status.account || state.account !== status.account))
       forgetCollections(source)
     const policyChanged =
       status.info &&
@@ -941,8 +987,11 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
             },
           })
         }
+        // Restore the small inventory before scanning all cached tracks.
+        restoring = reset ? { read: owner.restore(), missing: new Set(inventories()) } : undefined
         void owner.hydrate()
       } else {
+        restoring = undefined
         cache = undefined
         void forgetCollections(source)
       }
@@ -1030,7 +1079,10 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     run(
       async (bridge) => {
         stopReads()
+        // Own erasure before the disconnect reply can be superseded by removal.
+        const erase = forgetCollections(source)
         await release?.()
+        await bounded(erase)
         return bridge.disconnect()
       },
       apply,
@@ -1166,6 +1218,17 @@ function createProvider(source: ProviderSource, name: string, bridgeFor: () => P
     get known() {
       return known
     },
+    get libraryNotice() {
+      return (
+        [...listingLimits.values()]
+          .filter((limit) => !limit.dismissed)
+          .map((limit) => limit.message)
+          .join(' ') || undefined
+      )
+    },
+    dismissLibraryNotice() {
+      for (const [kind, limit] of listingLimits) listingLimits.set(kind, { ...limit, dismissed: true })
+    },
     get removed() {
       return removed
     },
@@ -1203,8 +1266,9 @@ export const installedProviders = () => providers.filter((provider) => !provider
 
 export function initProviders(publish: (items: Collection[]) => void) {
   const installed = installedProviders()
-  if (installed.length || window.desktop) void purgeExpired()
-  const cleanup = installed.length ? setInterval(() => void purgeExpired(), MIN_SYNC_MS) : undefined
+  const maintainCache = installed.length || window.desktop
+  if (maintainCache) void purgeExpired()
+  const cleanup = maintainCache ? setInterval(() => void purgeExpired(), MIN_SYNC_MS) : undefined
   const snapshots = new Map<Source, Collection[]>()
   const disposers = installed.map((provider) =>
     provider.init((items) => {

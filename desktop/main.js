@@ -967,8 +967,9 @@ app
         }
       })
     const managePlugin = pluginManager(profile.directory, adapters)
-    handleDesktop('plugin', (event, action, value) =>
-      managePlugin(
+    handleDesktop('plugin', async (event, action, value) => {
+      let clearCache = false
+      const result = await managePlugin(
         action,
         value,
         async (review) => {
@@ -976,7 +977,7 @@ app
             const result = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
               type: 'warning',
               message: `Reuse saved data for “${review.id}”?`,
-              detail: `${review.repo} will inherit this plugin ID’s saved credentials, preferences and library references. Only continue if you recognize the repository as the original provider.`,
+              detail: `${review.repo} will inherit this plugin ID’s saved credentials, preferences, cached collections and library references. Only continue if you recognize the repository as the original provider.`,
               buttons: ['Cancel', 'Reuse saved data'],
               defaultId: 0,
               cancelId: 0,
@@ -987,18 +988,25 @@ app
           const result = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
             type: 'warning',
             message: `${review.mode} ${review.name}?`,
+            ...(removing ? { checkboxLabel: 'Also clear cached library', checkboxChecked: false } : {}),
             detail: removing
-              ? 'This removes the plugin files. Saved credentials and preferences remain in this profile. Sign out first to clear credentials.'
+              ? 'Your preferences and sign-in stay in this profile. Sign out before removal to clear your sign-in. Keep the cached library to restore unexpired playlists and tracks when the same account reconnects.'
               : `${review.repo}\nCommit ${review.sha}\n\nPlugins run with Kept’s full desktop permissions, including access to files and the network. Only proceed if you trust this code.`,
             buttons: ['Cancel', removing ? 'Remove' : `Trust and ${review.mode.toLowerCase()}`],
             defaultId: 0,
             cancelId: 0,
           })
+          clearCache = removing && result.response === 1 && result.checkboxChecked
           return result.response === 1
         },
         (url) => shell.openExternal(url),
-      ),
-    )
+      )
+      // The current renderer still needs the adapter to release playback.
+      // A replacement window must not reactivate it after confirmed removal.
+      if (action === 'remove' && !result.plugins.some((item) => item.id === value))
+        delete trialFeatures[`provider-${value}`]
+      return clearCache ? { ...result, clearCache } : result
+    })
     handleDesktop('cancel-discovery', (event) => discoveries.get(event.sender)?.cancel())
     handleDesktop('discover-albums', async (event, albumId) => {
       validateCatalogBridgeRequest('catalog-album', [{ albumId }])
