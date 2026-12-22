@@ -3,10 +3,16 @@ set -eu
 cd "$(dirname "$0")"
 pnpm --dir .. build:engine
 pnpm --dir .. build:frontend
-cargo build --release --locked
+suffix=
+set -- --release --locked
+if [ "$(uname)" = Darwin ] && [ "${KEPT_HIGH_REFRESH:-}" = 1 ]; then
+  suffix=" 120"
+  set -- "$@" --features high-refresh
+fi
+cargo build "$@"
 case "$(uname)" in
   Darwin)
-    app='../.local-app/Kept Tauri.app'
+    app="../.local-app/Kept Tauri${suffix}.app"
     bin="$app/Contents/MacOS"
     resources="$app/Contents/Resources"
     mkdir -p "$bin" "$resources"

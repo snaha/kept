@@ -64,6 +64,9 @@ final class Player: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         let view = WKWebView(frame: .zero, configuration: config)
+        #if KEPT_HIGH_REFRESH
+        keptConfigureRefresh(view)
+        #endif
         view.navigationDelegate = self
         let frame = NSRect(x: 0, y: 0, width: 1100, height: 740)
         let main = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .resizable, .miniaturizable],

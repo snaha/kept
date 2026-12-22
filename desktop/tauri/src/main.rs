@@ -124,7 +124,7 @@ fn start() -> Result<()> {
         .ok_or("The native music player failed to start")?;
     let settings = json!({"url": format!("http://{endpoint}"), "password":password, "spotify":mixed, "library":library});
     app.manage(provider);
-    WebviewWindowBuilder::new(&app, "main", WebviewUrl::App("index.html".into()))
+    let _window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::App("index.html".into()))
         .title("Kept Tauri")
         .inner_size(1100., 740.)
         .initialization_script(format!("window.keptLite = {settings}"))
@@ -133,6 +133,14 @@ fn start() -> Result<()> {
         })
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()?;
+    #[cfg(all(target_os = "macos", feature = "high-refresh"))]
+    _window.with_webview(|webview| {
+        unsafe extern "C" {
+            fn keptConfigureRefresh(view: *mut std::ffi::c_void);
+        }
+        // SAFETY: Tauri lends the live WKWebView on the main thread for this call.
+        unsafe { keptConfigureRefresh(webview.inner().cast()) }
+    })?;
     app.run(move |app, event| {
         if let tauri::RunEvent::Exit = event {
             let _ = engine.0.kill();

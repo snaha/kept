@@ -11,6 +11,17 @@ pnpm --dir desktop/tauri build
 
 The Mac build produces a locally signed `desktop/.local-app/Kept Tauri.app`. Linux produces `desktop/.local-app/kept-tauri-linux/kept-tauri`. Keep the Linux directory together. Build on each target architecture. The platform supplies WebKit, GTK on Linux, and the audio drivers. These are development packages with no updater or notarization.
 
+### High refresh on macOS
+
+For a local experiment on a high-refresh display run either command from the repository root. The previews use separate app names but share their respective standard app’s data. Close the other version before testing.
+
+```sh
+KEPT_HIGH_REFRESH=1 pnpm --dir desktop/tauri build
+KEPT_HIGH_REFRESH=1 sh desktop/lite/build.sh
+```
+
+The `120` previews use a private [WebKit preference](https://github.com/WebKit/WebKit/blob/main/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml) on the player view only. Keep these out of distribution builds. Stock builds omit this code. The preview keeps WebKit defaults if no display advertises more than 60 Hz at startup, the feature is missing, or the executable is launched with `KEPT_HIGH_REFRESH=0`. WebKit and the system still decide frame cadence. Compare animation frame intervals and CPU while scrolling on the same display. Frame callbacks cannot verify physical presentation.
+
 ### Linux software rendering
 
 Use the standard `kept-tauri` launcher by default. For Linux VMs using Mesa LLVMpipe, try `./kept-tauri-llvmpipe /absolute/music/folder` with the same arguments. It sets [Mesa’s rendering thread count](https://docs.mesa3d.org/envvars.html#envvar-LP_NUM_THREADS) to five unless already set. Driver selection stays with the system. Compare CPU and frame times on the target machine. The five-thread setting was measured in a ten-core ARM64 VM without a GPU. It does not imply a benefit on smaller machines or physical GPUs.
@@ -20,6 +31,8 @@ Use the standard `kept-tauri` launcher by default. For Linux VMs using Mesa LLVM
 To include Spotify, set `KEPT_SPOTIFY_PROFILE` to an absolute Kept profile directory with an enabled, trusted API v2 Spotify plugin when running the build command. Only the adapter module and integrity marker are copied from the profile. The plugin runs as trusted code in an optional Node.js helper. The checksum detects torn installations and does not authenticate a publisher. Respect the adapter's distribution terms.
 
 The Spotify build requires Node.js 22.13 or newer in a standard system location, and Keychain on Mac or Secret Service and xdg-open on Linux. Use **Settings → Online** to sign in separately, with the public Spotify client ID if requested, and select a playback device. The plugin handles OAuth, search, library paging and Spotify Connect. Credentials use a separate vault entry. No Electron sign-in or library database is imported. Spotify needs a supported Premium account and device.
+
+After a clean signed-out startup check, Tauri releases the helper and remembers the returned status in memory. The first other operation starts it again and restores change notifications. Check that the Node child exits after startup, stays available during sign-in and connected playback, and exits when the app quits. A vault error must remain visible.
 
 Launch the executable with `--local` to skip the provider and use Rust's persistent queue. With Spotify enabled, the existing Svelte player manages the mixed queue and Rust handles adjacent local tracks. A provider handoff may have a gap. The mixed queue and listening history are scoped to the canonical music folder. On restart the app restores the queue, selected occurrence and shuffle order paused. Play starts the selected song from its beginning. Random mode restores the songs already drawn in normal order. Local artwork URLs are rebuilt for the new engine session. Queue snapshots use WebKit local storage and share its quota with history and preferences. Watch for the preference warning if a large queue cannot be saved. Quitting closes the engine and allows the adapter to release playback.
 
