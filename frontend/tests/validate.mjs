@@ -158,7 +158,7 @@ try {
   await pnpm('frontend', 'test:unit', 'components')
   await pnpm('desktop', 'test', 'desktop-and-helpers')
   await pnpm('frontend', 'audit:test', 'fixture-contract')
-  await pnpm('desktop', 'build:engine')
+  await pnpm('desktop', 'build:engine', 'build-engine')
   await stage(
     'real-native',
     () =>
