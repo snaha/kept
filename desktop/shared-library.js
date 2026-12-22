@@ -1,6 +1,8 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { realpath } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { open, realpath } from 'node:fs/promises'
 import path from 'node:path'
+import { MAX_SERVER_COVER_BYTES } from './cover-store.js'
 import { audioFileVersion, hashAudioPayload } from './audio-payload.js'
 import { musicFolderLinkName } from './music-folders.js'
 import { isUploadedCover, uploadedCoverPath } from '../shared/covers.js'
@@ -16,21 +18,69 @@ export function albumCover(album) {
   return album.cover ?? (album.artless || !link ? undefined : 'al-' + link.externalId)
 }
 
-// Existing linked albums keep their server identity. Recover a missing
-// picture only when matching recordings agree and no custom art was set.
-export function recoverArtwork(albums, scannedArt, previous) {
+// A multi-disc album can have a folder original above the individual disc folders.
+// Rebase the old server path onto a configured root, even after moving a profile.
+function folderPicture({ root, picture }, folders, linked) {
+  if (!path.isAbsolute(root) || !path.isAbsolute(picture)) return
+  const parts = path.relative(root, picture).split(path.sep)
+  if (parts[0] === '..') return
+  const folder = folders.includes(root)
+    ? root
+    : path.basename(root) === 'music-folders'
+      ? linked.get(parts.shift())
+      : undefined
+  if (folder && parts.length) return path.join(folder, ...parts)
+}
+
+async function saveOriginal(file, covers, signal) {
+  // A stale path or a symlink must never import files outside the selected library.
+  if ((await realpath(file)) !== file) return
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const info = await handle.stat()
+    if (!info.isFile() || info.size > MAX_SERVER_COVER_BYTES) return
+    return await covers.save(await handle.readFile({ signal }), { serverOriginal: true })
+  } finally {
+    await handle.close()
+  }
+}
+
+export async function recoverArtwork(albums, scannedArt, previous, { file, folders, store, covers, signal } = {}) {
+  signal?.throwIfAborted()
   const recovered = { ...previous }
+  const missing = new Set(albums.map(albumCover).filter((key) => key && !isUploadedCover(key) && !previous[key]))
+  if (file && missing.size) {
+    const linked = new Map(folders.map((folder) => [musicFolderLinkName(folder), folder]))
+    // Older servers can lack artwork metadata. A missing original must not block playlist recovery.
+    let rows
+    try {
+      rows = await store.legacyFolderArtwork({ file })
+    } catch {
+      rows = []
+    }
+    for (const row of rows) {
+      signal.throwIfAborted()
+      const key = 'al-' + row.id
+      if (!missing.has(key)) continue
+      try {
+        const source = folderPicture(row, folders, linked)
+        const saved = source && (await saveOriginal(source, covers, signal))
+        if (saved) recovered[key] = saved
+      } catch {
+        signal.throwIfAborted()
+      }
+    }
+  }
+  signal?.throwIfAborted()
   for (const album of albums) {
     const key = albumCover(album)
-    if (!key || isUploadedCover(key) || recovered[key]) continue
+    if (!missing.has(key) || recovered[key]) continue
     const pictures = new Set(album.tracks.map((track) => scannedArt.get(track.assetId)).filter(Boolean))
     if (pictures.size === 1) recovered[key] = pictures.values().next().value
   }
   return recovered
 }
 
-// The server owns its artwork IDs. Freeze the actual bytes before stopping it.
-// Use the same content-addressed store as uploaded covers, without editing the ledger.
 export async function collectArtwork(albums, covers, connection, read = fetch) {
   const ids = [...new Set(albums.map(albumCover).filter(Boolean))]
   const saved = new Map()

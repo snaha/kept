@@ -167,7 +167,7 @@ test('native inventory reconnects folder and embedded art to server-linked album
     tracks,
     links: [{ sourceId: 'navidrome', externalId: String(index) }],
   }))
-  const recovered = recoverArtwork(linked, scannedArt, {})
+  const recovered = await recoverArtwork(linked, scannedArt, {})
   assert.equal(Object.keys(recovered).length, 2)
   assert.match(recovered['al-0'], /^kept:/)
   assert.equal(recovered['al-0'], recovered['al-1'])

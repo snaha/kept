@@ -87,6 +87,7 @@ export const STORE_METHODS = Object.freeze([
   ...CATALOG_METHODS,
   'playbackSnapshot',
   'legacyPlaylists',
+  'legacyFolderArtwork',
   'legacyAssets',
   'fileHashes',
   'storeFileHashes',
@@ -1420,6 +1421,22 @@ export class CatalogStore {
       }
       return pending
     })
+  }
+
+  legacyFolderArtwork({ file }) {
+    const source = new DatabaseSync(file, { readOnly: true })
+    try {
+      if (!source.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='item_artwork'").get()) return []
+      return source
+        .prepare(
+          `SELECT a.id,l.path AS root,i.source_path AS picture
+        FROM item_artwork i JOIN album a ON a.id=i.item_id JOIN library l ON l.id=a.library_id
+        WHERE i.item_kind='al' AND i.image_type='primary' AND i.source='folder'`,
+        )
+        .all()
+    } finally {
+      source.close()
+    }
   }
 
   legacyPlaylists({ file, username, roots, historyOnly }) {

@@ -1526,13 +1526,21 @@ app
     const IMPORT_WARNING =
       'Some playlists could not be imported. Reconnect your drives and scan again, or open the compatibility edition.'
     async function recoverLibrary(catalog, scannedArt, folders) {
-      const recovered = recoverArtwork(catalog.albums, scannedArt, sharedCovers)
+      const file = path.join(previousServer, 'navidrome.db')
+      const recovered = await recoverArtwork(catalog.albums, scannedArt, sharedCovers, {
+        file: existsSync(file) ? file : undefined,
+        folders,
+        store: catalogDatabase.store,
+        covers,
+        signal: scanLifetime.signal,
+      })
+      scanLifetime.signal.throwIfAborted()
+      if (switchingProfile) return
       if (Object.keys(recovered).length > Object.keys(sharedCovers).length) {
         writeJSON(path.join(dataDir, 'artwork.json'), recovered)
         sharedCovers = recovered
       }
       if (!config.importPending && !config.historyPending) return
-      const file = path.join(previousServer, 'navidrome.db')
       try {
         if (existsSync(file)) {
           const old = readJSON(path.join(previousServer, 'credentials.json'), {})
