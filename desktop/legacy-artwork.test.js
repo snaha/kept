@@ -28,6 +28,8 @@ test('migration uses the recorded album folder original before an embedded disc 
     CREATE TABLE album(id TEXT,library_id INTEGER);
     CREATE TABLE item_artwork(item_kind TEXT,item_id TEXT,image_type TEXT,source TEXT,source_path TEXT);
   `)
+  const alias = path.join(dir, 'music-alias')
+  await symlink(folder, alias, 'dir')
   const combined = path.join(dir, 'previous', 'music-folders')
   const linked = path.join(combined, musicFolderLinkName(folder), 'release', 'cover.jpg')
   const original = Buffer.from([0xff, 0xd8, 0xff, 1, 2, 3])
@@ -37,6 +39,9 @@ test('migration uses the recorded album folder original before an embedded disc 
   await symlink(path.join(dir, 'outside.jpg'), path.join(album, 'link.jpg'))
   const cases = [
     ['moved', combined, linked],
+    ['alias', alias, path.join(alias, 'release', 'cover.jpg')],
+    ['alias-moved', combined, path.join(combined, musicFolderLinkName(alias), 'release', 'cover.jpg')],
+    ['alias-linked', alias, path.join(alias, 'release', 'link.jpg')],
     ['direct', folder, path.join(album, 'cover.jpg')],
     ['escaped', folder, path.join(dir, 'outside.jpg')],
     ['linked', folder, path.join(album, 'link.jpg')],
@@ -53,14 +58,21 @@ test('migration uses the recorded album folder original before an embedded disc 
     links: [{ sourceId: 'navidrome', externalId: id }],
     tracks: [{ assetId: 'song' }],
   }))
-  const options = { file, folders: [folder], store: database.store, covers, signal: new AbortController().signal }
+  const options = {
+    file,
+    folders: [alias, folder],
+    store: database.store,
+    covers,
+    signal: new AbortController().signal,
+  }
   const scan = new Map([['song', thumbnail]])
   const previous = { 'al-prior': thumbnail }
   const result = await recoverArtwork(albums, scan, previous, options)
   const response = await covers.respond(uploadedCoverPath(result['al-moved']))
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), original)
-  assert.equal(result['al-direct'], result['al-moved'])
-  for (const key of ['escaped', 'linked', 'missing', 'prior']) assert.equal(result['al-' + key], thumbnail)
+  for (const key of ['direct', 'alias', 'alias-moved']) assert.equal(result['al-' + key], result['al-moved'])
+  for (const key of ['escaped', 'linked', 'alias-linked', 'missing', 'prior'])
+    assert.equal(result['al-' + key], thumbnail)
   const abort = AbortSignal.abort()
   await assert.rejects(recoverArtwork(albums, scan, previous, { ...options, signal: abort }), { name: 'AbortError' })
 })

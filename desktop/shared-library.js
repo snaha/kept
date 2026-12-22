@@ -20,7 +20,7 @@ export function albumCover(album) {
 
 // A multi-disc album can have a folder original above the individual disc folders.
 // Rebase the old server path onto a configured root, even after moving a profile.
-function folderPicture({ root, picture }, folders, linked) {
+async function folderPicture({ root, picture }, folders, linked, roots) {
   if (!path.isAbsolute(root) || !path.isAbsolute(picture)) return
   const parts = path.relative(root, picture).split(path.sep)
   if (parts[0] === '..') return
@@ -29,7 +29,12 @@ function folderPicture({ root, picture }, folders, linked) {
     : path.basename(root) === 'music-folders'
       ? linked.get(parts.shift())
       : undefined
-  if (folder && parts.length) return path.join(folder, ...parts)
+  if (!folder || !parts.length) return
+  // The configured folder may itself be a link. Resolve only that boundary,
+  // keeping the configured name for matching old database rows.
+  if (!roots.has(folder)) roots.set(folder, await realpath(folder).catch(() => undefined))
+  const resolved = roots.get(folder)
+  if (resolved) return path.join(resolved, ...parts)
 }
 
 async function saveOriginal(file, covers, signal) {
@@ -50,6 +55,7 @@ export async function recoverArtwork(albums, scannedArt, previous, { file, folde
   const recovered = { ...previous }
   const missing = new Set(albums.map(albumCover).filter((key) => key && !isUploadedCover(key) && !previous[key]))
   if (file && missing.size) {
+    const roots = new Map()
     const linked = new Map(folders.map((folder) => [musicFolderLinkName(folder), folder]))
     // Older servers can lack artwork metadata. A missing original must not block playlist recovery.
     let rows
@@ -63,7 +69,7 @@ export async function recoverArtwork(albums, scannedArt, previous, { file, folde
       const key = 'al-' + row.id
       if (!missing.has(key)) continue
       try {
-        const source = folderPicture(row, folders, linked)
+        const source = await folderPicture(row, folders, linked, roots)
         const saved = source && (await saveOriginal(source, covers, signal))
         if (saved) recovered[key] = saved
       } catch {
