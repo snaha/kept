@@ -1,6 +1,7 @@
 mod spotify;
 
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     io::{BufRead, BufReader},
@@ -62,6 +63,11 @@ fn start() -> Result<()> {
     if !folder.is_dir() {
         return Err("Choose a music folder".into());
     }
+    // WebKit storage survives a restart, but the engine's loopback port does not.
+    let library = format!(
+        "{:x}",
+        Sha256::digest(folder.as_os_str().as_encoded_bytes())
+    );
     let root = resources()?;
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -116,8 +122,7 @@ fn start() -> Result<()> {
     let endpoint = rx
         .recv_timeout(STARTUP)?
         .ok_or("The native music player failed to start")?;
-    let settings =
-        json!({"url": format!("http://{endpoint}"), "password":password, "spotify":mixed});
+    let settings = json!({"url": format!("http://{endpoint}"), "password":password, "spotify":mixed, "library":library});
     app.manage(provider);
     WebviewWindowBuilder::new(&app, "main", WebviewUrl::App("index.html".into()))
         .title("Kept Tauri")
