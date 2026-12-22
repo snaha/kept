@@ -159,3 +159,48 @@ test('history rows carry an optional catalog ref of either kind and legacy rows 
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test('older non-shuffle queues with stale positions remain searchable across pages and restarts', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'kept-history-'))
+  const file = path.join(directory, 'music.sqlite')
+  let store = new MusicStore(file)
+  t.after(async () => {
+    store.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+  const scope = 'first'
+  const contexts = ['normal', 'random', 'shuffle'].map((order) => ({
+    ...context(order, 'playlist', 'Saved'),
+    order,
+  }))
+  const entries = contexts.map(({ id }, index) => entry(id, id, index + 1))
+  store.write({ scope, contexts, entries })
+  const stale = [2, 0, 1]
+  const replace = (value) =>
+    store.db
+      .prepare('UPDATE history_contexts SET data=? WHERE scope=? AND id=?')
+      .run(JSON.stringify(value), scope, value.id)
+  for (const saved of contexts.slice(0, 2)) replace({ ...saved, permutation: stale })
+  store.close()
+  store = new MusicStore(file)
+  const page = store.list({ scope, query: 'Saved', offset: 1, limit: 2 })
+  assert.equal(page.total, contexts.length)
+  assert.deepEqual(
+    page.entries.map((e) => e.context),
+    contexts
+      .slice(0, 2)
+      .reverse()
+      .map((c) => ({ ...c, permutation: [] })),
+  )
+  assert.deepEqual(
+    page.entries.map((e) => e.index),
+    [1, 1],
+  )
+  assert.deepEqual(store.list({ scope }).entries[0].context, contexts[2])
+  assert.throws(() => store.write({ scope, contexts: [{ ...contexts[0], permutation: stale }], entries: [] }))
+  replace({ ...contexts[2], permutation: stale })
+  assert.throws(() => store.list({ scope }), /invalid/)
+  replace(contexts[2])
+  replace({ ...contexts[0], queue: [{}], permutation: stale })
+  assert.throws(() => store.list({ scope }), /invalid/)
+})

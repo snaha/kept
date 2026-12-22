@@ -37,6 +37,21 @@ export function isListeningContext(context) {
     context.permutation.every((index) => Number.isInteger(index) && index >= 0 && index < context.queue.length)
   )
 }
+// A legacy history row can carry positions from an unrelated queue.
+// Only recover persisted data. Live writes and shuffle replay still use the strict contract.
+export function restoreListeningContext(value) {
+  if (isListeningContext(value)) return value
+  if (
+    !object(value) ||
+    !['normal', 'random'].includes(value.order) ||
+    !Array.isArray(value.permutation) ||
+    !value.permutation.every(Number.isInteger)
+  )
+    return undefined
+  const restored = { ...value, permutation: [] }
+  return isListeningContext(restored) ? restored : undefined
+}
+
 export function validateHistoryEnvelope(method, args) {
   if (!object(args) || !text(args.scope) || !args.scope || args.scope.length > 2048)
     throw new Error('Invalid history scope')

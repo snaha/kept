@@ -1,4 +1,4 @@
-import { isTrackSource, validateHistoryRequest, isListeningContext } from '../shared/contracts.js'
+import { isTrackSource, validateHistoryRequest, restoreListeningContext } from '../shared/contracts.js'
 import { DatabaseSync } from 'node:sqlite'
 
 // Owned by Music, never by Navidrome. All calls run on the database worker.
@@ -131,8 +131,8 @@ export class MusicStore {
         contexts.set(
           contextId,
           (() => {
-            const value = JSON.parse(getContext.get(scope, contextId).data)
-            if (!isListeningContext(value)) throw new Error('Saved listening context is invalid')
+            const value = restoreListeningContext(JSON.parse(getContext.get(scope, contextId).data))
+            if (!value) throw new Error('Saved listening context is invalid')
             return value
           })(),
         )

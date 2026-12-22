@@ -1,5 +1,5 @@
 import { randomId } from './random-id'
-import { HISTORY_SCHEMA_VERSION, isListeningContext } from '../../../shared/contracts'
+import { HISTORY_SCHEMA_VERSION, isListeningContext, restoreListeningContext } from '../../../shared/contracts'
 import { readJsonPreference, writePreference } from './preferences'
 import { coverUrl, session } from './api.svelte'
 import type { Collection, Track } from './music'
@@ -78,9 +78,11 @@ export function loadHistory() {
   try {
     const data = readJsonPreference<{ contexts?: unknown; entries?: unknown; stats?: unknown } | null>(account, null)
     if (!data || !Array.isArray(data.contexts) || !Array.isArray(data.entries)) throw new Error('No legacy history')
-    const contexts = new Map<string, ListeningContext>(
-      data.contexts.filter((c: ListeningContext) => isListeningContext(c)).map((c: ListeningContext) => [c.id, c]),
-    )
+    const contexts = new Map<string, ListeningContext>()
+    for (const saved of data.contexts) {
+      const context = restoreListeningContext(saved)
+      if (context) contexts.set(context.id, context)
+    }
     listeningHistory.entries = data.entries
       .flatMap((e: HistoryEntry & { contextId: string }) => {
         const context = contexts.get(e.contextId)

@@ -379,6 +379,29 @@ describe('phone control', () => {
     }
   })
 
+  it('loads legacy browser history with stale positions only for non-shuffled queues', () => {
+    const original = session.username
+    session.username = 'legacy-history-fixture'
+    const key = `music.history.v1:${session.base}:${session.username}`
+    const contexts = ['normal', 'random', 'shuffle'].map((order) => ({
+      id: order,
+      order,
+      queue: [track],
+      permutation: [1, 0],
+    }))
+    const entries = contexts.map(({ id }) => ({ id, contextId: id, index: 0, cursor: 0, playedAt: 1 }))
+    try {
+      localStorage.setItem(key, JSON.stringify({ contexts, entries }))
+      loadHistory()
+      expect(listeningHistory.entries.map((e) => e.context.order)).toEqual(['normal', 'random'])
+      expect(listeningHistory.entries.every((e) => e.context.permutation.length === 0)).toBe(true)
+    } finally {
+      localStorage.removeItem(key)
+      session.username = original
+      loadHistory()
+    }
+  })
+
   it('replays persisted Shuffle history with an incomplete order on the computer', async () => {
     const tracks = [track, { ...track, id: 'local:track:orbit', rawId: 'orbit', title: 'Paper Orbit' }]
     const originalUsername = session.username
