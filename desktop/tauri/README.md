@@ -1,0 +1,35 @@
+# Kept Tauri preview
+
+This experimental macOS and Linux app embeds the Svelte frontend and starts the standalone Rust engine on loopback. It uses a separate application data directory and one library folder at a time. Close it before opening a different folder. Run with an absolute music directory or choose one at launch. No Navidrome or Electron runtime is needed.
+
+Install the repository's normal frontend and desktop build dependencies, Rust 1.92 and a native toolchain. On Linux install WebKitGTK 4.1, GTK 3, ALSA and the [Tauri build prerequisites](https://v2.tauri.app/start/prerequisites/). Keep the Cargo lockfile, including the matching Tauri macros. From the repository root run
+
+```sh
+pnpm --dir desktop/tauri install --frozen-lockfile
+pnpm --dir desktop/tauri build
+```
+
+The Mac build produces a locally signed `desktop/.local-app/Kept Tauri.app`. Linux produces `desktop/.local-app/kept-tauri-linux/kept-tauri`. Keep the Linux directory together. Build on each target architecture. The platform supplies WebKit, GTK on Linux, and the audio drivers. These are development packages with no updater or notarization.
+
+## Spotify
+
+To include Spotify, set `KEPT_SPOTIFY_PROFILE` to an absolute Kept profile directory with an enabled, trusted API v2 Spotify plugin when running the build command. Only the adapter module and integrity marker are copied from the profile. The plugin runs as trusted code in an optional Node.js helper. The checksum detects torn installations and does not authenticate a publisher. Respect the adapter's distribution terms.
+
+The Spotify build requires Node.js 22.13 or newer in a standard system location, and Keychain on Mac or Secret Service and xdg-open on Linux. Use **Settings → Online** to sign in separately, with the public Spotify client ID if requested, and select a playback device. The plugin handles OAuth, search, library paging and Spotify Connect. Credentials use a separate vault entry. No Electron sign-in or library database is imported. Spotify needs a supported Premium account and device.
+
+Launch the executable with `--local` to skip the provider and use Rust's persistent queue. With Spotify enabled, the existing Svelte player manages the mixed queue and Rust handles adjacent local tracks. A provider handoff may have a gap. The mixed queue lasts for the window session. Quitting closes the engine and allows the adapter to release playback.
+
+This version does not implement the Electron profile editor, advanced catalog editing, plugin manager, assistant, analysis workers or phone listener. The regular app stays available for those features.
+
+## Verification
+
+Run the following checks after building the frontend.
+
+```sh
+pnpm --dir desktop/tauri test
+cargo test --manifest-path desktop/tauri/Cargo.toml --release --locked
+cargo clippy --manifest-path desktop/tauri/Cargo.toml --release --locked --all-targets -- -D warnings
+KEPT_TEST_COMPAT=1 pnpm --dir desktop validate
+```
+
+For a comparison, use the same local synthetic fixture and a new preview profile, keeping associated data outside the repository. Record time to first album, total track count, native playback progress, scroll frame intervals and the RSS of the whole process group including WebKit helpers. Exclude initialization runs and rotate the launch order. Check that the signed-out Spotify panel still permits local play, then test a local → Spotify → local queue with a test device. Report emulation, null audio, mocked services and any missing device checks explicitly.

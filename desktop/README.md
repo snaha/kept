@@ -21,6 +21,8 @@ ordinary Wi-Fi traffic is unencrypted. See [phone sharing](../frontend/README.md
 
 ### Desktop engines
 
+For the experimental WebKit build on macOS and Linux, see [Kept Tauri](tauri/README.md).
+
 The default desktop package ships only Kept Native on macOS Apple Silicon and Linux
 x64 and ARM64. From a new profile, choose **Open my library** to scan local folders
 or **Explore first** to start empty. All editions start exactly one music server.

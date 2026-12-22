@@ -1,0 +1,8 @@
+{
+  "productName": "Kept Tauri",
+  "version": "0.1.0",
+  "identifier": "dev.musicapp.kept.tauri",
+  "build": { "frontendDist": "../dist" },
+  "app": { "windows": [], "withGlobalTauri": true },
+  "bundle": { "active": false, "icon": ["../build/icon.png"] }
+}

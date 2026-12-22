@@ -237,3 +237,33 @@ test('first native scan publishes a complete album and saves hashes before inter
     reopened.close()
   }
 })
+
+test('Tauri can mix from a standalone folder without enabling a shared catalog', { timeout: TIMEOUT }, async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'kept-tauri-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const password = randomUUID()
+  const child = spawn(process.env.KEPT_ENGINE ?? 'engine/target/debug/kept-engine', [], {
+    env: {
+      ...process.env,
+      KEPT_LITE_PIPE: '1',
+      KEPT_AUDIO: 'mixed',
+      KEPT_DESKTOP_FOLDERS: JSON.stringify([root]),
+      ND_DATAFOLDER: root,
+      ND_PORT: '0',
+      ND_DEVAUTOCREATEADMINPASSWORD: password,
+    },
+  })
+  t.after(() => child.kill())
+  const signal = AbortSignal.timeout(TIMEOUT)
+  const [line] = await once(child.stdout, 'data', { signal })
+  const url = line.toString().trim().split(' ').at(-1)
+  const origin = 'tauri://localhost'
+  const ping = await fetch(url + '/rest/ping?u=admin&p=' + password, { headers: { origin }, signal })
+  assert.equal(ping.headers.get('access-control-allow-origin'), origin)
+  const status = (await ping.json())['subsonic-response']
+  assert.equal(status.keptMixed, true)
+  assert.equal(status.keptShared, false)
+  const exit = once(child, 'exit', { signal })
+  child.stdin.end()
+  assert.equal((await exit)[0], 0)
+})

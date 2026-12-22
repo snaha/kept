@@ -177,7 +177,7 @@ export function startControlClient(socket: (url: string) => WebSocket = (url) =>
           disposePlayback()
           player.visOpen = false
           resetPlayer()
-          return startNativePlayer(credentials, window.desktop?.rustEngine ? session.base : '')
+          return startNativePlayer(credentials, window.desktop?.rustEngine || window.keptLite ? session.base : '')
         })
         return () => {
           stopNative()

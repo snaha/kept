@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>kept-tauri</string>
+<key>CFBundleIdentifier</key><string>dev.musicapp.kept.tauri</string>
+<key>CFBundleName</key><string>Kept Tauri</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleIconFile</key><string>icon-mac.icns</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>

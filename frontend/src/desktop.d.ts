@@ -3,6 +3,17 @@ type DesktopProfile = import('../../shared/contracts').DesktopProfile
 type ProfileEntry = import('../../shared/contracts').ProfileEntry
 // injected by the Electron preload (desktop/preload.js)
 interface Window {
+  keptLite?: {
+    url: string
+    password: string
+    spotify: boolean
+  }
+  __TAURI__?: {
+    core: {
+      invoke: (name: string, args: Record<string, unknown>) => Promise<unknown>
+      Channel: new () => { onmessage: (status: import('./lib/providers.svelte').ProviderStatus) => void }
+    }
+  }
   musicHistory?: {
     stats?(query: { scope: string }): Promise<Record<string, { plays: number; lastPlayed: number }>>
     write(batch: import('../../shared/contracts').HistoryBatch): Promise<void | { refreshStats: true }>
