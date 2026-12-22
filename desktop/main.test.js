@@ -751,7 +751,7 @@ test('local playlists preserve repeats and reject stale edits or missing tracks'
   assert.deepEqual(changePlaylists(updated, { ...updated[0], action: 'delete' }, assets), [])
 })
 
-test('cover recovery leaves custom, ambiguous and previously imported artwork alone', () => {
+test('cover recovery leaves custom, ambiguous and previously imported artwork alone', async () => {
   const album = {
     links: [{ sourceId: 'navidrome', externalId: 'first' }],
     tracks: [{ assetId: 'a' }, { assetId: 'b' }],
@@ -760,13 +760,13 @@ test('cover recovery leaves custom, ambiguous and previously imported artwork al
     ['a', 'one'],
     ['b', 'two'],
   ])
-  assert.deepEqual(recoverArtwork([album], pictures, {}), {})
+  assert.deepEqual(await recoverArtwork([album], pictures, {}), {})
   pictures.delete('b')
   const uploaded = 'kept:' + 'a'.repeat(64)
-  assert.deepEqual(recoverArtwork([{ ...album, cover: uploaded }], pictures, {}), {})
-  assert.deepEqual(recoverArtwork([{ ...album, cover: 'mf-track' }], pictures, {}), { 'mf-track': 'one' })
+  assert.deepEqual(await recoverArtwork([{ ...album, cover: uploaded }], pictures, {}), {})
+  assert.deepEqual(await recoverArtwork([{ ...album, cover: 'mf-track' }], pictures, {}), { 'mf-track': 'one' })
   const prior = { 'al-first': 'imported' }
-  assert.deepEqual(recoverArtwork([album], pictures, prior), prior)
+  assert.deepEqual(await recoverArtwork([album], pictures, prior), prior)
 })
 
 test('native setup retains a pending import for an older library with no connected folders', async (t) => {

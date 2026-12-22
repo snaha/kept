@@ -67,6 +67,7 @@ export function isPluginSource(value: unknown): value is `plugin:${string}`
 export function isTrackSource(value: unknown): value is Source
 export function isCatalogRef(value: unknown): value is CatalogRef
 export function isStoredTrack(value: unknown): value is Track
+export function restoreListeningContext(value: unknown): ListeningContext | undefined
 export function isListeningContext(value: unknown): value is ListeningContext
 export function validateHistoryEnvelope(method: string, args: unknown): unknown
 export function validateHistoryRequest(method: string, args: unknown): unknown
