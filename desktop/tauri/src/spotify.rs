@@ -50,21 +50,10 @@ impl Helper {
         }
     }
 
-    pub fn start(script: &Path, data: &Path) -> Result<Self> {
-        let node = [
-            "/opt/homebrew/bin/node",
-            "/usr/local/bin/node",
-            "/usr/bin/node",
-        ]
-        .into_iter()
-        .find(|binary| Path::new(binary).is_file())
-        .ok_or("Spotify needs Node.js 22 or newer. Install Node or use the local edition.")?;
+    pub fn start(executable: &Path, data: &Path) -> Result<Self> {
         let mut helper = Service(
-            Command::new(node)
-                .arg(script)
+            Command::new(executable)
                 .arg(data.join("spotify"))
-                .env_remove("NODE_OPTIONS")
-                .env_remove("NODE_PATH")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .spawn()?,
@@ -124,7 +113,7 @@ impl Helper {
 pub struct Provider(Arc<Mutex<Slot>>);
 
 struct Slot {
-    script: PathBuf,
+    executable: PathBuf,
     data: PathBuf,
     helper: Option<Arc<Helper>>,
     changes: Option<Channel<Value>>,
@@ -134,11 +123,11 @@ struct Slot {
 }
 
 impl Provider {
-    pub fn start(script: &Path, data: &Path) -> Result<Self> {
+    pub fn start(executable: &Path, data: &Path) -> Result<Self> {
         Ok(Self(Arc::new(Mutex::new(Slot {
-            script: script.into(),
+            executable: executable.into(),
             data: data.into(),
-            helper: Some(Arc::new(Helper::start(script, data)?)),
+            helper: Some(Arc::new(Helper::start(executable, data)?)),
             changes: None,
             signed_out: None,
             interactive: false,
@@ -169,7 +158,7 @@ impl Slot {
             return Ok(Target::Cached(status.clone()));
         }
         if self.helper.is_none() {
-            let helper = Helper::start(&self.script, &self.data).map_err(|e| e.to_string())?;
+            let helper = Helper::start(&self.executable, &self.data).map_err(|e| e.to_string())?;
             helper.session.lock().unwrap().changes = self.changes.clone();
             self.helper = Some(Arc::new(helper));
             self.signed_out = None;
@@ -274,7 +263,7 @@ mod tests {
     fn slot() -> Slot {
         let (requests, _) = mpsc::sync_channel(MAX_PENDING);
         Slot {
-            script: PathBuf::new(),
+            executable: PathBuf::new(),
             data: PathBuf::new(),
             helper: Some(Arc::new(Helper {
                 helper: Mutex::new(None),

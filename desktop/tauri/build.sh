@@ -35,6 +35,7 @@ mv -f "$resources/kept-engine.new-$$" "$resources/kept-engine"
 rm -rf "$resources/spotify"
 rm -f "$resources/features.js" "$resources/package.json"
 if [ -n "${KEPT_SPOTIFY_PROFILE:-}" ]; then
+  cargo build --manifest-path provider/Cargo.toml --release --locked
   node stage-spotify.mjs "$KEPT_SPOTIFY_PROFILE" "$resources"
 fi
 if [ "$(uname)" = Darwin ]; then

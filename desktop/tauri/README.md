@@ -28,9 +28,9 @@ Use the standard `kept-tauri` launcher by default. For Linux VMs using Mesa LLVM
 
 ## Spotify
 
-To include Spotify, set `KEPT_SPOTIFY_PROFILE` to an absolute Kept profile directory with an enabled, trusted API v2 Spotify plugin when running the build command. Only the adapter module and integrity marker are copied from the profile. The plugin runs as trusted code in an optional Node.js helper. The checksum detects torn installations and does not authenticate a publisher. Respect the adapter's distribution terms.
+To include Spotify, set `KEPT_SPOTIFY_PROFILE` to an absolute Kept profile directory with an enabled, trusted API v2 Spotify plugin when running the build command. Only the adapter module and integrity marker are copied from the profile. The optional Rust helper verifies and loads those same bytes in QuickJS. The app needs no installed Node runtime. Node and pnpm are still used at build time. The helper implements the imports used by the Spotify adapter, including file persistence, PKCE, browser sign-in, request cancellation and HTTP. It is not a general Node compatibility layer. The adapter must accept the native authorization callback in its second options argument. Test a new adapter version before packaging it. The checksum detects torn installations and does not authenticate a publisher. Respect the adapter's distribution terms.
 
-The Spotify build requires Node.js 22.13 or newer in a standard system location, and Keychain on Mac or Secret Service and xdg-open on Linux. Use **Settings → Online** to sign in separately, with the public Spotify client ID if requested, and select a playback device. The plugin handles OAuth, search, library paging and Spotify Connect. Credentials use a separate vault entry. No Electron sign-in or library database is imported. Spotify needs a supported Premium account and device.
+On macOS the helper uses Keychain and system libcurl. Linux builds also need development packages for libcurl, D-Bus and a C compiler for QuickJS. Linux users need libcurl with HTTPS support, a running Secret Service and xdg-open. Credentials stay encrypted in the existing Tauri data directory. An unlock failure leaves the grant untouched and the app reports the error. Use **Settings → Online** to sign in separately, with the public Spotify client ID if requested, and select a playback device. The plugin handles OAuth, search, library paging and Spotify Connect. Credentials use a separate vault entry. No Electron sign-in or library database is imported. Spotify needs a supported Premium account and device.
 
 After a clean signed-out startup check, Tauri releases the helper and remembers the returned status in memory. The first other operation starts it again and restores change notifications. Check that the Node child exits after startup, stays available during sign-in and connected playback, and exits when the app quits. A vault error must remain visible.
 
@@ -44,6 +44,7 @@ Run the following checks after building the frontend.
 
 ```sh
 pnpm --dir desktop/tauri test
+cargo clippy --manifest-path desktop/tauri/provider/Cargo.toml --release --locked --all-targets -- -D warnings
 cargo test --manifest-path desktop/tauri/Cargo.toml --release --locked
 cargo clippy --manifest-path desktop/tauri/Cargo.toml --release --locked --all-targets -- -D warnings
 KEPT_TEST_COMPAT=1 pnpm --dir desktop validate

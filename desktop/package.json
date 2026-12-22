@@ -108,6 +108,7 @@
       "assistant-service.js",
       "assistant-settings.js",
       "features.js",
+      "adapter-runtime.js",
       "plugin-manager.js",
       "feature-argument.js",
       "preload.bundle.cjs",

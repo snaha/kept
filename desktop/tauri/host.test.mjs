@@ -11,12 +11,21 @@ import { createInterface } from 'node:readline'
 const TIMEOUT = 10000
 const plugin = `
 import {writeFile} from 'node:fs/promises'
+import {randomBytes, createHash} from 'node:crypto'
 export const manifest = { apiVersion: 2, id: 'spotify', name: 'Test' }
 export function createAdapter({directory,onChange}) {
   const status = () => ({ connected:true, account:'fixture' })
   return {
+    async init(){
+      const verifier = randomBytes(48).toString('base64url')
+      if (verifier.length !== 64 || createHash('sha256').update(verifier).digest('base64url').length !== 43) throw Error('PKCE')
+      if (String(new URLSearchParams({q:'a + b'})) !== 'q=a+%2B+b') throw Error('Form encoding')
+    },
     status, connect:status, disconnect:status, library:()=>({items:[]}),
-    command:()=>onChange(status()), playback:()=>undefined,
+    command:async(action)=>{
+      if(action==='pause') await fetch('https://invalid.example/', {signal:AbortSignal.timeout(1000)})
+      onChange(status())
+    }, playback:()=>undefined,
     dispose:()=>writeFile(directory+'/closed','yes'),
   }
 }`
@@ -34,7 +43,8 @@ test(
     const resources = join(root, 'resources')
     execFileSync(process.execPath, ['stage-spotify.mjs', root, resources], { cwd: import.meta.dirname })
     const data = join(root, 'data')
-    const host = spawn(process.execPath, [join(resources, 'spotify', 'host.mjs'), data], {
+    const host = spawn(join(resources, 'spotify', 'kept-spotify'), [data], {
+      env: { PATH: '' },
       stdio: ['pipe', 'pipe', 'inherit'],
     })
     t.after(() => host.kill())
@@ -50,9 +60,16 @@ test(
     assert.equal((await next()).value, 'spotify')
     call('command', { action: 'pause', session: 'other' })
     assert.match((await next()).error, /session changed/)
+    call('command', { action: 'pause', session: 'one' })
+    assert.match((await next()).error, /Spotify request failed/)
     const exited = once(host, 'exit')
     host.stdin.end()
     assert.equal((await exited)[0], 0)
     assert.equal(await readFile(join(data, 'closed'), 'utf8'), 'yes')
+    await writeFile(join(resources, 'spotify', 'adapters', 'spotify', 'adapter.mjs'), 'throw Error()')
+    assert.throws(
+      () => execFileSync(join(resources, 'spotify', 'kept-spotify'), [data], { stdio: 'pipe' }),
+      /checksum mismatch/,
+    )
   },
 )

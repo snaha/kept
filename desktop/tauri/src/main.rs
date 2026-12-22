@@ -77,7 +77,7 @@ fn start() -> Result<()> {
         .build(tauri::generate_context!())?;
     let data = app.path().app_data_dir()?;
     fs::create_dir_all(&data)?;
-    let helper = root.join("spotify/host.mjs");
+    let helper = root.join("spotify/kept-spotify");
     let mixed = helper.is_file() && !local;
     // A second helper must not replace a token while the first is refreshing it.
     let lease = fs::File::options()
