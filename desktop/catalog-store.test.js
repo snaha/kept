@@ -390,7 +390,7 @@ test('legacy import reads only the signed-in account and preserves repeated posi
   source.exec(`
     CREATE TABLE library(id INTEGER, path TEXT);
     CREATE TABLE media_file(id TEXT, path TEXT, library_id INTEGER, size INTEGER, updated_at TEXT, missing INTEGER);
-    INSERT INTO library VALUES (1,'direct'), (2,'combined');
+    INSERT INTO library VALUES (1,'direct'), (2,'old/Music/music-folders');
     INSERT INTO media_file VALUES
       ('x','one.flac',1,${SIZE},'1970-01-01 00:00:01.000000000+00:00',0),
       ('y','folder-a/one.flac',2,${SIZE},'1970-01-01 00:00:01+00:00',0),
@@ -416,12 +416,19 @@ test('legacy import reads only the signed-in account and preserves repeated posi
     assetIds: [id],
   } = await catalog.store.ingestScan({ ...snapshot, providerSourceId: folder.id, files: [song] })
   await catalog.store.storeFileHashes({ sourceId: folder.id, entries: [{ ...song, fileSize: SIZE, modifiedMs: T1 }] })
-  const lists = await catalog.store.legacyPlaylists({
+  const request = {
     file,
     username: 'admin',
     roots: [['direct', folder.id]],
-    combinedRoot: 'combined',
+  }
+  await catalog.store.ingestScan({ ...snapshot, providerSourceId: folder.id, rootAvailable: false, files: [] })
+  assert.equal((await catalog.store.legacyPlaylists({ ...request, username: 'empty' })).pending, true)
+  await catalog.store.ingestScan({ ...snapshot, providerSourceId: folder.id, files: [song] })
+  assert.deepEqual(await catalog.store.legacyPlaylists({ ...request, historyOnly: true }), {
+    pending: false,
+    lists: [],
   })
+  const { lists } = await catalog.store.legacyPlaylists(request)
   const pairs = await catalog.store.legacyAssets({ ids: ['x', 'y', 'changed', 'other'] })
   assert.deepEqual(pairs, [
     ['x', id],

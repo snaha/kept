@@ -14,7 +14,7 @@ import {
   syncChoices,
   canSaveCover,
 } from './sleeve-preferences.svelte'
-import { historyTrack } from './listening-history.svelte'
+import { historyTrack, listeningHistory } from './listening-history.svelte'
 import { session } from './api.svelte'
 import {
   library,
@@ -558,6 +558,46 @@ describe('component integration and occurrence identity', () => {
     saved = true
     document.getElementById('player-tab-history')!.click()
     await vi.waitFor(() => expect(document.querySelector('.recent-song')?.textContent).toContain(track.title))
+  })
+
+  it('resolves a visible legacy history row when the native catalog finishes importing', async () => {
+    const id = 'asset:fixture:1'
+    let ready = false
+    let changed: (() => void) | undefined
+    const dispose = vi.fn()
+    vi.stubGlobal('desktop', { rustEngine: true })
+    vi.stubGlobal('musicCatalog', {
+      catalogAlbums: vi.fn(),
+      playbackLinks: async () => ({ links: { [id]: [{ sourceId: 'kept-native', externalId: id }] }, version: 1 }),
+      onChange: (listener: () => void) => {
+        changed = listener
+        return dispose
+      },
+    })
+    vi.stubGlobal('musicHistory', {
+      write: async () => {},
+      list: async () => {
+        const song = ready ? { ...track, rawId: id, catalogRef: { kind: 'asset', id } } : { ...track, available: false }
+        const context = { id: 'legacy', queue: [song], order: 'normal', permutation: [] }
+        return {
+          entries: [{ id: 'old', context, index: 0, cursor: 0, playedAt: Date.now() }],
+          total: 1,
+          hasMore: false,
+        }
+      },
+    })
+    const options = createRawSnippet(() => ({ render: () => '<span></span>' }))
+    const view = render(Queue, { onclose: () => {}, options })
+    document.getElementById('player-tab-history')!.click()
+    await vi.waitFor(() => expect(listeningHistory.entries[0]?.context.queue[0].available).toBe(false))
+    const context = listeningHistory.entries[0].context
+    ready = true
+    changed?.()
+    await vi.waitFor(() => expect(historyTrack(context.queue[0]).available).toBe(true))
+    expect(context.queue[0].rawId).toBe(id)
+    expect(listeningHistory.entries[0].context).toBe(context)
+    view.unmount()
+    expect(dispose).toHaveBeenCalled()
   })
 
   it('restores the queue scroll when enqueue switches away from history', async () => {

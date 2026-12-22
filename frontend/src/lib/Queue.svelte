@@ -126,9 +126,9 @@
   }
   $effect(() => {
     if (player.queueTab === 'history' && window.musicHistory) {
-      untrack(() => {
-        void searchHistory(listeningHistory.query, false, true)
-      })
+      const refresh = () => untrack(() => void searchHistory(listeningHistory.query, false, true))
+      refresh()
+      if (window.desktop?.rustEngine) return window.musicCatalog?.onChange(refresh)
     }
   })
   onMount(() => {

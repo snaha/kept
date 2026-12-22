@@ -1531,17 +1531,21 @@ app
         writeJSON(path.join(dataDir, 'artwork.json'), recovered)
         sharedCovers = recovered
       }
-      if (!config.importPending) return
+      if (!config.importPending && !config.historyPending) return
       const file = path.join(previousServer, 'navidrome.db')
       try {
         if (existsSync(file)) {
           const old = readJSON(path.join(previousServer, 'credentials.json'), {})
-          const imported = await catalogDatabase.store.legacyPlaylists({
+          const { lists: imported, pending } = await catalogDatabase.store.legacyPlaylists({
             file,
             username: old.username || 'admin',
             roots: folders.map((folder) => [folder, folderSourceId(folder)]),
-            combinedRoot: path.join(profile.directory, 'music-folders'),
+            historyOnly: !config.importPending,
           })
+          scanLifetime.signal.throwIfAborted()
+          if (switchingProfile) return
+          config.historyPending = pending
+          if (!config.importPending) return
           const assets = await catalogDatabase.store.legacyAssets({ ids: imported.flatMap((list) => list.entries) })
           scanLifetime.signal.throwIfAborted()
           if (switchingProfile) return
@@ -1554,6 +1558,7 @@ app
         playlistWarning = ''
       } catch {
         scanLifetime.signal.throwIfAborted()
+        if (!config.importPending) return
         config.importPending = 'manual'
         playlistWarning = IMPORT_WARNING
       }
@@ -1605,7 +1610,7 @@ app
       })
       scanLifetime.signal.throwIfAborted()
       if (switchingProfile || child !== navidrome) return
-      const importing = config.importPending
+      const importing = config.importPending || config.historyPending
       if (importing || artworkWarning) {
         const snapshot = await catalogDatabase.store.playbackSnapshot()
         scanLifetime.signal.throwIfAborted()

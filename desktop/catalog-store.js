@@ -1,4 +1,5 @@
 import { NAVIDROME_SOURCE } from './catalog-ingest.js'
+import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { JOB_METHODS, JOB_MIGRATION, JobQueue } from './job-queue.js'
@@ -1381,19 +1382,21 @@ export class CatalogStore {
 
   // 0.7 predates the catalog. Only attach an old ID to the same unchanged file,
   // never by title, basename or playlist position. Keep stronger existing links.
-  recoverLegacyLinks(source, roots, combinedRoot) {
+  recoverLegacyLinks(source, roots) {
     const folders = new Map(roots)
     const allowed = new Set(folders.values())
     const rows = source.prepare(`SELECT m.id,m.path,m.size,m.updated_at,l.path AS root
       FROM media_file m JOIN library l ON l.id=m.library_id WHERE m.missing=0`)
-    this.transaction(() => {
+    return this.transaction(() => {
+      let pending = false
       const provider = this.findSource(NAVIDROME_SOURCE_ID) ?? this.registerSource(NAVIDROME_SOURCE)
       const now = Date.now()
       for (const row of rows.iterate()) {
         if (!isCatalogId(row.id) || this.findLink(provider.id, 'track', row.id)) continue
         let sourceId = folders.get(row.root)
         let relative = row.path
-        if (row.root === combinedRoot) {
+        // The profile can move from Music to Kept. Only trust a configured folder key below the old root.
+        if (!sourceId && path.basename(row.root) === 'music-folders') {
           const slash = relative.indexOf('/')
           if (slash < 1) continue
           sourceId = relative.slice(0, slash)
@@ -1408,16 +1411,22 @@ export class CatalogStore {
           relative,
           row.size,
         )
-        if (!match || Math.floor(match.modified_ms) !== Date.parse(row.updated_at)) continue
+        if (!match) {
+          pending = true
+          continue
+        }
+        if (Math.floor(match.modified_ms) !== Date.parse(row.updated_at)) continue
         this.putLink(provider, 'track', row.id, { kind: 'asset', id: match.asset_id }, now)
       }
+      return pending
     })
   }
 
-  legacyPlaylists({ file, username, roots, combinedRoot }) {
+  legacyPlaylists({ file, username, roots, historyOnly }) {
     const source = new DatabaseSync(file, { readOnly: true })
     try {
-      if (roots?.length) this.recoverLegacyLinks(source, roots, combinedRoot)
+      const pending = roots?.length ? this.recoverLegacyLinks(source, roots) : true
+      if (historyOnly) return { pending, lists: [] }
       const lists = new Map()
       for (const row of source
         .prepare(
@@ -1436,7 +1445,7 @@ export class CatalogStore {
           })
         if (row.media_file_id) lists.get(row.id).entries.push(row.media_file_id)
       }
-      return [...lists.values()]
+      return { lists: [...lists.values()], pending }
     } finally {
       source.close()
     }
