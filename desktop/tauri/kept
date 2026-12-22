@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+launcher=$(readlink -f -- "$0")
+dir=$(dirname -- "$launcher")
+# Opt in on machines where accelerated WebKit windows are blank or unstable.
+if [ "${1:-}" = --software ]; then
+  shift
+  export WEBKIT_DISABLE_DMABUF_RENDERER=1
+  export LIBGL_ALWAYS_SOFTWARE=1
+  exec "$dir/kept-tauri-llvmpipe" "$@"
+fi
+exec "$dir/kept-tauri" "$@"

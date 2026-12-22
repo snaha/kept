@@ -1,3 +1,5 @@
+mod dialogs;
+mod preferences;
 mod spotify;
 
 use serde_json::json;
@@ -48,15 +50,32 @@ fn address(line: &str) -> Option<SocketAddrV4> {
 fn start() -> Result<()> {
     let local = env::args_os().skip(1).any(|arg| arg == "--local");
     let mut args = env::args_os().skip(1).filter(|arg| arg != "--local");
-    let supplied = args
-        .next()
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute());
-    let Some(folder) = supplied.or_else(|| {
-        rfd::FileDialog::new()
-            .set_title("Open Music Folder")
-            .pick_folder()
-    }) else {
+    let root = resources()?;
+    let app = tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            preferences::choose_library,
+            preferences::import_spotify,
+            spotify::watch_spotify,
+            spotify::spotify
+        ])
+        .build(tauri::generate_context!())?;
+    let data = app.path().app_data_dir()?;
+    fs::create_dir_all(&data)?;
+    // A second helper must not replace a token while the first is refreshing it.
+    let lease = fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(data.join("player.lock"))?;
+    lease
+        .try_lock()
+        .map_err(|_| "Kept is already open. Close it before choosing another folder.")?;
+    let supplied = args.next().map(PathBuf::from);
+    let save = supplied.is_none();
+    let Some(folder) = supplied
+        .or_else(|| preferences::saved(&data))
+        .or_else(|| dialogs::choose(false))
+    else {
         return Ok(());
     };
     let folder = folder.canonicalize()?;
@@ -68,28 +87,17 @@ fn start() -> Result<()> {
         "{:x}",
         Sha256::digest(folder.as_os_str().as_encoded_bytes())
     );
-    let root = resources()?;
-    let app = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![
-            spotify::watch_spotify,
-            spotify::spotify
-        ])
-        .build(tauri::generate_context!())?;
-    let data = app.path().app_data_dir()?;
-    fs::create_dir_all(&data)?;
     let helper = root.join("spotify/kept-spotify");
-    let mixed = helper.is_file() && !local;
-    // A second helper must not replace a token while the first is refreshing it.
-    let lease = fs::File::options()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(data.join("player.lock"))?;
-    lease
-        .try_lock()
-        .map_err(|_| "Kept Tauri is already open. Close it before choosing another folder.")?;
+    let can_import = helper.is_file() && !local;
+    let imported = fs::read_to_string(data.join(preferences::ADAPTER)).ok();
+    let mixed = can_import
+        && (imported.is_some()
+            || root
+                .join("spotify/adapters/spotify/enabled.sha256")
+                .is_file());
+    app.manage(preferences::Preferences(data.clone()));
     let provider = if mixed {
-        Some(spotify::Provider::start(&helper, &data)?)
+        Some(spotify::Provider::new(&helper, &data, imported))
     } else {
         None
     };
@@ -103,7 +111,7 @@ fn start() -> Result<()> {
             .env("ND_DATAFOLDER", &data)
             .env("ND_PORT", "0")
             .env("ND_DEVAUTOCREATEADMINPASSWORD", &password)
-            .env("KEPT_DESKTOP_FOLDERS", serde_json::to_string(&[folder])?)
+            .env("KEPT_DESKTOP_FOLDERS", serde_json::to_string(&[&folder])?)
             .env("KEPT_LITE_PIPE", "1")
             .env("KEPT_AUDIO", if mixed { "mixed" } else { "native" })
             .stdin(Stdio::piped())
@@ -122,17 +130,40 @@ fn start() -> Result<()> {
     let endpoint = rx
         .recv_timeout(STARTUP)?
         .ok_or("The native music player failed to start")?;
-    let settings = json!({"url": format!("http://{endpoint}"), "password":password, "spotify":mixed, "library":library});
+    let settings = json!({
+        "importSpotify": can_import,
+        "folder": folder,
+        "url": format!("http://{endpoint}"),
+        "password": password,
+        "spotify": mixed,
+        "library": library
+    });
     app.manage(provider);
-    let _window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::App("index.html".into()))
-        .title("Kept Tauri")
+    let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::App("index.html".into()))
+        .title("Kept")
         .inner_size(1100., 740.)
         .initialization_script(format!("window.keptLite = {settings}"))
         .on_navigation(|url| {
             url.scheme() == "tauri" && url.host_str() == Some("localhost") && url.port().is_none()
         })
-        .on_new_window(|_, _| NewWindowResponse::Deny)
-        .build()?;
+        .on_new_window(|_, _| NewWindowResponse::Deny);
+    // The mixed queue owns the handoff even when WebKit is hidden.
+    // Keep its event loop alive while allowing background timers to slow down.
+    #[cfg(target_os = "macos")]
+    let window = if mixed {
+        window.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Throttle)
+    } else {
+        window
+    };
+    let _window = window.build()?;
+    #[cfg(target_os = "macos")]
+    _window.with_webview(|webview| {
+        unsafe extern "C" {
+            fn keptTrackToolbar(view: *mut std::ffi::c_void);
+        }
+        // SAFETY: Tauri lends the live WKWebView on the main thread for this call.
+        unsafe { keptTrackToolbar(webview.inner().cast()) }
+    })?;
     #[cfg(all(target_os = "macos", feature = "high-refresh"))]
     _window.with_webview(|webview| {
         unsafe extern "C" {
@@ -141,6 +172,9 @@ fn start() -> Result<()> {
         // SAFETY: Tauri lends the live WKWebView on the main thread for this call.
         unsafe { keptConfigureRefresh(webview.inner().cast()) }
     })?;
+    if save {
+        preferences::remember(&data, &folder)?;
+    }
     app.run(move |app, event| {
         if let tauri::RunEvent::Exit = event {
             let _ = engine.0.kill();
@@ -156,10 +190,8 @@ fn start() -> Result<()> {
 
 fn main() {
     if let Err(error) = start() {
-        rfd::MessageDialog::new()
-            .set_title("Could not start Kept")
-            .set_description(error.to_string())
-            .show();
+        dialogs::message("Could not start Kept", &error.to_string(), false);
+        std::process::exit(1);
     }
 }
 

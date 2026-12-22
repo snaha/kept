@@ -1,4 +1,12 @@
 fn main() {
+    #[cfg(target_os = "macos")]
+    {
+        println!("cargo:rerun-if-changed=../macos/toolbar-hover.m");
+        cc::Build::new()
+            .file("../macos/toolbar-hover.m")
+            .flag("-fobjc-arc")
+            .compile("kept_hover");
+    }
     #[cfg(all(target_os = "macos", feature = "high-refresh"))]
     {
         println!("cargo:rerun-if-changed=../macos/high-refresh.h");

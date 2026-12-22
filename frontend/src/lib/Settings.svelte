@@ -15,6 +15,7 @@
   import LookupToggle from './lookup-toggle.svelte'
   import AssistantSettings from './assistant-settings.svelte'
   import PluginManager from './plugin-manager.svelte'
+  import TauriSettings from './tauri-settings.svelte'
   import ProviderSettings from './provider-settings.svelte'
   import { installedProviders } from './providers.svelte'
   import AnalysisSettings from './analysis-settings.svelte'
@@ -54,7 +55,9 @@
   const manageOffered = $derived(Boolean(onmanage && window.musicCatalog?.openSongs))
   const tabs = $derived([
     // The folders and their metadata belong to the desktop app. A browser uses what the server has.
-    ...(window.desktop || manageOffered || window.musicJobs ? [{ id: 'library', label: 'Library' }] : []),
+    ...(window.desktop || window.keptLite?.folder || manageOffered || window.musicJobs
+      ? [{ id: 'library', label: 'Library' }]
+      : []),
     // Everything that can send something to a service is in one place.
     { id: 'online', label: 'Online' },
     ...(window.desktop?.plugin ? [{ id: 'plugins', label: 'Plugins' }] : []),
@@ -253,6 +256,7 @@
         tabindex="0"
       >
         {#if activeTab === 'library'}
+          {#if window.keptLite?.folder}<TauriSettings />{/if}
           {#if desktop.status?.engine}<EngineSwitch />{/if}
           {#if desktop.status?.phase === 'ready' && window.desktop?.localPlaylists}<LocalPlaylists />{/if}
           {#if window.desktop}<LibraryFolders advanced={catalogOffered ? albumChoice : undefined} />{/if}
@@ -284,6 +288,7 @@
           {#each installedProviders() as provider (provider.source)}
             <ProviderSettings {provider} />
           {/each}
+          {#if window.keptLite?.importSpotify}<TauriSettings spotify />{/if}
         {:else if activeTab === 'plugins'}
           <PluginManager />
         {:else if activeTab === 'activity'}

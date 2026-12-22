@@ -76,7 +76,16 @@ fn callback(line: &str, state: &str) -> Option<Result<Value>> {
 fn authorize(url: &Url, state: &str, cancel: &AtomicBool) -> Result<Value> {
     let listener = TcpListener::bind(CALLBACK)?;
     listener.set_nonblocking(true)?;
-    open(url)?;
+    // A caller running without focus can hand the user a one-time local
+    // link instead of activating the default browser. Never log the OAuth URL.
+    let manual = std::env::var("KEPT_SPOTIFY_LOGIN_PATH").ok();
+    if let Some(path) = &manual {
+        if path.len() != 32 || !path.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("Invalid sign-in link".into());
+        }
+    } else {
+        open(url)?;
+    }
     let start = Instant::now();
     while start.elapsed() < LOGIN && !cancel.load(Ordering::Relaxed) {
         match listener.accept() {
@@ -87,6 +96,16 @@ fn authorize(url: &Url, state: &str, cancel: &AtomicBool) -> Result<Value> {
                     .read_line(&mut line)
                     .is_err()
                 {
+                    continue;
+                }
+                if manual
+                    .as_ref()
+                    .is_some_and(|path| line.starts_with(&format!("GET /signin/{path} ")))
+                {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 302 Found\r\nLocation: {url}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
                     continue;
                 }
                 let result = callback(&line, state);

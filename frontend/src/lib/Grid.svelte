@@ -958,6 +958,17 @@
   }
   let rightView = $derived(player.viewFrom === 'right' ? player.view : '')
   let overBrowse = $state(false)
+  let overWindowEdge = $state(false)
+  onMount(() => {
+    if (!window.keptLite) return
+    // AppKit can see the title bar and inactive window even when WebKit misses pointer moves.
+    function edgeChanged(event: Event) {
+      const point = (event as CustomEvent<{ x: number; y: number } | false>).detail
+      overWindowEdge = !!point && !document.elementFromPoint(point.x, point.y)?.closest('.tile-play')
+    }
+    window.addEventListener('kept-toolbar-hover', edgeChanged)
+    return () => window.removeEventListener('kept-toolbar-hover', edgeChanged)
+  })
   let controlsFocused = $state(false)
   let pointerNearTop = $state(true),
     pointerObserved = $state(false),
@@ -975,6 +986,7 @@
       controlsFocused ||
       !!rightView ||
       overBrowse ||
+      (overWindowEdge && player.view !== 'share') ||
       scrollRevealed ||
       (!touch && pointerObserved && nearTop) ||
       (!hidden && !player.topHidden && (touch || nearTop)),

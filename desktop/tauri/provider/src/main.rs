@@ -170,12 +170,28 @@ fn run(data: PathBuf, source: Vec<u8>) -> Result<()> {
 
 fn main() -> Result<()> {
     let exe = env::current_exe()?;
-    let source = verified(exe.parent().ok_or("Missing plugin directory")?)?;
+
     let data = PathBuf::from(
         env::args_os()
             .nth(1)
             .ok_or("Missing Spotify data directory")?,
     );
+    let source = if let Some(hash) = env::args().nth(2) {
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("Invalid Spotify digest".into());
+        }
+        let bytes = fs::read(
+            data.parent()
+                .ok_or("Missing app directory")?
+                .join(format!("{hash}.mjs")),
+        )?;
+        if format!("{:x}", Sha256::digest(&bytes)) != hash {
+            return Err("Spotify checksum mismatch".into());
+        }
+        bytes
+    } else {
+        verified(exe.parent().ok_or("Missing plugin directory")?)?
+    };
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)

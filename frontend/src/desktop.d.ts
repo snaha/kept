@@ -7,6 +7,8 @@ interface Window {
     url: string
     password: string
     spotify: boolean
+    folder?: string
+    importSpotify?: boolean
     library?: string
   }
   __TAURI__?: {

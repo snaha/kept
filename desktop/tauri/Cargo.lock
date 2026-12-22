@@ -1604,6 +1604,7 @@ name = "kept-tauri"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "gtk",
  "rfd",
  "serde_json",
  "sha2 0.10.9",
@@ -2475,9 +2476,6 @@ checksum = "ef2bee61e6cffa4635c72d7d81a84294e28f0930db0ddcb0f66d10244674ebed"
 dependencies = [
  "block2",
  "dispatch2",
- "glib-sys",
- "gobject-sys",
- "gtk-sys",
  "js-sys",
  "log",
  "objc2",

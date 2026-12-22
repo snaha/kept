@@ -1396,6 +1396,35 @@ describe('review regressions', () => {
       dig.moodOn = false
     }
   })
+  it('reveals the idle toolbar on native window hover without taking focus', async () => {
+    await useViewport('desktop')
+    vi.stubGlobal('keptLite', { url: '', password: '', spotify: false })
+    try {
+      toolbar.mode = 'library'
+      toolbar.selecting = false
+      player.view = ''
+      render(Grid, { tiles: [tile], onpick: pick, hidden: true })
+      await tick()
+      const browse = document.querySelector<HTMLElement>('.browse')!
+      const focus = document.activeElement
+      const hover = async (detail: { x: number; y: number } | false) => {
+        window.dispatchEvent(new CustomEvent('kept-toolbar-hover', { detail }))
+        await tick()
+      }
+      expect(browse.classList.contains('hidden')).toBe(true)
+      await hover({ x: 1, y: -1 })
+      expect(browse.classList.contains('hidden')).toBe(false)
+      expect(document.activeElement).toBe(focus)
+      await hover(false)
+      expect(browse.classList.contains('hidden')).toBe(true)
+      player.view = 'share'
+      await hover({ x: 1, y: 1 })
+      expect(browse.classList.contains('hidden')).toBe(true)
+    } finally {
+      player.view = ''
+      vi.unstubAllGlobals()
+    }
+  })
   it('isolates covered Grid containers including newly inserted empty-library controls', async () => {
     const grid = render(Grid, { tiles: [tile], onpick: () => {}, hidden: false })
     await tick()

@@ -12,7 +12,7 @@ fi
 cargo build "$@"
 case "$(uname)" in
   Darwin)
-    app="../.local-app/Kept Tauri${suffix}.app"
+    app="../.local-app/tauri/Kept${suffix}.app"
     bin="$app/Contents/MacOS"
     resources="$app/Contents/Resources"
     mkdir -p "$bin" "$resources"
@@ -23,7 +23,7 @@ case "$(uname)" in
     bin='../.local-app/kept-tauri-linux'
     resources="$bin"
     mkdir -p "$bin"
-    install -m 755 kept-tauri-llvmpipe "$bin/"
+    install -m 755 kept kept-tauri-llvmpipe "$bin/"
     ;;
   *) echo "Expected macOS or Linux" >&2; exit 1 ;;
 esac
@@ -34,8 +34,10 @@ cp ../bin/kept-engine "$resources/kept-engine.new-$$"
 mv -f "$resources/kept-engine.new-$$" "$resources/kept-engine"
 rm -rf "$resources/spotify"
 rm -f "$resources/features.js" "$resources/package.json"
+cargo build --manifest-path provider/Cargo.toml --release --locked
+mkdir -p "$resources/spotify"
+install -m 755 provider/target/release/kept-spotify "$resources/spotify/"
 if [ -n "${KEPT_SPOTIFY_PROFILE:-}" ]; then
-  cargo build --manifest-path provider/Cargo.toml --release --locked
   node stage-spotify.mjs "$KEPT_SPOTIFY_PROFILE" "$resources"
 fi
 if [ "$(uname)" = Darwin ]; then

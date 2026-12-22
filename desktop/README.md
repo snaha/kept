@@ -21,7 +21,7 @@ ordinary Wi-Fi traffic is unencrypted. See [phone sharing](../frontend/README.md
 
 ### Desktop engines
 
-For the experimental WebKit build on macOS and Linux, see [Kept Tauri](tauri/README.md).
+Electron is the default on macOS and Linux. [Kept Tauri](tauri/README.md) is parked and available through explicit `dev:tauri` and `dev:tauri:app` commands. Standard builds and CI do not require WebKitGTK.
 
 The default desktop package ships only Kept Native on macOS Apple Silicon and Linux
 x64 and ARM64. From a new profile, choose **Open my library** to scan local folders

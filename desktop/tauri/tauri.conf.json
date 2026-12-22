@@ -1,5 +1,5 @@
 {
-  "productName": "Kept Tauri",
+  "productName": "Kept",
   "version": "0.1.0",
   "identifier": "dev.musicapp.kept.tauri",
   "build": { "frontendDist": "../dist" },

@@ -50,10 +50,11 @@ impl Helper {
         }
     }
 
-    pub fn start(executable: &Path, data: &Path) -> Result<Self> {
+    pub fn start(executable: &Path, data: &Path, digest: Option<&str>) -> Result<Self> {
         let mut helper = Service(
             Command::new(executable)
                 .arg(data.join("spotify"))
+                .args(digest)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .spawn()?,
@@ -114,6 +115,7 @@ pub struct Provider(Arc<Mutex<Slot>>);
 
 struct Slot {
     executable: PathBuf,
+    digest: Option<String>,
     data: PathBuf,
     helper: Option<Arc<Helper>>,
     changes: Option<Channel<Value>>,
@@ -123,16 +125,17 @@ struct Slot {
 }
 
 impl Provider {
-    pub fn start(executable: &Path, data: &Path) -> Result<Self> {
-        Ok(Self(Arc::new(Mutex::new(Slot {
+    pub fn new(executable: &Path, data: &Path, digest: Option<String>) -> Self {
+        Self(Arc::new(Mutex::new(Slot {
+            digest,
             executable: executable.into(),
             data: data.into(),
-            helper: Some(Arc::new(Helper::start(executable, data)?)),
+            helper: None,
             changes: None,
             signed_out: None,
             interactive: false,
             closed: false,
-        }))))
+        })))
     }
 
     pub fn stop(&self) {
@@ -157,8 +160,10 @@ impl Slot {
         if probe && let Some(status) = &self.signed_out {
             return Ok(Target::Cached(status.clone()));
         }
+        self.retire_closed();
         if self.helper.is_none() {
-            let helper = Helper::start(&self.executable, &self.data).map_err(|e| e.to_string())?;
+            let helper = Helper::start(&self.executable, &self.data, self.digest.as_deref())
+                .map_err(|e| e.to_string())?;
             helper.session.lock().unwrap().changes = self.changes.clone();
             self.helper = Some(Arc::new(helper));
             self.signed_out = None;
@@ -167,10 +172,29 @@ impl Slot {
         Ok(Target::Running(self.helper.as_ref().unwrap().clone()))
     }
 
+    fn retire_closed(&mut self) {
+        if self
+            .helper
+            .as_ref()
+            .is_some_and(|host| host.session.lock().unwrap().closed)
+            && let Some(host) = self.helper.take()
+        {
+            host.stop();
+            self.interactive = false;
+        }
+    }
+
     fn finish_probe(&mut self, host: Arc<Helper>, status: Value) {
         // Only the slot and the final probe can own the helper. Acquire and
         // shutdown share this lock so two helpers never access the same vault.
-        if self.interactive || self.closed || Arc::strong_count(&host) != 2 {
+        if self.interactive
+            || self.closed
+            || !self
+                .helper
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &host))
+            || Arc::strong_count(&host) != 2
+        {
             return;
         }
         if status["connected"] == false && status["error"] == "" && status["account"] == "" {
@@ -264,6 +288,7 @@ mod tests {
         let (requests, _) = mpsc::sync_channel(MAX_PENDING);
         Slot {
             executable: PathBuf::new(),
+            digest: None,
             data: PathBuf::new(),
             helper: Some(Arc::new(Helper {
                 helper: Mutex::new(None),
@@ -297,6 +322,19 @@ mod tests {
         assert!(matches!(slot.acquire(true), Ok(Target::Cached(reply)) if reply == status));
         slot.closed = true;
         assert!(slot.acquire(true).is_err());
+    }
+
+    #[test]
+    fn closed_helper_is_released_and_old_status_cannot_park_its_replacement() {
+        let mut current = slot();
+        let stale = probe(&mut current);
+        stale.session.lock().unwrap().closed = true;
+        current.retire_closed();
+        assert!(current.helper.is_none());
+        current.helper = slot().helper;
+        current.finish_probe(stale, json!({"connected":false,"error":"","account":""}));
+        assert!(current.helper.is_some());
+        assert!(current.signed_out.is_none());
     }
 
     #[test]
