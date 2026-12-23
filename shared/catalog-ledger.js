@@ -249,6 +249,12 @@ const suppressionAuthor = (author) =>
       : `route:${author.route ?? author.id}`
 const fingerprint = (value) => JSON.stringify(value)
 
+// Preview and commit use the same author and normalized operation identity.
+export function operationSuppression(store, author, operation) {
+  const key = suppressionAuthor(author)
+  return key === undefined ? undefined : store.suppression(key, fingerprint(operation))
+}
+
 export function createLedger(store) {
   const requireAlbum = (id) => store.requireSubject(album(id)).id
 
@@ -344,17 +350,23 @@ export function createLedger(store) {
   }
   // The route that wrote a value the user reverts may not write it there again.
   const suppressValue = (subject, field) => {
-    const record = store.findChangeSet(store.override(subject, field)?.changeSetId)
-    const author = record && suppressionAuthor(record.author)
-    if (author === undefined) return
-    for (const { operation } of record.operations) {
-      if (
-        operation.kind === 'set-field' &&
-        operation.field === field &&
-        operation.subject.kind === subject.kind &&
-        operation.subject.id === subject.id
-      )
-        store.setSuppression(author, fingerprint(operation), record.id)
+    const key = keyOf('field', subject.kind, subject.id, field)
+    let id = store.override(subject, field)?.changeSetId
+    const seen = new Set()
+    // An approval or manual correction can sit on top of the original
+    // suggestion. Follow only this field's history up to its latest revert.
+    while (id && !seen.has(id)) {
+      seen.add(id)
+      const record = store.findChangeSet(id)
+      const entry = record?.operations.find(({ writes }) => writes.some((write) => write.key === key))
+      if (!entry || entry.operation.kind !== 'set-field') return
+      const author = suppressionAuthor(record.author)
+      if (author !== undefined) {
+        store.setSuppression(author, fingerprint(entry.operation), record.id)
+        return
+      }
+      if (subject.kind !== 'asset' || (field !== 'title' && field !== 'artist')) return
+      id = entry.writes.find((write) => write.key === key).before?.changeSetId
     }
   }
 
@@ -685,9 +697,8 @@ export function createLedger(store) {
     if (!verdict.approvable) return rejected('not-approvable', { verdict })
     const automated = input.author.kind !== 'user'
     if (automated) {
-      const author = suppressionAuthor(input.author)
       const suppressedBy = input.operations
-        .map((operation) => store.suppression(author, fingerprint(operation)))
+        .map((operation) => operationSuppression(store, input.author, operation))
         .find((id) => id !== undefined)
       if (suppressedBy !== undefined) return rejected('suppressed', { suppressedBy })
       const locks = input.operations

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SongSuggestions from './song-suggestions.svelte'
   import Button from './ui/button.svelte'
   import SongField from './song-field.svelte'
   import SongMenu from './song-menu.svelte'
@@ -26,6 +27,11 @@
     coverFile = $state<HTMLInputElement>(),
     coverError = $state(''),
     savingCover = $state(false)
+  let fieldsPane = $state<HTMLDivElement>()
+  $effect(() => {
+    void editor.selected
+    if (editor.reviewing && fieldsPane) fieldsPane.scrollTop = 0
+  })
   // The artist box opens once the user says the artist is somebody else.
   let ownArtist = $state(false)
   $effect(() => {
@@ -260,7 +266,12 @@
     {#if !selection.songs}
       <div class="empty"><p>These songs are on a folder that is not connected. Connect it to edit them.</p></div>
     {:else}
-      <div class="fields">
+      <div class="fields" bind:this={fieldsPane}>
+        {#if selection.suggestions}
+          {#key selection.suggestions.token}
+            <SongSuggestions {editor} {selection} review={selection.suggestions} />
+          {/key}
+        {/if}
         {#if selection.away}<p class="note">
             {selection.away === 1 ? '1 song is' : `${selection.away.toLocaleString()} songs are`} not connected and left out.
           </p>{/if}

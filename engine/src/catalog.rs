@@ -21,11 +21,46 @@ pub struct Catalog {
     pub files: HashMap<String, PathBuf>,
     #[cfg(any(target_os = "macos", feature = "desktop"))]
     pub versions: HashMap<String, String>,
+    #[cfg(any(target_os = "macos", feature = "desktop"))]
+    pub title_evidence: HashMap<String, Value>,
     pub covers: HashMap<String, PathBuf>,
     pub modified: HashMap<String, SystemTime>,
     pub skipped: usize,
     pub unsupported: usize,
     pub reused: usize,
+}
+
+// Keep only a heading that already occurs at the end of the filename,
+// apart from punctuation, spacing and accents. Never cache the lyric body.
+fn matching_heading(tag: &lofty::tag::Tag, path: &Path) -> Option<String> {
+    use unicode_normalization::UnicodeNormalization;
+    const MAX_HEADING: usize = 256;
+    let fold = |s: &str| {
+        s.to_lowercase()
+            .nfd()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+    };
+    let mut headings = tag
+        .get_strings(&lofty::tag::ItemKey::Lyrics)
+        .filter_map(|s| s.trim().lines().next())
+        .map(str::trim);
+    let first = headings.next()?;
+    if first.len() > MAX_HEADING
+        || headings.any(|line| line != first)
+        || first.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let stem = fold(path.file_stem()?.to_str()?);
+    let short = first.split_once(" (").map(|(a, _)| a).unwrap_or(first);
+    [first, short]
+        .into_iter()
+        .find(|line| {
+            let key = fold(line);
+            !key.is_empty() && stem.ends_with(&key)
+        })
+        .map(str::to_owned)
 }
 
 pub fn artist_id(name: &str) -> String {
@@ -189,7 +224,11 @@ impl Catalog {
                 let stamp = format!("{}:{modified:?}", metadata.len());
                 #[cfg(any(target_os = "macos", feature = "desktop"))]
                 catalog.versions.insert(track_id.clone(), stamp.clone());
-                let (record, mut song) = if let Some(row) = cache.lookup(&track_id, &stamp)? {
+                let (record, mut song) = if let Some(row) =
+                    cache.lookup(&track_id, &stamp)?.filter(|(_, song)| {
+                        song.get("_titleEvidence")
+                            .is_some_and(|e| e.is_null() || e.get("artistMissing").is_some())
+                    }) {
                     catalog.reused += 1;
                     row
                 } else {
@@ -212,11 +251,20 @@ impl Catalog {
                     let tag = file
                         .as_ref()
                         .and_then(|f| f.primary_tag().or_else(|| f.first_tag()));
-                    let title = tag
-                        .and_then(|t| t.title())
+                    let embedded_title =
+                        tag.and_then(|t| t.title()).filter(|v| !v.trim().is_empty());
+                    let embedded_album =
+                        tag.and_then(|t| t.album()).filter(|v| !v.trim().is_empty());
+                    let evidence = file.as_ref().map(|file| json!({
+                        "titleFallback": embedded_title.is_none() && !file.tags().iter().any(|t| t.title().is_some_and(|v| !v.trim().is_empty())),
+                        "artistMissing": !file.tags().iter().any(|t| t.artist().is_some_and(|v| !v.trim().is_empty())),
+                        "albumFallback": embedded_album.is_none() && !file.tags().iter().any(|t| t.album().is_some_and(|v| !v.trim().is_empty())),
+                        "heading": tag.and_then(|t| matching_heading(t, &path))
+                    }));
+                    let title = embedded_title
                         .unwrap_or_else(|| path.file_stem().unwrap_or_default().to_string_lossy());
                     let artist = tag.and_then(|t| t.artist()).unwrap_or_default();
-                    let album = tag.and_then(|t| t.album()).unwrap_or_else(|| {
+                    let album = embedded_album.unwrap_or_else(|| {
                         path.parent()
                             .and_then(Path::file_name)
                             .unwrap_or_default()
@@ -243,6 +291,7 @@ impl Catalog {
                         record["genre"] = json!(genre);
                     }
                     let song = json!({
+                        "_titleEvidence": evidence,
                         "id": track_id,
                         "albumId": album_id,
                         "title": title,
@@ -278,6 +327,16 @@ impl Catalog {
                 if let Some(cover) = record.get("coverArt") {
                     song["coverArt"] = cover.clone()
                 }
+                // Private inventory hints are never exposed by the playback API.
+                let evidence = song
+                    .as_object_mut()
+                    .and_then(|obj| obj.remove("_titleEvidence"));
+                #[cfg(any(target_os = "macos", feature = "desktop"))]
+                if let Some(value) = evidence {
+                    catalog.title_evidence.insert(track_id.clone(), value);
+                }
+                #[cfg(not(any(target_os = "macos", feature = "desktop")))]
+                drop(evidence);
                 catalog.songs.push(song);
                 catalog.files.insert(track_id, path);
             }
@@ -327,6 +386,16 @@ fn decoder_duration(path: &Path) -> Option<std::time::Duration> {
 mod tests {
     use super::*;
     use std::io::ErrorKind;
+
+    #[test]
+    fn lyric_heading_requires_a_matching_filename() {
+        use lofty::tag::{ItemKey, Tag, TagType};
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.insert_text(ItemKey::Lyrics, "Écho!\nOther".into());
+        let heading = matching_heading(&tag, Path::new("01 - Echo.mp3"));
+        assert_eq!(heading.as_deref(), Some("Écho!"));
+        assert!(matching_heading(&tag, Path::new("Other.mp3")).is_none());
+    }
 
     #[test]
     fn missing_children_invalidate_a_scan() {

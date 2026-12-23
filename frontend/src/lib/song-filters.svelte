@@ -20,7 +20,7 @@
         : names.filter((name) => missing.includes(name)).map((name) => FIELD_LABELS[name]),
     ),
   )
-  const MAX_CHIPS = 2
+
   function toggleGroup(names: readonly MissingField[]) {
     const rest = missing.filter((name) => !names.includes(name))
     editor.filterMissing(chosen(names) === names.length ? rest : [...rest, ...names])
@@ -31,14 +31,12 @@
     editor.filterEdits(edits.includes(kind) ? edits.filter((item) => item !== kind) : [...edits, kind])
 </script>
 
-{#snippet chipRow(labels: string[])}
-  {#each labels.slice(0, MAX_CHIPS) as label (label)}<span class="chip">{label}</span>{/each}
-  {#if labels.length > MAX_CHIPS}<span class="chip">+{labels.length - MAX_CHIPS}</span>{/if}
-{/snippet}
-
-<SongMenu label={`Missing${chips.length ? `: ${chips.join(', ')}` : ''}`}>
-  {#snippet button()}Missing {@render chipRow(chips)}{/snippet}
+<SongMenu label="Filters" align="end">
+  {#snippet button()}Filters {#if chips.length || edits.length}<span class="chip">
+        {chips.length + edits.length}
+      </span>{/if}{/snippet}
   {#snippet children()}
+    <strong>Missing information</strong>
     {#each groups as [group, names] (group)}
       {@const some = chosen(names)}
       <div class="line">
@@ -86,11 +84,7 @@
       {/if}
     {/each}
     {#if missing.length}<button class="clear" onclick={() => editor.filterMissing([])}>Clear filters</button>{/if}
-  {/snippet}
-</SongMenu>
-<SongMenu label={`Edits${edits.length ? `: ${edits.map((kind) => EDIT_LABELS[kind]).join(', ')}` : ''}`}>
-  {#snippet button()}Edits {@render chipRow(edits.map((kind) => EDIT_LABELS[kind]))}{/snippet}
-  {#snippet children()}
+    <strong>Edited songs</strong>
     {#each EDIT_KINDS as kind (kind)}
       <label>
         <input type="checkbox" checked={edits.includes(kind)} onchange={() => toggleEdit(kind)} />
@@ -102,6 +96,10 @@
 </SongMenu>
 
 <style>
+  strong {
+    display: block;
+    margin: 8px 6px;
+  }
   .chip {
     padding: 0 6px;
     border-radius: 5px;

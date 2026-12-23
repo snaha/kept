@@ -20,7 +20,7 @@ import type {
 } from '../../../shared/song-rows'
 
 type Bridge = NonNullable<Window['musicCatalog']>
-type Change = Pick<SongEdit, 'action' | 'values' | 'sameArtist' | 'scope' | 'token'>
+type Change = Pick<SongEdit, 'action' | 'values' | 'sameArtist' | 'scope' | 'token' | 'review'>
 export type Drafts = Partial<Record<SongField, string | boolean>> & { sameArtist?: boolean }
 type Notice = { text: string; batch?: string; failed?: boolean }
 type PendingChoice = SongEditChoice & { change: Change; target: SongChoice }
@@ -34,7 +34,7 @@ const FAILED = 'The change could not be made.'
 
 const songsText = (count: number) => (count === 1 ? '1 song' : `${count.toLocaleString()} songs`)
 
-const ALL: Required<SongQuery> = { text: '', missing: [], edits: [], sort: 'path', descending: false }
+const ALL: Required<SongQuery> = { health: '', text: '', missing: [], edits: [], sort: 'path', descending: false }
 
 export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {}) {
   let query = $state.raw<Required<SongQuery>>({ ...ALL, ...first })
@@ -52,6 +52,7 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
   // What the panel shows belongs to other songs than those selected, until the new selection is read.
   let stale = $state(false),
     querying = $state(false)
+  const reviewing = () => query.edits.length === 1 && query.edits[0] === 'suggested'
   const isStale = () => stale || querying
   let progress = $state<{ percent: number; summary: string }>()
   let busy = $state(''),
@@ -74,21 +75,28 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
   }
 
   // Runs the query. The selection is found again in the new list.
-  async function open() {
+  // Tidy links can carry reactive filter arrays. Both desktop calls need plain data.
+  const transferableQuery = () => $state.snapshot(query) as SongQuery
+  async function open(startReview = !listId && reviewing()) {
     const run = ++listRun,
       keep = listId && selected.length ? { listId, ranges: selected } : undefined
     // Nothing is typed for songs that the new list may not have.
     querying = true
     try {
-      const list = await bridge.openSongs({ query: $state.snapshot(query) as SongQuery, keep })
+      const list = await bridge.openSongs({ query: transferableQuery(), keep })
       if (disposed || run !== listRun) return
       listId = list.listId
       total = list.total
       matching = list.total
       counts = list.counts
-      selected = list.ranges
+      selected =
+        startReview && list.total
+          ? [[0, list.total - 1]]
+          : list.ranges.length || !reviewing() || !list.total
+            ? list.ranges
+            : [[0, 0]]
       stale = true
-      anchor = current = list.ranges[0]?.[0] ?? 0
+      anchor = current = selected[0]?.[0] ?? 0
       pages = new Map()
       loadingPages.clear()
       error = ''
@@ -101,7 +109,7 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
       if (disposed || run !== listRun) return
       if (isExpired(reason) && keep) {
         selected = []
-        return open()
+        return open(startReview)
       }
       loading = false
       error = reason instanceof Error ? reason.message : String(reason)
@@ -174,7 +182,11 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
     const kept = new Map([...pages].filter(([page]) => visible.includes(page)))
     pages = kept
     try {
-      const [found] = await Promise.all([bridge.songCounts({ query }), loadSelection(), ...visible.map(loadPage)])
+      const [found] = await Promise.all([
+        bridge.songCounts({ query: transferableQuery() }),
+        loadSelection(),
+        ...visible.map(loadPage),
+      ])
       if (disposed || run !== listRun) return
       counts = found.counts
       matching = found.total
@@ -195,8 +207,10 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
   }
   function setQuery(change: Partial<SongQuery>) {
     unlessDirty(() => {
+      const wasReviewing = reviewing()
       query = { ...query, ...change } as Required<SongQuery>
-      void open()
+      if (wasReviewing && !reviewing()) selected = []
+      void open(!wasReviewing && reviewing())
     })
   }
   function pick(next: SongRanges, position: number, keepAnchor = false) {
@@ -232,13 +246,27 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
           outcome = await bridge.continueSongEdit({ batch })
         }
         const count = songsText(outcome.songs)
-        const text =
-          request.action === 'confirm'
+        const text = request.review
+          ? request.action === 'confirm'
+            ? 'Suggestions accepted'
+            : 'Suggestions rejected'
+          : request.action === 'confirm'
             ? `Confirmed ${count}`
             : request.action === 'revert'
               ? `Went back to the file data of ${count}`
               : `Changed ${count}`
         notice = outcome.changed ? { text, batch } : { text: 'Nothing to change' }
+        if (
+          request.review &&
+          outcome.changed &&
+          target.listId === listId &&
+          target.ranges === selected &&
+          reviewing() &&
+          !isDirty() &&
+          !disposed &&
+          !querying
+        )
+          return open()
       } catch (reason) {
         if (isExpired(reason)) {
           notice = { text: 'The list was out of date. Try again.', failed: true }
@@ -275,6 +303,7 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
       } finally {
         busy = ''
       }
+      if (reviewing() && !isDirty() && !disposed && !querying) return open()
       await refresh()
     })
     work = step.catch(() => undefined)
@@ -282,6 +311,9 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
   }
 
   return {
+    get reviewing() {
+      return reviewing()
+    },
     get query() {
       return query
     },
@@ -345,6 +377,10 @@ export function createSongEditor(bridge: Bridge, first: Partial<SongQuery> = {})
     refresh,
     change,
     undo,
+    reportTitles(text: string, batch: string) {
+      notice = { text, batch }
+      void refresh()
+    },
     setQuery,
     isSelected: (position: number) => hasPosition(selected, position),
     select: (position: number) => pick([[position, position]], position),

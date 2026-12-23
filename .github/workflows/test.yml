@@ -21,3 +21,17 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - run: '! grep -rlE "node-taglib-sharp|apply\.js|write\.js" dist'
+  title-recovery:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo test --locked --manifest-path desktop/title-recovery/Cargo.toml
+      - run: node desktop/scripts/build-title-recovery.mjs
+      - run: node --test desktop/title-recovery.test.js

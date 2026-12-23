@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('desktop', {
   changeFolder: (mode, folder) => desktopCall('change-folder', mode, folder),
   resetPhoneAccess: rustEngine ? () => desktopCall('reset-phone-access') : undefined,
   localPlaylists: rustEngine ? (request) => desktopCall('local-playlists', request) : undefined,
+  acknowledgeImport: (id) => desktopCall('acknowledge-import', id),
   scanNative: rustEngine ? () => desktopCall('scan-native') : undefined,
   restart: () => desktopCall('restart'),
   rustEngine,
@@ -174,6 +175,14 @@ function exposeCatalog() {
     return reply.value
   }
   contextBridge.exposeInMainWorld('musicTidy', {
+    updatedAlbums: () => ipcRenderer.invoke('tidy:updated'),
+    health: (action) => ipcRenderer.invoke('tidy:health', action),
+    onHealth: (callback) => {
+      const listener = (_event, state) => callback(state)
+      ipcRenderer.on('tidy:health', listener)
+      return () => ipcRenderer.removeListener('tidy:health', listener)
+    },
+    titles: (request) => tidyCall('titles', request),
     status: () => tidyCall('status'),
     start: (request) => tidyCall('start', request),
     stop: () => tidyCall('stop'),

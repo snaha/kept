@@ -1,6 +1,8 @@
 import type {
   CatalogSource,
   CatalogService,
+  ChangeAuthor,
+  ChangeOperation,
   ChangeSet,
   EntityRef,
   JsonValue,
@@ -70,6 +72,11 @@ export function shownNumber(
   corrected: number | undefined,
   scanned: number | undefined,
 ): number | undefined
+export function operationSuppression(
+  store: LedgerStore,
+  author: ChangeAuthor,
+  operation: ChangeOperation,
+): string | undefined
 export function createLedger(store: LedgerStore): Ledger
 export function trackNumbering(
   assetIds: string[],

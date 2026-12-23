@@ -275,3 +275,36 @@ describe('Activity in Settings', () => {
     expect(activity.error).toBe('')
   })
 })
+
+it('groups automatic receipts and sends whole step and individual undo to the right ledger entries', async () => {
+  const step = 'auto-artist:fixture'
+  const undoSongEdit = vi.fn(async () => ({ undone: 2, skipped: 0, remaining: false, applied: true, version: 1 }))
+  const undo = vi.fn(async () => ({ status: 'undone' as const }))
+  install({
+    undoSongEdit,
+    undo,
+    activity: async () => ({
+      total: 2,
+      entries: ['one', 'two'].map((id) => ({
+        id,
+        step,
+        actor: 'kept' as const,
+        summary: 'Recovered artist names',
+        at: T1,
+        undoable: false,
+        undone: false,
+        operations: [{ index: 0, label: 'Artist', of: id, after: 'Test credit', undone: false }],
+      })),
+    }),
+  })
+  await openActivity()
+  expect(document.querySelectorAll('.activity ol > li')).toHaveLength(1)
+  const buttons = document.querySelectorAll<HTMLButtonElement>('.activity .compare button')
+  expect(document.querySelector('.activity')?.textContent).toContain('Undo keeps later edits.')
+  buttons[1].click()
+  await settle()
+  expect(undo).toHaveBeenCalledWith({ id: 'two', operations: [0] })
+  document.querySelector<HTMLButtonElement>('.activity button[aria-label^="Undo step"]')!.click()
+  await settle()
+  expect(undoSongEdit).toHaveBeenCalledWith({ batch: step, before: undefined })
+})

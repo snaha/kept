@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { catalog, dig, digScore, resetDig, setEstimatedTraits, saveMetadata } from './discovery.svelte'
+import { catalog, dig, exploreAlbums, digScore, resetDig, setEstimatedTraits, saveMetadata } from './discovery.svelte'
 import { resolveTraits } from './traits'
 import type { Collection } from './music'
 
@@ -22,7 +22,26 @@ describe('Dig scoring uses only the axes an album has', () => {
     catalog.estimated = {}
     catalog.stats = {}
   })
+  it('uses accepted local changes and listening history across album aliases', () => {
+    const now = 20_000_000_000
+    const saved = { ...album('merged'), aliases: ['local:album:one'] }
+    const fresh = { ...album('fresh'), addedAt: new Date(now).toISOString() }
+    const filter = (scope: string) => {
+      dig.scope = scope
+      return exploreAlbums([saved, fresh], ['one'], now)
+    }
+    catalog.stats['local:album:one'] = { plays: 1, lastPlayed: 1 }
+    expect(filter('updated')).toEqual([saved])
+    expect(filter('added')).toEqual([fresh])
+    expect(filter('unplayed')).toEqual([fresh])
+    expect(filter('forgotten')).toEqual([saved])
+    catalog.stats.merged = { plays: 1, lastPlayed: now }
+    expect(filter('forgotten')).toEqual([])
+    resetDig()
+    expect(exploreAlbums([saved, fresh], [], now)).toEqual([saved, fresh])
+  })
   afterEach(() => {
+    dig.scope = ''
     resetDig()
     catalog.items = {}
     catalog.estimated = {}

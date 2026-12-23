@@ -23,6 +23,14 @@ export type DesktopStatus = {
     playlists: boolean
   }
   nativeIndexing?: number
+  importSummary?: {
+    id: string
+    songs: number
+    albums: number
+    skipped: number
+    unavailable: number
+    offline: number
+  }
   canSwitchEngine?: boolean
   engine?: 'rust' | 'navidrome'
   phase: 'setup' | 'starting' | 'ready' | 'error'

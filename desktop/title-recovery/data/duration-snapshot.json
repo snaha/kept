@@ -1,0 +1,15 @@
+{
+  "revision": "9357ae906ee193777b32f1c31ddb964d423b437f",
+  "files": {
+    "data/artist_credit/artist_credit-00000.parquet": "9623801d44703df655667f4600a83000cf9e6de621b35d1b9bf41080cf21ce05",
+    "data/medium/medium-00000.parquet": "8295ff7437ad2ac4c97b3956bd73ccce4a6f9f9c0669f6f24b2974c9fcaeb46b",
+    "data/release/release-00000.parquet": "fd83a5513f208877a8bb8a18269528cd5b55999e8a6e5a217bca016caf3ab439",
+    "data/track/track-00000.parquet": "d847a90480b80260e315f869922946415245bb75ebdaf3e07a7fb9e013f158ed",
+    "data/track/track-00001.parquet": "80225a41b6a4d9d08d60b0439f0f237cf52f49a14916ce0de41aee55e21c80f7",
+    "data/track/track-00002.parquet": "d5a901b40aef645f17232148a06816f30de8287f6fa112e09f6a213e7847f56f",
+    "data/track/track-00003.parquet": "3cabdbd9fab7b7883d5930a880a13ed0805c5372ab943f7e8e07d94e55434a57",
+    "data/track/track-00004.parquet": "a98aeda006c17a2e50c45ea58b9e25517d16d8d32b5f8d1f0583445028b2c476",
+    "data/track/track-00005.parquet": "5bc18e16c0489dc3a6e39a204b52ff7000bcdd054e8e5a4a98655e4c670f868e",
+    "data/track/track-00006.parquet": "ea63ae161de822ccf064c80b2d0362d1c9b4ba328b822a8d2aa6fdbf2ae65118"
+  }
+}

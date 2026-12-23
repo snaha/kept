@@ -16,6 +16,8 @@ export type ActivityOperation = {
 export type ActivityEntry = {
   id: string
   at: number
+  batch?: string
+  step?: string
   actor: 'you' | 'kept'
   route?: string
   summary: string

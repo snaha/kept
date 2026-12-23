@@ -556,6 +556,11 @@ test('Rust starts only the native server with connected folders and protects the
   const root = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'kept-switch-')))
   const folders = [root, path.join(root, 'missing')]
   const { state, dispose } = await mainHarness({ platform: 'darwin', engine: 'rust', musicFolders: folders })
+  let attempted = false
+  state.scanNative = async () => {
+    attempted = true
+    throw new Error('Drive changed during scan')
+  }
   t.after(async () => {
     await dispose()
     await rm(root, { recursive: true, force: true })
@@ -593,6 +598,11 @@ test('Rust starts only the native server with connected folders and protects the
   assert.equal(child.options.env.KEPT_AUDIO, 'native')
   assert.equal(value.capabilities.sharedCatalog, true)
   assert.equal(child.snapshot.files[0].asset, 'asset:one')
+  await until(
+    () => attempted && state.analysed,
+    'old catalog requests title evidence and resumes work after a failed scan',
+  )
+  assert.equal(state.catalogOnly, false)
   const ids = ['asset:one', 'asset:one']
   const request = { action: 'create', name: 'Local test', ids }
   const created = await state.invoke('local-playlists', request)
@@ -806,4 +816,120 @@ test('native setup retains a pending import for an older library with no connect
   assert.equal(error, undefined)
   assert.equal(value.engine, 'rust')
   assert.equal(state.config.importPending, true)
+})
+
+test('native import publishes a playable batch but waits for the final player acknowledgement before analysis', async (t) => {
+  const { state, dispose } = await mainHarness({ engine: 'rust' })
+  const finish = Promise.withResolvers()
+  t.after(async () => {
+    finish.resolve()
+    await dispose()
+  })
+  const folder = path.join(realpathSync(state.directory), 'collection')
+  await mkdir(folder)
+  const file = path.join(folder, 'tone.flac')
+  await writeFile(file, 'synthetic')
+  state.snapshot = { albums: [], locations: [] }
+  state.scanNative = async ({ onBatch }) => {
+    state.snapshot = {
+      albums: [
+        {
+          id: 'album:one',
+          links: [],
+          tracks: [{ id: 'track', assetId: 'asset:one', availability: 'available', title: 'Fixture' }],
+        },
+      ],
+      locations: [
+        {
+          source_id: folderSourceId(folder),
+          path: 'tone.flac',
+          asset_id: 'asset:one',
+          file_version: (await audioFileVersion(file)).fileVersion,
+        },
+      ],
+    }
+    await onBatch()
+    await finish.promise
+    return 0
+  }
+  state.finishMigration()
+  const { error } = await state.invoke('start', { source: 'folder', musicFolders: [folder] })
+  assert.equal(error, undefined)
+  const [child] = state.children
+  await until(() => child.snapshot.files.length === 1, 'first batch reaches player')
+  assert.equal(state.catalogOnly, true)
+  assert.equal(state.analysed, undefined)
+  const write = child.stdin.write
+  let acknowledge
+  child.stdin.write = (...args) => {
+    acknowledge = () => write(...args)
+  }
+  finish.resolve()
+  await until(() => acknowledge, 'final catalog reaches player')
+  assert.equal((await state.invoke('status')).value.importSummary, undefined)
+  assert.equal(state.catalogOnly, true)
+  assert.equal(state.analysed, undefined)
+  acknowledge()
+  child.stdin.write = write
+  await until(() => state.analysed, 'analysis starts after the player accepts the catalog')
+  assert.equal(state.catalogOnly, false)
+  const summary = async () => (await state.invoke('status')).value.importSummary
+  const result = await summary()
+  assert.deepEqual(result, { id: result.id, songs: 1, albums: 1, skipped: 0, unavailable: 0, offline: 0 })
+  await state.invoke('acknowledge-import', 'older')
+  assert.deepEqual(await summary(), result)
+  await state.invoke('acknowledge-import', result.id)
+  assert.equal(await summary(), undefined)
+  assert.equal(state.config.scannedTitleEvidence, true)
+  state.scanNative = async () => 0
+  assert.equal((await state.invoke('scan-native')).error, undefined)
+  assert.equal(await summary(), undefined)
+  state.scanNative = async () => 1
+  assert.equal((await state.invoke('scan-native')).error, undefined)
+  const updated = await summary()
+  assert.equal(updated.skipped, 1)
+  await state.invoke('acknowledge-import', updated.id)
+  state.scanNative = async () => {
+    throw new Error('Drive changed during scan')
+  }
+  state.analysed = false
+  assert.match((await state.invoke('scan-native')).error, /Drive changed/)
+  await until(() => state.analysed, 'failed rescan releases the catalog hold')
+  assert.equal(state.catalogOnly, false)
+  assert.equal(await summary(), undefined)
+  const scan = Promise.withResolvers()
+  const answer = Promise.withResolvers()
+  let scanning = false
+  let prompting = false
+  state.scanNative = () => {
+    scanning = true
+    return scan.promise
+  }
+  state.confirmPlugin = () => {
+    prompting = true
+    return answer.promise
+  }
+  state.analysed = false
+  const rescan = state.invoke('scan-native')
+  await until(() => scanning, 'scan started')
+  const switching = state.invoke('switch-profile', 'existing')
+  await until(() => prompting, 'switch confirmation is open')
+  assert.match((await state.invoke('switch-profile', 'existing')).error, /Wait/)
+  scan.resolve(2)
+  await rescan
+  answer.resolve({ response: 0 })
+  await switching
+  assert.equal((await summary())?.skipped, 2)
+  assert.equal(state.catalogOnly, false)
+  await until(() => state.analysed, 'cancelled switch preserves a completed scan')
+})
+
+test('compatibility startup invalidates the native evidence marker', async (t) => {
+  const { state, dispose } = await mainHarness()
+  t.after(dispose)
+  state.config.scannedTitleEvidence = true
+  state.finishMigration()
+  const { value } = await state.invoke('start', { source: 'empty' })
+  assert.equal(value.engine, 'navidrome')
+  assert.equal(state.config.scannedTitleEvidence, false)
 })

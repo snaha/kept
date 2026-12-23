@@ -167,6 +167,12 @@ pub fn inventory(roots: &[PathBuf], namespace: &Path) -> Result<()> {
                 pictures.insert(album.to_owned(), target);
             }
         }
+        if let Some(evidence) = catalog
+            .title_evidence
+            .remove(song["id"].as_str().ok_or("Track ID")?)
+        {
+            song["titleEvidence"] = evidence;
+        }
         song["file"] = json!(path);
         song["version"] = json!(catalog.versions[song["id"].as_str().ok_or("Track ID")?]);
     }

@@ -58,6 +58,8 @@ export type OperationReceipt = {
 export type ActivityReceipt = {
   id: string
   at: number
+  batch?: string
+  step?: string
   actor: 'you' | 'kept'
   route?: string
   summary: string

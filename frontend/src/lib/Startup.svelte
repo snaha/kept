@@ -10,6 +10,8 @@
   let profiles = $state<ProfileEntry[]>([])
   let selectedProfile = $state('')
   let folders = $state<string[]>([])
+  let expanded = $state(false)
+  const COMMIT_LENGTH = 7
   let initialized = false
   const status = $derived(desktop.status)
   const starting = $derived(status?.phase === 'starting')
@@ -35,12 +37,12 @@
       })
       .catch(() => {})
   })
-  async function chooseFolder() {
-    busy = 'folder'
+  async function chooseFolder(replace = false) {
+    busy = 'choosing'
     error = ''
     try {
       const musicFolder = await window.desktop!.chooseFolder()
-      if (musicFolder && !folders.includes(musicFolder)) folders = [...folders, musicFolder]
+      if (musicFolder && !folders.includes(musicFolder)) folders = replace ? [musicFolder] : [...folders, musicFolder]
     } catch (failure) {
       error = (failure as Error).message
     } finally {
@@ -89,7 +91,6 @@
   <div class="startup-body">
     <header class="identity">
       <span>{status?.build.channel === 'preview' ? 'Kept Preview' : 'Kept'}</span>
-      {#if status?.build.commit}<span class="build">{status.build.commit.slice(0, 7)}</span>{/if}
     </header>
     {#if starting}
       <section class="starting" aria-live="polite" aria-busy="true">
@@ -121,20 +122,12 @@
     {:else}
       <h1 id="startup-title">Start with your music.</h1>
       <p class="intro">
-        {folders.includes(status?.defaultMusicFolder || '')
-          ? 'Your Music folder is selected. Add another folder, or open your collection.'
-          : 'Choose the folders containing your music, then open your collection.'}
+        {folders.length
+          ? 'Kept fills in missing titles and artists offline. Your files stay untouched.'
+          : 'Choose a folder to start your library. Kept includes subfolders.'}
       </p>
-      {#if status && !status.profile.existing}
-        <p class="profile-note">
-          {status.profile.portable
-            ? 'This folder has its own library and preferences.'
-            : 'This preview has its own library and preferences.'}
-        </p>
-      {/if}
-      <section class="sources" aria-labelledby="folders-title">
-        <h2 id="folders-title">Music folders</h2>
-        <ul class="folders">
+      {#if folders.length}
+        <ul class="folders" aria-label="Music folders">
           {#each folders as folder (folder)}
             <li class="source">
               <svg viewBox="0 0 32 32" aria-hidden="true">
@@ -150,65 +143,90 @@
                 </strong>
                 <p>{folder}</p>
               </div>
-              <Button
-                variant="ghost"
-                disabled={!!busy}
-                aria-label="Remove {folder}"
-                onclick={() => (folders = folders.filter((item) => item !== folder))}
-              >
-                <Icon name="close" />
-              </Button>
+              {#if folders.length === 1 && !expanded}
+                <Button variant="ghost" disabled={!!busy} onclick={() => chooseFolder(true)}>Change</Button>
+              {:else}
+                <Button
+                  variant="ghost"
+                  disabled={!!busy}
+                  aria-label="Remove {folder}"
+                  onclick={() => (folders = folders.filter((item) => item !== folder))}
+                >
+                  <Icon name="close" />
+                </Button>
+              {/if}
             </li>
           {/each}
         </ul>
-        {#if !folders.length}<p class="no-folders">Choose a folder containing your audio files to get started.</p>{/if}
-        <Button variant="outline" disabled={!!busy || !status} onclick={chooseFolder}>
-          <Icon name="plus" />{busy === 'folder' ? 'Choosing folder…' : 'Add music folder'}
+        <Button class="add-folder" variant="outline" disabled={!!busy} onclick={() => chooseFolder()}>
+          <Icon name="plus" />Add another folder
         </Button>
-        <p class="folder-note">Files stay where they are. Kept includes subfolders, too.</p>
-      </section>
+      {/if}
       <div class="finish">
-        <Button disabled={!!busy || !status || !folders.length} onclick={() => start('folder')}>
-          Open my library
-        </Button><span>Albums appear as your music is indexed.</span>
+        {#if folders.length}
+          <Button disabled={!!busy || !status} onclick={() => start('folder')}>
+            {busy === 'folder' ? 'Opening…' : 'Open my library'}
+          </Button>
+        {:else}
+          <Button disabled={!!busy || !status} onclick={() => chooseFolder()}>
+            {busy === 'choosing' ? 'Choosing…' : 'Choose music folder'}
+          </Button>
+        {/if}
+        <Button
+          variant="outline"
+          disabled={!!busy}
+          aria-expanded={expanded}
+          aria-controls="setup-options"
+          onclick={() => (expanded = !expanded)}
+        >
+          <Icon name={expanded ? 'close' : 'more'} />{expanded ? 'Hide options' : 'More options'}
+        </Button>
       </div>
-      {#if status?.canSwitchEngine && status.engine === 'navidrome'}
-        <div class="finish">
-          <Button variant="outline" disabled={!!busy || !folders.length} onclick={() => start('folder', true)}>
-            Open with Rust
-          </Button>
-          <span>Restart and scan these folders without Navidrome.</span>
-        </div>
-      {/if}
-      <footer>
-        <Button variant="ghost" disabled={!!busy || !status} onclick={() => start('empty')}>Explore first</Button><span>
-          You can add music folders in Settings.
-        </span>
-      </footer>
-      {#if status?.canCopy}
-        <section class="existing">
-          <div>
-            <h2>Already using Kept?</h2>
-            <p>Quit the other version, then copy its library, history and preferences into this preview.</p>
+      <div id="setup-options" hidden={!expanded}>
+        <Button variant="outline" disabled={!!busy || !status} onclick={() => start('empty')}>
+          Explore without music
+        </Button>
+        {#if status?.canSwitchEngine && status.engine === 'navidrome'}
+          <div class="finish">
+            <Button variant="outline" disabled={!!busy || !folders.length} onclick={() => start('folder', true)}>
+              Open with Rust
+            </Button>
+            <span>Restart and scan these folders without Navidrome.</span>
           </div>
-          <Button variant="outline" disabled={!!busy} onclick={() => switchProfile('copy')}>
-            {busy === 'copy' ? 'Copying profile…' : 'Copy existing profile'}
-          </Button>
-        </section>
-      {/if}
-      {#if profiles.length}
-        <div class="continue-profile">
-          <label for="startup-profile">Previous preview</label>
-          <select id="startup-profile" bind:value={selectedProfile} disabled={!!busy}>
-            {#each profiles as profile}<option value={profile.name}>
-                {profile.label === profile.name ? profile.name : `${profile.label} · ${profile.name}`}
-              </option>{/each}
-          </select>
-          <Button variant="outline" disabled={!!busy || !selectedProfile} onclick={() => switchProfile('continue')}>
-            Continue
-          </Button>
-        </div>
-      {/if}
+        {/if}
+        {#if status?.canCopy}
+          <section class="existing">
+            <div>
+              <h2>Already using Kept?</h2>
+              <p>Quit the other version, then copy its library, history and preferences into this preview.</p>
+            </div>
+            <Button variant="outline" disabled={!!busy} onclick={() => switchProfile('copy')}>
+              {busy === 'copy' ? 'Copying profile…' : 'Copy existing profile'}
+            </Button>
+          </section>
+        {/if}
+        {#if profiles.length}
+          <div class="continue-profile">
+            <label for="startup-profile">Previous preview</label>
+            <select id="startup-profile" bind:value={selectedProfile} disabled={!!busy}>
+              {#each profiles as profile}<option value={profile.name}>
+                  {profile.label === profile.name ? profile.name : `${profile.label} · ${profile.name}`}
+                </option>{/each}
+            </select>
+            <Button variant="outline" disabled={!!busy || !selectedProfile} onclick={() => switchProfile('continue')}>
+              Continue
+            </Button>
+          </div>
+        {/if}
+        {#if status && !status.profile.existing}
+          <p class="profile-note">
+            {status.profile.portable
+              ? 'This copy of Kept stores its library and settings separately.'
+              : 'This preview has its own library and settings.'}
+          </p>
+        {/if}
+        {#if status?.build.commit}<p class="build">Build {status.build.commit.slice(0, COMMIT_LENGTH)}</p>{/if}
+      </div>
     {/if}
     {#if problem && status?.canSwitchEngine && status.engine === 'rust'}
       <Button onclick={() => window.desktop?.switchEngine?.('navidrome').catch((failure) => (error = failure.message))}>
@@ -227,22 +245,23 @@
     scrollbar-width: thin;
     box-sizing: border-box;
     display: grid;
-    place-items: safe center;
-    padding: 36px 32px;
+    place-items: start center;
+    grid-template-columns: minmax(0, 1fr);
+    padding: clamp(32px, 16dvh, 156px) 32px 32px;
     background: var(--ui-surface);
     color: var(--ui-text);
     font: 14px/1.5 var(--ui-font);
     overflow-wrap: anywhere;
   }
   .startup-body {
-    width: min(720px, 100%);
+    width: min(500px, 100%);
   }
   .identity {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     gap: 16px;
-    margin-bottom: 44px;
+    margin-bottom: 24px;
     font-size: 16px;
     font-weight: 600;
   }
@@ -250,6 +269,7 @@
     color: var(--ui-text-muted);
     font-size: 12px;
     font-weight: 400;
+    margin-top: 8px;
     font-variant-numeric: tabular-nums;
   }
   h1 {
@@ -279,11 +299,9 @@
     margin-top: 16px;
     font-size: 13px;
   }
-  .sources {
-    margin-top: 32px;
-  }
+
   .folders {
-    margin: 12px 0 16px;
+    margin: 24px 0 0;
     padding: 0;
     list-style: none;
     border-top: 1px solid var(--ui-border);
@@ -312,12 +330,18 @@
     margin-top: 4px;
     font-size: 13px;
   }
-  .folder-note {
-    margin-top: 12px;
-    font-size: 13px;
+  #setup-options {
+    margin-top: 20px;
+    border-top: 1px solid var(--ui-border);
+    padding-top: 20px;
   }
-  .no-folders {
-    margin-bottom: 16px;
+  .startup :global(.add-folder) {
+    width: 100%;
+    margin-top: 12px;
+    border-style: dashed;
+  }
+  .startup :global([aria-controls='setup-options'][aria-expanded='true']) {
+    background: var(--ui-muted);
   }
   .existing {
     display: flex;
@@ -354,7 +378,6 @@
     outline: 2px solid var(--ui-accent);
     outline-offset: 3px;
   }
-  footer,
   .finish {
     display: flex;
     flex-wrap: wrap;
@@ -362,16 +385,9 @@
     gap: 12px;
     margin-top: 24px;
   }
-  footer {
-    margin-top: 12px;
-  }
-  footer > span,
   .finish > span {
     color: var(--ui-text-muted);
     font-size: 13px;
-  }
-  footer :global([data-slot='button']) {
-    margin-left: -14px;
   }
   .startup :global([data-slot='button']) {
     min-height: 44px;
@@ -402,12 +418,10 @@
   }
   @media (max-width: 600px) {
     .startup {
-      padding: 24px 20px;
+      padding: clamp(24px, 10dvh, 80px) 20px 24px;
       place-items: start center;
     }
-    .identity {
-      margin-bottom: 36px;
-    }
+
     .source {
       grid-template-columns: 28px minmax(0, 1fr) auto;
       gap: 12px;
@@ -423,12 +437,11 @@
       align-items: flex-start;
       gap: 16px;
     }
-    footer {
-      align-items: flex-start;
-      gap: 4px;
+    .finish {
+      gap: 8px;
     }
-    footer > span {
-      flex-basis: 100%;
+    .finish :global([data-slot='button']) {
+      flex: 1 0 auto;
     }
     .continue-profile select {
       flex-basis: 100%;

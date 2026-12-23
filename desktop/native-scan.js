@@ -126,6 +126,7 @@ export async function scanNative({ binary, dataDir, folders, catalog, covers, sc
           contentHash,
           size,
           providerAlbumId: song.albumId,
+          titleEvidence: song.titleEvidence ?? undefined,
           track: song.track,
           disc: song.discNumber,
           duration: song.duration,

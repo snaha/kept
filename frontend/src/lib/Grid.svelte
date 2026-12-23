@@ -46,6 +46,7 @@
     digActive,
     digScore,
     resetDig,
+    exploreAlbums,
     metadata,
     hasTraitReadings,
     traitReadings,
@@ -55,7 +56,7 @@
   import CollectionDetails from './CollectionDetails.svelte'
   import ManageLibrary from './manage-library.svelte'
   import TidyCard from './tidy-card.svelte'
-  import { tidy } from './tidy.svelte'
+  import { check, tidy } from './tidy.svelte'
   import Settings from './Settings.svelte'
   import { assistantAvailable, openAssistant } from './assistant.svelte'
   import { desktop } from './desktop.svelte'
@@ -173,6 +174,7 @@
       !!library.artistFilter ||
       favoritesOnly
     tapped = ''
+    dig.scope = ''
     dig.open = next === 'dig'
     mobileLibrary.searching = false
     sorting = false
@@ -491,9 +493,29 @@
     }
     return [...names].sort(collator.compare)
   })
+  let updated = $state<string[]>([])
+  let updateError = $state(false)
+  $effect(() => {
+    if (!digging || dig.scope !== 'updated') return
+    check.status?.health?.at
+    let current = true
+    updateError = false
+    window.musicTidy
+      ?.updatedAlbums?.()
+      .then((ids) => {
+        if (current) updated = ids
+      })
+      .catch(() => {
+        if (current) updateError = true
+      })
+    return () => {
+      current = false
+    }
+  })
+  const explored = $derived(digging ? exploreAlbums(tiles, updated) : tiles)
   const view = createBrowseView(() => ({
     artistAlbums: library.artistAlbums,
-    tiles,
+    tiles: explored,
     source: library.source,
     query,
     artist: library.artistFilter,
@@ -523,6 +545,7 @@
       favoritesOnly,
       coversOnly,
       digging,
+      dig.scope,
       dig.moodOn,
       dig.mood,
       dig.energy,
@@ -553,6 +576,7 @@
   })
   $effect(() => {
     mix
+    dig.scope
     dig.moodOn
     dig.mood
     dig.energy
@@ -654,21 +678,25 @@
   const rowStep = $derived(
     Math.max(1, (viewportWidth - pixelGap * (effectiveCols + 1)) / effectiveCols + pixelGap + captionHeight),
   )
+  // Once browsing below the top, keep the same origin for scrolling and virtualization.
+  // Revealing the toolbar over later rows must not move the album under the pointer.
+  let collapsed = $state(false)
+  const wallInset = $derived(collapsed ? 0 : filterHeight)
   const totalRows = $derived(Math.ceil(cells.length / effectiveCols))
   // a bounded window of rows is mounted: a couple of viewports each side so a fling lands on mounted rows, while
   // only the normal pool warms beyond it. Mounting more makes every scroll step and warmed update dearer
   const BUFFER_VIEWPORTS = 2
   const bufferRows = $derived(Math.ceil((BUFFER_VIEWPORTS * viewportHeight) / rowStep))
   const firstRow = $derived(
-    Math.max(0, Math.min(totalRows, Math.floor((scrollTop - filterHeight - pixelGap) / rowStep) - bufferRows)),
+    Math.max(0, Math.min(totalRows, Math.floor((scrollTop - wallInset - pixelGap) / rowStep) - bufferRows)),
   )
   const lastRow = $derived(
-    Math.min(totalRows, Math.ceil((scrollTop + viewportHeight - filterHeight) / rowStep) + bufferRows),
+    Math.min(totalRows, Math.ceil((scrollTop + viewportHeight - wallInset) / rowStep) + bufferRows),
   )
   $effect(() => {
     if (digging && !covered) {
-      const end = Math.ceil((scrollTop + viewportHeight - filterHeight) / rowStep) * effectiveCols
-      digResults.visit(Math.floor((scrollTop - filterHeight) / rowStep) * effectiveCols, end)
+      const end = Math.ceil((scrollTop + viewportHeight - wallInset) / rowStep) * effectiveCols
+      digResults.visit(Math.floor((scrollTop - wallInset) / rowStep) * effectiveCols, end)
     }
   })
   const visibleTiles = $derived(cells.slice(firstRow * effectiveCols, lastRow * effectiveCols))
@@ -679,7 +707,7 @@
   const limited = window.desktop?.limitCoverWarming || import.meta.env.VITE_KEPT_PI === '1'
   const warmLimit = limited ? 1 : WARM_PARALLEL
   const warmingPaused = $derived(limited && player.audioWaiting)
-  const centerRow = $derived((scrollTop - filterHeight + viewportHeight / 2) / rowStep)
+  const centerRow = $derived((scrollTop - wallInset + viewportHeight / 2) / rowStep)
   const near = (index: number) =>
     index < 0 || Math.abs(Math.floor(index / effectiveCols) - centerRow) <= (NEAR_VIEWPORTS * viewportHeight) / rowStep
   // One pool of background loads outlives list changes: a new list only replaces the queue, a load already in flight
@@ -797,7 +825,7 @@
       scroller.scrollTo({
         top: Math.max(
           0,
-          filterHeight + pixelGap + Math.floor(index / effectiveCols) * rowStep + rowStep / 2 - viewportHeight / 2,
+          wallInset + pixelGap + Math.floor(index / effectiveCols) * rowStep + rowStep / 2 - viewportHeight / 2,
         ),
         behavior: 'instant',
       })
@@ -916,7 +944,7 @@
     const before = previousLayout
     const after =
       !showingCatalog && (mixed || browseLayout === 'grid')
-        ? { columns: effectiveCols, step: rowStep, inset: filterHeight, gap: pixelGap, captionHeight }
+        ? { columns: effectiveCols, step: rowStep, inset: wallInset, gap: pixelGap, captionHeight }
         : undefined
     previousLayout = after
     const top = untrack(() => scrollTop)
@@ -979,6 +1007,9 @@
       (!touch && pointerObserved && nearTop) ||
       (!hidden && !player.topHidden && (touch || nearTop)),
   )
+  $effect.pre(() => {
+    if (scrollTop <= 0 || phone.current) collapsed = !barShown
+  })
   $effect(() => {
     if (covered || !barShown) toolbar.selecting = false
   })
@@ -1027,9 +1058,9 @@
     if (e.pointerType !== 'touch') {
       touch = false
       pointerObserved = true
-      // Moving onto an exposed transport must not summon the menu over it.
-      const overPlay = e.target instanceof Element && e.target.closest('.tile-play')
-      const near = !overPlay && e.clientY <= (barShown ? filterHeight + 28 : 48)
+      // Keep Play and notification controls under the pointer when the toolbar is hidden.
+      const overControl = e.target instanceof Element && e.target.closest('.tile-play, .notifications')
+      const near = !overControl && e.clientY <= (barShown ? filterHeight + 28 : 48)
       if (near) {
         clearTimeout(leaveTimer)
         leaveTimer = undefined
@@ -1094,7 +1125,9 @@
       {#if phone.current}<div class="mode-break"></div>{/if}
       {#if digging}
         <span class="dig-count" role="status">
-          {digCounts || (digResults.loading ? 'Finding songs…' : 'No matches')}{digResults.loading && cells.length
+          {dig.scope === 'updated' && updateError
+            ? 'Could not load updates'
+            : digCounts || (digResults.loading ? 'Finding songs…' : 'No matches')}{digResults.loading && cells.length
             ? ' …'
             : ''}
           {#if digResults.failed}<button onclick={() => digResults.retry()}>Retry songs</button>{/if}
@@ -1778,6 +1811,7 @@
       class:m-custom={bg.scroll && (bg.material === 'custom' || bg.material === 'noise')}
       style:--cols={effectiveCols}
       style:--gap="{pixelGap}px"
+      style:margin-top="{wallInset - filterHeight}px"
       style:padding-top="{filterHeight + pixelGap + firstRow * rowStep}px"
       style:padding-bottom="calc(var(--botbar, 60px) + {pixelGap + (totalRows - lastRow) * rowStep}px)"
       style:transform="translate3d({drift.current.x * -8}px, {drift.current.y * -6}px, 0)"
@@ -1900,22 +1934,24 @@
     {/snippet}
   </Notification>
 {/if}
-{#if desktop.status?.nativeIndexing !== undefined}
-  <Notification
-    covered={activityCovered}
-    state="running"
-    title="Indexing music"
-    summary={desktop.status.nativeIndexing.toLocaleString() + ' songs ready.'}
-  />
-{:else if library.scan.scanning || library.scan.pending}
-  <Notification
-    covered={activityCovered}
-    state="running"
-    title={library.scan.scanning ? 'Indexing music' : 'Starting library scan…'}
-    summary={library.scan.scanning ? library.scan.count.toLocaleString() + ' songs indexed.' : undefined}
-  />
-{/if}
-<JobsStatus covered={activityCovered || player.view === 'settings'} />
+<JobsStatus
+  covered={activityCovered || player.view === 'settings'}
+  indexing={desktop.status?.nativeIndexing !== undefined
+    ? desktop.status.nativeIndexing.toLocaleString() + ' songs ready'
+    : library.scan.scanning
+      ? library.scan.count.toLocaleString() + ' songs indexed'
+      : library.scan.pending
+        ? 'Starting library scan…'
+        : undefined}
+  onhistory={() => {
+    check.openHistory = true
+    player.view = 'songs'
+  }}
+  onreview={() => {
+    check.openReview = true
+    player.view = 'songs'
+  }}
+/>
 {#if library.loading || (library.artistLoading && !library.artistAlbums)}
   <Notification {covered} state="running" title="Loading music…" />
 {/if}
@@ -1949,7 +1985,17 @@
       player.view = 'songs'
     }}
   />{/if}
-{#if player.view === 'songs'}<ManageLibrary onclose={() => (player.view = '')} />{/if}
+{#if player.view === 'songs'}<ManageLibrary
+    ondig={() => {
+      player.view = ''
+      chooseMode('dig')
+      resetDig()
+      library.source = 'all'
+      mix = 0
+      dig.scope = 'updated'
+    }}
+    onclose={() => (player.view = '')}
+  />{/if}
 {#if window.musicTidy}<TidyCard
     covered={activityCovered}
     onreview={(query) => {
@@ -2368,6 +2414,9 @@
     opacity: 1;
   }
   @media (prefers-reduced-motion: no-preference) {
+    .grid {
+      transition: margin-top 280ms cubic-bezier(0.32, 0.06, 0.24, 1);
+    }
     .browse {
       transition:
         transform 280ms cubic-bezier(0.32, 0.06, 0.24, 1),
@@ -2614,6 +2663,7 @@
     inset: var(--filter-height) var(--sidebar, 0px) calc(var(--botbar, 60px) + var(--sheet-height)) var(--dig-width);
     overflow: auto;
     padding: 8px 12px;
+    align-content: center;
   }
   .empty-library.dig-empty p {
     margin: 4px;

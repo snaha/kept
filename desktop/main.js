@@ -87,6 +87,8 @@ import {
 } from '../shared/catalog-bridge.js'
 import { createLibraryService } from './library-service.js'
 import { createTrackSuggestions } from './track-suggestions.js'
+import { createLibraryCheck } from './library-check.js'
+import { createTitleRecovery } from './title-recovery.js'
 import { createTidyUp } from './tidy-up.js'
 import { createSoundSettings } from './sound-settings.js'
 import { resolveFpcalc } from './sound-matcher.js'
@@ -103,7 +105,7 @@ import { pluginManager, providerDirectory } from './plugin-manager.js'
 import { featureArgument } from './feature-argument.js'
 import { SPOTIFY_CONSENT, SPOTIFY_SOURCE } from '../shared/spotify-source.js'
 import { CatalogDatabase } from './catalog-database.js'
-import { folderSourceId, markUnavailableSources, startCatalogSync } from './catalog-ingest.js'
+import { folderSourceId, markUnavailableSources, startCatalogSync, importKey } from './catalog-ingest.js'
 import { createTrackPathResolver } from './track-paths.js'
 import { createAnalysis } from './analysis-jobs.js'
 import { resolveFfmpeg, resolveModelDir } from './analysis/ffmpeg.js'
@@ -373,7 +375,7 @@ let catalogDatabase, catalogBridge, catalogSync, library, lanCatalog
 const CATALOG_CHANGE_DELAY_MS = 200
 let catalogChangeTimer
 // The run that fills in missing information, and what was grouped by folder (tidy-up.js).
-let tidy, grouping, noteGrouping
+let tidy, titles, libraryCheck, grouping, noteGrouping
 // features.sqlite holds what the analyser computed. It can be deleted: the library is then analysed again.
 let featureDatabase
 
@@ -395,6 +397,7 @@ function broadcastRepairs() {
   catalogChangeTimer = setTimeout(() => {
     catalogChangeTimer = undefined
     sendToWindows('catalog:changed')
+    libraryCheck?.schedule()
     if (rust && phase === 'ready')
       void refreshNative?.().catch(() => {
         startupWarning = 'The player could not refresh its catalog. Scan again.'
@@ -410,7 +413,6 @@ let phase = 'setup',
   startupWarning = '',
   verificationWarning = '',
   nativeIndexing,
-  scanWarning = '',
   artworkWarning = '',
   playlistWarning = '',
   startPromise
@@ -450,9 +452,8 @@ const desktopStatus = () => ({
   canSwitchEngine: rustAvailable && compatibility,
   error: startupError,
   nativeIndexing,
-  warning: [startupWarning, verificationWarning, scanWarning, artworkWarning, playlistWarning]
-    .filter(Boolean)
-    .join(' '),
+  importSummary: phase === 'ready' && nativeIndexing === undefined ? config.importSummary : undefined,
+  warning: [startupWarning, verificationWarning, artworkWarning, playlistWarning].filter(Boolean).join(' '),
   onboarding: !config.setupComplete,
   url: local,
   username: st?.username || '',
@@ -507,6 +508,7 @@ async function hideDisconnected() {
   })
   if (shuttingDown) return
   sendToWindows('catalog:changed')
+  libraryCheck?.schedule()
   if (hidden.length) await Promise.all([library?.reconstruct.interrupt(), library?.suggest.interrupt()])
 }
 async function followFolders() {
@@ -572,6 +574,43 @@ app
     const localLists = path.join(dataDir, 'local-playlists.json')
     let savedLists = rust ? readJSON(localLists, []) : []
     let playlists = rust ? readJSON(path.join(dataDir, 'playlists.json'), []) : []
+    // Keep the worker available for catalog hashes while holding all enrichment.
+    let catalogHold
+    let releasePending = false
+    function beginIndexing() {
+      releasePending = false
+      if (!catalogHold) {
+        const hold = Promise.all([library.setCatalogOnly(true), libraryCheck.setCatalogOnly(true)])
+        catalogHold = hold
+        void hold.catch(() => {
+          if (catalogHold === hold) catalogReady()
+        })
+      }
+      return catalogHold
+    }
+    function recordImport(counts) {
+      const key = importKey(counts, profileMusicFolders(config))
+      if (key === config.lastImportKey) return
+      const importSummary = profileMusicFolders(config).length ? { id: randomUUID(), ...counts } : undefined
+      const updated = { ...config, importSummary, lastImportKey: key }
+      saveProfile(profile, updated)
+      Object.assign(config, updated)
+    }
+    function catalogReady() {
+      if (!catalogHold || shuttingDown) return
+      releasePending = switchingProfile
+      if (releasePending) return
+      catalogHold = undefined
+      void libraryCheck.setCatalogOnly(false)
+      void library
+        .setCatalogOnly(false)
+        .then(() => library.analyse())
+        .catch((error) => console.error('Kept jobs:', error.message))
+    }
+    function resumeProfile() {
+      switchingProfile = false
+      if (releasePending) catalogReady()
+    }
     initializeCatalog()
     function initializeCatalog() {
       catalogDatabase = new CatalogDatabase(path.join(profile.directory, 'library.sqlite'))
@@ -691,6 +730,36 @@ app
           if (context?.job) tidy?.jobFailed(context.job.id)
         },
       })
+      libraryCheck = createLibraryCheck({
+        canApply: () => nativeIndexing === undefined && !switchingProfile && !shuttingDown,
+        onCatalogChange: broadcastRepairs,
+        store: catalogDatabase.store,
+        durationIndex: path.join(profile.directory, 'album-durations.sqlite'),
+        publish: (state) => sendToWindows('tidy:health', state),
+      })
+      ipcMain.handle('tidy:updated', (event) => {
+        trusted(event)
+        return catalogDatabase.store.updatedAlbums({})
+      })
+      ipcMain.handle('tidy:health', (event, action) => {
+        trusted(event)
+        return libraryCheck.command(action)
+      })
+      titles = createTitleRecovery({
+        store: catalogDatabase.store,
+        onCatalogChange: broadcastRepairs,
+        durationIndex: path.join(profile.directory, 'album-durations.sqlite'),
+      })
+      ipcMain.handle('tidy:titles', async (event, request) => {
+        trusted(event)
+        try {
+          const value = await titles.request(event.sender, request)
+          if (['dismiss', 'restore'].includes(request.action)) libraryCheck.schedule()
+          return { value }
+        } catch (error) {
+          return { error: error.message }
+        }
+      })
       tidy = createTidyUp({
         store: catalogDatabase.store,
         service: catalogDatabase.service,
@@ -761,11 +830,11 @@ app
         }
         return { paused: false }
       }
-      // What earlier launches left unanalysed is queued again at once; a finished scan queues what is new.
+      // Block recovered work before start() can claim its first job.
+      void beginIndexing().catch((error) => console.error('Kept catalog:', error.message))
       void library
         .pauseAnalysis(readAnalysisSettings().paused)
         .then(() => library.start())
-        .then(() => library.analyse())
         .catch((error) => console.error('Kept jobs:', error.message))
       // A cover the user chose. It shows once an edit names it.
       ipcMain.handle('covers:save', async (event, bytes) => {
@@ -1023,6 +1092,12 @@ app
       }
     })
     handleDesktop('status', () => desktopStatus())
+    handleDesktop('acknowledge-import', (_event, id) => {
+      if (!id || config.importSummary?.id !== id) return
+      saveProfile(profile, { ...config, importSummary: undefined })
+      delete config.importSummary
+      changed()
+    })
     handleDesktop('lan-ip', () => lanIp())
     handleDesktop('lan-share', () => createLanShare(st?.sharePassword, shareAddresses()))
     handleDesktop('choose-folder', async (event) => {
@@ -1042,11 +1117,15 @@ app
     })
     handleDesktop('profiles', () => listProfiles(profile))
     handleDesktop('show-data', () => shell.openPath(profile.directory))
+    // Preparing a different profile owns the switch UI, but the current
+    // profile still owns its scan until a relaunch is actually scheduled.
+    let preparingProfile = false
     handleDesktop('switch-engine', async (_event, engine) => {
       if (!rustAvailable || !compatibility) throw new Error('This edition has only one music engine.')
       if (engine === 'rust' && !profileMusicFolders(config).length)
         throw new Error('Choose a music folder before switching engines.')
-      if (startPromise || switchingProfile) throw new Error('Wait for the current operation to finish.')
+      if (startPromise || switchingProfile || preparingProfile)
+        throw new Error('Wait for the current operation to finish.')
       const previousImport = config.importPending
       const previous = config.engine
       switchingProfile = true
@@ -1085,7 +1164,7 @@ app
           profile.existing ? ['--use-existing'] : ['--data-dir', profile.root, '--profile', profile.name],
         )
       } catch (error) {
-        switchingProfile = false
+        resumeProfile()
         config.importPending = previousImport
         config.engine = previous
         saveProfile(profile, config)
@@ -1096,8 +1175,9 @@ app
       scheduleRelaunch(profile.existing ? ['--use-existing'] : ['--data-dir', profile.root, '--profile', profile.name]),
     )
     handleDesktop('switch-profile', async (event, mode, name) => {
-      if (startPromise || switchingProfile) throw new Error('Wait for the current operation to finish.')
-      switchingProfile = true
+      if (startPromise || switchingProfile || preparingProfile)
+        throw new Error('Wait for the current operation to finish.')
+      preparingProfile = true
       try {
         let target
         if (mode === 'existing') {
@@ -1110,8 +1190,9 @@ app
             defaultId: 0,
             cancelId: 0,
           })
-          if (result.response !== 1) return
+          if (result.response !== 1 || shuttingDown || switchingProfile) return
           scheduleRelaunch(['--use-existing'])
+          switchingProfile = true
           return
         }
         if (mode === 'fresh') target = newProfile(profile)
@@ -1132,10 +1213,12 @@ app
             throw new Error('This profile is no longer available. Choose another one or start fresh.')
           assertProfileClosed(target.directory)
         } else throw new Error('Choose Fresh, Copy existing, or an available profile.')
+        if (shuttingDown || switchingProfile) return
         rememberProfile(target)
         scheduleRelaunch(['--data-dir', profile.root, '--profile', target.name])
+        switchingProfile = true
       } finally {
-        switchingProfile = false
+        preparingProfile = false
       }
     })
     handleDesktop('set-icon', (_event, id) => {
@@ -1226,6 +1309,13 @@ app
             verificationWarning = missing ? missingWarning(missing) : ''
             changed()
           }
+          return {
+            offline: Math.max(0, profileMusicFolders(config).length - snapshot.roots.length),
+            songs: verifiedAssets.size,
+            albums: snapshot.albums.filter((album) => album.tracks.some((track) => verifiedAssets.has(track.assetId)))
+              .length,
+            unavailable: missingTracks(snapshot),
+          }
         }
       })
       queuedRefresh = { child, next }
@@ -1256,7 +1346,7 @@ app
           }
           const folders = profileMusicFolders(config)
           if (options.engine === 'rust' && !rust) {
-            if (!rustAvailable || !folders.length || phase !== 'setup' || switchingProfile)
+            if (!rustAvailable || !folders.length || phase !== 'setup' || switchingProfile || preparingProfile)
               throw new Error('Choose a music folder first.')
             const next = { ...config, engine: 'rust', setupComplete: true, scanRust: true }
             saveProfile(profile, next)
@@ -1270,6 +1360,7 @@ app
           startupError = ''
           changed()
           await stopServices()
+          await beginIndexing()
           // An older build does not take our profile lock. Its saved listening ports
           // provide a conservative guard against opening its live databases.
           if (profile.existing) {
@@ -1293,7 +1384,12 @@ app
           if (
             rust &&
             folders.length &&
-            (config.scanRust || config.importPending === true || (!catalog.albums.length && !catalog.offline?.length))
+            (config.scanRust ||
+              config.importPending === true ||
+              (!config.scannedTitleEvidence &&
+                catalog.locations?.length &&
+                folders.some((folder) => existsSync(folder))) ||
+              (!catalog.albums.length && !catalog.offline?.length))
           ) {
             // Persist the pending scan along with setup. Restarting reuses
             // completed hashes even if the first import was interrupted.
@@ -1394,10 +1490,9 @@ app
             if (!rust && folders.length) startCatalog(music, folders)
           }
           phase = 'ready'
-          if (rust) {
-            void library.analyse()
-          }
           config.engine = rust ? 'rust' : 'navidrome'
+          // Compatibility ingestion can replace native evidence on shared paths.
+          if (!rust) config.scannedTitleEvidence = false
           if (options.source) config.setupComplete = true
           saveProfile(profile, config)
           changed()
@@ -1420,16 +1515,20 @@ app
             try {
               if (reconnect) await scanFolders()
               else {
+                await beginIndexing()
                 await refreshNative()
+                if (navidrome !== child) return
                 sendToWindows('catalog:changed')
               }
             } catch {
               if (shuttingDown || navidrome !== child) return
               verificationWarning = DRIVE_WARNING
               changed()
+            } finally {
+              if (navidrome === child) catalogReady()
             }
           })
-        }
+        } else if (rust || !catalogSync) catalogReady()
         return result
       } finally {
         if (startPromise === task) startPromise = null
@@ -1466,15 +1565,28 @@ app
         isOnline: (folder) => roots.isConnected(folder),
         prefetchHashes: library.hashJobs.prefetch,
         hashFile: library.hashJobs.hash,
+        onIndexing: beginIndexing,
         onChange: (result) => {
+          if (result) {
+            try {
+              recordImport({
+                songs: result.assets,
+                albums: result.albums,
+                skipped: result.failed + result.unresolved,
+                unavailable: 0,
+                offline: result.unavailable.length,
+              })
+              changed()
+            } finally {
+              catalogReady()
+            }
+          }
           for (const win of BrowserWindow.getAllWindows()) win.webContents.send('catalog:changed')
           // A finished scan: albums that are new or changed go through the reconstruction ladder.
           if (result)
             void groupFolders(catalogDatabase.store)
               .catch((error) => console.error('Kept folders:', error.message))
               .then(queueReconstruction)
-          // A finished scan: the assets it found are queued for analysis.
-          if (result) void library.analyse()
         },
         onError: (error) => console.error('Kept catalog:', error.message),
       })
@@ -1502,6 +1614,7 @@ app
       await followFolders()
       const root = prepareMusicRoot(profile.directory, [...new Set([...folders, ...heldFolders])])
       await catalogSync?.stop()
+      await beginIndexing()
       startCatalog(root, folders)
       catalogSync.rescan()
     }
@@ -1524,7 +1637,7 @@ app
       return next
     }
     handleDesktop('reset-phone-access', () => {
-      if (!rust || phase !== 'ready' || switchingProfile || startPromise)
+      if (!rust || phase !== 'ready' || switchingProfile || preparingProfile || startPromise)
         throw new Error('Wait for your library to open.')
       const rotated = { ...st, sharePassword: randomBytes(18).toString('base64url'), controlSecret: newControlSecret() }
       save(dataDir, rotated)
@@ -1592,12 +1705,12 @@ app
       nativeIndexing = verifiedAssets.size
       changed()
       try {
-        const skipped = await indexFolders(next, child, progressive)
-        if (child === navidrome && !switchingProfile && !shuttingDown) {
-          scanWarning = skipped ? skipped + ' files or covers could not be read. Check formats and folder access.' : ''
-        }
+        await beginIndexing()
+        if (child !== navidrome || switchingProfile || shuttingDown) return
+        await indexFolders(next, child, progressive)
       } finally {
         if (child === navidrome) {
+          catalogReady()
           nativeIndexing = undefined
           changed()
         }
@@ -1635,17 +1748,17 @@ app
       }
       scanLifetime.signal.throwIfAborted()
       if (switchingProfile || child !== navidrome) return
-      if (next || importing || config.scanRust) {
-        const updated = { ...config, ...next }
+      if (next || importing || config.scanRust || !config.scannedTitleEvidence) {
+        const updated = { ...config, ...next, scannedTitleEvidence: true }
         updated.scanRust = false
         saveProfile(profile, updated)
         Object.assign(config, updated)
       }
-      await refreshNative()
+      const counts = await refreshNative()
+      if (!counts || switchingProfile || shuttingDown || child !== navidrome) return
+      recordImport({ ...counts, skipped })
       changed()
       sendToWindows('catalog:changed')
-      void library.analyse()
-      return skipped
     }
     const playlistSummary = () =>
       savedLists.map(({ id, name, revision, ids }) => ({ id, name, revision, count: ids.length }))
@@ -1778,6 +1891,8 @@ app.on('before-quit', (event) => {
       }
     }
     await stopServices()
+    await libraryCheck?.dispose()
+    await titles?.dispose()
     await tidy?.dispose()
     await library?.stop().catch((error) => console.error('Kept cleanup:', error))
     await featureDatabase?.close().catch((error) => console.error('Kept cleanup:', error))

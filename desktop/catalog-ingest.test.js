@@ -26,6 +26,7 @@ import {
   fetchLibrarySongs,
   folderSourceId,
   ingestLibrary,
+  importKey,
   startCatalogSync,
 } from './catalog-ingest.js'
 
@@ -813,4 +814,12 @@ test('a drive that hangs ends the scan with an error, and never holds up a stop'
   const stopped = assert.rejects(scan({ signal: controller.signal }), /aborted/)
   setTimeout(() => controller.abort(), 1)
   await stopped
+})
+
+test('import notifications track the result and folders independently of the scan clock', () => {
+  const counts = { songs: 2, skipped: 0 }
+  const key = importKey(counts, ['one'])
+  assert.equal(importKey({ ...counts }, ['one']), key)
+  assert.notEqual(importKey({ ...counts, skipped: 1 }, ['one']), key)
+  assert.notEqual(importKey(counts, ['two']), key)
 })

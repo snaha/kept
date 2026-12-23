@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { render, cleanup } from 'vitest-browser-svelte'
 import { tick } from 'svelte'
+import { desktop } from './desktop.svelte'
 import AnalysisSettings from './analysis-settings.svelte'
 import { tidy } from './tidy.svelte'
 import JobsStatus from './jobs-status.svelte'
@@ -78,7 +79,7 @@ test('the notification shows analysis progress, pauses and resumes, and hides un
   await vi.waitFor(() => expect(bridge.pauseAnalysis).toHaveBeenLastCalledWith(false))
   await vi.waitFor(() => expect(button('Pause analysis')).toBeDefined())
 
-  button('Hide by default')!.click()
+  button('Hide analysis progress')!.click()
   await tick()
   expect(button('Pause analysis')).toBeUndefined()
   expect(document.querySelector('[role="status"]')?.textContent).toContain(
@@ -232,9 +233,9 @@ test('concurrent jobs retain expansion and dismissal across snapshots and skip h
   render(JobsStatus)
   await tick()
   const headings = () => document.querySelectorAll<HTMLButtonElement>('.notification .head')
-  expect(headings()).toHaveLength(2)
-  const [reading, analysis] = headings()
-  reading.click()
+  expect(headings()).toHaveLength(1)
+  expect(document.querySelectorAll('.notification .task')).toHaveLength(2)
+  const [analysis] = headings()
   analysis.click()
   await tick()
   button('Hide for this run')!.click()
@@ -244,11 +245,12 @@ test('concurrent jobs retain expansion and dismissal across snapshots and skip h
   expect(headings()[0]).toBe(analysis)
   expect(analysis.getAttribute('aria-expanded')).toBe('true')
   expect(analysis.textContent).toContain('finished with errors')
-  button('Close')!.click()
+  button('Dismiss')!.click()
   await publish(complete, complete)
   expect(headings()).toHaveLength(0)
   await publish()
-  expect(headings()).toHaveLength(2)
+  expect(headings()).toHaveLength(1)
+  expect(document.querySelectorAll('.notification .task')).toHaveLength(2)
 })
 
 test('cleanup owns its subtask notices while independent analysis stays visible', async () => {
@@ -306,7 +308,8 @@ test('lookups that outlive cleanup return with their own recovery advice', async
     const failed = { done: 0, queued: 0, running: 0, failed: 1 }
     jobs.status = { ...RUNNING, classes: { suggest: failed, hash: failed } }
     await tick()
-    const [lookup, files] = document.querySelectorAll('.notification')
+    expect(document.querySelectorAll('.notification')).toHaveLength(1)
+    const [lookup, files] = document.querySelectorAll('.notification .task')
     expect(lookup.textContent).toContain('Check your connection')
     expect(lookup.textContent).not.toContain('music folder')
     expect(files.textContent).toContain('music folder')
@@ -333,5 +336,57 @@ test('cleanup finishing before the last job snapshot does not duplicate its resu
     expect(text()).toContain('Looking up song details')
   } finally {
     tidy.status = initial
+  }
+})
+
+test('import exceptions stay visible through background progress and a failed acknowledgment', async () => {
+  const previous = desktop.status
+  desktop.status = {
+    phase: 'ready',
+    engine: 'rust',
+    error: '',
+    onboarding: false,
+    url: '',
+    username: '',
+    password: '',
+    frame: true,
+    build: { version: 'test', channel: 'preview', commit: '', branch: '', builtAt: '', runUrl: '' },
+    profile: { name: 'example', label: 'Example', directory: '', existing: false, portable: true },
+    musicFolder: '',
+    musicFolders: [],
+    defaultMusicFolder: '',
+    defaultMusicFolderAvailable: false,
+    source: '',
+    canCopy: true,
+  }
+
+  desktop.status.importSummary = { id: 'import', songs: 2, albums: 1, skipped: 2, unavailable: 1, offline: 1 }
+  const acknowledgeImport = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('save failed'))
+    .mockImplementation(async () => {
+      if (desktop.status) desktop.status.importSummary = undefined
+    })
+  vi.stubGlobal('desktop', { acknowledgeImport })
+  try {
+    render(JobsStatus)
+    await tick()
+    expect(text()).toContain('Import needs attention')
+    expect(text()).toContain('2 songs ready · 1 album')
+    expect(text()).toContain('2 files or covers skipped')
+    expect(text()).toContain('1 folder offline')
+    jobs.status = { ...RUNNING, classes: { analyse: { queued: 1, running: 1, done: 2, failed: 0 } } }
+    await tick()
+    expect(text()).not.toContain('Analyzing songs')
+    button('Got it')!.click()
+    await vi.waitFor(() => expect(text()).toContain('Try again'))
+    expect(text()).not.toContain('Analyzing songs')
+    button('Got it')!.click()
+    await vi.waitFor(() => expect(text()).toContain('Analyzing songs • 50%'))
+    expect(acknowledgeImport).toHaveBeenCalledWith('import')
+    expect(bridge.pauseAnalysis).not.toHaveBeenCalled()
+  } finally {
+    desktop.status = previous
+    vi.unstubAllGlobals()
   }
 })

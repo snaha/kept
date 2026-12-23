@@ -1,6 +1,8 @@
 import { cleanup, render } from 'vitest-browser-svelte'
 import { page, userEvent } from 'vitest/browser'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { resetActivity } from './activity.svelte'
+import { tidy } from './tidy.svelte'
 import ManageLibrary from './manage-library.svelte'
 import { COLUMNS, defaultColumns, defaultLayout, placeColumn, readLayout } from './song-columns'
 import { addRange, rangesSize, togglePosition } from './song-ranges'
@@ -78,7 +80,13 @@ beforeEach(async () => {
     }),
     songSelection: async ({ ranges }: { ranges: [number, number][] }) => {
       const picked = rows.filter((_, at) => ranges.some(([from, to]) => from <= at && at <= to))
-      return { ...summarise(picked, new Map()), away: 0, song: picked.length === 1 ? picked[0] : undefined }
+      const fields = FIELD_NAMES.filter((name) => picked.some((song) => song.states[name] === 'suggested'))
+      return {
+        ...summarise(picked, new Map()),
+        suggestions: fields.length ? { fields, token: 'shown' } : undefined,
+        away: 0,
+        song: picked.length === 1 ? picked[0] : undefined,
+      }
     },
     editSongs: async (edit: SongEdit) => {
       edits.push(edit)
@@ -100,13 +108,14 @@ beforeEach(async () => {
 })
 afterEach(() => {
   cleanup()
+  resetActivity()
   delete window.musicCatalog
   localStorage.clear()
 })
 const open = async () => {
   const onclose = vi.fn()
   render(ManageLibrary, { onclose })
-  await expect.element(page.getByText('Song 0', { exact: true })).toBeVisible()
+  await expect.element(page.getByText(/^Song 0( *[(]suggested[)])?$/)).toBeVisible()
   return onclose
 }
 const song = (at: number) => document.querySelector<HTMLElement>(`#song-row-${at}`)!
@@ -278,16 +287,16 @@ test('Escape closes a menu, then the selection, then the view, also after a filt
   const onclose = await open()
   press(0)
   await heading('Editing 1 song')
-  await page.getByRole('button', { name: 'Missing' }).first().click()
+  await page.getByRole('button', { name: 'Filters' }).first().click()
   await page.getByRole('checkbox', { name: 'Cover' }).click()
   await vi.waitFor(() => expect(openSongs.mock.calls.at(-1)![0].query.missing).toEqual(['cover']))
   await page.getByRole('button', { name: 'Clear filters' }).click()
   await userEvent.keyboard('{Escape}')
   expect(onclose).not.toHaveBeenCalled()
-  await expect.element(page.getByRole('button', { name: 'Missing' }).first()).toHaveAttribute('aria-expanded', 'false')
+  await expect.element(page.getByRole('button', { name: 'Filters' }).first()).toHaveAttribute('aria-expanded', 'false')
   page.getByRole('grid').element().focus()
   await userEvent.keyboard('{Escape}')
-  await expect.element(page.getByText('Select songs to edit metadata')).toBeVisible()
+  await expect.element(page.getByRole('complementary', { name: 'Edit metadata' })).not.toBeInTheDocument()
   expect(onclose).not.toHaveBeenCalled()
   await userEvent.keyboard('{Escape}')
   expect(onclose).toHaveBeenCalledOnce()
@@ -368,6 +377,7 @@ test('reading the list again asks what becomes of a draft first', async () => {
   await field('Genre').fill('Dub')
   window.musicCatalog!.songCounts = async () => ({ total: SONGS - 2, counts: counts() })
   changed?.()
+  await page.getByRole('button', { name: 'Library menu' }).click()
   await page.getByRole('button', { name: 'Refresh list' }).click()
   await page.getByRole('button', { name: 'Keep editing' }).click()
   await expect.element(field('Genre')).toHaveValue('Dub')
@@ -557,4 +567,76 @@ test('the keyboard moves, resizes and resets columns from the menu, and keeps it
   await frames()
   expect(headers().slice(0, 3)).toEqual(['Song title', 'Artist', 'Album title'])
   expect(storedLayout()).toEqual(defaultLayout())
+})
+
+test.each(['Accept', 'Reject'])('%s acts only on checked suggestions when review opens', async (label) => {
+  rows[0].states = { title: 'suggested', artist: 'suggested' }
+  tidy.query = { edits: ['suggested'] }
+  await open()
+  await page.getByRole('button', { name: 'Review one by one' }).click()
+  const review = page.getByRole('region', { name: 'Suggested changes' })
+  await review.getByRole('checkbox', { name: /Artist/ }).click()
+  await review.getByRole('button', { name: label }).click()
+  await vi.waitFor(() =>
+    expect(edits[0]).toMatchObject({
+      ranges: [[0, 0]],
+      action: label === 'Accept' ? 'confirm' : 'revert',
+      review: { token: 'shown', fields: ['title'] },
+    }),
+  )
+})
+
+test('accepting from Tidy up keeps the refreshed query transferable to the desktop worker', async () => {
+  for (const song of rows) song.states = { title: 'suggested' }
+  tidy.query = { edits: ['suggested'] }
+  const transfer = vi.fn((request: Parameters<Bridge['songCounts']>[0]) => structuredClone(request))
+  window.musicCatalog!.songCounts = async (request) => {
+    transfer(request)
+    return { total: SONGS, counts: counts() }
+  }
+  await open()
+  await page.getByRole('button', { name: 'Accept all', exact: true }).click()
+  await vi.waitFor(() => expect(edits).toHaveLength(1))
+  expect(edits[0]).toMatchObject({ ranges: [[0, SONGS - 1]], action: 'confirm', review: { fields: ['title'] } })
+  changed?.()
+  await vi.waitFor(() => expect(transfer).toHaveBeenCalled())
+  expect(transfer.mock.results[0].value).toMatchObject({ query: { edits: ['suggested'] } })
+  expect(document.querySelector('.manage .problem')).toBeNull()
+})
+
+test('History clears only the matching edit notice after a successful undo', async () => {
+  const reverted = new Set<string>()
+  window.musicCatalog!.activity = async () => ({
+    total: 2,
+    entries: ['other', edits[0].batch].map((batch) => ({
+      batch,
+      id: batch + '-receipt',
+      at: Date.now(),
+      actor: 'you' as const,
+      summary: batch === 'other' ? 'Earlier change' : 'Current change',
+      undone: reverted.has(batch),
+      undoable: !reverted.has(batch),
+      operations: [],
+    })),
+  })
+  window.musicCatalog!.undo = async ({ id }) => {
+    reverted.add(id.replace('-receipt', ''))
+    return { status: 'undone' }
+  }
+  await open()
+  press(0)
+  await field('Genre').fill('Dub')
+  await userEvent.keyboard('{Enter}')
+  const notice = page.getByRole('button', { name: 'Undo', exact: true })
+  await expect.element(notice).toBeVisible()
+  async function undoFromHistory(summary: string) {
+    await page.getByRole('button', { name: 'Library menu' }).click()
+    await page.getByRole('button', { name: 'History' }).click()
+    await page.getByRole('button', { name: 'Undo: ' + summary }).click()
+    await page.getByRole('button', { name: 'Back to songs' }).click()
+  }
+  await undoFromHistory('Earlier change')
+  await expect.element(notice).toBeVisible()
+  await undoFromHistory('Current change')
+  await expect.element(notice).not.toBeInTheDocument()
 })

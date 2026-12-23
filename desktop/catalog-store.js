@@ -174,6 +174,10 @@ const MIGRATIONS = [
   SONG_MIGRATION,
   // What songs were recognised as by their sound (suggestion-store.js).
   SOUND_MIGRATION,
+  // Local scan evidence belongs to a particular copy, not the audio payload.
+  'ALTER TABLE locations ADD COLUMN title_evidence TEXT',
+  `CREATE TABLE title_checks(album TEXT PRIMARY KEY, snapshot TEXT, context TEXT, result TEXT) STRICT;
+   CREATE TABLE library_health(key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;`,
 ]
 export const CATALOG_SCHEMA_VERSION = MIGRATIONS.length
 
@@ -744,6 +748,15 @@ export class CatalogStore {
         isCatalogId(file.contentHash) &&
         isCount(file.size) &&
         optional(file.tags, isScanTags) &&
+        optional(
+          file.titleEvidence,
+          (e) =>
+            isObject(e) &&
+            typeof e.titleFallback === 'boolean' &&
+            optional(e.artistMissing, (value) => typeof value === 'boolean') &&
+            typeof e.albumFallback === 'boolean' &&
+            (e.heading == undefined || (isText(e.heading) && e.heading.length <= MAX_TAG_LENGTH)),
+        ) &&
         optional(file.duration, (value) => Number.isFinite(value) && value >= 0) &&
         optional(file.disc, isCount) &&
         optional(file.track, isCount) &&
@@ -864,7 +877,26 @@ export class CatalogStore {
           if (!groups.has(file.providerAlbumId)) groups.set(file.providerAlbumId, [])
           groups.get(file.providerAlbumId).push({ ...file, assetId })
         }
+        const hints = native && file.titleEvidence
+        const evidence = hints
+          ? JSON.stringify({
+              titleFallback: hints.titleFallback,
+              artistMissing: hints.artistMissing,
+              albumFallback: hints.albumFallback,
+              heading: hints.heading ?? undefined,
+            })
+          : undefined
         if (anchored && located?.asset_id === assetId) {
+          // A native scan preserves existing membership and overrides. Refresh
+          // provenance even when the audio payload itself has not changed.
+          if (file.tags || evidence)
+            this.run(
+              'UPDATE locations SET title_evidence=? WHERE source_id=? AND path=? AND title_evidence IS NOT ?',
+              evidence,
+              source.id,
+              file.path,
+              evidence,
+            )
           seen.add(file.path)
           if (located.availability !== 'available') {
             this.run(
@@ -909,9 +941,9 @@ export class CatalogStore {
           )
         }
         this.run(
-          `INSERT INTO locations(source_id, path, asset_id, availability, seen_at, provider_source_id, provider_track_id) VALUES(?,?,?,?,?,?,?)
+          `INSERT INTO locations(source_id, path, asset_id, availability, seen_at, provider_source_id, provider_track_id, title_evidence) VALUES(?,?,?,?,?,?,?,?)
           ON CONFLICT(source_id, path) DO UPDATE SET asset_id=excluded.asset_id, availability=excluded.availability, seen_at=excluded.seen_at,
-          provider_source_id=excluded.provider_source_id, provider_track_id=excluded.provider_track_id, legacy_playback=0`,
+          provider_source_id=excluded.provider_source_id, provider_track_id=excluded.provider_track_id, title_evidence=excluded.title_evidence, legacy_playback=0`,
           source.id,
           file.path,
           assetId,
@@ -919,6 +951,7 @@ export class CatalogStore {
           snapshot.observedAt,
           providerId,
           file.providerTrackId,
+          evidence,
         )
         seen.add(file.path)
         assetIds.push(assetId)

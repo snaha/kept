@@ -32,7 +32,11 @@ export const catalog = $state({
   error: '',
   colorsLoading: false,
 })
+const DAY_MS = 86_400_000
+const RECENT_DAYS = 30
+const FORGOTTEN_DAYS = 180
 export const dig = $state({
+  scope: '',
   open: false,
   moodOn: false,
   mood: 50,
@@ -56,6 +60,10 @@ export const presets = [
   ['Road trip', 75, 75, 35, 75],
 ] as const
 export function resetDig() {
+  dig.scope = ''
+  resetMood()
+}
+export function resetMood() {
   Object.assign(dig, { moodOn: false, mood: 50, energy: 50, familiarity: 50, acoustic: 50, vocal: 50, preset: '' })
 }
 export function choosePreset(preset: (typeof presets)[number]) {
@@ -309,6 +317,19 @@ export function metadata(tile: Collection) {
   }
 }
 /** Plays of an album, counting those recorded under the ID the music server gave it. */
+export function exploreAlbums<T extends Collection>(tiles: T[], updated: string[], now = Date.now()) {
+  if (!dig.scope) return tiles
+  const changed = new Set(updated.map((id) => localId('album', id)))
+  return tiles.filter((tile) => {
+    if (dig.scope === 'added') return tile.addedAt && Date.parse(tile.addedAt) >= now - RECENT_DAYS * DAY_MS
+    const ids = [tile.id, ...(tile.aliases ?? [])]
+    if (dig.scope === 'updated') return ids.some((id) => changed.has(id))
+    if (dig.scope === 'unplayed') return !albumPlays(tile)
+    const last = Math.max(...ids.map((id) => catalog.stats[id]?.lastPlayed || 0))
+    return last > 0 && last < now - FORGOTTEN_DAYS * DAY_MS
+  })
+}
+
 export const albumPlays = (tile: Pick<Collection, 'id' | 'aliases'>) =>
   [tile.id, ...(tile.aliases ?? [])].reduce((plays, id) => plays + (catalog.stats[id]?.plays || 0), 0)
 // An album is scored only on the axes it has values for, so a missing mood
