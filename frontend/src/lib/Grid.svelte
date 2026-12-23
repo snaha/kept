@@ -1934,6 +1934,13 @@
     bind:coversOnly
     bind:motion
     initialTab={settingsTab}
+    onpair={session.admin
+      ? () => {
+          player.queueOpen = false
+          player.viewFrom = 'bottom'
+          player.view = 'share'
+        }
+      : undefined}
     onclose={() => {
       if (player.view === 'settings') player.view = ''
     }}

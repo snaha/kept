@@ -21,12 +21,17 @@ function db(): Promise<IDBDatabase> {
   })
 }
 async function tx<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  const s = (await db()).transaction('kv', mode).objectStore('kv')
-  return new Promise((resolve, reject) => {
-    const r = op(s)
-    r.onsuccess = () => resolve(r.result)
-    r.onerror = () => reject(r.error)
-  })
+  const connection = await db()
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const transaction = connection.transaction('kv', mode)
+      const request = op(transaction.objectStore('kv'))
+      transaction.oncomplete = () => resolve(request.result)
+      transaction.onabort = () => reject(transaction.error ?? new Error('Background update aborted'))
+    })
+  } finally {
+    connection.close()
+  }
 }
 export const loadCustom = () => tx('readonly', (s) => s.get(KEY) as IDBRequest<Blob | undefined>)
 export const saveCustom = (b: Blob) => tx('readwrite', (s) => s.put(b, KEY))

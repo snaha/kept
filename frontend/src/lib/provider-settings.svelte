@@ -155,7 +155,7 @@
 {/snippet}
 
 {#if bridge()}
-  <SettingGroup title={name} name={legacy ? 'spotify' : 'provider'}>
+  <SettingGroup headingId={`account-${provider.source}`} title={name} name={legacy ? 'spotify' : 'provider'}>
     <SettingRow
       label="Play from {name}"
       state={session.connected ? (session.account ? `Signed in as ${session.account}.` : 'Connected') : undefined}

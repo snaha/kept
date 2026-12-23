@@ -93,7 +93,7 @@
   .error {
     min-height: 1.5em;
     margin: 8px 0 0;
-    color: #ffb8ad;
+    color: var(--ui-error, #ffb8ad);
     font: 13px/1.5 var(--ui-font);
   }
   @media (max-width: 600px) {

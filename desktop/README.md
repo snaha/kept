@@ -72,7 +72,7 @@ Open **Share** and scan **Control** to drive the desktop player or **Library** f
 playback on a phone. Keep Kept running. The Rust host account is restricted to loopback.
 The phone listener serves the app and authenticated media on one port. Each QR code grants
 a different permission and stays valid across restarts. Treat both codes as passwords.
-**Settings → Library → Phone access → Reset and restart** revokes both links on every phone.
+**Settings → Library → Phone access → Disconnect all phones… → Disconnect and restart** revokes both links on every phone.
 Use a trusted LAN or Tailscale. Ordinary HTTP does not encrypt credentials or music.
 
 For isolated validation set `KEPT_LOOPBACK_ONLY=1` to keep all music and frontend listeners

@@ -50,6 +50,11 @@ test('picker artwork matches the square sources and visible heights used for Mac
   const canvas = new OffscreenCanvas(SIZE, SIZE)
   const context = canvas.getContext('2d')!
   for (const id of Object.keys(APP_ICONS)) {
+    const preview = new Image()
+    preview.src = '/app-icons/previews/' + id + '.png'
+    await preview.decode()
+    const PREVIEW_SIZE = 96
+    expect([preview.naturalWidth, preview.naturalHeight], id).toEqual([PREVIEW_SIZE, PREVIEW_SIZE])
     const image = new Image()
     image.src = '/' + appIconPath(id)
     await image.decode()

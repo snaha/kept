@@ -39,17 +39,20 @@
     initialTab = '',
     onclose,
     onmanage,
+    onpair,
   }: {
     coversOnly: boolean
     motion: boolean
     initialTab?: string
     onclose: () => void
     onmanage?: () => void
+    onpair?: () => void
   } = $props()
   let dialog = $state<HTMLDialogElement>(null!)
   let content = $state<HTMLDivElement>(null!)
-  let paste = $state(''),
-    bad = $state(false)
+  let paste = $state('')
+  let backgroundError = $state<'paste' | 'file' | 'save' | 'clear'>()
+  let savingBackground = $state(false)
   let backgroundFile = $state<HTMLInputElement>(null!)
   const manageOffered = $derived(Boolean(onmanage && window.musicCatalog?.openSongs))
   const tabs = $derived([
@@ -139,9 +142,27 @@
   })
 
   // a picked file, or SVG / CSS pasted from a generator (fffuel's "copy SVG" or eeencode output)
-  async function load(src: File | string) {
-    bad = !(await importBackground(src))
-    if (!bad) paste = ''
+  async function load(src?: File | string) {
+    if (savingBackground) return
+    savingBackground = true
+    backgroundError = undefined
+    try {
+      if (src === undefined) {
+        const opener = document.activeElement
+        await clearBackground()
+        if (opener?.isConnected === false && document.activeElement === document.body && dialog?.open)
+          dialog.querySelector<HTMLButtonElement>('[data-choose-background]')?.focus()
+        paste = ''
+      } else {
+        const saved = await importBackground(src)
+        if (saved) paste = ''
+        else if (saved === false) backgroundError = typeof src === 'string' ? 'paste' : 'file'
+      }
+    } catch {
+      backgroundError = src === undefined ? 'clear' : 'save'
+    } finally {
+      savingBackground = false
+    }
   }
 
   function close() {
@@ -159,13 +180,24 @@
     const active = document.activeElement
     if (!dialog.contains(active) || (event.shiftKey ? active === first : active === last)) {
       event.preventDefault()
-      ;(event.shiftKey ? last : first).focus({ preventScroll: true })
+      const destination = event.shiftKey ? last : first
+      destination.focus({ preventScroll: true })
+      if (content.contains(destination)) destination.scrollIntoView({ block: 'nearest' })
     }
   }
   function selectTab(id: string) {
     if (activeTab === id) return
     activeTab = id
     content.scrollTop = 0
+  }
+  async function showAccount(source: string) {
+    selectTab('online')
+    await tick()
+    if (!dialog.open || activeTab !== 'online') return
+    const heading = document.getElementById(`account-${source}`)
+    const target = heading ?? content
+    target.focus({ preventScroll: true })
+    if (heading) heading.scrollIntoView({ block: 'start' })
   }
   function tabKeys(event: KeyboardEvent) {
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
@@ -253,8 +285,6 @@
         tabindex="0"
       >
         {#if activeTab === 'library'}
-          {#if desktop.status?.engine}<EngineSwitch />{/if}
-          {#if desktop.status?.phase === 'ready' && window.desktop?.localPlaylists}<LocalPlaylists />{/if}
           {#if window.desktop}<LibraryFolders advanced={catalogOffered ? albumChoice : undefined} />{/if}
           {#if manageOffered || (catalogOffered && !desktop.status)}
             <SettingGroup title="Songs & albums">
@@ -272,6 +302,8 @@
               {/if}
             </SettingGroup>
           {/if}
+          {#if desktop.status?.engine}<EngineSwitch {onpair} />{/if}
+          {#if desktop.status?.phase === 'ready' && window.desktop?.localPlaylists}<LocalPlaylists />{/if}
           <!-- Sound analysis runs in the desktop app's background worker. -->
           {#if window.musicJobs}<AnalysisSettings />{/if}
         {:else if activeTab === 'online'}
@@ -285,7 +317,7 @@
             <ProviderSettings {provider} />
           {/each}
         {:else if activeTab === 'plugins'}
-          <PluginManager />
+          <PluginManager onaccount={showAccount} />
         {:else if activeTab === 'activity'}
           <ActivityPanel entries={activity.entries} onundo={undo} />
           {#if activity.error}<p class="setting-error" role="alert">{activity.error}</p>{/if}
@@ -351,11 +383,26 @@
           <SettingGroup title="Background">
             <SettingRow
               label="Custom image"
-              help="An SVG, PNG, JPEG or WebP image, or SVG or CSS copied from a generator."
+              help="Choose an SVG, PNG, JPEG or WebP file. Or paste SVG markup or CSS with an embedded image data URL."
             >
               {#snippet control()}
-                {#if bg.custom}<Button variant="ghost" size="sm" onclick={clearBackground}>Clear</Button>{/if}
-                <Button variant="outline" size="sm" onclick={() => backgroundFile.click()}>Choose file</Button>
+                {#if bg.custom}<Button
+                    variant="ghost"
+                    size="sm"
+                    aria-disabled={savingBackground}
+                    onclick={() => load()}
+                  >
+                    Clear
+                  </Button>{/if}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  data-choose-background
+                  aria-disabled={savingBackground}
+                  onclick={() => !savingBackground && backgroundFile.click()}
+                >
+                  Choose file
+                </Button>
               {/snippet}
               <div class="setting-more">
                 <input
@@ -374,12 +421,31 @@
                   type="text"
                   aria-label="Paste SVG or CSS background"
                   placeholder="Or paste SVG / CSS"
+                  aria-invalid={backgroundError === 'paste'}
+                  aria-describedby={backgroundError === 'paste' ? 'background-error' : undefined}
+                  readonly={savingBackground}
+                  oninput={() => (backgroundError = undefined)}
                   bind:value={paste}
                   spellcheck="false"
+                  onkeydown={(event) => {
+                    if (event.key === 'Enter' && !event.isComposing && paste.trim()) {
+                      event.preventDefault()
+                      void load(paste)
+                    }
+                  }}
                   onchange={() => paste.trim() && load(paste)}
                 />
               </div>
-              {#if bad}<p class="setting-error" role="alert">Choose an SVG, PNG, JPEG or WebP image.</p>{/if}
+              {#if savingBackground}<p class="setting-help" role="status">Saving background…</p>{/if}
+              {#if backgroundError}<p class="setting-error" id="background-error" role="alert">
+                  {backgroundError === 'clear'
+                    ? 'Couldn’t remove the background. Your image is still saved. Please try again.'
+                    : backgroundError === 'save'
+                      ? 'Couldn’t save this background. Check the image and available storage. Press Enter to retry pasted text or choose the file again.'
+                      : backgroundError === 'paste'
+                        ? 'Paste SVG markup or an image data URL. CSS gradients and external links aren’t supported.'
+                        : 'Choose an SVG, PNG, JPEG or WebP image.'}
+                </p>{/if}
             </SettingRow>
             <SettingRow
               label="Tile the image"
@@ -564,6 +630,7 @@
     }
     .tabs {
       flex-direction: row;
+      flex-wrap: wrap;
       gap: 0;
     }
     .tabs button {
@@ -603,6 +670,15 @@
     }
     .content {
       padding: 14px 8px 20px 16px;
+    }
+  }
+  @media (max-width: 400px) {
+    .tabs:has(> :nth-child(6)) {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .tabs button {
+      overflow-wrap: anywhere;
     }
   }
 </style>

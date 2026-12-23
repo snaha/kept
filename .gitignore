@@ -41,3 +41,6 @@ desktop/tagsmith-read.js
 
 # Root plugin validation scripts
 /node_modules/
+
+# Python caches for the local UI guidance search
+.agents/skills/ui-ux-pro-max/scripts/**/__pycache__/
