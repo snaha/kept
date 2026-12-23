@@ -227,6 +227,8 @@ gh workflow run desktop.yml --ref main -f channel=preview -f platforms=mac -f pu
 
 The shared `pnpm --dir desktop validate` gate must pass before packaging. It includes typechecks, component/desktop/fixture tests, native playback, compatibility sharing when selected, production builds and the application journey at all four screen sizes. CI saves logs and screenshots on success or failure. See [build validation](../docs/testing.md) for setup, development shortcuts and the remaining device checks. Only selected platforms must succeed before publication. Stable releases come from `v*` tags matching `desktop/package.json` and build both platforms. Add release highlights to `docs/releases/<version>.md` before tagging; publication includes them with download instructions and checksums. Build metadata is visible in Settings and stamped into preview filenames. Rerunning publication can resume missing assets without replacing downloads already published for that commit/run.
 
+After stable publication, **Update changelog** opens or refreshes one PR against `main`. It fills in missing versions in [the changelog](../CHANGELOG.md) using each tag’s release highlights and GitHub publication date. Existing entries stay intact. Review and merge the PR to publish the update. If a run fails, rerun **Update changelog** from Actions on `main` to catch up without rebuilding the app. Previews and drafts are excluded.
+
 
 ### Music folders
 

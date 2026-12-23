@@ -1,0 +1,33 @@
+name: Update changelog
+on:
+  workflow_call:
+  workflow_dispatch:
+  release:
+    types: [published, released]
+permissions:
+  contents: write
+  pull-requests: write
+concurrency:
+  group: stable-changelog
+jobs:
+  update:
+    if: github.event_name != 'release' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node desktop/scripts/update-changelog.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+      - uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          base: main
+          branch: automation/stable-changelog
+          add-paths: CHANGELOG.md
+          commit-message: 'docs: update the changelog for stable releases'
+          title: 'docs: update the changelog for stable releases'
+          body: Include missing stable releases using the highlights from each published tag.
