@@ -1,0 +1,74 @@
+# Kept changelog
+
+[Download the latest stable release](https://github.com/snaha/kept/releases/latest) · [Browse all releases and previews](https://github.com/snaha/kept/releases)
+
+Stable releases appear in descending version order. Each version links to its downloads and release notes. Dates are GitHub publication dates in UTC. Kept was called **Music** before v0.7.0.
+
+## [v0.8.2](https://github.com/snaha/kept/releases/tag/v0.8.2) · 2026-12-22
+
+- Reinstalling a plugin restores unexpired playlists and track lists when the same account reconnects. A temporary loss of access to your saved sign-in keeps the cache private until you reconnect.
+- Choose **Also clear cached library** during removal to discard the cache, even for a disabled plugin. Sign out first to clear saved credentials too.
+- When Spotify limits library requests, Kept shows what’s affected and when it will retry. Sync resumes automatically while Kept is open and online.
+- A slow cache read can now restore playlists even if other parts of the library have already refreshed.
+
+**Upgrading** — If an earlier version already deleted your cache, missing playlists need a successful sync with the service.
+
+## [v0.8.1](https://github.com/snaha/kept/releases/tag/v0.8.1) · 2026-12-22
+
+- Fixed opening and searching listening sessions with stale shuffle positions. Original play records stay intact.
+- For albums already linked to Navidrome, Kept looks for the original folder artwork before using an embedded disc image. Existing saved covers stay in place.
+
+## [v0.8.0](https://github.com/snaha/kept/releases/tag/v0.8.0) · 2026-12-22
+
+- The built-in Rust engine took over local playback on Mac and Linux. Standard downloads no longer bundle Navidrome. Supported local tracks play gaplessly.
+- Local and streaming tracks can share a queue. Spotify requires a separate plugin, a signed-in account and a Spotify Connect device.
+- Added library rescans during playback and controls to edit, lock and undo metadata changes.
+
+**Upgrading** — Back up your profile and reconnect your music drives before first launch. Kept reads the old Navidrome database to recover playlists whose tracks it can match. Check playlists and artwork before removing an older installation. Pair phones again after switching engines.
+
+## [v0.7.0](https://github.com/snaha/kept/releases/tag/v0.7.0) · 2026-11-15
+
+- Music became **Kept**, retaining existing profiles and libraries.
+- Added Cover Flow, optional glossy sleeves and a shortcut to reveal the playing album and return to your previous view.
+- Improved phone controls, including first-tap playback in mobile Safari. Rescan progress stays visible and nearby covers load first.
+
+## [v0.6.1](https://github.com/snaha/kept/releases/tag/v0.6.1) · 2026-10-11
+
+- Added an ARM64 Linux desktop build for computers including Raspberry Pi 3 and newer models running a 64-bit OS.
+
+## [v0.6.0](https://github.com/snaha/kept/releases/tag/v0.6.0) · 2026-10-11
+
+- Combined multiple music folders into one searchable library without moving files.
+- Added an editable queue and persistent listening history. Replaying a previous session restores its queue.
+- Redesigned album details, the player and keyboard navigation in Settings.
+
+## [v0.5.0](https://github.com/snaha/kept/releases/tag/v0.5.0) · 2026-09-29
+
+- Updated the phone-sharing QR code to match the dark interface and enlarged the instructions.
+
+## [v0.4.0](https://github.com/snaha/kept/releases/tag/v0.4.0) · 2026-09-30
+
+- Switch between playing in order, shuffling an album and choosing randomly from visible music without interrupting the current song.
+- Previous and Next follow playback history. Added a choice between native window controls and a borderless window.
+
+## [v0.3.0](https://github.com/snaha/kept/releases/tag/v0.3.0) · 2026-09-30
+
+- Albums appear during the first scan, with a running song count. Cover art loads in the background.
+- Added new background options, including a random pattern picker.
+
+## [v0.2.1](https://github.com/snaha/kept/releases/tag/v0.2.1) · 2026-09-30
+
+- Reworked the top bar and menus for phones. Fixed the share QR code to use the computer’s local network address when the web app runs on localhost.
+
+## [v0.2.0](https://github.com/snaha/kept/releases/tag/v0.2.0) · 2026-09-30
+
+- Added a Settings drawer, custom background images and a corner shortcut to open the song list.
+- Random playback draws from the albums shown in the grid.
+
+## [v0.1.1](https://github.com/snaha/kept/releases/tag/v0.1.1) · 2026-09-30
+
+- Fixed a Mac shutdown issue that prevented updates from replacing the running app.
+
+## [v0.1.0](https://github.com/snaha/kept/releases/tag/v0.1.0) · 2026-09-29
+
+- First Mac release of Music. The desktop app bundled Navidrome, scanned the Music folder and supported phone access through a local network QR code.
