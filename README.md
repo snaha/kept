@@ -4,7 +4,7 @@
 
 Kept is a desktop music player for macOS and Linux. Browse your records by cover, put a local album and a playlist from a connected service in the same queue, or let **Dig** help you choose what to hear next.
 
-[Download Kept](https://github.com/snaha/kept/releases/latest) · [First start](#first-start) · [Library plugins](#library-plugins) · [Build a plugin](plugins/README.md) · [Run from source](#building-from-source)
+[Download Kept](https://github.com/snaha/kept/releases/latest) · [Changelog](CHANGELOG.md) · [First start](#first-start) · [Library plugins](#library-plugins) · [Build a plugin](plugins/README.md) · [Run from source](#building-from-source)
 
 For a lightweight Raspberry Pi experiment, the [standalone Rust prototype](engine/README.md) plays on the Pi without Navidrome or Electron. The existing frontend controls it, and music continues when the browser closes.
 
