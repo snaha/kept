@@ -212,6 +212,14 @@ jobs:
           MUSIC_LINUX_INCLUDED: ${{ needs.linux.result == 'success' }}
           MUSIC_MAC_INCLUDED: ${{ needs.mac.result == 'success' }}
           MUSIC_NOTARIZED: ${{ needs.mac.outputs.notarized }}
+  # Releases created with GITHUB_TOKEN don't trigger a release event.
+  changelog:
+    needs: [prepare, release]
+    if: needs.release.result == 'success' && needs.prepare.outputs.channel == 'stable'
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: ./.github/workflows/changelog.yml
   # a PR build keeps one comment on the PR pointing at the run's artifacts, so previews stay off the releases page
   preview:
     if: >-
