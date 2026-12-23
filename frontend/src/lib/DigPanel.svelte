@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, type Snippet } from 'svelte'
-  import { dig, digActive, resetDig, choosePreset, presets } from './discovery.svelte'
+  import { dig, digActive, resetDig, resetMood, choosePreset, presets } from './discovery.svelte'
   import { HALF_MIX, FULL_MIX } from './mixed-grid.svelte'
   import Slider from './ui/slider.svelte'
   import Icon from './ui/icon.svelte'
@@ -100,7 +100,7 @@
     finishDrag()
     const preset = presets.find(([name]) => name === label)
     if (preset) choosePreset(preset)
-    else resetDig()
+    else resetMood()
   }
 </script>
 
@@ -138,6 +138,13 @@
     <h2>Mood & energy</h2>
   {/if}
   <div id="mood-controls" hidden={mobile && !sheetOpen}>
+    <select class="explore" aria-label="Explore albums" bind:value={dig.scope}>
+      <option value="">All albums</option>
+      <option value="added">Added in the last 30 days</option>
+      {#if window.musicTidy?.updatedAlbums}<option value="updated">Updated in the last 30 days</option>{/if}
+      <option value="forgotten">Last played over 6 months ago</option>
+      <option value="unplayed">Never played in Kept</option>
+    </select>
     <div class="presets">
       <select
         aria-label="Mood preset"
@@ -154,7 +161,7 @@
           mix = HALF_MIX
           resetDig()
         }}
-        disabled={!digActive() && mix === HALF_MIX}
+        disabled={!dig.scope && !digActive() && mix === HALF_MIX}
       >
         Reset
       </button>
@@ -350,6 +357,10 @@
   }
   .handle[aria-expanded='true'] :global(svg) {
     transform: rotate(-90deg);
+  }
+  .explore {
+    width: 100%;
+    flex: none;
   }
   .presets {
     margin: 12px 0;

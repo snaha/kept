@@ -5,18 +5,22 @@
   // of a click on its text, which would otherwise leave for what is around it.
   let {
     label,
+    open = $bindable(false),
+    accessible = undefined,
     align = 'start',
     width = 320,
     button,
     children,
   }: {
     label: string
+    open?: boolean
+    accessible?: string
     align?: 'start' | 'end'
     width?: number
     button: Snippet
     children: Snippet<[() => void]>
   } = $props()
-  let open = $state(false)
+
   let root = $state<HTMLDivElement>(),
     trigger = $state<HTMLButtonElement>(),
     panel = $state<HTMLDivElement>()
@@ -25,6 +29,7 @@
     open = !open
     if (!open) return
     await tick()
+    if (trigger && panel) panel.style.setProperty('--menu-top', trigger.getBoundingClientRect().bottom + 'px')
     // A choice rather than a button that clears or resets them.
     const first =
       panel?.querySelector<HTMLElement>('input:not(:disabled)') ??
@@ -67,7 +72,7 @@
     bind:this={trigger}
     class="trigger"
     title={label}
-    aria-label={label}
+    aria-label={accessible ?? label}
     aria-expanded={open}
     aria-controls={open ? id : undefined}
     onclick={toggle}
@@ -135,5 +140,18 @@
   }
   .end {
     right: 0;
+  }
+  @media (max-width: 700px) {
+    .trigger {
+      min-height: 44px;
+      min-width: 44px;
+      justify-content: center;
+    }
+    .panel {
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      top: var(--menu-top, 110px);
+    }
   }
 </style>

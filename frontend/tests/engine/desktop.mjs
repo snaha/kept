@@ -57,6 +57,11 @@ test(
     const inventory = JSON.parse(execFileSync(binary, [], { env: { ...env, KEPT_INVENTORY: root } }))
     assert.equal(inventory.skipped, Number(legacyName))
     const [song] = inventory.songs
+    assert.equal(song.titleEvidence?.titleFallback, true)
+    assert.equal(song.titleEvidence?.artistMissing, true)
+    assert.equal(song.titleEvidence?.albumFallback, true)
+    const repeat = JSON.parse(execFileSync(binary, [], { env: { ...env, KEPT_INVENTORY: root } }))
+    assert.deepEqual(repeat.songs[0].titleEvidence, song.titleEvidence)
     const child = spawn(binary, [], { env: { ...env, KEPT_CATALOG_STDIN: '1' } })
     t.after(() => child.kill())
     const signal = AbortSignal.timeout(TIMEOUT)

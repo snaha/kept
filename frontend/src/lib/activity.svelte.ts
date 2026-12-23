@@ -83,16 +83,32 @@ export async function undoActivity(id: string, operation?: number) {
   mark(true)
   let error = ''
   try {
-    const result = await bridge.undo(operation === undefined ? { id } : { id, operations: [operation] })
-    if (result.status === 'blocked') error = BLOCKED[result.reason]
+    if (entry.step && operation === undefined) {
+      let before: number | undefined
+      let skipped = 0
+      while (pendingUndo === undo) {
+        const result = await bridge.undoSongEdit({ batch: entry.step, before })
+        skipped += result.skipped
+        if (!result.remaining) break
+        before = result.before
+      }
+      if (skipped) error = 'Later edits were kept. The other changes were undone.'
+    } else {
+      const result = await bridge.undo(operation === undefined ? { id } : { id, operations: [operation] })
+      if (result.status === 'blocked') error = BLOCKED[result.reason]
+    }
   } catch {
-    error = UNDO_ERROR
+    error =
+      entry.step && operation === undefined
+        ? 'Could not finish undoing this step. Check History and try again.'
+        : UNDO_ERROR
   }
   if (pendingUndo !== undo) return
   pendingUndo = undefined
   if (error) mark(false)
   activity.error = error
   await loadActivity()
+  if (!error && operation === undefined) return entry.batch
 }
 
 export function resetActivity() {

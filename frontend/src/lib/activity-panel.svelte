@@ -4,11 +4,38 @@
   import type { ActivityEntry } from './activity'
   // onundo: the whole change, or one operation of it.
   let { entries, onundo }: { entries: ActivityEntry[]; onundo: (id: string, operation?: number) => void } = $props()
+  // Keep the original receipt and operation index for single-field undo.
+  const groups = $derived.by(() => {
+    const groups: { entry: ActivityEntry; parts: ActivityEntry[] }[] = []
+    const steps = new Map<string, ActivityEntry[]>()
+    for (const entry of entries) {
+      const existing = entry.step && steps.get(entry.step)
+      if (existing) existing.push(entry)
+      else {
+        const parts = [entry]
+        groups.push({ entry, parts })
+        if (entry.step) steps.set(entry.step, parts)
+      }
+    }
+    return groups.map(({ entry, parts }) => ({
+      ...entry,
+      id: parts.find((p) => !p.undone)?.id ?? entry.id,
+      undone: parts.every((p) => p.undone),
+      // Step undo asks the ledger to skip later edits. A dependency on one
+      // song must not disable undo for every other song in the same receipt.
+      undoable: parts.some((p) => !p.undone && (p.step || p.undoable !== false)),
+      detail:
+        entry.step && parts.some((p) => !p.undone && p.undoable === false) ? 'Undo keeps later edits.' : entry.detail,
+      operations: parts.flatMap((p) =>
+        (p.operations ?? []).map((op) => ({ ...op, receipt: p.id, blocked: !p.step && p.undoable === false })),
+      ),
+    }))
+  })
   const NOT_SET = 'not set'
   // A long change shows its first parts until the rest is asked for.
   const PARTS_SHOWN = 3
   let opened = $state<string[]>([])
-  const partsOf = (entry: ActivityEntry) =>
+  const partsOf = (entry: (typeof groups)[number]) =>
     opened.includes(entry.id) || (entry.operations?.length ?? 0) <= PARTS_SHOWN + 1
       ? (entry.operations ?? [])
       : entry.operations!.slice(0, PARTS_SHOWN)
@@ -28,16 +55,18 @@
 <section class="activity" aria-label="Activity">
   {#if entries.length}
     <ol>
-      {#each entries as entry (entry.id)}
+      {#each groups as entry (entry.step ?? entry.id)}
         <li class:undone={entry.undone}>
           <div class="text">
-            <span class="summary">{entry.summary}</span>
+            <span class="summary">
+              {entry.summary}{entry.step ? ' · ' + entry.operations.length.toLocaleString() : ''}
+            </span>
             {#if entry.detail}<span class="detail">{entry.detail}</span>{/if}
             <!-- What Kept changed, before and after. A change of several parts can be taken back one part at a time. -->
             {#if entry.actor === 'kept' && entry.operations?.length}
               {@const parts = entry.operations.length > 1}
               <ul class="compare" aria-label="What changed">
-                {#each partsOf(entry) as operation (operation.index)}
+                {#each partsOf(entry) as operation (operation.receipt + ':' + operation.index)}
                   <li class:undone={operation.undone}>
                     <span class="what">
                       {#if operation.of}<span class="song">{operation.of}</span>{/if}{operation.label}
@@ -54,11 +83,11 @@
                       {:else}<Button
                           variant="outline"
                           size="sm"
-                          disabled={entry.undoable === false}
+                          disabled={operation.blocked}
                           aria-label="Undo only: {operation.of
                             ? `${operation.of}, `
                             : ''}{operation.label}, {operation.after ?? NOT_SET}"
-                          onclick={() => onundo(entry.id, operation.index)}
+                          onclick={() => onundo(operation.receipt, operation.index)}
                         >
                           Undo
                         </Button>{/if}
@@ -74,7 +103,8 @@
                 </button>{/if}
             {/if}
             <span class="meta">
-              {who(entry)} · <time datetime={new Date(entry.at).toISOString()}>{time(entry.at)}</time>
+              {entry.step ? 'Automatic · Offline' : who(entry)} ·
+              <time datetime={new Date(entry.at).toISOString()}>{time(entry.at)}</time>
             </span>
           </div>
           {#if entry.undone}<span class="state">Undone</span>
@@ -82,10 +112,10 @@
               variant="outline"
               size="sm"
               disabled={entry.undoable === false}
-              aria-label="Undo: {entry.summary}"
+              aria-label="{entry.step ? 'Undo step' : 'Undo'}: {entry.summary}"
               onclick={() => onundo(entry.id)}
             >
-              {(entry.operations?.length ?? 0) > 1 ? 'Undo all' : 'Undo'}
+              {entry.step ? 'Undo step' : (entry.operations?.length ?? 0) > 1 ? 'Undo all' : 'Undo'}
             </Button>{/if}
         </li>
       {/each}

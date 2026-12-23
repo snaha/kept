@@ -6,6 +6,7 @@
   import ProfileSettings from './ProfileSettings.svelte'
   import LocalPlaylists from './local-playlists.svelte'
   import EngineSwitch from './engine-switch.svelte'
+  import LibraryHealth from './library-health.svelte'
   import LibraryFolders from './library-folders.svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import { DEFAULT_APP_ICON } from '../../../shared/contracts'
@@ -20,8 +21,7 @@
   import AnalysisSettings from './analysis-settings.svelte'
   import { assistantAvailable } from './assistant.svelte'
   import { consent, setLookupConsent } from './consent.svelte'
-  import ActivityPanel from './activity-panel.svelte'
-  import { activity, loadActivity, loadOlderActivity, undoActivity } from './activity.svelte'
+  import ChangeHistory from './change-history.svelte'
   import ThirdPartyNotices from './third-party-notices.svelte'
   import { THIRD_PARTY_NOTICES } from './third-party'
   import { desktop } from './desktop.svelte'
@@ -63,7 +63,7 @@
     ...(window.desktop?.plugin ? [{ id: 'plugins', label: 'Plugins' }] : []),
     { id: 'appearance', label: 'Appearance' },
     // The change ledger lives in the desktop library, so there is nothing to list in a browser.
-    ...(window.musicCatalog ? [{ id: 'activity', label: 'Activity' }] : []),
+    ...(window.musicCatalog && !manageOffered ? [{ id: 'activity', label: 'Activity' }] : []),
     { id: 'about', label: 'About' },
   ])
   // The width at which the sections move above the settings, as in the styles below.
@@ -86,47 +86,6 @@
     setCatalogEnabled(enabled)
     void setMode(library.mode)
   }
-  const ACTIVITY_REFRESH_DELAY_MS = 300
-  $effect(() => {
-    if (activeTab !== 'activity') return
-    untrack(() => void loadActivity())
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let needsRefresh = false
-    let disposed = false
-    function scheduleRefresh() {
-      needsRefresh = true
-      if (timer !== undefined) return
-      timer = setTimeout(async () => {
-        needsRefresh = false
-        await loadActivity()
-        timer = undefined
-        if (needsRefresh && !disposed) scheduleRefresh()
-      }, ACTIVITY_REFRESH_DELAY_MS)
-    }
-    const unwatch = window.musicCatalog?.onChange(scheduleRefresh)
-    return () => {
-      disposed = true
-      clearTimeout(timer)
-      unwatch?.()
-    }
-  })
-  async function showOlder(event: MouseEvent) {
-    const button = event.currentTarget
-    await loadOlderActivity()
-    await tick()
-    if (button instanceof HTMLElement && !button.isConnected && document.activeElement === document.body) {
-      content?.focus({ preventScroll: true })
-    }
-  }
-  // The Undo button that was pressed gives way to "Undone". Focus stays in the panel instead of falling out of it.
-  async function undo(id: string, operation?: number) {
-    const done = undoActivity(id, operation)
-    await tick()
-    if (!dialog.contains(document.activeElement) || document.activeElement === document.body)
-      content.focus({ preventScroll: true })
-    await done
-  }
-
   onMount(() => {
     const previous = document.activeElement as HTMLElement | null
     dialog.showModal()
@@ -292,7 +251,7 @@
                 <SettingRow
                   label="Song information"
                   help="Find and fix missing details. Your music files are never modified."
-                  details="See every song with its metadata, and correct one song or many at once. Changes are listed in Activity, where you can undo them."
+                  details="See every song with its metadata, and correct one song or many at once. Open History in Manage library to review or undo changes."
                 >
                   {#snippet control()}<Button size="sm" onclick={() => onmanage?.()}>Manage library</Button>{/snippet}
                 </SettingRow>
@@ -302,6 +261,7 @@
               {/if}
             </SettingGroup>
           {/if}
+          {#if manageOffered && onmanage && window.musicTidy?.health}<LibraryHealth open={onmanage} />{/if}
           {#if desktop.status?.engine}<EngineSwitch {onpair} />{/if}
           {#if desktop.status?.phase === 'ready' && window.desktop?.localPlaylists}<LocalPlaylists />{/if}
           <!-- Sound analysis runs in the desktop app's background worker. -->
@@ -319,15 +279,7 @@
         {:else if activeTab === 'plugins'}
           <PluginManager onaccount={showAccount} />
         {:else if activeTab === 'activity'}
-          <ActivityPanel entries={activity.entries} onundo={undo} />
-          {#if activity.error}<p class="setting-error" role="alert">{activity.error}</p>{/if}
-          {#if activity.entries.length < activity.total}
-            <div class="activity-pagination">
-              <Button variant="outline" size="sm" aria-disabled={activity.loadingOlder} onclick={showOlder}>
-                {activity.loadingOlder ? 'Loading…' : 'Show older'}
-              </Button>
-            </div>
-          {/if}
+          <ChangeHistory {content} />
         {:else if activeTab === 'about'}
           <ProfileSettings portalTarget={dialog} />
           <SettingGroup title="Help and licences">
@@ -609,9 +561,7 @@
   .content {
     --ui-text-muted: color-mix(in srgb, var(--ui-text) 86%, var(--ui-surface));
   }
-  .activity-pagination {
-    overflow-anchor: none;
-  }
+
   /* The sections move above the settings. */
   @media (max-width: 720px) {
     .settings-dialog {

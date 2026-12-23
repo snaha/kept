@@ -2,13 +2,15 @@
 
 Electron shell that starts the bundled Rust player and shows the frontend in a
 window with the OS's native frame (switchable to frameless under Settings → Appearance; the
-window is rebuilt, since a frame can't be added to an open one). Fresh startup selects your system Music folder and offers **Add music folder**, **Open my library**, and **Explore first**. It creates an admin account with a
+window is rebuilt, since a frame can't be added to an open one). Choose **Open my library** to use the suggested Music folder or **Change** to pick a different one. Use **Add another folder** for additional locations. **More options** lets you start empty or copy an available profile. It creates an admin account with a
 random password and logs the frontend in silently. Existing installations retain their library and preferences.
 The host account is local to this computer. The separate phone listener accepts Library and Control credentials.
 Ports are chosen on first run and reused. HTTP is intended for trusted home networks or Tailscale;
 ordinary Wi-Fi traffic is unencrypted. See [phone sharing](../frontend/README.md#sharing).
 
     pnpm install            # Electron + electron-builder
+    rustup target add wasm32-unknown-unknown  # with stable Rust, once per build toolchain
+    pnpm build:titles       # also runs during tests, development and packaging
     pnpm navidrome          # optional for compatibility development
     pnpm ffmpeg             # builds the audio-only LGPL ffmpeg into bin/ (a C compiler and make; about a minute)
     pnpm models             # puts the OpenL3 sound model into models/ (KEPT_OPENL3_DIR, or python3 to export it)
@@ -19,11 +21,131 @@ ordinary Wi-Fi traffic is unencrypted. See [phone sharing](../frontend/README.md
     pnpm dev:app            # macOS: prepare the repository-local app bundle
     pnpm dist               # all of the above, then AppImage and .deb into release/
 
+### Offline title and artist recovery
+
+In 0.9, add a folder and play from the wall as songs appear. Offline checks
+and sound analysis wait until the player has the full catalog. A rescan
+suspends this work without changing your pause preferences. The import summary
+shows ready songs and albums, plus any skipped items or offline folders.
+Analysis starts in the background. Choose **Got it** to see current progress.
+In Manage library, open the status menu for History, Tidy up and activity controls.
+The activity
+bar shows indexing, offline checks and analysis. Expand it for controls or
+minimize it while listening. Closing the review keeps the check running.
+A paused check stays paused across restarts. Kept reuses saved results when
+the album evidence, trusted credits, duration pack and matching policy agree.
+
+After indexing, Kept automatically applies recommended offline title and artist
+fixes to its own catalog. Original files stay untouched. **View changes** opens
+**Manage library → History**. Undo a single field or use **Undo step** to
+reverse title recovery or artist recovery for that run. Later edits stay in
+place. The same undone proposals stay suppressed across rescans. Turn off
+automatic filling under **Settings → Library → Library health** to review first.
+
+**Library health** shows the last finished check of
+available songs. Open a row to see its songs. A song with both a recommended
+change and a change requiring review counts once under **Optional suggestions**.
+A complete song has no outstanding title or artist gap detected by this check.
+That does not confirm the spelling or recording identity.
+
+In Manage library, **Tidy up library** checks available songs for missing
+titles and artists. The summary counts songs and individual changes separately.
+Filter by album or review group to compare current and proposed values.
+Pause playback to audition a short local sample. Applying saves only the
+checked fields in the current filter, across its pages, in one catalog
+transaction. Undo from the result or **Manage library → History**.
+In Dig, filter albums by recent additions, recent title or artist updates,
+long breaks between plays or no plays in Kept. Recent updates includes
+active catalog edits from the last 30 days. Pending changes are excluded.
+Dismissals survive a new scan and can be restored. **Use allowed services**
+starts a separate, optional lookup after confirmation.
+
+Rescan older libraries with Kept Native to distinguish filename and folder
+defaults from embedded tags. The scanner can retain a short matching lyric
+heading as a spelling hint. A tagged copy or conflicting filenames on available
+copies protect the recording. Hungarian spelling uses a bundled
+[word list](title-recovery/data/NOTICE.md).
+
+**Recommended** titles start checked. They use track numbering, album context,
+a clear repeated filename pattern, or artist evidence. **Review** titles
+start unchecked. These include uncertain splits, unresolved credits,
+reversed order, residual video labels, spelling and encoding repairs.
+These optional suggestions only change the catalog when selected and applied.
+
+Artist recovery fills only missing credits. A recognized artist and title
+pair in a clean filename can start checked. Weaker evidence, such as a
+filename split corroborated by the existing title, needs review. When the
+filename lacks an identifiable credit, the worker can leave the artist blank.
+Accepting either field alone leaves the other available for review.
+
+A second Rust pass checks tracks in the same album and folder. For an
+album-based recommendation it requires the same trusted artist on at least
+three distinct other titles, no conflicting credits, and an indexed match
+for the existing title. Agreement alone stays unchecked. In mixed folders,
+a unique indexed match to an artist independently recognized on at least
+two other titles can appear for review only. These guesses never feed back
+into the same pass or supply credits to the title parser.
+
+Each review can use up to 20,000 artists credited on at least two available
+songs, excluding missing and machine-suggested artists. This local index
+lives only for the review. The Rust worker loads the bundled
+[MusicBrainz index](title-recovery/data/NOTICE.md#offline-artist-recognition)
+on demand. A name also seen as a song title needs stronger evidence.
+A matched artist and title can support a split without identifying the
+recording, edition or exact spelling. The index never supplies replacement text.
+
+The worker uses only existing catalog data and bundled files. It reads no audio, sends no requests
+and edits only the catalog. It considers available songs, checks each album
+again before applying, and skips albums over 250 available songs to avoid
+partial evidence. Confirmed and previously dismissed values retain the
+catalog's usual protections.
+
+The desktop builds ship `bin/title-recovery.wasm` with the worker on every
+platform. No Rust installation or separate model is needed at runtime.
+The cross-platform CI job runs the Rust tests and a synthetic SQLite review
+through the built module on macOS, Windows and Linux.
+
+#### Optional offline album index
+
+Tidy up looks for `album-durations.sqlite` in the active profile shown by
+**Settings → Show data folder**. No catalog download starts during a scan.
+The optional installer runs separately, verifies SHA-256 checksums and
+replaces the pack only after checking the new database. Close the current
+review before replacing or removing it.
+
+Build from the pinned [MusicBrainz tables](https://huggingface.co/datasets/tompipe/musicbrainz/tree/9357ae906ee193777b32f1c31ddb964d423b437f)
+with Python 3.11+, DuckDB 1.5.1 and curl. Allow about 4 GB of downloads plus
+temporary storage for sorting, the SQLite output and any previous pack.
+Choose a cache directory outside the music folders. From the repository root:
+
+```sh
+python3 desktop/scripts/album-index.py "$PROFILE" --build "$CACHE"
+```
+
+For distribution, host the resulting data-only SQLite file and supply its
+printed checksum separately. With a trusted pack URL and digest the installer
+needs only Python and curl:
+
+```sh
+python3 desktop/scripts/album-index.py "$PROFILE" --url "$PACK_URL" --sha256 "$SHA256"
+```
+
+The title worker groups available songs by album, folder and disc. Rust
+compares durations with a 1.5-second tolerance, requiring five distinct
+lengths and at least five numbered or six unnumbered tracks. Groups of nine
+or more may differ by one track. In unordered matches an ambiguous time
+stays blank. The worker proposes only artist/title pairs shared across all
+compatible editions, skips conflicts and shows the release name when it
+agrees. These suggestions always start unchecked. A match does not establish
+the exact master or recording ID. No media or library information is needed
+to build or download the index.
+
+
 ### Desktop engines
 
 The default desktop package ships only Kept Native on macOS Apple Silicon and Linux
 x64 and ARM64. From a new profile, choose **Open my library** to scan local folders
-or **Explore first** to start empty. All editions start exactly one music server.
+or **More options → Explore without music** to start empty. All editions start exactly one music server.
 
 | Build from the repository root | Standard | Compatibility |
 | --- | --- | --- |

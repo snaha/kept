@@ -26,6 +26,7 @@
   const only = $derived(choice?.albumCount === 1 ? choice.albums[0] : undefined)
   const question = $derived.by(() => {
     if (!choice) return ''
+    if (choice.change.review) return 'Some checked suggestions affect other songs on the same album.'
     if (choice.change.action === 'confirm')
       return `The album’s title, artist and cover are shared, and ${these} ${choice.songs === 1 ? 'is' : 'are'} only a part of it.`
     if (choice.change.action === 'revert')
@@ -55,11 +56,13 @@
     <!-- The focus starts on the question: no answer is chosen in advance. -->
     <!-- svelte-ignore a11y_autofocus -->
     <h2 id="scope-title" tabindex="-1" autofocus>
-      {choice.change.action === 'revert'
-        ? 'Revert the album too?'
-        : choice.change.action === 'confirm'
-          ? 'Confirm the album too?'
-          : 'Change the album'}
+      {choice.change.review
+        ? 'Include shared album details?'
+        : choice.change.action === 'revert'
+          ? 'Revert the album too?'
+          : choice.change.action === 'confirm'
+            ? 'Confirm the album too?'
+            : 'Change the album'}
     </h2>
     <p>{question}</p>
     <div class="options">
@@ -92,11 +95,15 @@
         </button>{/if}
       <button onclick={() => answer({ kind: 'album' })}>
         <strong>
-          {choice.change.action === 'confirm'
-            ? 'Confirm the album as well'
-            : only || choice.change.action === 'revert'
-              ? 'Change the whole album'
-              : `Change all ${choice.albumCount.toLocaleString()} albums`}
+          {choice.change.review
+            ? choice.change.action === 'confirm'
+              ? 'Accept shared suggestions too'
+              : 'Reject shared suggestions too'
+            : choice.change.action === 'confirm'
+              ? 'Confirm the album as well'
+              : only || choice.change.action === 'revert'
+                ? 'Change the whole album'
+                : `Change all ${choice.albumCount.toLocaleString()} albums`}
         </strong><span>
           {choice.albumCount === 1
             ? `All ${songs(choice.albumSongs)} of it.`

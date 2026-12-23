@@ -87,6 +87,9 @@ async function subsonic({ base, username, password, fetch = globalThis.fetch }, 
 
 export const fetchScanStatus = async (connection, signal) =>
   (await subsonic(connection, 'getScanStatus', {}, signal)).scanStatus ?? {}
+// A scheduled scan changes lastScan even when the import report is identical.
+export const importKey = (counts, folders) => JSON.stringify([folders, counts])
+
 // Before its first scan Navidrome reports the year 1 and no songs. Ingesting that would mark a known library as missing.
 export const hasScanned = (status) => !status.scanning && Date.parse(status.lastScan) > 0
 
@@ -409,6 +412,7 @@ export function startCatalogSync({
   prefetchHashes,
   isOnline,
   onChange,
+  onIndexing,
   onError,
   pollMs = SYNC_POLL_MS,
 }) {
@@ -423,6 +427,10 @@ export function startCatalogSync({
     timer = undefined
     try {
       let status = await fetchScanStatus(connection, signal)
+      if (rescan || status.scanning) {
+        ingested = undefined
+        await onIndexing?.()
+      }
       // A scan that is running may have passed the folder that changed, so the wanted one waits for it to finish.
       if (rescan && !status.scanning) {
         rescan = false
@@ -430,6 +438,7 @@ export function startCatalogSync({
       }
       const key = `${status.lastScan ?? ''}:${status.count ?? 0}`
       if (hasScanned(status) && key !== ingested) {
+        await onIndexing?.()
         const songs = await fetchLibrarySongs(connection, signal)
         const result = await ingestLibrary({
           catalog,
@@ -442,9 +451,9 @@ export function startCatalogSync({
           signal,
           onBatch: () => onChange?.(),
         })
-        if (!result.aborted) {
+        if (!result.aborted && !rescan && !signal.aborted) {
           ingested = key
-          onChange?.(result)
+          onChange?.(result, key)
         }
       }
       lastError = ''

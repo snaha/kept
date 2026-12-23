@@ -1466,6 +1466,46 @@ describe('review regressions', () => {
     reset.focus()
     expect(document.activeElement).toBe(reset)
   })
+  it('keeps analysis visible when the toolbar hides and respects manual minimize across toolbar changes', async () => {
+    await useViewport('desktop')
+    const previousStatus = jobs.status
+    const wasHidden = jobs.analysisHidden
+    jobs.status = { mode: 'idle', classes: { analyse: { queued: 1, running: 1, done: 0, failed: 0 } } }
+    setAnalysisHidden(false)
+    try {
+      render(App)
+      const card = () => document.querySelector<HTMLElement>('.notification[aria-label="Analyzing songs"]')!
+      await vi.waitFor(() => expect(card()).toBeTruthy())
+      const menuHidden = () => document.querySelector('.browse')?.classList.contains('hidden')
+      const move = (clientY: number, target: EventTarget = window) =>
+        target.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientY }))
+      move(innerHeight / 2)
+      await vi.waitFor(() => expect(menuHidden()).toBe(true))
+      expect(getComputedStyle(card()).pointerEvents).toBe('auto')
+      move(1, card())
+      await tick()
+      expect(menuHidden()).toBe(true)
+      card().querySelector<HTMLButtonElement>('[aria-label="Minimize notifications"]')!.click()
+      await tick()
+      move(1)
+      await tick()
+      expect(menuHidden()).toBe(false)
+      expect(card().checkVisibility()).toBe(false)
+      move(innerHeight / 2)
+      await vi.waitFor(() => expect(menuHidden()).toBe(true))
+      jobs.status = { mode: 'idle', classes: { analyse: { queued: 0, running: 1, done: 1, failed: 0 } } }
+      await tick()
+      expect(card().checkVisibility()).toBe(false)
+      document.querySelector<HTMLButtonElement>('.notifications .restore')!.click()
+      await tick()
+      expect(card().checkVisibility()).toBe(true)
+      expect(card().textContent).toContain('50%')
+    } finally {
+      jobs.status = previousStatus
+      setAnalysisHidden(wasHidden)
+    }
+  })
+
   it('isolates the jobs controls under Queue, artwork and Settings, and Hide leaves library search alone', async () => {
     const previousStatus = jobs.status
     const wasHidden = jobs.analysisHidden
@@ -1477,7 +1517,7 @@ describe('review regressions', () => {
       document.querySelector<HTMLButtonElement>('.notification .head')!.click()
       await tick()
       const pause = document.querySelector<HTMLButtonElement>('[aria-label="Pause analysis"]')!
-      const hide = document.querySelector<HTMLButtonElement>('[aria-label="Hide by default"]')!
+      const hide = document.querySelector<HTMLButtonElement>('[aria-label="Hide analysis progress"]')!
       const expectCovered = async () => {
         await tick()
         pause.focus()

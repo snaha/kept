@@ -80,6 +80,7 @@
     {covered}
     bind:expanded
     {title}
+    onclose={finished && !undoing ? close : undefined}
     state={tidy.error ? 'failed' : status.state}
     {percent}
     summary={checked}
@@ -131,7 +132,12 @@
         </button>
       {/if}
       {#if !running}
-        <button class:primary={nothingMissing && !status.edited} disabled={undoing} onclick={close}>
+        <button
+          class:section-dismiss={finished}
+          class:primary={nothingMissing && !status.edited}
+          disabled={undoing}
+          onclick={close}
+        >
           {finished ? 'Close' : 'End run'}
         </button>
         {#if nothingMissing && !status.edited}<button onclick={onsettings}>Open settings</button>{/if}
@@ -144,7 +150,13 @@
     {/snippet}
   </Notification>
 {:else if grouping}
-  <Notification {covered} bind:expanded title="Grouped by folder" state={tidy.error ? 'failed' : 'finished'}>
+  <Notification
+    {covered}
+    bind:expanded
+    onclose={undoing ? undefined : closeGrouping}
+    title="Grouped by folder"
+    state={tidy.error ? 'failed' : 'finished'}
+  >
     <p>{groupingSummary}</p>
     {#if tidy.error}<p class="error" role="alert">{tidy.error}</p>{/if}
     {#snippet actions()}
@@ -161,13 +173,20 @@
       <button disabled={undoing} onclick={() => undo(grouping.batch, closeGrouping)}>
         {undoing ? 'Undoing…' : 'Undo'}
       </button>
-      <button disabled={undoing} onclick={closeGrouping}>Close</button>
+      <button class="section-dismiss" disabled={undoing} onclick={closeGrouping}>Close</button>
     {/snippet}
   </Notification>
 {:else if tidy.error}
-  <Notification {covered} title="Library cleanup error" state="failed" error={tidy.error} expanded>
+  <Notification
+    {covered}
+    onclose={() => (tidy.error = '')}
+    title="Library cleanup error"
+    state="failed"
+    error={tidy.error}
+    expanded
+  >
     {#snippet actions()}
-      <button onclick={() => (tidy.error = '')}>Close</button>
+      <button class="section-dismiss" onclick={() => (tidy.error = '')}>Close</button>
     {/snippet}
   </Notification>
 {/if}

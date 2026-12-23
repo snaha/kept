@@ -4,6 +4,7 @@
 
 <script lang="ts">
   import { onMount, tick, type Snippet } from 'svelte'
+  import Icon from './ui/icon.svelte'
   import { notificationHost } from './notification-stack.svelte'
 
   let {
@@ -13,8 +14,11 @@
     error,
     summary,
     meterLabel,
+    quick,
     children,
     actions,
+    onclose,
+    pinned = false,
     inline = false,
     covered = false,
     expanded: open = $bindable(false),
@@ -26,8 +30,11 @@
     error?: string
     summary?: string
     meterLabel?: string
+    quick?: Snippet
     children?: Snippet
     actions?: Snippet
+    onclose?: () => void
+    pinned?: boolean
     inline?: boolean
     covered?: boolean
     expanded?: boolean
@@ -44,6 +51,12 @@
   let section: HTMLElement
   const item = {
     card,
+    get pinned() {
+      return pinned
+    },
+    get label() {
+      return title + suffix
+    },
     get covered() {
       return covered
     },
@@ -190,6 +203,18 @@
           <span class="head">{@render heading(bar, expandable)}</span>
         {/if}
       </h2>
+      {#if bar && host && !pinned}
+        {@const label = (onclose ? 'Close ' : 'Hide ') + title}
+        <button
+          class="minimize"
+          title={label}
+          aria-label={label}
+          onclick={() => (onclose ? onclose() : host?.minimizeOne(item))}
+        >
+          <Icon name="close" size={18} />
+        </button>
+      {/if}
+      {#if quick}<div class="quick">{@render quick()}</div>{/if}
       {#if bar && actions}<footer>{@render actions()}</footer>{/if}
       {#if host && !inline && !bar}
         <button
@@ -217,6 +242,9 @@
 {#if !host || inline}{@render card(false)}{/if}
 
 <style>
+  .embedded footer :global(.section-dismiss) {
+    display: none;
+  }
   .notification {
     background: #262626;
     color: #fafafa;
@@ -312,6 +340,24 @@
   .row {
     display: flex;
     align-items: stretch;
+  }
+  .quick {
+    display: flex;
+    align-items: center;
+  }
+  .quick :global(button) {
+    min-height: 44px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    border: 0;
+    padding: 0 8px;
+  }
+  .quick :global(button:hover) {
+    text-decoration: underline;
   }
   .minimize {
     display: grid;

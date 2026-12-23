@@ -40,6 +40,8 @@ export function createLibraryService({
   })
   let analysisPaused = false,
     restarting
+  let sweepLifetime = new AbortController()
+  let sweeping
   let decision = ''
   const key = (snapshot) => `${snapshot.mode}:${snapshot.dutyCycle}:${snapshot.concurrency}`
   return {
@@ -52,10 +54,23 @@ export function createLibraryService({
     start: () => worker.start(),
     stop: () => worker.stop(),
     status: () => worker.status(),
+    async setCatalogOnly(value) {
+      const transition = worker.setCatalogOnly(value)
+      if (!value) {
+        sweepLifetime = new AbortController()
+        return transition
+      }
+      sweepLifetime.abort()
+      await Promise.all([transition, sweeping?.catch(() => {}), restarting?.catch(() => {})])
+    },
     // Queues every asset the current analysis method has not seen. Resolves with what it found.
     async analyse(signal) {
       while (restarting) await restarting.catch(() => {})
-      if (!signal?.aborted) return analysis?.sweep(worker, signal)
+      if (!signal?.aborted && !worker.catalogOnly) {
+        const lifetime = sweepLifetime.signal
+        sweeping = analysis?.sweep(worker, signal ? AbortSignal.any([signal, lifetime]) : lifetime)
+        return sweeping
+      }
     },
     // The user's controls for sound analysis. Pausing keeps the queue; the analysis picks up where it stopped.
     async pauseAnalysis(paused) {
@@ -64,6 +79,7 @@ export function createLibraryService({
     },
     analysisCoverage: () => (analysis ? analysis.coverage() : Promise.resolve(undefined)),
     async restartAnalysis() {
+      if (worker.catalogOnly) throw new Error('Wait for your library to finish indexing before restarting analysis.')
       if (!analysis?.ready)
         throw new Error(`Sound analysis is unavailable${analysis?.missing ? `: ${analysis.missing}` : '.'}`)
       if (restarting) return restarting

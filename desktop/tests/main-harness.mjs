@@ -225,6 +225,9 @@ export async function mainHarness({
         async close() { this.closed = true }
       }
     `,
+    scan: `${access}
+      export const scanNative = (options) => state.scanNative(options)
+    `,
     library: `
       ${access}
       export function createLibraryService({ onCatalogChange }) {
@@ -233,7 +236,7 @@ export async function mainHarness({
           suggest: { async interrupt() {} },
           reconstruct: { async enqueuePending() {}, async interrupt() { state.interruptedAfter = state.catalogs[0].calls.at(-1) } },
           async start() {}, async stop() {}, async status() { return { mode: 'idle', classes: {} } }, reportPlayback() {}, playbackEnded() {},
-          async analyse() {}, async pauseAnalysis(paused) { state.pauses.push(paused) }, async analysisCoverage() { return { tracks: 0 } },
+          async setCatalogOnly(value) { state.catalogOnly = value }, async analyse() { state.analysed = true }, async pauseAnalysis(paused) { state.pauses.push(paused) }, async analysisCoverage() { return { tracks: 0 } },
           async restartAnalysis() { state.restarts++; if (state.restartError) throw state.restartError } }
       }
     `,
@@ -262,6 +265,7 @@ export async function mainHarness({
     './music-database.js': 'database',
     './catalog-database.js': 'catalog',
     './library-service.js': 'library',
+    './native-scan.js': 'scan',
     'node:child_process': 'child',
   }
   const dispose = async () => {
@@ -299,7 +303,7 @@ export async function mainHarness({
             builder.onResolve(
               {
                 filter:
-                  /^(electron|node:child_process|\.\/(profiles|storage-migration|music-database|catalog-database|library-service)\.js)$/,
+                  /^(electron|node:child_process|\.\/(profiles|storage-migration|music-database|catalog-database|library-service|native-scan)\.js)$/,
               },
               ({ path: name }) => ({ path: mapping[name], namespace: 'fixture' }),
             )

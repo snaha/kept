@@ -442,3 +442,92 @@ test('undoing a batch reads only the part it undoes', (t) => {
       store.get("SELECT count(*) AS left FROM change_sets WHERE state='applied'").left === 0,
   )
 })
+
+test('review accepts checked suggestions, rejects stale decisions and preserves manual edits through undo', (t) => {
+  const { store, scan, rows, edit, list } = open(t)
+  scan([song('A/1.flac', 'Held Notes', 1), song('A/2.flac', 'Held Notes', 2)])
+  const first = ['1.flac']
+  edit(first, { values: { genre: 'Dub' } })
+  const [{ assetId, albumId }] = rows()
+  assert.equal(
+    store.commitChangeSet({
+      id: 'repair:suggest',
+      ...asRoute,
+      baseVersion: store.version(),
+      committedAt: T2 + 1,
+      operations: [
+        { kind: 'move-track', assetId, albumId, track: 9 },
+        { kind: 'set-field', subject: { kind: 'asset', id: assetId }, field: 'title', value: 'New title' },
+      ],
+    }).status,
+    'applied',
+  )
+  const read = () => store.call('songSelection', { listId: list().listId, ranges: [[0, 0]] }).suggestions
+  const review = read()
+  edit(first, { action: 'confirm', review: { ...review, fields: ['title'] } }, T3)
+  assert.equal(rows()[0].states.title, 'confirmed')
+  assert.throws(() => edit(first, { action: 'revert', review }), /songs-list-expired/)
+  assert.deepEqual(read().fields, ['track'])
+  const { batch } = edit(first, { action: 'revert', review: read() }, T3 + 1)
+  const [result] = rows()
+  assert.equal(result.values.genre, 'Dub')
+  assert.equal(result.values.track, 1)
+  assert.equal(result.values.title, 'New title')
+  undo(store, batch)
+  assert.equal(rows()[0].states.track, 'suggested')
+})
+
+test('reviewing one song asks before changing shared suggestions', (t) => {
+  const { store, scan, list, rows, edit } = open(t)
+  scan([song('A/1.flac', 'Held Notes', 1), song('A/2.flac', 'Held Notes', 2)])
+  const [{ assetId, albumId }] = rows()
+  assert.equal(
+    store.commitChangeSet({
+      id: 'repair:album',
+      ...asRoute,
+      baseVersion: store.version(),
+      committedAt: T1 + 1,
+      operations: [
+        { kind: 'set-field', subject: { kind: 'album', id: albumId }, field: 'title', value: 'Shared title' },
+        { kind: 'set-field', subject: { kind: 'asset', id: assetId }, field: 'title', value: 'New title' },
+      ],
+    }).status,
+    'applied',
+  )
+  const review = store.call('songSelection', { listId: list().listId, ranges: [[0, 0]] }).suggestions
+  const request = { action: 'revert', review }
+  const choice = edit(['1.flac'], request)
+  assert.equal(choice.status, 'choose')
+  edit(['1.flac'], { ...request, scope: { kind: 'songs' }, token: choice.token })
+  assert.equal(rows()[0].values.title, 'Song 1')
+  assert.equal(rows()[1].states.album, 'suggested')
+  const both = store.call('songSelection', { listId: list().listId, ranges: [[0, 1]] }).suggestions
+  edit(['1.flac', '2.flac'], { action: 'confirm', review: both })
+  assert.deepEqual(
+    rows().map((row) => row.states.album),
+    ['confirmed', 'confirmed'],
+  )
+})
+
+test('a later bulk review step cannot revert a new manual decision', (t) => {
+  const { store, scan, rows, edit } = open(t)
+  scan([song('A/1.flac', 'Held Notes', 1)])
+  const [{ assetId }] = rows()
+  assert.equal(
+    store.commitChangeSet({
+      id: 'repair:review',
+      ...asRoute,
+      baseVersion: store.version(),
+      committedAt: T2,
+      operations: [
+        { kind: 'set-field', subject: { kind: 'asset', id: assetId }, field: 'title', value: 'Suggested title' },
+      ],
+    }).status,
+    'applied',
+  )
+  const later = store.songs.reviewOperations(rows(), ['title'], 'revert')
+  assert.equal(store.songs.reviewPart(later, true).length, 1)
+  edit(['1.flac'], { values: { title: 'Manual title' } }, T3)
+  assert.throws(() => store.songs.reviewPart(later, true), /songs-review-changed/)
+  assert.equal(rows()[0].values.title, 'Manual title')
+})

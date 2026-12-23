@@ -1,6 +1,7 @@
+import { baseOf } from '../shared/folder-albums.js'
 import { MAX_TAG_LENGTH, searchTerms, sortKey } from '../shared/catalog-projection.js'
 import { NAVIDROME_SOURCE_ID } from '../shared/catalog-bridge.js'
-import { NUMBER_FIELDS } from '../shared/catalog-ledger.js'
+import { NUMBER_FIELDS, operationSuppression } from '../shared/catalog-ledger.js'
 import { MEMBERSHIP_LOCK_FIELD, isCatalogId } from '../shared/catalog-rules.js'
 import { isUploadedCover } from '../shared/covers.js'
 import { digest } from '../shared/reconstruct.js'
@@ -8,6 +9,7 @@ import {
   ALBUM_FIELD_NAMES,
   EDIT_FIELDS,
   EDIT_KINDS,
+  FIELD_NAMES,
   FIELD_STATES,
   LOOKUP_FIELDS,
   MISSING_FIELDS,
@@ -37,6 +39,12 @@ export const SONG_METHODS = Object.freeze([
   'editSongs',
   'continueSongEdit',
   'tidyTargets',
+  'titlePage',
+  'libraryHealth',
+  'updatedAlbums',
+  'applyTitles',
+  'dismissTitle',
+  'reviewableTitles',
   'songValues',
   'fillSongs',
 ])
@@ -51,6 +59,8 @@ const MAX_OPEN_LISTS = 4
 const MAX_RANGES = 20_000
 const MAX_SEARCH_LENGTH = 200
 // The size of one change set, and how long one call may keep the other catalog requests waiting.
+const TITLE_PAGE_SIZE = 8
+const MAX_TITLE_ARTISTS = 20000
 const OPERATIONS_PER_SET = 250
 const CALL_BUDGET_MS = 80
 const MAX_EXISTING = 3
@@ -71,12 +81,28 @@ const isObject = (value) => Boolean(value) && typeof value === 'object' && !Arra
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0
 const invalid = (detail) => new Error(`invalid-request: ${detail}`)
 const subjectOf = (kind, id) => ({ kind, id })
+const fillOperation = ({ assetId, field, value }) => ({
+  kind: 'set-field',
+  subject: subjectOf('asset', assetId),
+  field,
+  value: value.trim().slice(0, MAX_TAG_LENGTH),
+})
+const DISMISS_AUTHOR = 'tidy:offline-review'
+const dismissalKey = (item) => JSON.stringify(fillOperation(item))
 const chunked = (items, size) =>
   Array.from({ length: Math.ceil(items.length / size) }, (_, at) => items.slice(at * size, (at + 1) * size))
 
 const normalQuery = (query) => {
-  const { text = '', missing = [], edits = [], sort = 'path', descending = false } = isObject(query) ? query : {}
+  const {
+    text = '',
+    health = '',
+    missing = [],
+    edits = [],
+    sort = 'path',
+    descending = false,
+  } = isObject(query) ? query : {}
   const valid =
+    ['', 'complete', 'missing', 'recommended', 'review'].includes(health) &&
     typeof text === 'string' &&
     text.length <= MAX_SEARCH_LENGTH &&
     Array.isArray(missing) &&
@@ -86,7 +112,7 @@ const normalQuery = (query) => {
     SORT_COLUMNS.includes(sort) &&
     typeof descending === 'boolean'
   if (!valid) throw invalid('songs query')
-  return { terms: searchTerms(text), missing, edits, sort, descending }
+  return { terms: searchTerms(text), health, missing, edits, sort, descending }
 }
 // Positions as [from, to] pairs, both included.
 const toRanges = (positions) => {
@@ -158,9 +184,17 @@ export class SongStore {
     }
   }
 
-  matching({ terms, missing, edits }) {
+  matching({ terms, missing, edits, health }) {
     const where = ['available=1', ...terms.map(() => 'instr(search, ?)>0')],
       values = terms.map((term) => ` ${term}`)
+    if (health) {
+      const match = health === 'complete' ? 'NOT IN' : 'IN'
+      const condition = health === 'complete' ? '' : " WHERE json_extract(value,'$[1]')=?"
+      where.push(
+        `asset_id ${match} (SELECT json_extract(value,'$[0]') FROM json_each((SELECT value FROM library_health WHERE key='outcomes'))${condition})`,
+      )
+      if (health !== 'complete') values.push(health)
+    }
     if (missing.length) {
       where.push('missing & ?')
       values.push(missingMask(missing))
@@ -298,9 +332,29 @@ export class SongStore {
       sizes: this.albumSizes([...new Set(songs.map((row) => row.albumId))]),
     }
   }
+  // The token binds a decision to the exact suggestions shown, including shared album fields.
+  suggestions(songs) {
+    const fields = FIELD_NAMES.filter((name) => songs.some((song) => song.states[name] === FIELD_STATES.suggested))
+    if (!fields.length) return undefined
+    return {
+      fields,
+      token: digest(
+        songs.map((song) => [
+          song.assetId,
+          song.albumId,
+          fields.flatMap((name) => (song.states[name] === FIELD_STATES.suggested ? [[name, song.values[name]]] : [])),
+        ]),
+      ),
+    }
+  }
   songSelection(request) {
     const { songs, away, sizes } = this.chosen(request)
-    return { ...summarise(songs, sizes), away, song: songs.length === 1 ? songs[0] : undefined }
+    return {
+      ...summarise(songs, sizes),
+      suggestions: this.suggestions(songs),
+      away,
+      song: songs.length === 1 ? songs[0] : undefined,
+    }
   }
 
   // Albums outside the selection that are already called what the selected songs' album is to be called.
@@ -354,8 +408,29 @@ export class SongStore {
     for (const song of songs) albums.set(song.albumId, [...(albums.get(song.albumId) ?? []), song])
     const partial = [...albums].filter(([id, held]) => held.length < sizes.get(id)),
       seen = digest([...albums].map(([id, held]) => [id, held.length, sizes.get(id)]))
-    const choice = this.choiceFor({ action, wanted, albums, partial, songs })
-    if (choice && (scope === undefined || token !== seen)) {
+    const review = request.review
+    let decisions
+    if (review !== undefined) {
+      if (
+        !isObject(review) ||
+        action === 'edit' ||
+        !Array.isArray(review.fields) ||
+        !review.fields.length ||
+        !review.fields.every((name) => FIELD_NAMES.includes(name))
+      )
+        throw invalid('suggestion review')
+      const current = this.suggestions(songs)
+      if (!current || current.token !== review.token || !review.fields.every((name) => current.fields.includes(name)))
+        throw new Error('songs-list-expired')
+      decisions = this.reviewOperations(songs, review.fields, action)
+    }
+    const shared = decisions?.some((op) => op.subject.kind === 'album' && partial.some(([id]) => id === op.subject.id))
+    const choice = decisions
+      ? shared
+        ? { kinds: decisions.some((op) => op.subject.kind === 'asset') ? ['songs', 'album'] : ['album'], existing: [] }
+        : undefined
+      : this.choiceFor({ action, wanted, albums, partial, songs })
+    if (choice && (scope === undefined || token !== seen || (decisions && !choice.kinds.includes(scope.kind)))) {
       return {
         status: 'choose',
         token: seen,
@@ -366,8 +441,12 @@ export class SongStore {
         ...choice,
       }
     }
-    const plan =
-      action === 'edit'
+    const plan = decisions
+      ? chunked(
+          decisions.filter((op) => scope?.kind !== 'songs' || op.subject.kind === 'asset'),
+          OPERATIONS_PER_SET,
+        ).map((part, index) => ({ operations: () => this.reviewPart(part, index > 0) }))
+      : action === 'edit'
         ? this.planEdit({ wanted, sameArtist, scope, albums, partial, songs, now })
         : action === 'confirm'
           ? this.planConfirm(albums, partial, scope)
@@ -519,6 +598,53 @@ export class SongStore {
     ])
     return steps
   }
+  reviewOperations(songs, fields, action) {
+    const operations = new Map()
+    const checked = new Set(fields)
+    for (const song of songs) {
+      for (const name of checked) {
+        if (song.states[name] !== FIELD_STATES.suggested) continue
+        const { field } = EDIT_FIELDS[name]
+        const subject = this.reviewSubject(song, name)
+        const value = song.values[name]
+        const key = JSON.stringify([subject.kind, subject.id, field])
+        if (operations.has(key)) continue
+        const operation =
+          action === 'revert'
+            ? { kind: 'revert-fields', subject, fields: [field] }
+            : value === undefined || (name === 'cover' && !isUploadedCover(value))
+              ? { kind: 'lock-field', subject, field, locked: true }
+              : { kind: 'set-field', subject, field, value, lock: true }
+        operations.set(key, { subject, operation, song, name })
+      }
+    }
+    return [...operations.values()]
+  }
+  reviewSubject(song, name) {
+    const { field, scope } = EDIT_FIELDS[name]
+    const asset = subjectOf('asset', song.assetId)
+    const inherited = (name === 'genre' || name === 'year') && this.store.override(asset, field) === undefined
+    return scope === 'album' || inherited ? subjectOf('album', song.albumId) : asset
+  }
+  // Another catalog edit can land between bulk review calls. Never lock
+  // or revert a different suggestion from the one the listener saw.
+  reviewPart(part, recheck) {
+    if (recheck) {
+      const current = this.rowsOf(part.map(({ song }) => song.assetId))
+      for (const [index, { song, name, subject }] of part.entries()) {
+        const row = current[index]
+        if (
+          !row?.available ||
+          row.albumId !== song.albumId ||
+          row.states[name] !== FIELD_STATES.suggested ||
+          row.values[name] !== song.values[name] ||
+          this.reviewSubject(row, name).kind !== subject.kind
+        )
+          throw new Error('songs-review-changed')
+      }
+    }
+    return part.map(({ operation }) => operation)
+  }
   // Keeps what is shown: the value is stored as the user's, with its lock.
   planConfirm(albums, partial, scope) {
     const operations = []
@@ -603,6 +729,227 @@ export class SongStore {
     )
     return shaped(rows, Object.fromEntries([...held].filter(([id, assetIds]) => assetIds.length === sizes.get(id))))
   }
+  // Keyset paging keeps a review bounded even on very large libraries. Never
+  // infer from a partial album or apply against different sibling evidence.
+  titleAlbum(albumId) {
+    const rows = this.store.all(
+      `SELECT body, (SELECT duration FROM assets WHERE id=s.asset_id) AS duration, (SELECT json_group_array(json_object('path', l.path, 'tags', json(l.title_evidence)) ORDER BY l.rowid) FROM locations l
+          WHERE l.asset_id=s.asset_id AND l.availability='available') AS evidence
+        FROM song_rows s WHERE album_id=? AND available=1 ORDER BY asset_id LIMIT ?`,
+      albumId,
+      OPERATIONS_PER_SET + 1,
+    )
+    if (!rows.length || rows.length > OPERATIONS_PER_SET) return
+    const inputs = rows.map(({ body, evidence, duration }) => {
+      const row = JSON.parse(body)
+      const locations = JSON.parse(evidence)
+      const copies = locations.map((location) => location.tags)
+      // One tagged copy protects the shared recording. A title which happens
+      // to equal a filename is not evidence that the file has no title.
+      const fallback = copies.length > 0 && copies.every((copy) => copy?.titleFallback)
+      const folderAlbum = copies.length > 0 && copies.every((copy) => copy?.albumFallback) && !row.states.album
+      const headings = new Set(copies.map((copy) => copy?.heading))
+      const before = row.values.title ?? ''
+      const stemOf = (name) => name.replace(/\.[^.]+$/, '').normalize('NFC')
+      const stem = stemOf(row.filename)
+      const consistent = locations.every(({ path }) => stemOf(baseOf(path)) === stem)
+      const recoverable =
+        consistent &&
+        !row.states.title &&
+        (fallback
+          ? !before || before.normalize('NFC') === stem
+          : !before && !copies.some((copy) => copy?.titleFallback === false))
+      const artistMissing = consistent && copies.length > 0 && copies.every((copy) => copy?.artistMissing === true)
+      const artistEligible =
+        artistMissing && !row.states.artist && !row.values.artist?.trim() && row.missing.includes('artist')
+      return {
+        ...row,
+        recoverable,
+        duration: duration ?? undefined,
+        artistEligible,
+        inferredArtist: artistMissing && row.states.artist === FIELD_STATES.suggested,
+        folderAlbum,
+        heading: headings.size === 1 ? copies[0]?.heading : undefined,
+      }
+    })
+    return { albumId, snapshot: digest(rows), rows: inputs }
+  }
+  updatedAlbums() {
+    const RECENT_MS = 30 * 86_400_000
+    return this.store
+      .all(
+        `SELECT DISTINCT s.album_id FROM field_overrides f
+      JOIN song_rows s ON s.asset_id=f.subject_id
+      WHERE f.subject_kind='asset' AND f.field IN ('title','artist') AND s.available=1
+      AND json_extract(f.body,'$.observedAt') >= ?`,
+        Date.now() - RECENT_MS,
+      )
+      .map((row) => row.album_id)
+  }
+  libraryHealth(change) {
+    return this.store.transaction(() => this.writeHealth(change))
+  }
+  writeHealth(change) {
+    for (const [key, value] of Object.entries(change))
+      this.store.run('INSERT OR REPLACE INTO library_health VALUES (?,?)', key, JSON.stringify(value))
+    if (change.health)
+      this.store.run('DELETE FROM title_checks WHERE album NOT IN (SELECT album_id FROM song_rows WHERE available=1)')
+    return Object.fromEntries(
+      this.store
+        .all("SELECT * FROM library_health WHERE key!='outcomes'")
+        .map((row) => [row.key, JSON.parse(row.value)]),
+    )
+  }
+  titlePage({ after, library = false, pack, context }) {
+    const ids = this.store.all(
+      `SELECT DISTINCT album_id FROM song_rows WHERE album_id > ? AND available=1 AND (missing & ? OR EXISTS (
+         SELECT 1 FROM locations l WHERE l.asset_id=song_rows.asset_id AND l.availability='available'
+           AND json_extract(l.title_evidence,'$.titleFallback')=1))
+       ORDER BY album_id LIMIT ?`,
+      after,
+      missingMask(library ? ['title', 'artist'] : ['title']),
+      TITLE_PAGE_SIZE,
+    )
+    const albums = ids.map(({ album_id }) => this.titleAlbum(album_id)).filter(Boolean)
+    // Seed this review once. Require two available tracks per credit and
+    // exclude missing or machine-suggested artists.
+    const artists =
+      !after && ids.length
+        ? this.store
+            .all(
+              `SELECT json_extract(body, '$.values.artist') AS artist
+         FROM song_rows WHERE available=1 AND (missing & ?) = 0
+         AND coalesce(json_extract(body, '$.states.artist'), 0) != ?
+         GROUP BY artist HAVING count(*) >= 2 ORDER BY count(*) DESC, artist LIMIT ?`,
+              missingMask(['artist']),
+              FIELD_STATES.suggested,
+              MAX_TITLE_ARTISTS,
+            )
+            .map(({ artist }) => artist)
+            .sort()
+        : undefined
+    const cached = []
+    const pending = []
+    const unresolved = []
+    const excluded = []
+    if (pack && !after) context = digest([pack, artists])
+    for (const album of albums) {
+      if (context) {
+        for (const row of album.rows)
+          if (row.recoverable || row.missing.includes('artist') || row.missing.includes('title'))
+            unresolved.push(row.assetId)
+        const result = this.store.get(
+          'SELECT result FROM title_checks WHERE album=? AND snapshot=? AND context=?',
+          album.albumId,
+          album.snapshot,
+          context,
+        )
+        if (result) {
+          cached.push(JSON.parse(result.result))
+          continue
+        }
+      }
+      pending.push(album)
+    }
+    if (context && ids.length !== albums.length)
+      for (const { album_id } of ids) {
+        if (!albums.some((a) => a.albumId === album_id))
+          for (const row of this.store.all('SELECT asset_id FROM song_rows WHERE album_id=? AND available=1', album_id))
+            excluded.push(row.asset_id)
+      }
+    return {
+      albums: pending,
+      cached,
+      context,
+      unresolved,
+      excluded,
+      missingTitles: albums.reduce((n, a) => n + a.rows.filter((r) => r.recoverable).length, 0),
+      missingArtists: albums.reduce((n, a) => n + a.rows.filter((r) => r.artistEligible).length, 0),
+      artists,
+      songs:
+        library && !after
+          ? this.store.get('SELECT count(*) AS total FROM song_rows WHERE available=1').total
+          : undefined,
+      skipped: ids.length - albums.length,
+      after: ids.at(-1)?.album_id,
+      more: ids.length === TITLE_PAGE_SIZE,
+    }
+  }
+  allowedSuggestion(item) {
+    return (
+      this.store.suppression(DISMISS_AUTHOR, dismissalKey(item)) === undefined &&
+      operationSuppression(this.store, TIDY_AUTHOR, fillOperation(item)) === undefined
+    )
+  }
+  reviewableTitles({ albums, library, save, context }) {
+    if (save && context)
+      for (const { albumId, snapshot } of save) {
+        const result = albums.find((a) => a.albumId === albumId) ?? { albumId, snapshot, items: [] }
+        this.store.run(
+          'INSERT OR REPLACE INTO title_checks VALUES (?,?,?,?)',
+          albumId,
+          snapshot,
+          context,
+          JSON.stringify(result),
+        )
+      }
+    return albums
+      .map((album) => ({
+        ...album,
+        items: album.items.flatMap((item) => {
+          if (operationSuppression(this.store, TIDY_AUTHOR, fillOperation(item)) !== undefined) return []
+          const dismissed = this.store.suppression(DISMISS_AUTHOR, dismissalKey(item)) !== undefined
+          return dismissed && !library ? [] : [{ ...item, dismissed }]
+        }),
+      }))
+      .filter((album) => album.items.length)
+  }
+  dismissTitle({ item, token, restore }) {
+    const key = dismissalKey(item)
+    if (restore) {
+      this.store.run('DELETE FROM change_suppressions WHERE author=? AND fingerprint=?', DISMISS_AUTHOR, key)
+    } else {
+      this.store.setSuppression(DISMISS_AUTHOR, key, token)
+    }
+  }
+  applyTitles({ albums, batch, automatic = false }) {
+    // All albums must still match. Check before the first write and keep
+    // every ledger chunk in one transaction so a stale batch cannot half apply.
+    return this.store.transaction(() => {
+      const changes = []
+      for (const { albumId, snapshot, items } of albums) {
+        const album = this.titleAlbum(albumId)
+        if (automatic && album?.snapshot !== snapshot) continue
+        if (!album || album.snapshot !== snapshot)
+          throw new Error('This album changed. Reopen Tidy up to review it again.')
+        const rows = new Map(album.rows.map((row) => [row.assetId, row]))
+        for (const item of items) {
+          const row = rows.get(item.assetId)
+          const eligible = item.field === 'artist' ? row?.artistEligible : item.field === 'title' && row?.recoverable
+          if (automatic && (item.tier !== 'supported' || item.dismissed || !eligible || !this.allowedSuggestion(item)))
+            continue
+          if (!eligible || !this.allowedSuggestion(item))
+            throw new Error('The selection changed. Reopen Tidy up and try again.')
+          changes.push({ assetId: item.assetId, field: item.field, value: item.value, sourceIds: ['local'] })
+        }
+      }
+      if (automatic) {
+        // One independent ledger batch per step, even when the ledger splits a large import.
+        const now = Date.now()
+        let filled = 0
+        for (const field of ['title', 'artist']) {
+          const items = changes.filter((item) => item.field === field)
+          if (!items.length) continue
+          const summary = field === 'title' ? 'Recovered song titles' : 'Recovered artist names'
+          filled += this.fillSongs({ batch: `auto-${field}:${batch}`, now, items }, { recovery: true, summary }).filled
+        }
+        return { filled, version: this.store.version() }
+      }
+      const result = this.fillSongs({ batch, now: Date.now(), items: changes }, { recovery: true, confirmed: true })
+      if (result.filled !== changes.length) throw new Error('Some fields are now protected. No changes were applied.')
+      return result
+    })
+  }
   // What some songs say, as one text each, to tell whether they changed.
   songValues({ assetIds }) {
     return { values: this.rowsOf(assetIds).map((row) => row && JSON.stringify(row.values)) }
@@ -610,7 +957,10 @@ export class SongStore {
 
   // Fills fields that are still empty with what the sources agree on: items [{ assetId, field, value, sourceIds }].
   // The ledger refuses what the user confirmed or took back before.
-  fillSongs({ items, batch, now }) {
+  fillSongs(
+    { items, batch, now },
+    { recovery = false, confirmed = false, summary = 'Filled in missing information' } = {},
+  ) {
     const valid =
       Array.isArray(items) &&
       isCatalogId(batch) &&
@@ -635,28 +985,32 @@ export class SongStore {
         supports: true,
         sourceId,
       }))
+      const id = `${batch}:${digest(part.map((item) => [item.assetId, item.field, item.value]))}`
+      const operations = part.map(fillOperation)
       const outcome = store.commitChangeSet({
-        id: `${batch}:${digest(part.map((item) => [item.assetId, item.field, item.value]))}`,
-        author: TIDY_AUTHOR,
+        id,
+        author: confirmed ? { kind: 'user' } : TIDY_AUTHOR,
         evidence,
         dependsOn: [],
         batch,
         baseVersion: store.version(),
         committedAt: now,
-        summary: 'Filled in missing information',
-        operations: part.map(({ assetId, field, value }) => ({
-          kind: 'set-field',
-          subject: subjectOf('asset', assetId),
-          field,
-          value: value.trim().slice(0, MAX_TAG_LENGTH),
-        })),
+        summary,
+        operations: confirmed ? operations.map((operation) => ({ ...operation, lock: true })) : operations,
       })
-      if (outcome.status === 'applied') filled += part.length
-      return outcome.status === 'applied'
+      if (outcome.status !== 'applied') return false
+      // Undo automatically suppresses job proposals, but not user edits. Remember
+      // the exact proposal here so undoing an approval cannot immediately reapply it.
+      if (confirmed)
+        for (const operation of operations) store.setSuppression(`job:${TIDY_AUTHOR.id}`, JSON.stringify(operation), id)
+      filled += part.length
+      return true
     }
     const open = items.filter(
       ({ assetId, field, value }) =>
-        value.trim() && rows.get(assetId)?.available && rows.get(assetId).missing.includes(field),
+        value.trim() &&
+        rows.get(assetId)?.available &&
+        ((recovery && field === 'title') || rows.get(assetId).missing.includes(field)),
     )
     for (const part of chunked(open, OPERATIONS_PER_SET))
       if (!commit(part) && part.length > 1) for (const item of part) commit([item])

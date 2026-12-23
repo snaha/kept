@@ -39,7 +39,12 @@ export const bootstrap = (controlAudit = false) => {
     Object.assign(desktopStatus, changes)
     for (const listener of listeners) listener(structuredClone(desktopStatus))
   }
+  w.__auditImport = () =>
+    changed({ importSummary: { id: 'fixture', songs: 480, albums: 240, skipped: 0, unavailable: 0, offline: 0 } })
   w.desktop = {
+    acknowledgeImport: async (id) => {
+      if (desktopStatus.importSummary?.id === id) changed({ importSummary: undefined })
+    },
     status: async () => structuredClone(desktopStatus),
     onChange: (listener) => {
       listeners.add(listener)
@@ -160,9 +165,96 @@ export const catalogStandIn = () => {
   const params = new URLSearchParams(location.search),
     estimates = params.get('estimates') === 'on',
     similar = params.get('similar')
+  const auto = params.has('automatic')
+  const reverted = new Set()
   if (params.has('activity')) {
+    let automatic = auto
+    let recent = auto ? { batch: 'fixture', filled: 2 } : undefined
+    const listeners = new Set()
     const idle = { state: 'idle', checked: 0, total: 0, edited: 0 }
     w.musicTidy = {
+      updatedAlbums: async () => (w.__auditTitles?.length ? [(await load())[0].id] : []),
+      health: async (action) => {
+        if (action === 'clear-recent') recent = undefined
+        if (action === 'manual' || action === 'automatic') automatic = action === 'automatic'
+        const state = {
+          recent,
+          automatic,
+          phase: 'done',
+          ready: 2,
+          checked: 1,
+          health: {
+            songs: 480,
+            complete: 478,
+            recommended: 0,
+            review: 2,
+            missing: 0,
+            at: Date.now(),
+            key: 'sample',
+            skipped: 0,
+          },
+        }
+        if (action) for (const listener of listeners) listener(state)
+        return state
+      },
+      onHealth: (listener) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+      titles: async ({ action, ids }) => {
+        if (action === 'scan')
+          return {
+            albums: [
+              {
+                albumId: 'fixture',
+                name: 'Example album',
+                fromFolder: true,
+                items: [
+                  {
+                    id: '0',
+                    assetId: '0',
+                    field: 'title',
+                    filename: 'AA - Signal (Official Video).flac',
+                    before: 'AA - Signal (Official Video)',
+                    value: 'Signal',
+                    tier: 'supported',
+                    reason: 'Media label removed',
+                  },
+                  {
+                    id: '1',
+                    assetId: '0',
+                    field: 'artist',
+                    filename: 'AA - Signal (Official Video).flac',
+                    before: '',
+                    value: 'AA',
+                    tier: 'review',
+                    reason: 'Artist from filename',
+                  },
+                  {
+                    id: '2',
+                    assetId: '1',
+                    field: 'title',
+                    filename: '02 - Echo.flac',
+                    before: '02 - Echo',
+                    value: 'Écho',
+                    tier: 'review',
+                    reason: 'Album spelling',
+                  },
+                ],
+              },
+            ],
+            songs: 480,
+            missingTitles: 2,
+            missingArtists: 1,
+            checked: 1,
+            skipped: 0,
+            more: false,
+          }
+        if (action === 'commit') {
+          w.__auditTitles = ids
+          return { batch: 'fixture-titles', filled: ids.length }
+        }
+      },
       status: async () => idle,
       onChange: () => () => {},
       start: async () => ({ ...idle, state: 'finished', checked: 1, total: 1 }),
@@ -320,9 +412,10 @@ export const catalogStandIn = () => {
         }
       }),
     )
-  const songMatches = (rows, { text = '', missing = [], edits = [] } = {}) =>
+  const songMatches = (rows, { health = '', text = '', missing = [], edits = [] } = {}) =>
     rows.filter(
-      (row) =>
+      (row, index) =>
+        (!health || health === (index < 2 ? 'review' : 'complete')) &&
         words(text).every((word) => JSON.stringify(row.values).toLowerCase().includes(word)) &&
         (!missing.length || missing.some((name) => row.missing.includes(name))) &&
         (!edits.length || edits.some((kind) => row.edits.includes(kind))),
@@ -420,6 +513,16 @@ export const catalogStandIn = () => {
       }
     },
     undoSongEdit: async ({ batch }) => {
+      if (batch === 'auto-title:fixture') {
+        reverted.add(0)
+        reverted.add(1)
+        changed()
+        return { undone: 2, skipped: 0, remaining: false, version: state.version, applied: true }
+      }
+      if (batch === 'fixture-titles') {
+        w.__auditTitles = []
+        return { undone: 1, skipped: 0, remaining: false, version: state.version, applied: true }
+      }
       const { ids, names } = w.__auditSongBatches.find((item) => item.batch === batch)
       for (const id of ids) for (const name of names) delete songEdits[id][name]
       changed()
@@ -675,8 +778,28 @@ export const catalogStandIn = () => {
       }
     },
     activity: async () => ({
-      total: 1 + trackChanges.length,
+      total: 1 + trackChanges.length + Number(auto),
       entries: [
+        ...(auto
+          ? [
+              {
+                id: 'automatic',
+                step: 'auto-title:fixture',
+                at: Date.now(),
+                actor: 'kept',
+                summary: 'Recovered song titles',
+                undone: reverted.size === 2,
+                undoable: reverted.size < 2,
+                operations: ['Example tone', 'Example signal'].map((after, index) => ({
+                  index,
+                  after,
+                  before: '0' + (index + 1) + ' - ' + after,
+                  label: 'Title',
+                  undone: reverted.has(index),
+                })),
+              },
+            ]
+          : []),
         ...trackChanges.map((c) => ({
           id: c.id,
           at: c.at,
@@ -704,7 +827,12 @@ export const catalogStandIn = () => {
         },
       ],
     }),
-    undo: async ({ id }) => {
+    undo: async ({ id, operations }) => {
+      if (id === 'automatic') {
+        for (const index of operations ?? [0, 1]) reverted.add(index)
+        changed()
+        return { status: 'undone' }
+      }
       const change = trackChanges.find((c) => c.id === id)
       if (change) applyTrack(change, true)
       else {

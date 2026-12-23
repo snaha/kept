@@ -881,6 +881,10 @@ export function createCatalogBridge(
         const { author } = changeSet
         return {
           id: changeSet.id,
+          ...(changeSet.batch ? { batch: changeSet.batch } : {}),
+          ...(author.kind === 'job' && author.id === 'tidy-up' && /^auto-(title|artist):/.test(changeSet.batch)
+            ? { step: changeSet.batch }
+            : {}),
           at: changeSet.committedAt,
           actor: author.kind === 'user' ? 'you' : 'kept',
           // The route that proposed it, also when a job ran the route.

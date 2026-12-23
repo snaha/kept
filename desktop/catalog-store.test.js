@@ -186,6 +186,8 @@ test('upgrading a legacy catalog keeps its streams until ingest can replace them
     DROP INDEX search_rows_artist;
     DROP TABLE suggestion_cache;
     DROP TABLE folder_placements; DROP TABLE song_rows; DROP TABLE sound_matches;
+    DROP TABLE title_checks; DROP TABLE library_health;
+    ALTER TABLE locations DROP COLUMN title_evidence;
     ALTER TABLE album_projection DROP COLUMN playable;
     DELETE FROM catalog_meta WHERE key='projection_format';
     PRAGMA user_version=${LEGACY_LOCATION_SCHEMA};
@@ -303,6 +305,8 @@ test('a catalog saved before suggestions kept the album they read gains the colu
   raw.exec(`
     ALTER TABLE suggestion_cache DROP COLUMN album;
     DROP TABLE folder_placements; DROP TABLE song_rows; DROP TABLE sound_matches;
+    DROP TABLE title_checks; DROP TABLE library_health;
+    ALTER TABLE locations DROP COLUMN title_evidence;
     ALTER TABLE album_projection DROP COLUMN playable;
     INSERT INTO suggestion_cache(asset_id, source_id, query, candidates, fetched_at, issued) VALUES('asset:old', 'musicbrainz', 'q', '[]', ${T1}, ${T1});
     PRAGMA user_version=${SUGGESTION_ALBUM_SCHEMA};

@@ -1089,8 +1089,8 @@ try {
     if (mobile) run('click', button('Close search'))
     const firstInset = `document.querySelector('.tile-wrap').getBoundingClientRect().top-document.querySelector('.scroll').getBoundingClientRect().top-new DOMMatrix(getComputedStyle(document.querySelector('.grid')).transform).m42`
     assert(
-      `Math.abs((${firstInset})-parseFloat(getComputedStyle(document.querySelector('.grid')).rowGap)-document.querySelector('.browse').clientHeight)<1`,
-      'Idle toolbar must preserve first-row clearance',
+      `Math.abs((${firstInset})-parseFloat(getComputedStyle(document.querySelector('.grid')).rowGap)-(${mobile} ? document.querySelector('.browse').clientHeight : 0))<1`,
+      'The first row must reclaim hidden toolbar space, leaving only the normal cover gap',
     )
     capture(size, 'collapsed-toolbar')
     run('mouse', 'move', String(width / 2), '35')
@@ -1300,6 +1300,7 @@ try {
     run('click', button('Albums'))
     run('click', button('Settings'))
     run('click', '#settings-tab-library')
+    run('wait', '.settings-dialog .outcome')
     capture(size, 'settings-library')
     assert(
       `(() => { const choices=[...document.querySelectorAll('.settings-dialog .setting')].filter(row=>row.textContent.includes('as Kept identified them')); return choices.length===1 && choices[0].closest('.library-folders details')?.open===false; })()`,
@@ -1309,6 +1310,12 @@ try {
     capture(size, 'settings-library-advanced')
     run('click', '.library-folders details > summary')
     run('click', '.settings-dialog button:text-is("Manage library")')
+    run('wait', '#song-row-3')
+    const libraryMenu = '.manage .library-actions .trigger'
+    run('click', libraryMenu)
+    run('click', '.manage button:text-is("History")')
+    capture(size, 'library-history')
+    run('click', '.manage button:text-is("Back to songs")')
     run('wait', '#song-row-3')
     assert(
       `document.querySelectorAll('[id^=song-row-]').length < 100 && document.querySelector('.manage .total').textContent === '480 songs'`,
@@ -1326,10 +1333,56 @@ try {
     evaluate(
       `(() => { const label = [...document.querySelectorAll('.manage .panel label')].find(item => item.textContent.trim() === 'Genre'); const input = document.getElementById(label.htmlFor); input.focus(); input.value = 'Dub'; input.dispatchEvent(new Event('input', { bubbles: true })) })()`,
     )
-    evaluate('window.__auditAnalyse()')
+    evaluate('window.__auditImport();window.__auditAnalyse()')
+    run('wait', '.manage button:text-is("Got it")')
+    assert(
+      `document.querySelector('.manage header').innerText.includes('480 songs ready') && !document.querySelector('.manage header').innerText.includes('Analyzing songs')`,
+      'Only the import summary should show before acknowledgment',
+    )
+    capture(size, 'import-summary')
+    run('click', '.manage button:text-is("Got it")')
+    run(
+      'wait',
+      '--fn',
+      `document.querySelector('.manage .library-actions .trigger').ariaLabel.includes('Analyzing songs')`,
+    )
+    run('click', libraryMenu)
     run('wait', '.manage > header [aria-label="Pause analysis"]')
     run('focus', '.manage > header button:text-is("Tidy up library")')
     run('press', 'Enter')
+    run('wait', '.manage dialog[open] .titles')
+    run('press', 'Escape')
+    run('wait', '--fn', `document.activeElement?.matches('.manage .library-actions .trigger')`)
+    run('press', 'Enter')
+    run('click', '.manage button:text-is("Tidy up library")')
+    run('wait', '.manage dialog[open] .titles')
+    assert(
+      `document.querySelector('.manage dialog[open] .titles .change:first-child label input').checked &&
+      !document.querySelector('.manage dialog[open] .titles .change:last-child label input').checked &&
+      document.querySelector('.manage dialog[open] .titles .change:first-child label').textContent.includes('Media label removed') &&
+      document.querySelector('.manage dialog[open] .titles .change:last-child label').textContent.includes('Review')`,
+      'Media cleanup starts selected and spelling changes need explicit review',
+    )
+    capture(size, 'offline-titles')
+    run('click', '.manage dialog[open] button[aria-label="Dismiss artist AA"]')
+    run('wait', '--fn', `document.querySelectorAll('.manage dialog[open] .change').length === 2`)
+    evaluate(
+      `(() => {const filter=document.querySelector('.manage dialog[open] select[aria-label="Filter changes"]');filter.value='dismissed';filter.dispatchEvent(new Event('change',{bubbles:true}))})()`,
+    )
+    run('wait', '.manage dialog[open] button[aria-label="Restore artist AA"]')
+    run('click', '.manage dialog[open] button[aria-label="Restore artist AA"]')
+    run('wait', '--fn', `!document.querySelector('.manage dialog[open] .change')`)
+    run('click', '.manage dialog[open] button:text-is("Reset selection")')
+    run('click', '.manage dialog[open] .titles .change:nth-child(2) label')
+    run('click', '.manage dialog[open] .titles .change:first-child label')
+    run('click', '.manage dialog[open] button:text-is("Apply selected (1)")')
+    run('wait', '.manage dialog[open] button:text-is("Undo")')
+    assert("window.__auditTitles.join(',') === '1'", 'Only selected titles can be applied')
+    run('click', '.manage dialog[open] button:text-is("Undo")')
+    run('wait', '--fn', 'window.__auditTitles.length === 0')
+    run('click', '.manage dialog[open] button:text-is("Use allowed services…")')
+    run('click', '.manage dialog[open] button:text-is("Start lookup")')
+    run('click', libraryMenu)
     run('wait', '.manage .notification[aria-label="Finished tidying up library"]')
     assert(
       `!!document.activeElement.closest('.manage') && document.querySelectorAll('.manage > header .notification').length === 2`,
@@ -1337,10 +1390,17 @@ try {
     )
     capture(size, 'manage-library-overlap')
     run('press', 'Escape')
+    run('wait', '--fn', `document.activeElement?.matches('.manage .library-actions .trigger')`)
+    run('press', 'Escape')
     run('wait', '.manage dialog[open] button:text-is("Keep editing")')
     run('click', '.manage dialog[open] button:text-is("Keep editing")')
-    run('click', '.manage .notification button:text-is("Close")')
-    run('click', '.manage .notification button:text-is("Hide by default")')
+    run('click', libraryMenu)
+    run('click', '.manage .notification button[aria-label^="Close "]')
+    run('click', '.manage .notification button[aria-label="Hide Analyzing songs"]')
+    run('wait', '.manage .library-actions .restore')
+    run('click', '.manage .library-actions .restore')
+    run('wait', '.manage .notification button[aria-label="Pause analysis"]')
+    run('click', '.manage .notification button[aria-label="Hide Analyzing songs"]')
     assert(
       `(() => { const field = [...document.querySelectorAll('.manage .panel input')].find(input => input.value === 'Dub'); field?.focus(); return !!field })()`,
       'Escape after cleanup must offer to keep the unapplied edit',

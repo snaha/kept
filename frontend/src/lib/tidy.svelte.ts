@@ -13,7 +13,72 @@ export type TidyStatus = {
   batch?: string
   grouping?: { songs: number; albums: number; batch: string }
 }
+export type TidyAlbum = {
+  albumId: string
+  name: string
+  artist?: string
+  fromFolder?: boolean
+  items: {
+    id: string
+    assetId: string
+    field: 'title' | 'artist'
+    dismissed?: boolean
+    filename: string
+    before: string
+    value: string
+    reason: string
+    tier: 'supported' | 'review'
+  }[]
+}
+export type TitlePage = {
+  pending?: number
+  albums: TidyAlbum[]
+  songs?: number
+  missingTitles: number
+  missingArtists: number
+  more: boolean
+  checked: number
+  skipped: number
+}
+export type TitleReview = {
+  (request: { action: 'scan' | 'continue'; token: string; readyOnly?: boolean }): Promise<TitlePage>
+  (request: { action: 'commit'; token: string; ids: string[] }): Promise<{ batch: string; filled: number }>
+  (request: { action: 'dismiss' | 'restore'; token: string; id: string }): Promise<void>
+  (request: { action: 'close'; token: string }): Promise<void>
+}
+type HealthAction = 'automatic' | 'manual' | 'clear-recent' | 'pause' | 'resume' | 'retry' | 'dismiss'
+export type LibraryCheck = {
+  phase: 'idle' | 'checking' | 'paused' | 'done' | 'failed'
+  checked: number
+  ready: number
+  automatic?: boolean
+  recent?: { batch: string; filled: number }
+  acknowledged?: string
+  health?: {
+    songs: number
+    complete: number
+    recommended: number
+    review: number
+    missing: number
+    skipped: number
+    at: number
+    key: string
+  }
+}
+export const check = $state<{ status?: LibraryCheck; openHistory?: boolean; openReview?: boolean; error?: string }>({})
+export async function controlCheck(action: HealthAction) {
+  check.error = undefined
+  try {
+    await window.musicTidy?.health?.(action)
+  } catch {
+    check.error = 'Could not update the library check. Try again.'
+  }
+}
 export type TidyBridge = {
+  updatedAlbums?: () => Promise<string[]>
+  health?: (action?: HealthAction) => Promise<LibraryCheck>
+  onHealth?: (listener: (value: LibraryCheck) => void) => () => void
+  titles?: TitleReview
   status(): Promise<TidyStatus>
   start(request?: { listId: string; ranges: [number, number][] }): Promise<TidyStatus>
   stop(): Promise<TidyStatus>

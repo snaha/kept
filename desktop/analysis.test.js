@@ -1292,3 +1292,21 @@ test('Start over preserves features when the decoder or model is missing', async
     assert.equal((await h.service.analysisCoverage()).analysed, 1)
   }
 })
+
+test('catalog priority blocks analysis and restarts without overriding the saved pause', async (t) => {
+  const h = library(t)
+  await h.service.setCatalogOnly(true)
+  await h.service.pauseAnalysis(true)
+  await h.service.start()
+  assert.equal(await h.service.analyse(), undefined)
+  await assert.rejects(h.service.restartAnalysis(), /finish indexing/)
+  await h.service.pauseAnalysis(false)
+  assert.equal(await h.service.analyse(), undefined)
+  await h.service.pauseAnalysis(true)
+  await h.service.setCatalogOnly(false)
+  assert.equal((await h.service.analyse()).queued, LEVELS.length)
+  const status = await h.service.status()
+  assert.deepEqual(status.paused, [ANALYSE_CLASS])
+  assert.equal(status.classes[ANALYSE_CLASS].running, 0)
+  assert.equal(status.classes[ANALYSE_CLASS].queued, LEVELS.length)
+})

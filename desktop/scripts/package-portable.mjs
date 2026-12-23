@@ -47,7 +47,7 @@ Extract this entire folder to a writable location. ${process.platform === 'darwi
 
 The launcher keeps library indexes, history, preferences in Data/profiles/. Audio files remain in the music folder you choose.
 
-Fresh startup selects your Music folder. Add custom music folders, choose Open my library, or Explore first. If Kept already exists on this computer, quit it before choosing Copy existing profile.
+Choose Open my library to use the suggested Music folder or Change to pick a different one. Use Add another folder for additional locations. More options lets you start empty or copy a profile. If Kept already exists on this computer, quit it before choosing Copy existing profile.
 
 Settings → About shows the build and data folder and lets you create or switch profiles. Music folders are under Settings → Library.
 

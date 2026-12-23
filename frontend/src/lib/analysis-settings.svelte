@@ -1,5 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
+  import { desktop } from './desktop.svelte'
+  import ImportSummary from './import-summary.svelte'
   import Button from './ui/button.svelte'
   import SettingGroup from './setting-group.svelte'
   import SettingRow from './setting-row.svelte'
@@ -85,7 +87,11 @@
 
 <div bind:this={settings}>
   <SettingGroup title="Sound analysis">
-    {#if !coverage}
+    {#if desktop.status?.importSummary}
+      {#key desktop.status.importSummary.id}
+        <ImportSummary inline result={desktop.status.importSummary} />
+      {/key}
+    {:else if !coverage}
       <SettingRow label="Status" state="Counting your collection…" {details} />
     {:else if unavailable}
       <SettingRow label="Status" state="Unavailable in this copy of Kept: {coverage.missing}." {details} />

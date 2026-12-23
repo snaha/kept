@@ -33,6 +33,7 @@ export type SongRow = {
   folder?: string // what an album without a title is called after
 }
 export type SongQuery = {
+  health?: '' | 'complete' | 'missing' | 'recommended' | 'review'
   text?: string
   missing?: MissingField[]
   edits?: EditKind[]
@@ -53,7 +54,9 @@ export type SongList = { listId: string; total: number; ranges: SongRanges; coun
 export type SongWindow = { offset: number; rows: SongRow[] }
 export type FieldSummary = { value?: FieldValue; mixed: boolean; state: FieldState; missing: number }
 export type SelectedAlbum = { albumId: string; title?: string; artist?: string; selected: number; total: number }
+export type SongReview = { fields: SongField[]; token: string }
 export type SongSelection = {
+  suggestions?: SongReview
   songs: number
   away: number
   fields: Record<SongField, FieldSummary>
@@ -68,6 +71,7 @@ export type SongScope = { kind: 'album' | 'own' | 'songs' } | { kind: 'into'; al
 export type SongEdit = SongChoice & {
   batch: string
   action: 'edit' | 'confirm' | 'revert'
+  review?: SongReview
   scope?: SongScope
   token?: string
   values?: Partial<Record<SongField, string | boolean>>

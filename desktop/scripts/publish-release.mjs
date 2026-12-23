@@ -47,7 +47,7 @@ Choose the download matching your computer:
 - **Linux x64 or arm64 (such as a Raspberry Pi with a 64-bit system):** AppImage or deb, when present.
 - **Portable:** extract the complete portable folder and use its Open Kept launcher. Its Data folder keeps this build’s profiles separate.
 
-Regular previews use their own profile outside the app. Fresh startup selects the Music folder; add custom folders and open your collection, or Explore first. To copy an existing Kept profile, quit Kept first. Files are scanned where they are; audio is not copied. Settings → Library shows the selected folders, and Settings → About the active profile and build.
+Regular previews use their own profile outside the app. Choose Open my library to use the suggested Music folder or Change to pick a different one. Use Add another folder for additional locations. More options lets you start empty or copy a profile. To copy an existing Kept profile, quit Kept first. Files are scanned where they are; audio is not copied. Settings → Library shows the selected folders, and Settings → About the active profile and build.
 
 ${process.env.MUSIC_MAC_INCLUDED === 'true' ? macDownloadNotice(process.env.MUSIC_NOTARIZED === 'true', { productName: preview ? 'Kept Preview' : 'Kept' }) : 'This release does not include Mac downloads.'}
 

@@ -10,8 +10,8 @@ For a lightweight Raspberry Pi experiment, the [standalone Rust prototype](engin
 
 ## First start
 
-1. Open Kept. Your system Music folder is selected. Use **Add music folder** to include another folder or an external drive. Kept scans files in place.
-2. Choose **Open my library**. Covers appear as the scan progresses, so you can start listening while Kept indexes the rest. Choose **Explore first** if you want to look around before adding music.
+1. Open Kept. Kept selects your Music folder if available. Use **Change** to replace it or **Add another folder** to include another folder or an external drive. Kept scans files in place.
+2. Choose **Open my library**. Covers appear as the scan progresses, so you can start listening while Kept indexes the rest. Choose **More options → Explore without music** if you want to look around before adding music.
 3. Open a cover to see its tracks. Play the whole album, start at a particular song, or use **+ Queue** to line up a track for later.
 
 Kept plays local music with its built-in Rust engine. The optional [compatibility edition](desktop/README.md#desktop-engines) also includes Navidrome. Your local library works without a streaming account. Change the folders Kept scans in **Settings → Library**.

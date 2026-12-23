@@ -12,3 +12,4 @@ builder-config.json
 .ffmpeg-build/
 models/
 .models-build/
+title-recovery/target/

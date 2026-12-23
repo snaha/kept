@@ -81,6 +81,7 @@ interface Window {
       name: string
       ids?: string[]
     }) => Promise<{ lists: { id: string; name: string; revision: string; count: number }[]; warning?: string }>
+    acknowledgeImport?: (id: string) => Promise<void>
     scanNative?: () => Promise<void>
     restart: () => Promise<void>
     plugin?: import('./lib/plugin-manager').PluginManager
