@@ -69,7 +69,7 @@
       helpId="sound-help"
       help={!on && !status.canStoreKey && status.storeKeyReason
         ? status.storeKeyReason
-        : 'For songs with little or no information. AcoustID receives a fingerprint of the audio and its length, never the audio, its name or its folder. You need a free key of your own from acoustid.org/api-key.'}
+        : 'AcoustID receives a fingerprint and song length. AcoustID never receives audio, names or folders. Get a free key at acoustid.org/api-key.'}
     >
       {#snippet control()}
         {#if on}<Button variant="outline" size="sm" disabled={busy} onclick={turnOff}>Turn off and remove key</Button>

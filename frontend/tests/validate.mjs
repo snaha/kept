@@ -1,6 +1,6 @@
 import { spawn, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, createWriteStream, readFileSync } from 'node:fs'
+import { existsSync, createWriteStream, readFileSync, lstatSync, readlinkSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -21,10 +21,12 @@ for (const file of git('ls-files', '--cached', '--others', '--exclude-standard',
   .filter(Boolean)
   .sort()) {
   const filename = path.join(ROOT, file)
+  // Shared skill paths can be symlinks to directories. Hash the link itself, as Git does.
+  const link = lstatSync(filename, { throwIfNoEntry: false })?.isSymbolicLink()
   sourceHash
     .update(file)
     .update('\0')
-    .update(existsSync(filename) ? readFileSync(filename) : '<deleted>')
+    .update(link ? readlinkSync(filename) : existsSync(filename) ? readFileSync(filename) : '<deleted>')
 }
 const report = {
   commit: git('rev-parse', 'HEAD'),

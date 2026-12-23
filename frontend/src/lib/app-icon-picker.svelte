@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { APP_ICONS, appIconPath } from '../../../shared/contracts'
+  import { APP_ICONS } from '../../../shared/contracts'
   import SettingGroup from './setting-group.svelte'
 
   let { selected, choose }: { selected: string; choose: (id: string) => Promise<void> } = $props()
@@ -22,13 +22,11 @@
 </script>
 
 <SettingGroup title="App icon">
-  <p class="setting-help">
-    Changes the running app’s icon for this profile. Some Linux desktops use the launcher icon.
-  </p>
+  <p class="setting-help">Changes this profile’s app icon. Linux may show the launcher icon.</p>
   <div class="icons">
     {#each Object.entries(APP_ICONS) as [id, label] (id)}
       <button type="button" aria-pressed={(pending ?? selected) === id} onclick={() => select(id)}>
-        <img src={'/' + appIconPath(id)} alt="" width="48" height="48" />
+        <img decoding="async" loading="lazy" src="/app-icons/previews/{id}.png" alt="" width="48" height="48" />
         {label}
       </button>
     {/each}

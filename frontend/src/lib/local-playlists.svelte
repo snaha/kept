@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { library, setMode } from './library.svelte'
   import { player } from './player.svelte'
   import SettingGroup from './setting-group.svelte'
@@ -11,7 +11,12 @@
   let selected = $state('')
   let name = $state('')
   let busy = $state(false)
+  let loading = $state(true)
+  let editing = $state(false)
   let message = $state('')
+  let picker = $state<HTMLSelectElement>()
+  let empty = $state<HTMLParagraphElement>()
+  let actions = $state<HTMLDivElement>()
   let confirm = $state<Action>()
   const current = $derived(lists.find((item) => item.id === selected))
   const ready = $derived(
@@ -23,13 +28,25 @@
     confirm = undefined
     message = ''
   }
+  async function cancel() {
+    const action = confirm
+    choose(selected)
+    await tick()
+    const opener = actions?.querySelector<HTMLButtonElement>(`[data-action="${action}"]:enabled`)
+    const target = opener ?? picker ?? empty
+    target?.focus()
+  }
   async function update(action?: Action) {
     if (busy) return
     if ((action === 'delete' || action === 'replace') && confirm !== action) {
       confirm = action
       message = action === 'delete' ? 'Delete this playlist permanently?' : 'Replace all songs with the current queue?'
+      await tick()
+      actions?.querySelector<HTMLButtonElement>('[data-action="cancel"]')?.focus()
       return
     }
+    if ((action === 'replace' || action === 'create') && !ready) return
+    const restoreFocus = action && actions?.contains(document.activeElement)
     busy = true
     message = action ? 'Saving playlist…' : 'Loading playlists…'
     try {
@@ -53,7 +70,13 @@
     } catch (error) {
       message = (error as Error).message
     } finally {
+      loading = false
       busy = false
+      await tick()
+      if (restoreFocus && document.activeElement === document.body) {
+        const target = picker ?? empty
+        target?.focus()
+      }
     }
   }
   onMount(() => {
@@ -62,66 +85,91 @@
 </script>
 
 <SettingGroup title="Local playlists">
-  <div class="editor">
-    <select
-      class="setting-input"
-      aria-label="Local playlist"
-      disabled={busy}
-      value={selected}
-      onchange={(e) => choose(e.currentTarget.value)}
-    >
-      <option value="">New playlist</option>
-      {#each lists as list (list.id)}
-        <option value={list.id}>{list.name} · {list.count}</option>
-      {/each}
-    </select>
-    <input
-      class="setting-input"
-      aria-label="Playlist name"
-      placeholder="Playlist name"
-      maxlength="120"
-      bind:value={name}
-      disabled={busy}
-      oninput={() => {
-        confirm = undefined
-        message = ''
+  {#if loading || ready || lists.length || name || confirm || editing}
+    <div
+      class="editor"
+      onfocusin={() => (editing = true)}
+      onfocusout={(event) => {
+        if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) editing = false
       }}
-    />
-    <div class="actions">
-      {#if confirm}
-        <Button size="sm" variant="destructive" disabled={busy} onclick={() => update(confirm)}>
-          Confirm {confirm}
-        </Button>
-        <Button size="sm" variant="outline" disabled={busy} onclick={() => choose(selected)}>Cancel</Button>
-      {:else}
-        <Button
-          size="sm"
-          disabled={busy || !ready || !name.trim()}
-          onclick={() => update(current ? 'replace' : 'create')}
-        >
-          {current ? 'Replace with queue' : 'Save queue'}
-        </Button>
-        {#if current}
+    >
+      <select
+        bind:this={picker}
+        class="setting-input"
+        aria-label="Local playlist"
+        disabled={busy}
+        value={selected}
+        onchange={(e) => choose(e.currentTarget.value)}
+      >
+        <option value="">New playlist</option>
+        {#each lists as list (list.id)}
+          <option value={list.id}>{list.name} · {list.count}</option>
+        {/each}
+      </select>
+      <input
+        class="setting-input"
+        aria-label="Playlist name"
+        placeholder="Playlist name"
+        maxlength="120"
+        bind:value={name}
+        disabled={busy}
+        oninput={() => {
+          confirm = undefined
+          message = ''
+        }}
+      />
+      <div class="actions" bind:this={actions}>
+        {#if confirm}
           <Button
             size="sm"
-            variant="outline"
-            disabled={busy || !name.trim() || name.trim() === current.name}
-            onclick={() => update('rename')}
+            variant="destructive"
+            disabled={busy || (confirm === 'replace' && !ready)}
+            onclick={() => update(confirm)}
           >
-            Rename
+            Confirm {confirm}
           </Button>
-          <Button size="sm" variant="ghost" disabled={busy} onclick={() => update('delete')}>Delete</Button>
+          <Button size="sm" variant="outline" data-action="cancel" disabled={busy} onclick={cancel}>Cancel</Button>
+        {:else}
+          <Button
+            size="sm"
+            data-action="replace"
+            disabled={busy || !ready || !name.trim()}
+            onclick={() => update(current ? 'replace' : 'create')}
+          >
+            {current ? 'Replace with queue' : 'Save queue'}
+          </Button>
+          {#if current}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || !name.trim() || name.trim() === current.name}
+              onclick={() => update('rename')}
+            >
+              Rename
+            </Button>
+            <Button size="sm" variant="ghost" data-action="delete" disabled={busy} onclick={() => update('delete')}>
+              Delete
+            </Button>
+          {/if}
         {/if}
-      {/if}
+      </div>
+      <span role="status">
+        {message ||
+          (ready ? 'Saves the current order, including repeated songs.' : 'Queue local songs only to save a playlist.')}
+      </span>
     </div>
-    <span role="status">
-      {message ||
-        (ready ? 'Saves the current order, including repeated songs.' : 'Queue local songs only to save a playlist.')}
-    </span>
-  </div>
+  {:else}
+    <p bind:this={empty} tabindex="-1" class="setting-help" role="status">
+      {message || 'Queue local songs to save them as a playlist.'}
+    </p>
+  {/if}
 </SettingGroup>
 
 <style>
+  p:focus-visible {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: 3px;
+  }
   .editor {
     display: grid;
     gap: 8px;

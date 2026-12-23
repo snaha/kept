@@ -7,6 +7,8 @@
   import SettingGroup from './setting-group.svelte'
   import type { Change, Installation, Review } from './plugin-manager'
 
+  let { onaccount }: { onaccount?: (source: string) => void } = $props()
+  const sourceFor = (id: string) => (id === 'spotify' ? 'spotify' : (`plugin:${id}` as const))
   const manage = window.desktop!.plugin!
   const SHORT_SHA = 8
   let installation = $state<Installation>()
@@ -58,7 +60,7 @@
       installation = await manage(action, value)
       // The native confirmation also returns the installation list on Cancel.
       if (action === 'remove' && value && !installation.plugins.some((item) => item.id === value)) {
-        const source = value === 'spotify' ? 'spotify' : (`plugin:${value}` as const)
+        const source = sourceFor(value)
         const retiring = providerFor(source)?.removePlugin()
         if (installation.clearCache) void forgetCollections(source)
         await retiring
@@ -158,8 +160,8 @@
     {#if installation.restart}
       <Notification inline state="finished" title="Restart to apply changes" expanded>
         <p>
-          The current plugins stay loaded until Kept restarts. Restarting stops local playback and asks active plugins
-          to stop.
+          Current plugins stay loaded until Kept restarts, even if you disable or remove them. Restarting stops local
+          playback and asks active plugins to stop. After restarting, connect enabled plugins in Online.
         </p>
         {#snippet actions()}
           <button class="primary" disabled={!!busy} onclick={() => run('Restarting…', () => window.desktop!.restart())}>
@@ -169,6 +171,7 @@
       </Notification>
     {/if}
     {#each installation.plugins as item (item.id)}
+      {@const provider = providerFor(sourceFor(item.id))}
       <div class="setting">
         <div class="setting-label">
           {item.name}
@@ -193,6 +196,12 @@
               The files have changed. Check for an update or reinstall.
             </p>{/if}
           <div class="setting-actions">
+            {#if onaccount && item.enabled && item.verified && !item.failed && provider && !provider.removed && provider.bridge()}
+              <Button size="sm" variant="outline" disabled={!!busy} onclick={() => onaccount?.(provider.source)}>
+                {provider.state.connected ? 'Manage' : 'Connect'}
+                {item.name}
+              </Button>
+            {/if}
             <Button
               size="sm"
               variant="outline"
@@ -233,10 +242,12 @@
     {:else}
       <p class="setting-help">No plugins installed in this profile.</p>
     {/each}
-    <p class="setting-help">
-      Connect and sign out of services in Online. Sign out before removal to clear saved credentials and the cached
-      library.
-    </p>
+    {#if installation.plugins.length}
+      <p class="setting-help">
+        Manage accounts in Online. Removing a plugin keeps its sign-in and cached library by default. Sign out first to
+        clear both.
+      </p>
+    {/if}
   </SettingGroup>
 {/if}
 

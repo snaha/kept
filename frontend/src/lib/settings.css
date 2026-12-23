@@ -3,12 +3,13 @@
 .setting-group { display: flex; flex-direction: column; color: var(--ui-text); font: 14px/20px var(--ui-font); }
 .setting-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .setting-head h3 { margin: 0; color: var(--ui-text-muted); font-size: 13px; line-height: 20px; font-weight: 600; }
+.setting-head h3:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 3px; border-radius: 2px; }
 .setting { padding: 12px 0; border-top: 1px solid var(--ui-border); }
 .setting-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; }
 .setting-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; font-weight: 500; }
 label.setting-label { cursor: pointer; }
 .setting-state { color: var(--ui-text-muted); font-size: 13px; font-weight: 400; }
-.setting-help { margin: 0; max-width: 68ch; color: var(--ui-text-muted); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.setting-help { margin: 0; max-width: 60ch; text-wrap: pretty; color: var(--ui-text-muted); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
 .setting-line > .setting-help { grid-column: 1; }
 .setting-details { margin-top: 8px; }
 .setting-explain { position: relative; padding: 0; border: 0; background: none; color: var(--ui-text); font: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; cursor: pointer; }
@@ -21,7 +22,7 @@ label.setting-label { cursor: pointer; }
 .setting-line:not(:has(.setting-help)) .setting-control { grid-row: 1; }
 .setting-more { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
 .setting-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.setting-error { margin: 8px 0 0; color: #ffb8ad; font-size: 13px; line-height: 20px; }
+.setting-error { margin: 8px 0 0; color: var(--ui-error, #ffb8ad); font-size: 13px; line-height: 20px; }
 .setting-control [aria-disabled="true"], .setting-actions [aria-disabled="true"] { opacity: .5; cursor: default; }
 
 .setting-switch { appearance: none; position: relative; flex-shrink: 0; width: 34px; height: 20px; margin: 0; border: 1px solid color-mix(in srgb, var(--ui-text) 45%, transparent); border-radius: 99px; background: transparent; cursor: pointer; }
@@ -63,4 +64,17 @@ label.setting-label { cursor: pointer; }
   /* Buttons go under their words. A switch stays beside them. */
   .setting-line:has(.setting-control [data-slot="button"], .setting-control select) { grid-template-columns: minmax(0, 1fr); }
   .setting-line:has(.setting-control [data-slot="button"], .setting-control select) .setting-control { grid-column: 1; grid-row: auto; justify-content: flex-start; margin-top: 8px; }
+}
+
+@media (forced-colors: active) {
+  .setting-switch {
+    forced-color-adjust: none;
+    color: ButtonText;
+    border-color: currentColor;
+    background: Canvas;
+  }
+  .setting-switch:checked { color: Highlight; border-color: Highlight; background: Canvas; }
+  .setting-switch:disabled { color: GrayText; border-color: GrayText; opacity: 1; }
+  .setting-switch::before, .setting-switch:checked::before { background: currentColor; }
+  .setting-switch:focus-visible { outline-color: Highlight; }
 }

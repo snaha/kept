@@ -21,7 +21,34 @@ export const bg = $state({
   tile: typeof saved.tile === 'boolean' ? saved.tile : true, // custom image repeats at its own size, or is stretched to fill the screen
   custom: '', // object URL of the imported image, '' when there is none
 })
+// Reserve order before decoding, but only a valid choice can supersede an earlier save.
+let requested = 0
+let accepted = 0
+let committed = 0
+let disposedThrough = 0
+let writes = Promise.resolve()
+function persist(current: number, blob?: Blob) {
+  accepted = current
+  const write = writes.then(async () => {
+    if (current <= disposedThrough) return
+    if (blob) await saveCustom(blob)
+    else await deleteCustom()
+    if (current <= disposedThrough) return
+    committed = current
+    if (blob) {
+      show(blob)
+      bg.material = 'custom'
+    } else {
+      if (bg.custom) URL.revokeObjectURL(bg.custom)
+      bg.custom = ''
+      if (bg.material === 'custom') bg.material = 'vinyl'
+    }
+  })
+  writes = write.catch(() => {})
+  return write
+}
 export function startBackground() {
+  const initial = committed
   let active = true
   const destroy = $effect.root(() => {
     $effect(() => {
@@ -30,11 +57,13 @@ export function startBackground() {
   })
   void loadCustom()
     .then((b) => {
-      if (active && b) show(b)
+      if (active && initial === committed && b) show(b)
     })
     .catch(() => {})
   return () => {
     active = false
+    disposedThrough = ++requested
+    accepted = disposedThrough
     destroy()
     if (bg.custom) URL.revokeObjectURL(bg.custom)
     bg.custom = ''
@@ -48,13 +77,24 @@ function show(b: Blob) {
 }
 
 // a picked or dropped file, or pasted SVG / CSS from a generator; false when it is not an image
-export async function importBackground(src: Blob | string): Promise<boolean> {
-  const b = typeof src === 'string' ? await blobFromText(src) : src
+export function importBackground(src: Blob | string) {
+  return decodeBackground(src, ++requested)
+}
+async function decodeBackground(src: Blob | string, current: number): Promise<boolean | undefined> {
+  const b = typeof src === 'string' ? await blobFromText(src).catch(() => undefined) : src
   if (!b || !IMAGE.test(b.type)) return false
-  await saveCustom(b)
-  show(b)
-  bg.material = 'custom'
-  return true
+  const image = new Image()
+  image.src = URL.createObjectURL(b)
+  try {
+    await image.decode()
+  } catch {
+    return false
+  } finally {
+    URL.revokeObjectURL(image.src)
+  }
+  if (current < accepted) return undefined
+  await persist(current, b)
+  return current === accepted ? true : undefined
 }
 // 20 sample backgrounds from fffuel.co's generators (free for any use, no attribution needed), bundled in
 // public/backgrounds. A random pick never repeats the previous one, across restarts too
@@ -86,13 +126,12 @@ export function nextSample(last: number, n = SAMPLES.length, rnd = Math.random) 
   return i
 }
 export async function randomBackground() {
+  const current = ++requested
   const i = nextSample(Number(readPreference('bg.sample', '-1')))
   writePreference('bg.sample', String(i))
-  return importBackground(await (await fetch(`${import.meta.env.BASE_URL}backgrounds/${SAMPLES[i]}.svg`)).blob())
+  const sample = await (await fetch(`${import.meta.env.BASE_URL}backgrounds/${SAMPLES[i]}.svg`)).blob()
+  return decodeBackground(sample, current)
 }
-export async function clearBackground() {
-  await deleteCustom()
-  if (bg.custom) URL.revokeObjectURL(bg.custom)
-  bg.custom = ''
-  if (bg.material === 'custom') bg.material = 'vinyl'
+export function clearBackground() {
+  return persist(++requested)
 }
