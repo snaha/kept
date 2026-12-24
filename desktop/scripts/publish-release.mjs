@@ -16,6 +16,14 @@ const highlights = preview
   : await readFile(new URL(`../../docs/releases/${pkg.version}.md`, import.meta.url), 'utf8')
 const assets = (await readdir(release)).filter((file) => /\.(zip|dmg|AppImage|deb|tar\.gz|md)$/.test(file)).sort()
 if (!assets.some((file) => /\.(zip|AppImage)$/.test(file))) throw new Error('No desktop download was produced.')
+const piDownloads = []
+if (!preview) {
+  for (const arch of ['arm64', 'armv6']) {
+    const file = `Kept-${pkg.version}-pi-${arch}.tar.gz`
+    if (!assets.includes(file)) throw new Error(`Missing standalone Pi download: ${file}`)
+    piDownloads.push(`[${arch}](https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${tag}/${file})`)
+  }
+}
 // Normalize spaces before hashing: GitHub changes them to dots when uploading,
 // so checksum entries must use the same names that people actually download.
 for (const [index, file] of assets.entries()) {
@@ -46,7 +54,12 @@ Choose the download matching your computer:
 - **Mac Apple Silicon:** ZIP/app or DMG. Intel Macs are not included.
 - **Linux x64 or arm64 (such as a Raspberry Pi with a 64-bit system):** AppImage or deb, when present.
 - **Portable:** extract the complete portable folder and use its Open Kept launcher. Its Data folder keeps this build’s profiles separate.
-
+${
+  preview
+    ? ''
+    : `- **Standalone Raspberry Pi player:** ${piDownloads.join(' for 64-bit or ')} for 32-bit Raspberry Pi OS (Bookworm or newer). Extract and follow README.md. Includes the web interface and an optional user service.
+`
+}
 Regular previews use their own profile outside the app. Choose Open my library to use the suggested Music folder or Change to pick a different one. Use Add another folder for additional locations. More options lets you start empty or copy a profile. To copy an existing Kept profile, quit Kept first. Files are scanned where they are; audio is not copied. Settings → Library shows the selected folders, and Settings → About the active profile and build.
 
 ${process.env.MUSIC_MAC_INCLUDED === 'true' ? macDownloadNotice(process.env.MUSIC_NOTARIZED === 'true', { productName: preview ? 'Kept Preview' : 'Kept' }) : 'This release does not include Mac downloads.'}

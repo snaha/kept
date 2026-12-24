@@ -1,0 +1,15 @@
+[Unit]
+Description=Kept standalone music player
+
+[Service]
+WorkingDirectory=%h/.local/share/kept-standalone
+EnvironmentFile=%h/.local/share/kept-standalone/login
+Environment=ND_DATAFOLDER=%h/.local/share/kept-standalone/data
+ExecStart=%h/.local/share/kept-standalone/start.sh music
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

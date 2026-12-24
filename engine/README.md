@@ -1,6 +1,17 @@
 For an original Raspberry Pi Model B, see the [Pi 1 build, network setup and board measurements](pi-one.md).
 
-# Kept for ARM64 Linux · native playback prototype
+# Kept standalone player for Raspberry Pi
+
+Download the **pi-arm64** or **pi-armv6** archive from the
+[latest stable release](https://github.com/snaha/kept/releases/latest).
+Follow the [setup guide](pi/README.md) to try it or install the user service.
+
+The standalone Pi workflow builds both packages on a native ARM64 runner.
+It tests the extracted 32-bit build with QEMU's ARM1176 CPU and Raspberry
+Pi OS Bookworm libraries. Refresh the package paths and SHA-256 values in
+`pi/bookworm.sha256` from the signed Raspbian Bookworm main armhf index
+when updating the toolchain. Both checks use a synthetic FLAC and test clock.
+Real ALSA output and service startup still need a device check.
 
 Kept runs its own player, library and SQLite database on the Pi. The existing Svelte frontend controls playback from a browser on the same device. **Closing every tab leaves the engine playing.** Reopening the player reconnects to the current queue. The [desktop packages](../desktop/README.md#desktop-engines) run Rust with a private snapshot of the Kept catalog. The standalone player below scans its own folders.
 

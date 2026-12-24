@@ -1,0 +1,45 @@
+name: standalone Pi
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/pi.yml'
+      - 'engine/**'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, armv6]
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@v4
+        with: { version: 11.5.1 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm, cache-dependency-path: frontend/pnpm-lock.yaml }
+      - run: pnpm --dir frontend install --frozen-lockfile
+      - run: VITE_KEPT_PI=1 pnpm --dir frontend build --outDir "$PWD/web"
+      - name: Build and smoke test the extracted archive on Bookworm
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src rust:1.92-bookworm bash -ec '
+            apt-get update -qq
+            apt-get install -y --no-install-recommends libasound2-dev libsqlite3-dev ffmpeg python3
+            if [ "$1" = armv6 ]; then
+              apt-get install -y --no-install-recommends python3-pip qemu-user
+              pip install --break-system-packages ziglang==0.13.0
+              rustup target add arm-unknown-linux-gnueabihf
+            fi
+            engine/pi/build.sh "$1"
+          ' build "${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kept-pi-${{ matrix.arch }}-${{ github.sha }}
+          path: engine/target/pi-release/*.tar.gz
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 0 }}
