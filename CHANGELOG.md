@@ -4,6 +4,21 @@
 
 Stable releases appear in descending version order. Each version links to its downloads and release notes. Dates are GitHub publication dates in UTC. Kept was called **Music** before v0.7.0.
 
+## [v0.9.0](https://github.com/snaha/kept/releases/tag/v0.9.0) · 2026-12-24
+
+### What's new
+
+- **Play music sooner.** Choose one or more folders and start listening as albums appear. Kept builds the catalog first, then starts analysis in the background. The import summary stays visible until you dismiss it.
+- **Recover missing titles and artists offline.** Kept uses filenames, track order, album context and a built-in artist index. It applies supported changes automatically in your library and leaves your music files untouched. Title changes that remove words are left for review.
+- **See what changed.** Open **Settings → Library** to check library health. In **Manage library**, accept or reject suggestions in bulk or review individual fields. Use **History** to undo a single change or a whole recovery step.
+- **Rediscover updated albums.** Open **Dig** to revisit music that Kept helped identify.
+
+### Upgrading
+
+Quit Kept before installing. On first launch, Kept may rescan connected folders to distinguish titles stored in file tags from filenames. You can keep listening during the scan.
+
+For portable installations, keep the Data folder and use the included launcher.
+
 ## [v0.8.2](https://github.com/snaha/kept/releases/tag/v0.8.2) · 2026-12-22
 
 - Reinstalling a plugin restores unexpired playlists and track lists when the same account reconnects. A temporary loss of access to your saved sign-in keeps the cache private until you reconnect.
