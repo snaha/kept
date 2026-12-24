@@ -108,6 +108,7 @@ test('Kept stable and preview packages preserve the installed bundle identities'
     assert.equal(configuration.productName, name)
     assert.equal(configuration.appId, appId)
     assert.equal(configuration.extraMetadata.name, packageName)
+    assert.equal(configuration.extraMetadata.desktopName, `${packageName}.desktop`)
     assert.equal(configuration.mac.notarize, true)
     assert.equal(configuration.mac.forceCodeSigning, true)
     assert.notEqual(configuration.mac.identity, '-')
