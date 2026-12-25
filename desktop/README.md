@@ -218,6 +218,24 @@ This includes Navidrome's database and `credentials.json`, `music.sqlite` listen
 and Chromium storage. `profile.json` records the selected music folder and completed setup.
 Create a new fresh profile from Settings instead of deleting an existing database. `Ctrl+Q` (`Cmd+Q` on macOS) quits.
 
+## Library startup
+
+Fresh native imports publish playable albums while indexing continues. After
+the player accepts the final catalog, Kept checks titles and applies eligible
+repairs. Sound analysis waits for the title check to finish, fail or be paused,
+and queued metadata jobs take priority over sound jobs.
+
+Kept skips sound analysis on Raspberry Pi and on systems with fewer than four
+available logical CPUs or less than 4 GiB of RAM reported by the OS. Existing features and queued
+work are retained. Kept updates album summaries from saved track data. The Sound
+analysis settings show why analysis is unavailable.
+
+Generated local covers are cached in the profile’s IndexedDB across launches.
+The worker keeps up to 4,096 thumbnails and 256 large covers, evicting the
+oldest saved images first. New titles and regenerated editions use separate
+entries. Provider artwork stays in memory. If storage is unavailable, the
+worker still draws the requested cover.
+
 ## Playback on Raspberry Pi
 
 In compatibility mode Kept disables Navidrome's square artwork precache on all platforms. The grid

@@ -915,3 +915,62 @@ test('the notification totals automatic changes across successive passes until c
   assert.equal(done.recent.filled, 3)
   assert.equal((await check.command('clear-recent')).recent, undefined)
 })
+
+test('pausing a title check drains an outstanding repair before releasing sound analysis', async (t) => {
+  const started = Promise.withResolvers()
+  const write = Promise.withResolvers()
+  const check = createLibraryCheck({
+    store: {
+      libraryHealth: async () => ({}),
+      titlePage: async () => ({ albums: [], cached: [], unresolved: [], excluded: [] }),
+      reviewableTitles: async () => [{ items: [{ tier: 'supported', field: 'title', value: 'Test' }] }],
+      applyTitles: () => {
+        started.resolve()
+        return write.promise
+      },
+    },
+    delay: 0,
+    publish: () => {},
+  })
+  t.after(async () => {
+    write.resolve({ filled: 1 })
+    await check.dispose()
+  })
+  const events = []
+  const ready = check.setCatalogOnly(false).then(() => events.push('released'))
+  await started.promise
+  await check.command('pause')
+  events.push('paused')
+  write.resolve({ filled: 1 })
+  await ready
+  assert.deepEqual(events, ['paused', 'released'])
+})
+
+test('a failed resume cannot leave the post-scan title check holding analysis indefinitely', async (t) => {
+  const reading = Promise.withResolvers()
+  const page = Promise.withResolvers()
+  const empty = { albums: [], cached: [], unresolved: [], excluded: [] }
+  const check = createLibraryCheck({
+    store: {
+      async libraryHealth({ paused }) {
+        if (paused === false) throw new Error('Write failed')
+        return {}
+      },
+      titlePage() {
+        reading.resolve()
+        return page.promise
+      },
+      reviewableTitles: async () => [],
+    },
+    delay: 0,
+    publish: () => {},
+  })
+  t.after(() => check.dispose())
+  const ready = check.setCatalogOnly(false)
+  await reading.promise
+  await check.command('pause')
+  await assert.rejects(check.command('resume'), /Write failed/)
+  page.resolve(empty)
+  assert.equal((await check.command()).phase, 'paused')
+  await ready
+})

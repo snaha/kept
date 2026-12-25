@@ -24,6 +24,7 @@ import {
 import { MusicDatabase } from './music-database.js'
 import { attachControl } from './control-relay.js'
 import {
+  analysisLimit,
   artworkPolicy,
   closeFrontend,
   isMusicDocument,
@@ -577,8 +578,12 @@ app
     // Keep the worker available for catalog hashes while holding all enrichment.
     let catalogHold
     let releasePending = false
+    let tagging
+    let preparation
     function beginIndexing() {
       releasePending = false
+      tagging = undefined
+      preparation = undefined
       if (!catalogHold) {
         const hold = Promise.all([library.setCatalogOnly(true), libraryCheck.setCatalogOnly(true)])
         catalogHold = hold
@@ -601,10 +606,14 @@ app
       releasePending = switchingProfile
       if (releasePending) return
       catalogHold = undefined
-      void libraryCheck.setCatalogOnly(false)
-      void library
-        .setCatalogOnly(false)
-        .then(() => library.analyse())
+      const pass = Promise.resolve(preparation).then(() => {
+        if (tagging === pass && !shuttingDown) return library.setCatalogOnly(false, libraryCheck.setCatalogOnly(false))
+      })
+      tagging = pass
+      void pass
+        .then(() => {
+          if (tagging === pass && !shuttingDown) return library.analyse()
+        })
         .catch((error) => console.error('Kept jobs:', error.message))
     }
     function resumeProfile() {
@@ -705,6 +714,7 @@ app
         process.env.KEPT_ANALYSIS === 'off'
           ? undefined
           : createAnalysis({
+              hardwareLimit: analysisLimit(),
               catalog: catalogDatabase.store,
               features: featureDatabase.store,
               folders: () => profileMusicFolders(config),
@@ -1578,15 +1588,13 @@ app
               })
               changed()
             } finally {
+              preparation = groupFolders(catalogDatabase.store)
+                .catch((error) => console.error('Kept folders:', error.message))
+                .then(queueReconstruction)
               catalogReady()
             }
           }
           for (const win of BrowserWindow.getAllWindows()) win.webContents.send('catalog:changed')
-          // A finished scan: albums that are new or changed go through the reconstruction ladder.
-          if (result)
-            void groupFolders(catalogDatabase.store)
-              .catch((error) => console.error('Kept folders:', error.message))
-              .then(queueReconstruction)
         },
         onError: (error) => console.error('Kept catalog:', error.message),
       })

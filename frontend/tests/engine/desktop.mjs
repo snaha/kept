@@ -155,18 +155,23 @@ test('native inventory reconnects folder and embedded art to server-linked album
     join(folder, 'second', 'two.flac'),
   )
   const scannedArt = new Map()
+  const covers = createCoverStore(join(root, 'covers'))
+  const saves = t.mock.method(covers, 'save')
+  const batches = []
   assert.equal(
     await scanNative({
       binary: process.env.KEPT_ENGINE ?? 'engine/target/debug/kept-engine',
       dataDir: root,
       folders: [folder],
       catalog,
-      covers: createCoverStore(join(root, 'covers')),
+      covers,
+      onBatch: () => batches.push(saves.mock.callCount()),
       scannedArt,
       signal: new AbortController().signal,
     }),
     0,
   )
+  assert.deepEqual(batches, [1])
   assert.equal(scannedArt.size, 2)
   const linked = catalog.playbackSnapshot().albums.map(({ tracks }, index) => ({
     tracks,
@@ -230,7 +235,29 @@ test('first native scan publishes a complete album and saves hashes before inter
   const reopened = new CatalogStore(file)
   try {
     assert.equal(reopened.fileHashes({ sourceId }).entries.length, 2)
-    assert.equal(await scanNative({ ...options, catalog: reopened, signal: new AbortController().signal }), 0)
+    // Both albums have art at inventory time. The later one disappears while the first is playable.
+    const pictures = ['0', '1'].map((album) => join(music, album, 'cover.png'))
+    for (const picture of pictures)
+      execFileSync('ffmpeg', [
+        '-loglevel',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=blue:s=64x64',
+        '-frames:v',
+        '1',
+        picture,
+      ])
+    const { createCoverStore } = await import('../../../desktop/cover-store.js')
+    const skipped = await scanNative({
+      ...options,
+      catalog: reopened,
+      covers: createCoverStore(join(root, 'covers')),
+      signal: new AbortController().signal,
+      onBatch: () => Promise.all(pictures.map((picture) => rm(picture))),
+    })
+    assert.equal(skipped, 1)
     assert.equal(reopened.playbackSnapshot().albums.length, 2)
     assert.equal(reopened.playbackSnapshot().locations.length, 4)
     await writeFile(join(music, 'unsupported.wma'), 'unsupported format')

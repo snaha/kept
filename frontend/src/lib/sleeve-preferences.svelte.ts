@@ -15,7 +15,7 @@ const initial = new Map<string, Index>()
 const updates = new SvelteMap<string, Index>()
 const versions = new SvelteMap<string, string>()
 
-function owner(id: string) {
+export function sleeveOwner(id: string) {
   const provider = providers.find((item) => id.startsWith(item.source + ':'))
   if (provider) return provider.state.account ? [provider.source, provider.state.account] : undefined
   if (!id.startsWith('local:') || !session.username) return
@@ -23,7 +23,7 @@ function owner(id: string) {
 }
 
 export function canSaveCover(id: string) {
-  return !!owner(id)
+  return !!sleeveOwner(id)
 }
 
 function readIndex(key: string, edits = unsaved.get(key)) {
@@ -63,7 +63,7 @@ function saveIndex(key: string, edits: Index, index = readIndex(key, edits)) {
 // A sparse index avoids reading localStorage for every original on scroll.
 export function coverEditions(albumId: string) {
   const id = tileIdOf(albumId) ?? albumId
-  const account = owner(id)
+  const account = sleeveOwner(id)
   if (!account) return
   const key = REMIX + JSON.stringify(account)
   let index = updates.get(key) ?? initial.get(key)
@@ -76,7 +76,7 @@ export function coverEditions(albumId: string) {
 
 export function selectEdition(albumId: string, selection: number | 'new', hue?: number) {
   const id = tileIdOf(albumId) ?? albumId
-  const account = owner(id)
+  const account = sleeveOwner(id)
   if (!account) return
   const key = REMIX + JSON.stringify(account)
   const index = readIndex(key)
@@ -101,7 +101,7 @@ function savedChoice(key: string) {
 
 export function printChoice(id: string, edition?: Editions) {
   if (!edition?.current) {
-    const account = owner(id)
+    const account = sleeveOwner(id)
     return sleeveChoice(id, account ? savedChoice(PRINT + JSON.stringify([...account, id])) : '')
   }
   const start = sleeveStyles.indexOf(sleeveChoice(id, '').style)
@@ -112,7 +112,7 @@ export function printChoice(id: string, edition?: Editions) {
 
 export function regenerateCover(albumId: string) {
   const id = tileIdOf(albumId) ?? albumId
-  const account = owner(id)
+  const account = sleeveOwner(id)
   if (!account) return
   const key = PRINT + JSON.stringify([...account, id])
   const next = nextSleeve(id, savedChoice(key))

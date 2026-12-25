@@ -187,6 +187,14 @@ test('Start over focuses Cancel first and restores the opener after cancellation
   await tick()
   const confirm = button('Start over')!
   confirm.focus()
+  jobs.status = { ...RUNNING, analysisWait: 'titles' }
+  await tick()
+  expect(confirm.getAttribute('aria-disabled')).toBe('true')
+  confirm.click()
+  expect(bridge.restartAnalysis).not.toHaveBeenCalled()
+  expect(document.activeElement).toBe(confirm)
+  jobs.status = RUNNING
+  await tick()
   confirm.click()
   await vi.waitFor(() => expect(bridge.restartAnalysis).toHaveBeenCalledTimes(1))
   expect(jobs.busy).toBe(true)
@@ -389,4 +397,27 @@ test('import exceptions stay visible through background progress and a failed ac
     desktop.status = previous
     vi.unstubAllGlobals()
   }
+})
+
+test('analysis explains the current hold and allows restart after the title check', async () => {
+  jobs.status = { ...RUNNING, analysisWait: 'titles' }
+  render(AnalysisSettings)
+  await vi.waitFor(() => expect(text()).toContain('Waiting for the title check'))
+  expect(button('Start over…')?.disabled).toBe(true)
+  jobs.status = { ...RUNNING, analysisWait: 'metadata' }
+  await tick()
+  expect(text()).toContain('Waiting for song and album details')
+  expect(button('Start over…')?.disabled).toBe(false)
+})
+
+test('hardware limits explain why analysis stopped and retain the saved count', async () => {
+  bridge.analysisCoverage.mockResolvedValue({
+    ...COVERAGE,
+    ready: false,
+    missing: 'Sound analysis is disabled on Raspberry Pi',
+    savedTracks: COVERAGE.analysed,
+  })
+  render(AnalysisSettings)
+  await vi.waitFor(() => expect(text()).toContain('Raspberry Pi. Saved analysis for 30 tracks.'))
+  expect(button('Start over…')).toBeUndefined()
 })

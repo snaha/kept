@@ -217,7 +217,7 @@ export async function mainHarness({
         constructor(file) {
           this.file = file
           this.calls = []
-          const answers = {get playbackSnapshot(){return state.snapshot}, getConsent: { 'online-lookups': 'not-asked', acoustid: 'not-asked' }, listSources: { sources: [] }, listAlbums: { albums: [], total: 0 }, listCatalogAlbums: { albums: [], total: 0, version: 0 } }
+          const answers = {reviewableTitles: [], get titlePage(){return state.titlePage}, get playbackSnapshot(){return state.snapshot}, getConsent: { 'online-lookups': 'not-asked', acoustid: 'not-asked' }, listSources: { sources: [] }, listAlbums: { albums: [], total: 0 }, listCatalogAlbums: { albums: [], total: 0, version: 0 } }
           this.service = new Proxy({}, { get: (_target, method) => async request => { this.calls.push([method, request]); if (method === 'songSources') return { sourceIds: state.songSources[request.externalId] ?? [] }; return answers[method] ?? {} } })
           this.store = this.service
           state.catalogs.push(this)
@@ -236,7 +236,7 @@ export async function mainHarness({
           suggest: { async interrupt() {} },
           reconstruct: { async enqueuePending() {}, async interrupt() { state.interruptedAfter = state.catalogs[0].calls.at(-1) } },
           async start() {}, async stop() {}, async status() { return { mode: 'idle', classes: {} } }, reportPlayback() {}, playbackEnded() {},
-          async setCatalogOnly(value) { state.catalogOnly = value }, async analyse() { state.analysed = true }, async pauseAnalysis(paused) { state.pauses.push(paused) }, async analysisCoverage() { return { tracks: 0 } },
+          async setCatalogOnly(value, titles) { state.catalogOnly = value; await titles }, async analyse() { state.analysed = true }, async pauseAnalysis(paused) { state.pauses.push(paused) }, async analysisCoverage() { return { tracks: 0 } },
           async restartAnalysis() { state.restarts++; if (state.restartError) throw state.restartError } }
       }
     `,

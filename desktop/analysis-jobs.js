@@ -36,6 +36,7 @@ export function createAnalysis({
   folders,
   ffmpeg,
   modelDir,
+  hardwareLimit,
   method = currentMethod(),
   module = ANALYSE_MODULE,
   now = Date.now,
@@ -44,11 +45,12 @@ export function createAnalysis({
 }) {
   const key = { method: method.id, version: method.version }
   const modelFiles = [`${method.model}.onnx`, `${method.model.replace('-music-512', '')}-basis.f32`]
-  const missing = !ffmpeg
+  const missingTools = !ffmpeg
     ? 'no audio decoder'
     : !modelFiles.every((name) => existsSync(path.join(modelDir, name)))
       ? 'no sound model'
       : ''
+  const missing = hardwareLimit || missingTools
   const refusal = (assetId) => ({ assetId, ...key, outcome: 'refused', reason: REFUSED_REASON })
   // The real file of an asset: an available location in a folder that is configured now.
   const roots = () => new Map(folders().map((folder) => [folderSourceId(folder), folder]))
@@ -152,15 +154,24 @@ export function createAnalysis({
       ready: !missing,
       missing: missing || undefined,
     }
-    await features.registerMethod({ ...key, licence: method.licence, config: method })
-    await features.pruneMethods({ keep: [key] })
+    if (hardwareLimit) {
+      // A moved library can have saved track features. Keep album membership
+      // and source refusals current without analysing any new audio.
+      const saved = await features.featureCounts(key)
+      if (!saved.tracks && !saved.albums) return stats
+    } else {
+      await features.registerMethod({ ...key, licence: method.licence, config: method })
+      await features.pruneMethods({ keep: [key] })
+    }
     const albums = new Map()
     let after
     do {
       const page = await catalog.analysisCandidates({ after, limit: CANDIDATE_PAGE })
-      const pending = new Set(
-        (await features.pendingAssets({ ...key, assetIds: page.assets.map((asset) => asset.assetId) })).assetIds,
-      )
+      const pending = hardwareLimit
+        ? undefined
+        : new Set(
+            (await features.pendingAssets({ ...key, assetIds: page.assets.map((asset) => asset.assetId) })).assetIds,
+          )
       const jobs = []
       for (const asset of page.assets) {
         stats.assets++
@@ -169,7 +180,9 @@ export function createAnalysis({
           // Also when it was analysed before the policy changed: the refusal removes those features.
           await features.recordOutcome({ ...refusal(asset.assetId), at: now() })
           stats.refused++
-        } else if (!pending.has(asset.assetId)) stats.settled++
+          savedTracks = undefined
+        } else if (!pending) continue
+        else if (!pending.has(asset.assetId)) stats.settled++
         else if (asset.availability !== 'available' || !fileOf(asset)) stats.unavailable++
         else
           jobs.push({
@@ -199,8 +212,14 @@ export function createAnalysis({
 
   // How much of the collection this method version has heard, from the catalog as it is now. Read-only.
   // tracks: the ones that may be analysed. analysed + unreadable + unavailable + waiting = tracks.
+  let savedTracks
   async function coverage() {
     const counts = { tracks: 0, analysed: 0, unreadable: 0, unavailable: 0, waiting: 0, refused: 0 }
+    if (hardwareLimit) {
+      // Only a source refusal during a scan can remove saved results here.
+      savedTracks ??= (await features.featureCounts(key)).tracks
+      return { ...counts, ready: false, missing: hardwareLimit, savedTracks }
+    }
     let after
     do {
       const page = await catalog.analysisCandidates({ after, limit: CANDIDATE_PAGE })

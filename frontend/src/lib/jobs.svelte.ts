@@ -6,6 +6,7 @@ export type JobsStatus = {
   mode: 'idle' | 'playing' | 'hold'
   classes: Record<string, JobClassProgress>
   paused?: string[]
+  analysisWait?: 'indexing' | 'titles' | 'metadata'
 }
 /** How much of the collection the sound analysis has heard. analysed + unreadable + unavailable + waiting = tracks. */
 export type AnalysisCoverage = {
@@ -17,6 +18,7 @@ export type AnalysisCoverage = {
   refused: number
   ready: boolean
   missing?: string
+  savedTracks?: number
 }
 export type JobsBridge = {
   reportPlayback(report: import('./playback-activity').PlaybackReport): void
@@ -91,6 +93,7 @@ export function jobProgress(status: JobsStatus | undefined, hideAnalysis = false
       }
       let title = running
       if (paused) title = name === ANALYSE ? 'Analysis paused' : subject + ' paused'
+      else if (active && name === ANALYSE && status?.analysisWait) title = 'Analysis waiting'
       else if (!active) title = subject + (progress.failed ? ' finished with errors' : ' finished')
       return { name, done, total, active, paused, title, unit, recovery, failed: progress.failed }
     })

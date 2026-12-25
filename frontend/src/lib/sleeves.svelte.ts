@@ -1,10 +1,18 @@
 import type { Track } from './music'
 import { albumIdentity } from './library.svelte'
 import type { SleeveStyle } from './sleeve-choice'
-import { coverEditions, disposeChoices, printChoice } from './sleeve-preferences.svelte'
+import { coverEditions, disposeChoices, printChoice, sleeveOwner } from './sleeve-preferences.svelte'
 import SleeveWorker from './sleeve-worker?worker'
 
-export type Sleeve = { id: string; title: string; version: number; style: SleeveStyle; large: boolean; hue?: number }
+export type Sleeve = {
+  id: string
+  title: string
+  version: number
+  style: SleeveStyle
+  large: boolean
+  hue?: number
+  owner?: string[]
+}
 type Job = { sleeve: Sleeve; viewers: Set<HTMLImageElement>; priority: boolean; retried?: boolean }
 type Cached = { url: string; viewers: Set<HTMLImageElement> }
 const SCROLL_SETTLE_MS = 90
@@ -183,7 +191,11 @@ function request(image: HTMLImageElement, sleeve: Sleeve, priority: boolean, fal
     cached.viewers.add(image)
     if (image.src !== cached.url) image.src = cached.url
   } else {
-    const job = pending.get(key) ?? { sleeve, viewers: new Set<HTMLImageElement>(), priority }
+    const job = pending.get(key) ?? {
+      sleeve: { ...sleeve, owner: sleeveOwner(sleeve.id) },
+      viewers: new Set<HTMLImageElement>(),
+      priority,
+    }
     job.viewers.add(image)
     pending.set(key, job)
     job.priority ||= priority
