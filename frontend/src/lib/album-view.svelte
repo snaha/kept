@@ -7,6 +7,7 @@
     palette,
     className = '',
     inert = false,
+    takeFocus = true,
     header,
     artwork,
     children,
@@ -18,6 +19,7 @@
     palette: string
     className?: string
     inert?: boolean
+    takeFocus?: boolean
     header: Snippet
     artwork: Snippet
     children: Snippet
@@ -38,7 +40,7 @@
   aria-label={label}
   use:keyboardScope={onkeydown}
   onscrollcapture={onscroll}
-  {@attach artworkFocusScope}
+  {@attach (node) => artworkFocusScope(node, takeFocus)}
 >
   <header>{@render header()}</header>
   <div class="album-art">{@render artwork()}</div>

@@ -429,7 +429,8 @@
     }
   }
   $effect(() => {
-    if (!library.details) {
+    // Switching directly to the playing collection also ends the previous manual selection.
+    if (!library.details || library.followingPlayback) {
       selectedTrack = ''
       tagId = ''
       mobileLibrary.returnToSong = false

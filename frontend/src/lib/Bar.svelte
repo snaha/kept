@@ -176,8 +176,14 @@
     }
     player.queueOpen = false
     player.view = ''
-    library.details = playingAlbum
+    library.showPlayingDetails(playingAlbum)
   }
+  $effect(() => {
+    // A track without a linked collection leaves the last album open until the next known one.
+    if (!library.followingPlayback || !playingAlbum || showingCollection) return
+    // Capture focus before the keyed album is removed and the browser falls back to the body.
+    library.showPlayingDetails(playingAlbum, !!document.activeElement?.closest('#album-view'))
+  })
   $effect(() => {
     if (!player.queueOpen) menu = false
   })
