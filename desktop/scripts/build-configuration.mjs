@@ -11,6 +11,7 @@ const NOTICE_Y = 456
 
 export function buildConfiguration(pkg, channel, version, env) {
   const productName = channel === 'preview' ? 'Kept Preview' : 'Kept'
+  const name = channel === 'preview' ? 'kept-preview' : pkg.name
   const { developerSigned, notarizationConfigured } = signingConfiguration(env)
   const unnotarized = !(developerSigned && notarizationConfigured)
   return {
@@ -22,7 +23,8 @@ export function buildConfiguration(pkg, channel, version, env) {
     productName,
     // Preserve the installed app identity and its OS permissions across renames.
     appId: channel === 'preview' ? 'dev.musicapp.desktop.preview' : 'dev.musicapp.desktop',
-    extraMetadata: { version, productName, name: channel === 'preview' ? 'kept-preview' : pkg.name },
+    // Wayland panels find the icon through the window's app id, which Electron takes from desktopName.
+    extraMetadata: { version, productName, name, desktopName: `${name}.desktop` },
     ...(unnotarized
       ? {
           dmg: {
