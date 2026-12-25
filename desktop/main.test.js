@@ -818,10 +818,13 @@ test('native setup retains a pending import for an older library with no connect
   assert.equal(state.config.importPending, true)
 })
 
-test('native import publishes a playable batch but waits for the final player acknowledgement before analysis', async (t) => {
+test('native import publishes a playable batch, then checks titles after player acknowledgement and analyses last', async (t) => {
   const { state, dispose } = await mainHarness({ engine: 'rust' })
   const finish = Promise.withResolvers()
+  const titles = Promise.withResolvers()
+  state.titlePage = titles.promise
   t.after(async () => {
+    titles.resolve({})
     finish.resolve()
     await dispose()
   })
@@ -871,7 +874,12 @@ test('native import publishes a playable batch but waits for the final player ac
   assert.equal(state.analysed, undefined)
   acknowledge()
   child.stdin.write = write
-  await until(() => state.analysed, 'analysis starts after the player accepts the catalog')
+  await until(() => state.catalogs[0].calls.some(([method]) => method === 'titlePage'), 'title check starts')
+  assert.equal(state.catalogOnly, false, 'manual metadata jobs can run during the title check')
+  assert.equal(state.analysed, undefined)
+  assert.equal(child.snapshot.files.length, 1)
+  titles.resolve({ albums: [], cached: [], unresolved: [], excluded: [] })
+  await until(() => state.analysed, 'analysis starts after the title check')
   assert.equal(state.catalogOnly, false)
   const summary = async () => (await state.invoke('status')).value.importSummary
   const result = await summary()
@@ -920,8 +928,8 @@ test('native import publishes a playable batch but waits for the final player ac
   answer.resolve({ response: 0 })
   await switching
   assert.equal((await summary())?.skipped, 2)
-  assert.equal(state.catalogOnly, false)
   await until(() => state.analysed, 'cancelled switch preserves a completed scan')
+  assert.equal(state.catalogOnly, false)
 })
 
 test('compatibility startup invalidates the native evidence marker', async (t) => {

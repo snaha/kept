@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { accessSync, constants, readFileSync } from 'node:fs'
-import { getPriority } from 'node:os'
+import { availableParallelism, getPriority, totalmem } from 'node:os'
 
 const NICE = '/usr/bin/nice'
 const SERVER_PRIORITY = 5
@@ -13,6 +13,21 @@ function isRaspberryPi(platform, read) {
   } catch {
     return false
   }
+}
+
+const MIN_ANALYSIS_CPUS = 4
+const MIN_ANALYSIS_MEMORY = 4 * 1024 ** 3
+
+// Reserve headroom for playback, the renderer and the catalog alongside the sound model.
+export function analysisLimit({
+  platform = process.platform,
+  read = readFileSync,
+  cpus = availableParallelism(),
+  memory = totalmem(),
+} = {}) {
+  if (isRaspberryPi(platform, read)) return 'Sound analysis is disabled on Raspberry Pi'
+  if (cpus < MIN_ANALYSIS_CPUS || memory < MIN_ANALYSIS_MEMORY)
+    return 'Sound analysis needs four available logical CPUs and 4 GiB of RAM reported by the operating system'
 }
 
 export function artworkPolicy(platform = process.platform, read = readFileSync) {

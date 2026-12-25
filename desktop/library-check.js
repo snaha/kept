@@ -30,9 +30,16 @@ export function createLibraryCheck({
   let state = { phase: 'idle', checked: 0, ready: 0, automatic: true }
   let generation = 0
   let preference = 0
+  let pauseRequest = 0
   let timer
   let disposed = false
   let indexing = false
+  // A repair may schedule another pass. Only the last pass releases analysis.
+  let pending
+  function settle() {
+    pending?.resolve()
+    pending = undefined
+  }
   let active
   const send = (change) => {
     state = { ...state, ...change }
@@ -139,10 +146,13 @@ export function createLibraryCheck({
     clearTimeout(timer)
     timer = setTimeout(async () => {
       await active
-      if (disposed || generation !== id || state.phase === 'paused') return
+      if (disposed || generation !== id) return
+      if (state.phase === 'paused') return settle()
       active = check(id).catch(() => {
         if (!disposed && generation === id) send({ phase: 'failed' })
       })
+      await active
+      if (generation === id) settle()
     }, delay)
   }
   const startup = store
@@ -158,7 +168,13 @@ export function createLibraryCheck({
     schedule,
     async setCatalogOnly(value) {
       indexing = value
-      if (!value) return schedule()
+      if (!value) {
+        if (disposed || state.phase === 'paused') return
+        pending ??= Promise.withResolvers()
+        schedule()
+        return pending.promise
+      }
+      settle()
       ++generation
       clearTimeout(timer)
       if (state.phase === 'checking') send({ phase: 'idle' })
@@ -184,12 +200,24 @@ export function createLibraryCheck({
       } else if (action === 'clear-recent') {
         send({ recent: undefined })
       } else if (action === 'pause' || action === 'resume') {
-        const paused = action === 'pause'
-        ++generation
-        clearTimeout(timer)
-        send({ phase: paused ? 'paused' : 'idle' })
-        await store.libraryHealth({ paused })
-        if (!paused) schedule()
+        const request = ++pauseRequest
+        if (action === 'pause') {
+          ++generation
+          clearTimeout(timer)
+          send({ phase: 'paused' })
+          const pass = pending
+          void active.then(() => {
+            if (pending === pass && state.phase === 'paused') settle()
+          })
+          await store.libraryHealth({ paused: true })
+        } else {
+          // A failed resume must leave the paused pass free to drain.
+          await store.libraryHealth({ paused: false })
+          if (!disposed && request === pauseRequest) {
+            send({ phase: 'idle' })
+            schedule()
+          }
+        }
       } else if (action === 'dismiss' && state.health) {
         const acknowledged = state.health.key
         await store.libraryHealth({ acknowledged })
@@ -199,6 +227,7 @@ export function createLibraryCheck({
     },
     async dispose() {
       disposed = true
+      settle()
       ++generation
       clearTimeout(timer)
       await active

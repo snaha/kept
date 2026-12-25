@@ -1260,6 +1260,11 @@ try {
     const baseUrl = process.env.MUSIC_AUDIT_URL || `http://127.0.0.1:${process.env.MUSIC_AUDIT_PORT || 4178}`
     run('open', `${baseUrl}/?catalog=bridge&activity`)
     run('wait', '.tile-wrap')
+    // Loading the catalog can outlast the desktop toolbar's idle timer.
+    if (!mobile) {
+      run('mouse', 'move', String(width / 2), '4')
+      run('wait', '--fn', `getComputedStyle(document.querySelector('.browse')).opacity === '1'`)
+    }
     run('click', button('Dig into your music'))
     evaluate(`(() => {
       const preset = document.querySelector('.presets select')

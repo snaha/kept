@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { build } from 'esbuild'
 import {
+  analysisLimit,
   artworkPolicy,
   closeFrontend,
   isMusicDocument,
@@ -173,4 +174,14 @@ test('skip square precaching everywhere and limit server parallelism only on a R
     }),
     ordinary,
   )
+})
+
+test('sound analysis skips Pi boards and machines without CPU or memory headroom', () => {
+  const CPUS = 4
+  const MEMORY = 4 * 1024 ** 3
+  const machine = { platform: 'linux', cpus: CPUS, memory: MEMORY, read: () => 'Other ARM board' }
+  assert.equal(analysisLimit(machine), undefined)
+  assert.match(analysisLimit({ ...machine, read: () => 'Raspberry Pi 5 Model B' }), /Raspberry Pi/)
+  assert.match(analysisLimit({ ...machine, cpus: CPUS - 1 }), /logical CPUs/)
+  assert.match(analysisLimit({ ...machine, memory: MEMORY - 1 }), /RAM/)
 })

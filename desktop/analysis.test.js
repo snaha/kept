@@ -561,6 +561,7 @@ const library = (
     ffmpeg = 'ffmpeg',
     files = LEVELS.map((level) => `album/level-${level}.wav`),
     basis = true,
+    hardwareLimit,
     duration = FIXTURE_DURATION,
     fork = nodeFork,
     onCatalogChange,
@@ -613,6 +614,7 @@ const library = (
     catalog,
     features,
     folders: () => [folder],
+    hardwareLimit,
     ffmpeg,
     modelDir,
     method: METHOD,
@@ -1309,4 +1311,36 @@ test('catalog priority blocks analysis and restarts without overriding the saved
   assert.deepEqual(status.paused, [ANALYSE_CLASS])
   assert.equal(status.classes[ANALYSE_CLASS].running, 0)
   assert.equal(status.classes[ANALYSE_CLASS].queued, LEVELS.length)
+})
+
+test('a hardware limit leaves recovered analysis untouched and skips the catalog sweep', async (t) => {
+  const hardwareLimit = 'limited hardware'
+  const h = library(t, { hardwareLimit })
+  const candidates = t.mock.method(h.catalog, 'analysisCandidates')
+  const [assetId] = h.assetIds
+  await h.catalog.enqueueJobs({
+    now: T0,
+    jobs: [{ class: ANALYSE_CLASS, subject: analyseSubject(METHOD, assetId), payload: { assetId, ...KEY } }],
+  })
+  await h.service.pauseAnalysis(false)
+  await h.service.start()
+  assert.equal((await h.service.analyse()).missing, hardwareLimit)
+  const coverage = await h.service.analysisCoverage()
+  assert.equal(coverage.missing, hardwareLimit)
+  assert.equal(coverage.savedTracks, 0)
+  await assert.rejects(h.service.restartAnalysis(), /limited hardware/)
+  assert.equal(candidates.mock.callCount(), 0)
+  assert.equal((await h.service.status()).classes[ANALYSE_CLASS], undefined)
+  assert.equal((await h.jobOf(assetId)).state, 'queued')
+})
+
+test('limited hardware rebuilds album summaries from saved features without queuing audio', async (t) => {
+  const h = library(t, { hardwareLimit: 'limited hardware' })
+  await h.features.putTrackFeatures(trackFeatures(h.assetIds[0], LEVELS[0]))
+  const stats = await h.service.analyse()
+  assert.equal(stats.queued, 0)
+  assert.equal((await h.service.analysisCoverage()).savedTracks, 1)
+  const { features } = await h.features.getAlbumFeatures({ ...KEY, albumId: h.albumId })
+  assert.equal(features.tracks, 1)
+  assert.equal((await h.service.status()).classes[ANALYSE_CLASS], undefined)
 })

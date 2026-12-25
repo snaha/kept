@@ -1,3 +1,4 @@
+import { cachedSleeve } from './sleeve-cache'
 import { arcLetters, sleeveTitle, titleLines, type SleeveTitle } from './sleeve-title'
 import { randomFor, type SleeveStyle } from './sleeve-choice'
 import type { Sleeve } from './sleeves.svelte'
@@ -10,18 +11,23 @@ const TILE = 128
 const FULL = Math.PI * 2
 const HALF = SIZE / 2
 const MID = 0.5
-const paper = new OffscreenCanvas(TILE, TILE)
-const surface = paper.getContext('2d')!
-const grain = surface.createImageData(TILE, TILE)
-const noise = randomFor('paper')
-const CHANNELS = 4
-const OPACITY = 44
-const WHITE = 255
-for (let i = 0; i < grain.data.length; i += CHANNELS) {
-  const value = WHITE * noise()
-  grain.data.set([value, value, value, OPACITY], i)
+let paper: OffscreenCanvas | undefined
+function createPaper() {
+  const paper = new OffscreenCanvas(TILE, TILE)
+  const surface = paper.getContext('2d')!
+  const grain = surface.createImageData(TILE, TILE)
+  const noise = randomFor('paper')
+  const CHANNELS = 4
+  const OPACITY = 44
+  const WHITE = 255
+  for (let i = 0; i < grain.data.length; i += CHANNELS) {
+    const value = WHITE * noise()
+    grain.data.set([value, value, value, OPACITY], i)
+  }
+  surface.putImageData(grain, 0, 0)
+
+  return paper
 }
-surface.putImageData(grain, 0, 0)
 
 // Sky, horizon, distant ridge, foreground, light
 const inks = [
@@ -549,14 +555,16 @@ function imprint(c: Context, title: SleeveTitle, serial: number, style: SleeveSt
   c.restore()
 }
 const styles = { landscape, orbit, press, jazz, exposure, silk } satisfies Record<SleeveStyle, unknown>
-const thumbnail = new OffscreenCanvas(SIZE, SIZE)
+let thumbnail: OffscreenCanvas | undefined
 let playerCanvas: OffscreenCanvas | undefined
 const SERIES_SIZE = 10000
 const QUALITY = 0.9
 
 async function paint({ id, title, version, style, large, hue }: Sleeve) {
   if (large) playerCanvas ??= new OffscreenCanvas(SIZE * 2, SIZE * 2)
-  const canvas = large ? playerCanvas! : thumbnail
+  else thumbnail ??= new OffscreenCanvas(SIZE, SIZE)
+  paper ??= createPaper()
+  const canvas = large ? playerCanvas! : thumbnail!
   const context = canvas.getContext('2d', { alpha: false })!
   const random = randomFor(JSON.stringify([id, version]))
   const print = sleeveTitle(title)
@@ -595,7 +603,7 @@ async function paint({ id, title, version, style, large, hue }: Sleeve) {
 
 self.onmessage = async ({ data }: MessageEvent<Sleeve>) => {
   try {
-    self.postMessage(await paint(data))
+    self.postMessage(await cachedSleeve(data, paint))
   } catch {
     self.postMessage(undefined)
   }

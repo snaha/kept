@@ -45,17 +45,22 @@ export async function scanNative({ binary, dataDir, folders, catalog, covers, sc
       const { entries, locations } = await catalog.fileHashes({ sourceId, includeLocations: true })
       const known = new Map(entries.map((entry) => [entry.path, entry]))
       const albums = new Map(result.albums.map((album) => [album.id, album]))
+      // Save only the artwork needed by the next playable batch.
       const pictures = new Map()
-      for (const [id, file] of Object.entries(result.pictures)) {
-        const resolved = await realpath(file)
+      async function savePicture(file) {
+        const resolved = await realpath(file).catch(() => undefined)
+        if (!resolved) {
+          skipped++
+          return
+        }
         if (!resolved.startsWith(root + path.sep) && !resolved.startsWith((await realpath(scratch)) + path.sep))
           throw new Error('Artwork moved during scan.')
         try {
           if ((await stat(resolved)).size > MAX_SERVER_COVER_BYTES) {
             skipped++
-            continue
+            return
           }
-          pictures.set(id, await covers.save(await readFile(resolved), { serverOriginal: true }))
+          return await covers.save(await readFile(resolved), { serverOriginal: true })
         } catch {
           skipped++
         }
@@ -114,6 +119,8 @@ export async function scanNative({ binary, dataDir, folders, catalog, covers, sc
         const { contentHash, size } = payload
         hashes.push({ path: relative, ...version, contentHash, size })
         const album = albums.get(song.albumId)
+        if (!pictures.has(song.albumId) && Object.hasOwn(result.pictures, song.albumId))
+          pictures.set(song.albumId, await savePicture(result.pictures[song.albumId]))
         const picture = pictures.get(song.albumId)
         if (picture && scannedArt) {
           const key = `asset:${contentHash}:${size}`
@@ -135,7 +142,7 @@ export async function scanNative({ binary, dataDir, folders, catalog, covers, sc
             displayAlbumArtist: album.artist,
             genre: album.genre,
             year: album.year,
-            coverArt: pictures.get(song.albumId),
+            coverArt: picture,
           }),
         })
       }

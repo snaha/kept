@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { folderSource } from './catalog-ingest.js'
 import { CatalogStore, STORE_METHODS } from './catalog-store.js'
 import { backoffMs } from './job-queue.js'
 import { LEASE_MS, LibraryWorker } from './library-worker.js'
@@ -508,4 +509,49 @@ test('catalog work runs before recovered jobs and interrupts enrichment on a res
   await h.worker.setClassPaused('fixture', true)
   await h.worker.setCatalogOnly(false)
   assert.deepEqual((await h.worker.status()).paused, ['fixture'])
+})
+
+test('the last metadata job keeps the spare slot free until sound analysis can start', async (t) => {
+  const sound = { ...CLASS, name: 'analyse', concurrency: 1, analysis: true }
+  const h = manual(t, { extraClasses: [sound] })
+  const source = folderSource(path.dirname(h.file))
+  h.raw.registerSource(source)
+  await h.worker.enqueue([...jobs(1), { class: sound.name, subject: 'sound', payload: { sourceId: source.id } }])
+  await h.worker.start()
+  await until(() => running(h).includes('s0'), 'metadata starts')
+  await h.advance(1)
+  assert.deepEqual(running(h), ['s0'])
+  assert.equal((await h.worker.status()).analysisWait, 'metadata')
+  finish(h, 's0')
+  await until(() => running(h).includes('sound'), 'analysis follows metadata')
+  assert.equal((await h.worker.status()).analysisWait, undefined)
+  finish(h, 'sound')
+})
+
+test('a title check allows manual metadata but a superseded check cannot release analysis', async (t) => {
+  const sound = { ...CLASS, name: 'analyse', concurrency: 1, analysis: true }
+  const h = manual(t, { extraClasses: [sound] })
+  const source = folderSource(path.dirname(h.file))
+  h.raw.registerSource(source)
+  await h.worker.setCatalogOnly(true)
+  await h.worker.enqueue([...jobs(1), { class: sound.name, subject: 'sound', payload: { sourceId: source.id } }])
+  await h.worker.start()
+  const first = Promise.withResolvers()
+  const stale = h.worker.setCatalogOnly(false, first.promise)
+  await until(() => running(h).includes('s0'), 'manual metadata starts')
+  finish(h, 's0')
+  await until(() => !h.worker.running.size, 'metadata finishes without starting sound')
+  await h.worker.setCatalogOnly(true)
+  const next = Promise.withResolvers()
+  const current = h.worker.setCatalogOnly(false, next.promise)
+  first.resolve()
+  await stale
+  await h.advance(SECOND)
+  assert.deepEqual(running(h), [])
+  assert.equal((await h.worker.status()).classes.analyse, undefined)
+  assert.equal((await h.worker.status()).analysisWait, 'titles')
+  next.resolve()
+  await current
+  await until(() => running(h).includes('sound'), 'current check releases sound')
+  finish(h, 'sound')
 })

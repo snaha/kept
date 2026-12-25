@@ -16,6 +16,13 @@
   const coverage = $derived(jobs.coverage)
   const paused = $derived(analysisPaused(jobs.status))
   const percent = $derived(coverage?.tracks ? Math.floor((coverage.analysed / coverage.tracks) * PERCENT) : 0)
+  const waiting = $derived(jobs.status?.analysisWait)
+  const restartBlocked = $derived(jobs.busy || waiting === 'indexing' || waiting === 'titles')
+  const reasons = {
+    indexing: 'Waiting for indexing to finish.',
+    titles: 'Waiting for the title check to finish.',
+    metadata: 'Waiting for song and album details.',
+  }
   const summary = $derived(
     !coverage
       ? ''
@@ -23,11 +30,13 @@
         ? 'Paused. Kept keeps its place and continues when you resume.'
         : !coverage.waiting
           ? 'Up to date. New and changed tracks are analyzed after each scan.'
-          : jobs.status?.mode === 'playing'
-            ? 'Analyzing slowly while music plays.'
-            : jobs.status?.mode === 'hold'
-              ? 'Waiting for playback to settle.'
-              : 'Analyzing.',
+          : waiting
+            ? reasons[waiting]
+            : jobs.status?.mode === 'playing'
+              ? 'Analyzing slowly while music plays.'
+              : jobs.status?.mode === 'hold'
+                ? 'Waiting for playback to settle.'
+                : 'Analyzing.',
   )
   const count = (value: number, noun: string) => `${value.toLocaleString()} ${noun}${value === 1 ? '' : 's'}`
   // Why the rest is not analyzed.
@@ -79,7 +88,7 @@
     settings?.querySelector<HTMLButtonElement>('#analysis-start-over')?.focus({ preventScroll: true })
   }
   async function startOver() {
-    if (jobs.busy) return
+    if (restartBlocked) return
     await restartAnalysis()
     await closeQuestion()
   }
@@ -93,6 +102,12 @@
       {/key}
     {:else if !coverage}
       <SettingRow label="Status" state="Counting your collection…" {details} />
+    {:else if coverage.savedTracks !== undefined}
+      <SettingRow
+        label="Status"
+        state="{coverage.missing}. Saved analysis for {count(coverage.savedTracks, 'track')}."
+        {details}
+      />
     {:else if unavailable}
       <SettingRow label="Status" state="Unavailable in this copy of Kept: {coverage.missing}." {details} />
     {:else}
@@ -107,7 +122,7 @@
               id="analysis-start-over"
               variant="ghost"
               size="sm"
-              disabled={jobs.busy}
+              disabled={restartBlocked}
               onclick={openQuestion}
             >
               Start over…
@@ -134,7 +149,7 @@
               again as tracks are analyzed.
             </p>
             <div class="setting-actions">
-              <Button variant="outline" size="sm" aria-disabled={jobs.busy} onclick={startOver}>Start over</Button>
+              <Button variant="outline" size="sm" aria-disabled={restartBlocked} onclick={startOver}>Start over</Button>
               <Button
                 id="analysis-cancel-restart"
                 variant="outline"

@@ -31,7 +31,7 @@ export function createLibraryService({
 }) {
   const worker = new LibraryWorker({
     store,
-    classes: analysis ? [...classes, analysis.jobClass] : classes,
+    classes: analysis?.ready ? [...classes, analysis.jobClass] : classes,
     policy,
     now,
     onProgress,
@@ -54,8 +54,8 @@ export function createLibraryService({
     start: () => worker.start(),
     stop: () => worker.stop(),
     status: () => worker.status(),
-    async setCatalogOnly(value) {
-      const transition = worker.setCatalogOnly(value)
+    async setCatalogOnly(value, titles) {
+      const transition = worker.setCatalogOnly(value, titles)
       if (!value) {
         sweepLifetime = new AbortController()
         return transition
@@ -66,7 +66,7 @@ export function createLibraryService({
     // Queues every asset the current analysis method has not seen. Resolves with what it found.
     async analyse(signal) {
       while (restarting) await restarting.catch(() => {})
-      if (!signal?.aborted && !worker.catalogOnly) {
+      if (!signal?.aborted && !worker.catalogOnly && !worker.titles) {
         const lifetime = sweepLifetime.signal
         sweeping = analysis?.sweep(worker, signal ? AbortSignal.any([signal, lifetime]) : lifetime)
         return sweeping
@@ -75,11 +75,12 @@ export function createLibraryService({
     // The user's controls for sound analysis. Pausing keeps the queue; the analysis picks up where it stopped.
     async pauseAnalysis(paused) {
       analysisPaused = paused
-      if (analysis && !restarting) await worker.setClassPaused(analysis.jobClass.name, paused)
+      if (analysis?.ready && !restarting) await worker.setClassPaused(analysis.jobClass.name, paused)
     },
     analysisCoverage: () => (analysis ? analysis.coverage() : Promise.resolve(undefined)),
     async restartAnalysis() {
       if (worker.catalogOnly) throw new Error('Wait for your library to finish indexing before restarting analysis.')
+      if (worker.titles) throw new Error('Wait for the title check to finish before restarting analysis.')
       if (!analysis?.ready)
         throw new Error(`Sound analysis is unavailable${analysis?.missing ? `: ${analysis.missing}` : '.'}`)
       if (restarting) return restarting

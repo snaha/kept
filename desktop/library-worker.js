@@ -196,18 +196,38 @@ export class LibraryWorker {
   }
 
   // Hashing feeds the catalog. All other classes wait, including jobs recovered after a crash.
-  blocked(name) {
-    return this.paused.has(name) || (this.catalogOnly && name !== 'hash')
+  deferred(name) {
+    return (
+      (this.catalogOnly && name !== 'hash') || (this.titles !== undefined && this.classes.get(name)?.analysis === true)
+    )
   }
 
-  async setCatalogOnly(value) {
+  blocked(name) {
+    return this.paused.has(name) || this.deferred(name)
+  }
+
+  async setCatalogOnly(value, titles) {
     this.catalogOnly = value
+    this.titles = titles
     if (value) {
       const active = [...this.running.values()].filter(({ job }) => job.class !== 'hash')
       await Promise.all(active.map((entry) => this.releaseRunning(entry)))
     }
     this.wake()
     this.progress()
+    // Let manual metadata requests run while the offline check settles.
+    // A rescan owns its own hold, even if an earlier check finishes late.
+    if (titles) {
+      try {
+        await titles
+      } finally {
+        if (this.titles === titles) {
+          this.titles = undefined
+          this.wake()
+          this.progress()
+        }
+      }
+    }
   }
 
   // A paused class keeps its queue but claims nothing; its running jobs go back without losing an attempt.
@@ -262,6 +282,9 @@ export class LibraryWorker {
     const jobs = [...claimed.jobs]
     let waitMs = claimed.waitMs
     for (const definition of capped) {
+      // A spare idle slot must not start sound analysis alongside the last
+      // metadata job, including a leased job or one waiting for a retry.
+      if (definition.analysis && (claimed.jobs.length || claimed.waitMs !== undefined)) continue
       const limit = Math.min(room - jobs.length, definition.concurrency - (busy.get(definition.name) ?? 0))
       const own = await this.store.claimJobs({ ...request, classes: [definition.name], limit: Math.max(0, limit) })
       jobs.push(...own.jobs)
@@ -275,7 +298,7 @@ export class LibraryWorker {
     const { counts } = await this.store.jobCounts()
     // A paused class's queue waits for the user, not the clock.
     return Object.entries(counts)
-      .filter(([name]) => !this.blocked(name))
+      .filter(([name]) => this.classes.has(name) && !this.blocked(name))
       .reduce((sum, [, state]) => sum + (state.queued ?? 0) + (state.leased ?? 0), 0)
   }
 
@@ -396,16 +419,27 @@ export class LibraryWorker {
   async status() {
     const { counts } = await this.store.jobCounts()
     const classes = {}
+    let metadata = false
+    let analysing = false
     for (const [name, states] of Object.entries(counts)) {
-      if (this.catalogOnly && name !== 'hash') continue
+      if (!this.classes.has(name) || this.deferred(name)) continue
       const finished = this.finished[name] ?? { done: 0, failed: 0 }
       const queued = states.queued ?? 0,
         running = states.leased ?? 0
       if (!queued && !running) finished.drained = true
+      else if (this.classes.get(name).analysis) analysing ||= running > 0
+      else if (!this.paused.has(name)) metadata = true
       if (queued + running + finished.done + finished.failed)
         classes[name] = { queued, running, done: finished.done, failed: finished.failed }
     }
-    return { mode: this.policy.snapshot().mode, classes, paused: [...this.paused] }
+    const analysisWait = this.catalogOnly
+      ? 'indexing'
+      : this.titles
+        ? 'titles'
+        : metadata && !analysing
+          ? 'metadata'
+          : undefined
+    return { mode: this.policy.snapshot().mode, classes, paused: [...this.paused], analysisWait }
   }
   progress() {
     if (!this.onProgress) return
@@ -427,6 +461,7 @@ export class LibraryWorker {
   // Running jobs are interrupted and go back to the queue without losing an attempt.
   async stop() {
     this.stopped = true
+    this.titles = undefined
     this.clearTimer(this.timer)
     this.clearTimer(this.progressTimer)
     const entries = [...this.running.values()]
