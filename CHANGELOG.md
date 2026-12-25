@@ -4,6 +4,22 @@
 
 Stable releases appear in descending version order. Each version links to its downloads and release notes. Dates are GitHub publication dates in UTC. Kept was called **Music** before v0.7.0.
 
+## [v0.9.1](https://github.com/snaha/kept/releases/tag/v0.9.1) · 2026-12-25
+
+### What's new
+
+- **Play the first albums sooner.** During a fresh import, Kept saves artwork as each album becomes playable. A missing cover no longer stops the scan. Title checks and queued metadata jobs take priority over sound analysis.
+- **Follow playback from the player bar.** Open the current album or playlist from the desktop player bar and the view follows the music. Open a collection from the library, search its tracks or edit its cover to keep that collection in view.
+- **Reuse generated covers.** Kept saves local cover designs across launches. Changing the title, style, tint or edition creates a new print.
+- **Run Kept on a Raspberry Pi.** Standalone downloads now include the player and browser interface for both 64-bit and 32-bit Raspberry Pi OS. The Pi keeps playing when you close the browser.
+- **Linux** users on Wayland now see the Kept icon in the taskbar.
+
+### Upgrading
+
+Quit Kept before installing. For portable installations, keep the Data folder and use the included launcher.
+
+To leave room for playback, the desktop app skips new sound analysis on Raspberry Pi and on computers with fewer than four available logical CPUs or less than 4 GiB of RAM reported by the operating system. Kept retains existing results and queued work. Open **Settings → Library** to see the analysis status.
+
 ## [v0.9.0](https://github.com/snaha/kept/releases/tag/v0.9.0) · 2026-12-24
 
 ### What's new
