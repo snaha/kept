@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
   import { keyboardScope } from './keyboard'
+  import { restoreDialogFocus } from './artwork-focus'
   import { isElementVisible } from './dom'
   import Button from './ui/button.svelte'
   import ProfileSettings from './ProfileSettings.svelte'
@@ -87,16 +88,12 @@
     void setMode(library.mode)
   }
   onMount(() => {
-    const previous = document.activeElement as HTMLElement | null
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
     dialog.showModal()
     document.getElementById(`settings-tab-${activeTab}`)?.focus({ preventScroll: true })
     return () => {
       dialog.close()
-      const target =
-        previous?.isConnected && !previous.closest('[inert]')
-          ? previous
-          : document.querySelector<HTMLElement>('[aria-label="Display"]')
-      target?.focus({ preventScroll: true })
+      restoreDialogFocus(previous, '[aria-label="Display"]')
     }
   })
 

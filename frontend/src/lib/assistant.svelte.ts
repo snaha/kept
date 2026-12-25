@@ -2,6 +2,7 @@ import { tracksByOccurrence } from './catalog-source.svelte'
 import type { Track } from './music'
 import { enqueue, play } from './player.svelte'
 import { randomId } from './random-id'
+import { restoreDialogFocus } from './artwork-focus'
 
 /** The optional assistant: the window sends text, the desktop process holds the key and calls the model. */
 export type AssistantProvider = 'anthropic' | 'local'
@@ -73,7 +74,7 @@ export function disposeAssistant() {
 }
 /** Focus goes back to whatever opened the bar, if it is still there, without scrolling. */
 export function restoreAssistantFocus() {
-  if (opener?.isConnected) opener.focus({ preventScroll: true })
+  if (opener) restoreDialogFocus(opener)
   opener = undefined
 }
 export async function saveAssistantSettings(change: AssistantChange) {

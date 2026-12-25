@@ -30,12 +30,13 @@ export function wrapArtworkTab(event: KeyboardEvent) {
 
 // Covered containers own inert in their templates. This view only owns its
 // initial focus and opener; playback and native dialogs keep their own focus.
-export function artworkFocusScope(node: HTMLElement) {
+export function artworkFocusScope(node: HTMLElement, takeFocus = true) {
   const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
   let disposed = false
-  const restore = restoreFocusOnClose(node, previous)
+  // An unrelated control that kept focus during playback is never the album's opener.
+  const restore = restoreFocusOnClose(node, takeFocus ? previous : document.querySelector<HTMLElement>('.bar-toggle'))
   queueMicrotask(() => {
-    if (disposed || node.closest('[inert]')) return
+    if (!takeFocus || disposed || node.closest('[inert]')) return
     const active = document.activeElement
     if (active instanceof Element && active.closest('dialog[open]')) return
     if (active !== previous && active !== document.body) return
@@ -56,9 +57,11 @@ export function restoreFocusOnClose(node: HTMLElement, previous: HTMLElement | n
     // Wait for the owner's template to remove inert from the covered view.
     queueMicrotask(() => {
       if (document.querySelector('dialog[open]')) return
-      // The dock replaces album detail but leaves the wall focusable.
-      // Let the new queue own focus before the album can restore its tile.
-      if (node.id === 'album-view' && document.getElementById('player-view')) return
+      // A replacement album or queue owns focus. Restore the opener only on a real close.
+      if (node.id === 'album-view') {
+        const replacement = document.getElementById('album-view')
+        if ((replacement && replacement !== node) || document.getElementById('player-view')) return
+      }
       if (document.activeElement !== document.body && !node.contains(document.activeElement)) return
       const target =
         previous?.isConnected &&
@@ -71,4 +74,29 @@ export function restoreFocusOnClose(node: HTMLElement, previous: HTMLElement | n
       if (target && !target.closest('[inert]') && isElementVisible(target)) target.focus({ preventScroll: true })
     })
   }
+}
+
+// A followed album may have replaced the dialog's opener. Wait for inert to clear and
+// yield to a newer dialog or another control that already has focus.
+export function restoreDialogFocus(opener?: HTMLElement, fallback?: string) {
+  // With no focused control, Space belongs to playback.
+  if (!opener || opener === document.body) return
+  queueMicrotask(() => {
+    if (document.querySelector('dialog[open]') || document.activeElement !== document.body) return
+    const target = [
+      opener,
+      document.querySelector<HTMLElement>('#album-view .back'),
+      fallback && document.querySelector<HTMLElement>(fallback),
+      document.querySelector<HTMLElement>('.bar-toggle'),
+    ].find(
+      (item): item is HTMLElement =>
+        !!item &&
+        item !== document.body &&
+        item.isConnected &&
+        !item.closest('[inert]') &&
+        !item.matches(':disabled, [aria-disabled="true"]') &&
+        isElementVisible(item),
+    )
+    target?.focus({ preventScroll: true })
+  })
 }

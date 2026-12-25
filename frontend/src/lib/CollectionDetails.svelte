@@ -31,6 +31,7 @@
     selectedTrack = '',
     startTagging = false,
   }: { selectedTrack?: string; startTagging?: boolean; tile: Tile; onclose: () => void } = $props()
+  const takeFocus = untrack(() => library.focusDetailsOnOpen)
   const playlist = $derived(tile.kind === 'playlist')
   let tagPanel = $state<HTMLDivElement>()
   $effect(() => {
@@ -104,7 +105,15 @@
       if (hue === undefined && original?.naturalWidth && original.getAttribute('src') === tile.cover)
         hue = imageHue(original)
     }
-    selectEdition(tile.id, 'new', hue)
+    chooseEdition('new', hue)
+  }
+  function chooseEdition(edition: number | 'new', hue?: number) {
+    keepAlbum()
+    selectEdition(tile.id, edition, hue)
+  }
+  function regenerate() {
+    keepAlbum()
+    regenerateCover(tile.id)
   }
   const shown = $derived(
     tracks
@@ -183,7 +192,12 @@
       queue.findIndex((song) => song.playbackOriginIndex === index),
     )
   }
+  // A menu (including More like this), search or review belongs to the album the user chose.
+  function keepAlbum() {
+    if (library.followingPlayback && library.details?.id === tile.id) library.details = tile
+  }
   async function toggleActions() {
+    keepAlbum()
     actions = !actions
     if (actions) {
       await tick()
@@ -244,6 +258,7 @@
   let reviewedTrack = $state<Track>(),
     reviewOpener: HTMLButtonElement | undefined
   function reviewTrack(track: Track, opener: HTMLButtonElement) {
+    keepAlbum()
     preferences = false
     const same = reviewedTrack?.id === track.id
     reviewedTrack = same ? undefined : track
@@ -292,14 +307,14 @@
     <div class="editions" role="group" aria-label="Cover editions">
       {#if coverUrl || latest}
         {#if latest}
-          <button aria-label="Original cover" aria-pressed={current === 0} onclick={() => selectEdition(tile.id, 0)}>
+          <button aria-label="Original cover" aria-pressed={current === 0} onclick={() => chooseEdition(0)}>
             {#if tile.cover && !coverImage.failed}<img src={coverImage.url} alt="" />{/if}Original
           </button>
           <button
             class="step"
             aria-label="Previous cover"
             disabled={!current}
-            onclick={() => selectEdition(tile.id, current - 1)}
+            onclick={() => chooseEdition(current - 1)}
           >
             <Icon name="back" size={16} />
           </button>
@@ -308,7 +323,7 @@
             class="step next"
             aria-label="Next cover"
             disabled={current === latest}
-            onclick={() => selectEdition(tile.id, current + 1)}
+            onclick={() => chooseEdition(current + 1)}
           >
             <Icon name="back" size={16} />
           </button>
@@ -321,7 +336,7 @@
           class="regenerate"
           aria-label={playlist ? 'Regenerate playlist cover' : 'Regenerate album cover'}
           title="Regenerate cover"
-          onclick={() => regenerateCover(tile.id)}
+          onclick={regenerate}
         >
           <Icon name="reset" size={18} />Regenerate cover
         </button>
@@ -330,6 +345,7 @@
   {/if}
 {/snippet}
 <AlbumView
+  {takeFocus}
   inert={player.visOpen || !!player.view}
   className={preferences || reviewing || reviewedAsset ? '' : 'compact'}
   {palette}
@@ -542,6 +558,7 @@
         <Icon name="search" size={16} /><input
           bind:this={trackSearch}
           aria-label="Search tracks"
+          onfocus={keepAlbum}
           placeholder={tile.kind === 'playlist' ? 'Search playlist' : 'Search album'}
           bind:value={query}
         />

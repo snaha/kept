@@ -65,6 +65,8 @@ import { digWall, FULL_MIX } from './mixed-grid.svelte'
 import Queue from './Queue.svelte'
 import CollectionDetails from './CollectionDetails.svelte'
 import Settings from './Settings.svelte'
+import AssistantBar from './assistant-bar.svelte'
+import { openAssistant } from './assistant.svelte'
 import Bar from './Bar.svelte'
 import Grid from './Grid.svelte'
 import App from '../App.svelte'
@@ -145,6 +147,7 @@ beforeEach(() => {
   session.username = crypto.randomUUID()
   session.base = 'http://localhost:1234'
   library.tiles = []
+  library.details = undefined
   library.revision = 0
   player.queue = []
   player.index = -1
@@ -2133,6 +2136,286 @@ describe('review regressions', () => {
     await tick()
     expect(document.querySelector('#mobile-song')).toBeNull()
     expect(document.querySelector('.now-playing')).toBeTruthy()
+  })
+
+  it('follows playback only in details opened from the bar, ignoring late tracks and preserving transport focus', async () => {
+    await useViewport('desktop')
+    const second = { ...tile, id: 'local:album:b', rawId: 'b', title: 'Second album' }
+    const delayed = deferred<ReturnType<typeof ok>>()
+    session.api = api({
+      getAlbum: ({ id }: { id: string }) =>
+        id === tile.rawId ? delayed.promise : Promise.resolve(ok({ album: { song: [child('two', 'Second song')] } })),
+    })
+    const firstSong = { ...track, playbackOrigin: tile }
+    const secondSong = { ...track, id: 'local:track:two', rawId: 'two', playbackOrigin: second }
+    const button = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!
+    const details = () => document.querySelector('.album-view')
+    render(Grid, { tiles: [tile, second], onpick: () => {}, hidden: false })
+    render(Bar, { hidden: false })
+    play([firstSong, secondSong])
+    await tick()
+    const bar = button('.bar-toggle')
+    bar.click()
+    await tick()
+    expect(details()?.getAttribute('aria-label')).toBe('Album details')
+    const next = button('.bar [aria-label="Next track"]')
+    next.focus()
+    next.click()
+    await vi.waitFor(() => expect(details()?.textContent).toContain('Second song'))
+    delayed.resolve(ok({ album: { song: [child('one', 'Late song')] } }))
+    await new Promise(requestAnimationFrame)
+    expect(details()?.textContent).not.toContain('Late song')
+    expect(details()?.getAttribute('aria-label')).toBe('Second album details')
+    expect(document.activeElement).toBe(next)
+    expect(bar.getAttribute('aria-expanded')).toBe('true')
+    bar.click()
+    await tick()
+    play([firstSong])
+    await tick()
+    expect(details()).toBeNull()
+    button(`[data-collection-id="${tile.id}"]`).click()
+    await tick()
+    play([secondSong])
+    await tick()
+    expect(details()?.getAttribute('aria-label')).toBe('Album details')
+    expect(bar.getAttribute('aria-expanded')).toBe('false')
+    bar.click()
+    await tick()
+    expect(details()?.getAttribute('aria-label')).toBe('Second album details')
+    play([track])
+    await tick()
+    expect(details()?.getAttribute('aria-label')).toBe('Second album details')
+    play([firstSong])
+    await tick()
+    expect(details()?.getAttribute('aria-label')).toBe('Album details')
+    bar.click()
+    await tick()
+  })
+
+  it('keeps focus inside successive album replacements until the user closes details', async () => {
+    await useViewport('desktop')
+    render(Grid, { tiles: [tile], onpick: () => {}, hidden: false })
+    render(Bar, { hidden: false })
+    const first = { ...track, playbackOrigin: tile }
+    const second = { ...track, albumId: 'local:album:other', album: 'Other album' }
+    play([first])
+    await tick()
+    const bar = document.querySelector<HTMLButtonElement>('.bar-toggle')!
+    bar.focus()
+    bar.click()
+    await tick()
+    for (const song of [second, first]) {
+      play([song])
+      await new Promise(requestAnimationFrame)
+      expect(document.activeElement).toBe(document.querySelector('.album-view .back'))
+    }
+    document.querySelector<HTMLButtonElement>('.album-view .back')!.click()
+    await new Promise(requestAnimationFrame)
+    expect(document.activeElement).toBe(bar)
+  })
+
+  it('leaves outside focus alone during automatic playback changes', async () => {
+    await useViewport('desktop')
+    render(Grid, { tiles: [tile], onpick: () => {}, hidden: false })
+    render(Bar, { hidden: false })
+    const first = { ...track, playbackOrigin: tile }
+    const second = { ...track, albumId: 'local:album:other', album: 'Other album' }
+    play([first])
+    await tick()
+    const bar = document.querySelector<HTMLButtonElement>('.bar-toggle')!
+    bar.click()
+    await tick()
+    const outside = document.createElement('button')
+    document.body.append(outside)
+    try {
+      outside.focus()
+      play([second])
+      await new Promise(requestAnimationFrame)
+      expect(document.activeElement).toBe(outside)
+      bar.focus()
+      play([first])
+      await new Promise(requestAnimationFrame)
+      expect(document.activeElement).toBe(bar)
+      bar.blur()
+      play([second])
+      await new Promise(requestAnimationFrame)
+      expect(document.activeElement).toBe(document.body)
+      outside.focus()
+      play([first])
+      await new Promise(requestAnimationFrame)
+      const back = document.querySelector<HTMLButtonElement>('.album-view .back')!
+      back.focus()
+      back.click()
+      await new Promise(requestAnimationFrame)
+      expect(document.activeElement).toBe(bar)
+    } finally {
+      outside.remove()
+      library.details = undefined
+    }
+  })
+
+  it.each(['settings', 'assistant'])(
+    'restores focus when the %s dialog loses its opener to an album change',
+    async (kind) => {
+      await useViewport('desktop')
+      render(Grid, { tiles: [tile], onpick: () => {}, hidden: false })
+      render(Bar, { hidden: false })
+      play([{ ...track, playbackOrigin: tile }])
+      await tick()
+      document.querySelector<HTMLButtonElement>('.bar-toggle')!.click()
+      await tick()
+      const back = () => document.querySelector<HTMLButtonElement>('.album-view .back')!
+      back().focus()
+      if (kind === 'settings') player.view = 'settings'
+      else {
+        vi.stubGlobal('musicAssistant', { ask: vi.fn(), status: async () => ({ enabled: true, hasKey: true }) })
+        render(AssistantBar)
+        openAssistant(back())
+      }
+      await tick()
+      const dialog = document.querySelector<HTMLDialogElement>('dialog[open]')!
+      play([{ ...track, albumId: 'local:album:other', album: 'Other album' }])
+      await new Promise(requestAnimationFrame)
+      expect(document.querySelector('.album-view')?.getAttribute('aria-label')).toBe('Other album details')
+      expect(dialog.contains(document.activeElement)).toBe(true)
+      dialog.close()
+      await vi.waitFor(() => expect(document.activeElement).toBe(back()))
+      library.details = undefined
+    },
+  )
+
+  it.each(['settings', 'assistant'])('returns to an unfocused page after closing %s', async (kind) => {
+    await useViewport('desktop')
+    render(Grid, { tiles: [tile], onpick: () => {}, hidden: false })
+    render(Bar, { hidden: false })
+    if (kind === 'assistant') {
+      vi.stubGlobal('musicAssistant', { ask: vi.fn(), status: async () => ({ enabled: true, hasKey: true }) })
+      render(AssistantBar)
+    }
+    play([{ ...track, playbackOrigin: tile }])
+    await tick()
+    for (const withAlbum of [false, true]) {
+      if (withAlbum) document.querySelector<HTMLButtonElement>('.bar-toggle')!.click()
+      await new Promise(requestAnimationFrame)
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      expect(document.activeElement).toBe(document.body)
+      if (kind === 'settings') player.view = 'settings'
+      else openAssistant(document.activeElement)
+      await tick()
+      const dialog = document.querySelector<HTMLDialogElement>('dialog[open]')!
+      const closed = new Promise<void>((resolve) => dialog.addEventListener('close', () => resolve(), { once: true }))
+      dialog.close()
+      await closed
+      await new Promise(requestAnimationFrame)
+      expect(document.activeElement).toBe(document.body)
+    }
+    library.details = undefined
+  })
+
+  it('keeps cover editions in place while playback moves on', async () => {
+    await useViewport('desktop')
+    const album = { ...tile, cover: document.createElement('canvas').toDataURL() }
+    const key = 'music.remixes.v1:' + JSON.stringify([session.base, session.username])
+    try {
+      render(Grid, { tiles: [album], onpick: () => {}, hidden: false })
+      render(Bar, { hidden: false })
+      play([{ ...track, playbackOrigin: album }])
+      await tick()
+      document.querySelector<HTMLButtonElement>('.bar-toggle')!.click()
+      await tick()
+      document.querySelector<HTMLButtonElement>('.album-view .remix')!.click()
+      await tick()
+      play([{ ...track, albumId: 'local:album:other', album: 'Other album' }])
+      await tick()
+      expect(document.querySelector('.album-view')?.getAttribute('aria-label')).toBe('Album details')
+      expect(document.querySelector('[aria-label="Original cover"]')).toBeTruthy()
+    } finally {
+      library.details = undefined
+      localStorage.removeItem(key)
+    }
+  })
+
+  it('keeps the menu and pending album suggestions open through playback changes', async () => {
+    await useViewport('desktop')
+    const seed = { ...tile, rawId: 'album:seed', id: 'local:album:album:seed' }
+    const result = deferred<{ albumIds: string[]; analysed: boolean }>()
+    vi.stubGlobal('musicCatalog', { similarAlbums: () => result.promise })
+    render(Grid, { tiles: [seed], onpick: () => {}, hidden: false })
+    render(Bar, { hidden: false })
+    play([{ ...track, playbackOrigin: seed }])
+    await tick()
+    document.querySelector<HTMLButtonElement>('.bar-toggle')!.click()
+    await tick()
+    document.querySelector<HTMLButtonElement>('[aria-label="Album menu"]')!.click()
+    await tick()
+    play([{ ...track, playbackOrigin: tile }])
+    await tick()
+    const more = [...document.querySelectorAll<HTMLButtonElement>('#album-actions button')].find(
+      (button) => button.textContent?.trim() === 'More like this',
+    )
+    expect(more).toBeTruthy()
+    more!.click()
+    await tick()
+    play([{ ...track, albumId: 'local:album:other', album: 'Other album' }])
+    await tick()
+    expect(document.querySelector('.similar')?.getAttribute('aria-busy')).toBe('true')
+    result.resolve({ albumIds: [], analysed: true })
+    await vi.waitFor(() => expect(document.querySelector('.similar')?.textContent).toContain('No similar albums'))
+    library.details = undefined
+  })
+
+  it('leaves Dig tagging behind when the bar follows playback back to that album', async () => {
+    await useViewport('desktop')
+    const saved = { ...dig }
+    library.mode = 'albums'
+    library.source = 'all'
+    dig.open = true
+    try {
+      render(Grid, { tiles: [tile], onpick: () => {}, hidden: false })
+      render(Bar, { hidden: false })
+      play([{ ...track, albumId: 'local:album:other', album: 'Other album' }])
+      await tick()
+      document.querySelector<HTMLInputElement>('[aria-label="Tag an album"]')!.click()
+      await vi.waitFor(() => expect(document.querySelector('.library-select-item')).toBeTruthy())
+      document
+        .querySelector<HTMLElement>('.library-select-item')!
+        .dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }))
+      await tick()
+      expect(document.querySelector('.tag-panel')).toBeTruthy()
+      document.querySelector<HTMLButtonElement>('.bar-toggle')!.click()
+      await tick()
+      expect(document.querySelector('.album-view')?.getAttribute('aria-label')).toBe('Other album details')
+      play([{ ...track, playbackOrigin: tile }])
+      await tick()
+      expect(document.querySelector('.album-view')?.getAttribute('aria-label')).toBe('Album details')
+      expect(document.querySelector('.tag-panel')).toBeNull()
+    } finally {
+      library.details = undefined
+      Object.assign(dig, saved)
+    }
+  })
+
+  it('keeps a track search in place when playback leaves a bar-opened album', async () => {
+    await useViewport('desktop')
+    render(Grid, { tiles: [tile], onpick: () => {}, hidden: false })
+    render(Bar, { hidden: false })
+    play([{ ...track, playbackOrigin: tile }])
+    await tick()
+    document.querySelector<HTMLButtonElement>('.bar-toggle')!.click()
+    await tick()
+    const search = document.querySelector<HTMLInputElement>('[aria-label="Search tracks"]')!
+    search.focus()
+    play([{ ...track, albumId: 'local:album:other', album: 'Other album' }])
+    await tick()
+    expect(document.activeElement).toBe(search)
+    search.value = 'Song'
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+    play([{ ...track, albumId: 'local:album:next', album: 'Next album' }])
+    await tick()
+    expect(document.querySelector('.album-view')?.getAttribute('aria-label')).toBe('Album details')
+    expect(document.querySelector('[aria-label="Search tracks"]')).toBe(search)
+    expect(search.value).toBe('Song')
+    library.details = undefined
   })
 
   it('opens the playing collection from the bar body and the expanded player from the Menu key', async () => {

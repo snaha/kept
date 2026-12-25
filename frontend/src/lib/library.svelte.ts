@@ -70,7 +70,28 @@ class LibraryState {
   error = $state('')
   source = $state<Source | 'all'>('all')
   scan = $state({ scanning: false, count: 0, checked: false, error: '', pending: false, startError: '' })
-  details = $state.raw<Tile | undefined>(undefined)
+  private selection = $state.raw<{ tile: Tile; followPlayback: boolean; takeFocus: boolean }>()
+  get details() {
+    return this.selection?.tile
+  }
+  set details(tile: Tile | undefined) {
+    this.selection = tile && { tile, followPlayback: false, takeFocus: true }
+  }
+  get followingPlayback() {
+    return this.selection?.followPlayback ?? false
+  }
+  get focusDetailsOnOpen() {
+    return this.selection?.takeFocus ?? true
+  }
+  showPlayingDetails(tile: Tile, takeFocus = true) {
+    this.selection = { tile, followPlayback: true, takeFocus }
+  }
+  refreshProviderDetails(items: Tile[]) {
+    const current = this.selection
+    if (!current || current.tile.source === 'local') return
+    const tile = items.find((item) => item.id === current.tile.id)
+    this.selection = tile && { ...current, tile }
+  }
   // Keep album identity while browsing playlists, whose tracks use server IDs.
   albumIdentities = $state.raw<ReadonlyMap<string, AlbumIdentity>>(new Map())
 }
@@ -92,8 +113,7 @@ export const mountedCollections = () => mounted
 export function mountCollections(items: Tile[]) {
   mounted = items
   providerAlbums = indexAlbums(items)
-  const selected = library.details
-  if (selected && selected.source !== 'local') library.details = items.find((tile) => tile.id === selected.id)
+  library.refreshProviderDetails(items)
   publish(true)
   library.revision++
 }
