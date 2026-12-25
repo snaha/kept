@@ -578,10 +578,9 @@ try {
     } finally {
       run('mouse', 'up')
     }
-    assert(
-      `document.querySelector('.discovered') !== null && window.__auditCommands.length === ${commandsBeforeDiscovery}`,
-      'Discovery must reveal a cover without starting playback',
-    )
+    // A pick outside the mounted rows renders after the grid handles its scroll event.
+    run('wait', '.grid .discovered')
+    assert(`window.__auditCommands.length === ${commandsBeforeDiscovery}`, 'Discovery must leave playback alone')
     run('click', button('Albums'))
     const playingBeforeViews = run('eval', 'document.querySelector(".bar .meta").innerText').trim()
     run('click', button('Playlists'))
