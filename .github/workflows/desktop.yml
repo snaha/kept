@@ -189,10 +189,15 @@ jobs:
             desktop/release/*.deb
             desktop/release/*.tar.gz
             desktop/release/*-README.md
+  pi:
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true' && needs.prepare.outputs.channel == 'stable'
+    uses: ./.github/workflows/pi.yml
   release:
-    needs: [prepare, checks, mac, linux]
+    needs: [prepare, checks, mac, linux, pi]
     if: >-
       github.event_name != 'pull_request' && always() && !cancelled() && needs.checks.result == 'success' && needs.prepare.outputs.publish == 'true' &&
+      (needs.prepare.outputs.channel == 'preview' || needs.pi.result == 'success') &&
       (needs.mac.result == 'success' || needs.mac.result == 'skipped') &&
       (needs.linux.result == 'success' || needs.linux.result == 'skipped')
     runs-on: ubuntu-latest
