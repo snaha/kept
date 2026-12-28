@@ -48,6 +48,7 @@ function commandBody(command: ControlCommand) {
         name: command.name === 'queue' ? 'append' : 'replace',
         ids: command.tracks.map((item) => item.rawId),
         index: 'index' in command ? command.index : 0,
+        ...(command.name === 'tracks' && command.offset ? { offset: command.offset } : {}),
         ...(command.name === 'history' ? { order: command.order, permutation: command.permutation } : {}),
       }
     case 'order':

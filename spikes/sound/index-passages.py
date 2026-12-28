@@ -92,7 +92,8 @@ def run(files):
         **proc(text=prompts, return_tensors="pt", padding=True)
     ).numpy()
     np.save(STORE / "axes.npy", text[::2] - text[1::2])
-    model.to("mps")
+    device = "mps" if torch.backends.mps.is_available() else "cpu"
+    model.to(device)
     catalog = []
     for i, name in enumerate(files):
         try:
@@ -127,7 +128,7 @@ def run(files):
                     w[-1] = np.resize(tail, N)
                 features, db = frontend(w, mel)
                 y = (
-                    model.get_audio_features(input_features=features.to("mps"))
+                    model.get_audio_features(input_features=features.to(device))
                     .cpu()
                     .numpy()
                 )

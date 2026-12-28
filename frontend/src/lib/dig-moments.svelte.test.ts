@@ -331,3 +331,22 @@ it('opens a passage at its start and uses its end for backward-looking analysis'
   button('Analyze with MOSS').click()
   expect(api.analyze).toHaveBeenCalledWith(hit.id, matches.ranges.a[0][1])
 })
+
+it('offers only indexed sounds without a connected encoder', async () => {
+  const api = bridge()
+  const prompt = 'Soft harmonies'
+  render(DigMoments, { bridge: { ...api, savedPrompts: [prompt], analyze: undefined }, bySection: true })
+  expect(document.querySelector('[aria-label="Describe a sound"]')).toBeFalsy()
+  const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Saved sounds"]')!
+  trigger.focus()
+  trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await vi.waitFor(() => expect(document.querySelector('[role=option]')).toBeTruthy())
+  const option = document.querySelector<HTMLElement>('[role=option]')!
+  option.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }))
+  await vi.waitFor(() => expect(api.search).toHaveBeenCalledWith(prompt, undefined, undefined, undefined, undefined))
+  await vi.waitFor(() => expect(button('Timeline')).toBeTruthy())
+  button('Timeline').click()
+  await tick()
+  expect(document.body.textContent).toContain('More like this section')
+  expect(document.body.textContent).not.toContain('MOSS')
+})

@@ -390,3 +390,12 @@ artifact paths. Pending native/audio/performance checks stay explicitly pending.
 ### Automatic offline recovery
 
 [Desktop checks](../desktop/title-recovery.test.js) exercise automatic recovery after indexing, protected titles, uncertain spelling, undo suppression after rescan, independent artist and title batches, and persisted manual mode. [History tests](../frontend/src/lib/activity-ledger.svelte.test.ts) exercise grouped receipts and per-field undo. For the interactive check, open the synthetic fixture with `?catalog=bridge&activity&automatic`, choose View changes, undo one field and then the step. Verify the unrelated lookup remains available and that the preference under Library health responds immediately.
+
+## Native By sound
+
+- Pack creation runs spikes/sound/check-portable-model.py against the assembled Rust encoder. It compares two text inputs and synthetic audio at early, exact-window and overlapping-window positions with PyTorch. The pack is published only after those checks pass.
+- A catalog replacement can invalidate an in-flight search during a scan. Check that results from the old snapshot do not appear. Repeat the query once the scan settles. Automatic retry is still open.
+
+- Rust ranking tests in engine/src/sound.rs and the synthetic ranking check in spikes/sound/check-song-ranking.py cover sustained matches, sections and result grouping. The Pi smoke test exercises a protected search, saved scores, a timeline and playback from a selected offset with a silent test clock.
+- frontend/src/lib/dig-moments.svelte.test.ts covers the Dig controls. For a native integration check, prepare a synthetic pack using the [setup guide](../spikes/sound/library-study.md), sign in from listening and control clients, request an uncached phrase, select a matching section and confirm its timestamp. Reopen with just the index and check the saved phrase picker.
+- Compare ordered recording identities and timestamps against the original encoder separately from section threshold differences. Keep private comparisons outside Git. Real audio continuity under load, physical touch, Linux desktop inference and extended disconnected pairing still need device tests.

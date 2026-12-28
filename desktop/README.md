@@ -1,5 +1,7 @@
 # Kept desktop app
 
+For experimental native **By sound** search, see the [private index and encoder setup](../spikes/sound/library-study.md).
+
 Electron shell that starts the bundled Rust player and shows the frontend in a
 window with the OS's native frame (switchable to frameless under Settings → Appearance; the
 window is rebuilt, since a frame can't be added to an open one). Choose **Open my library** to use the suggested Music folder or **Change** to pick a different one. Use **Add another folder** for additional locations. **More options** lets you start empty or copy an available profile. It creates an admin account with a

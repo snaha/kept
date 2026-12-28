@@ -276,7 +276,9 @@ const HTTP_SERVER_ERROR = 500
 const HTTP_BAD_GATEWAY = 502
 function createRustFrontend(port) {
   return http.createServer((req, res) => {
-    if (!req.url?.startsWith('/') || !['GET', 'HEAD'].includes(req.method)) {
+    const sound =
+      req.method === 'POST' && req.url?.split('?')[0] === '/sound' && req.headers['content-type'] === 'application/json'
+    if (!req.url?.startsWith('/') || (!sound && !['GET', 'HEAD'].includes(req.method))) {
       res.writeHead(HTTP_BAD_REQUEST)
       res.end()
       return
@@ -287,7 +289,7 @@ function createRustFrontend(port) {
         port,
         path: req.url,
         method: req.method,
-        headers: req.headers.range ? { range: req.headers.range } : {},
+        headers: sound ? { 'content-type': 'application/json' } : req.headers.range ? { range: req.headers.range } : {},
       },
       (reply) => {
         res.writeHead(reply.statusCode, reply.headers)
@@ -301,7 +303,8 @@ function createRustFrontend(port) {
       res.writeHead(HTTP_BAD_GATEWAY)
       res.end()
     })
-    upstream.end()
+    if (sound) req.pipe(upstream)
+    else upstream.end()
   })
 }
 

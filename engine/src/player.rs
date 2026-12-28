@@ -633,7 +633,7 @@ impl Owner {
                 .as_u64()
                 .filter(|v| *v <= u64::from(MAX_VOLUME))
                 .ok_or("Invalid volume")? as u8;
-            let sink = self.load(&first.0, Duration::ZERO)?;
+            let sink = self.load(&first.0, Self::start_offset(cmd)?)?;
             self.queue.volume = volume;
             sink.set_volume(f32::from(volume) / f32::from(MAX_VOLUME));
             self.listen += 1;
@@ -646,6 +646,18 @@ impl Owner {
         self.revision += 1;
         self.queue_dirty = true;
         Ok(())
+    }
+
+    fn start_offset(cmd: &Value) -> Result<Duration, &'static str> {
+        const MAX_OFFSET_SECONDS: f64 = 604_800.0;
+        let Some(value) = cmd.get("offset") else {
+            return Ok(Duration::ZERO);
+        };
+        let seconds = value
+            .as_f64()
+            .filter(|s| (0.0..=MAX_OFFSET_SECONDS).contains(s))
+            .ok_or("Invalid start time")?;
+        Duration::try_from_secs_f64(seconds).map_err(|_| "Invalid start time")
     }
 
     fn command(&mut self, cmd: &Value) -> Outcome {
@@ -879,7 +891,7 @@ impl Owner {
                     }
                     let sink = self.load(
                         &entries.get(index).ok_or("Invalid selection")?.0,
-                        Duration::ZERO,
+                        Self::start_offset(cmd)?,
                     )?;
                     self.listen += 1;
                     self.queue.entries = entries;

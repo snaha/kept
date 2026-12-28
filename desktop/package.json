@@ -1,7 +1,7 @@
 {
   "name": "kept-desktop",
   "productName": "Kept",
-  "version": "0.9.2",
+  "version": "0.10.0",
   "private": true,
   "description": "Kept music player with native Rust playback",
   "type": "module",

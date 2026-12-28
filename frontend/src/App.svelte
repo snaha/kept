@@ -16,6 +16,7 @@
   import { catalog } from './lib/discovery.svelte'
   import { restoreFocusOnClose, wrapArtworkTab } from './lib/artwork-focus'
   import { toolbar } from './lib/ui-style.svelte'
+  import { nativeSound } from './lib/native-sound'
   import Grid from './lib/Grid.svelte'
   import Visualizer from './lib/Visualizer.svelte'
   import { bg } from './lib/background.svelte'
@@ -50,8 +51,17 @@
     return undefined
   })
   $effect(() => {
-    const bridge = window.musicMoments
     moments = undefined
+    if (session.api && session.sound) {
+      const owner = new AbortController()
+      void nativeSound(session.base, session.authQs, owner.signal)
+        .then((bridge) => {
+          if (!owner.signal.aborted) moments = bridge
+        })
+        .catch(() => {})
+      return () => owner.abort()
+    }
+    const bridge = window.musicMoments
     if (!bridge || !session.api || !momentScope) return
     let active = true
     void bridge

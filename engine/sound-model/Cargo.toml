@@ -1,0 +1,11 @@
+[package]
+name = "kept-sound-model"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+
+[dependencies]
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["load-dynamic"] }
+rustfft = "6.4"
+serde_json = "1"
+tokenizers = {version = "0.22", default-features = false, features = ["fancy-regex"]}

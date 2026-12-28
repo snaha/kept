@@ -1,5 +1,8 @@
 """Exercise an extracted Pi release with a silent fixture and no sound device."""
 
+import hashlib
+import sqlite3
+import struct
 import json
 import os
 from pathlib import Path
@@ -9,6 +12,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.error
 from urllib.request import Request, urlopen
 
 bundle = Path(sys.argv[1])
@@ -35,6 +39,29 @@ password = secrets.token_hex()
 env = dict(os.environ, ND_PORT=str(port), ND_DATAFOLDER=str(bundle.parent / "data"),
            ND_DEVAUTOCREATEADMINPASSWORD=password, KEPT_AUDIO="test-clock")
 
+
+# A portable index has no absolute paths or server-specific IDs.
+fixture = (music / "fixture.flac").resolve()
+stat = fixture.stat()
+index = bundle.parent / "sound.sqlite"
+db = sqlite3.connect(index)
+db.executescript("""
+    PRAGMA user_version=1;
+    CREATE TABLE binding(location TEXT, key TEXT, size INTEGER, modified INTEGER);
+    CREATE TABLE recording(key TEXT, timeline TEXT, windows BLOB);
+    CREATE TABLE quick(key TEXT, timeline TEXT, scores BLOB);
+    CREATE TABLE prompt(text TEXT, vector BLOB);
+""")
+location = hashlib.md5(os.fsencode(fixture), usedforsecurity=False).hexdigest()
+db.execute("INSERT INTO binding VALUES(?,?,?,?)", (location,"test",stat.st_size,stat.st_mtime_ns))
+vector = struct.pack("<512f",1.,*([0.]*511))
+timeline = dict(duration=30,traits=[[0,0,0],[100,0,0],[0,0,0]],points=[10],wave=[1]*30,apple=False,bpm=0)
+db.execute("INSERT INTO recording VALUES(?,?,?)",("test",json.dumps(timeline),bytes(len(vector))+vector+bytes(len(vector))))
+db.execute("INSERT INTO prompt VALUES(?,?)",("fixture",vector))
+db.execute("INSERT INTO quick VALUES(?,?,?)", ("test", json.dumps(timeline), struct.pack("<3f", 0., 1., 0.)))
+db.commit()
+db.close()
+env["KEPT_SOUND_INDEX"] = str(index)
 
 def request(path, command=None, key=password):
     body = json.dumps(command).encode() if command else None
@@ -71,8 +98,19 @@ for restart in (False, True):
             assert not state["playing"] and state["queue"][0]["entryId"] == entry
         else:
             song, = request("rest/search3")["searchResult3"]["song"]
-            request("player", {"name": "replace", "ids": [song["id"]]})
-            wait_for(lambda: request("player", {"name": "state"})["time"] > 0)
+            assert request("rest/ping")["keptSound"]
+            assert request("sound", {"kind":"status"})["prompts"] == ["fixture"]
+            match = request("sound", {"kind":"search","text":"fixture"})
+            assert match["ranges"][song["id"]] == [[10,20]]
+            assert match["sections"][0]["at"] == 10 and not match["songs"]
+            assert request("sound", {"kind":"timeline","id":song["id"]})["duration"] == 30
+            try:
+                request("sound", {"kind":"status"}, key="wrong")
+                raise AssertionError("Sound access should require valid credentials")
+            except urllib.error.HTTPError as error:
+                assert error.code == 401
+            request("player", {"name": "replace", "ids": [song["id"]], "offset":10})
+            wait_for(lambda: request("player", {"name": "state"})["time"] >= 10)
             entry = request("player", {"name": "state"})["queue"][0]["entryId"]
     finally:
         process.terminate()

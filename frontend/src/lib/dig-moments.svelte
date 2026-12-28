@@ -19,6 +19,8 @@
     type Moment,
     type MomentBridge,
   } from './moments'
+  import { Select } from 'bits-ui'
+  import Chevron from './ui/disclosure-chevron.svelte'
   import Timeline from './musical-timeline.svelte'
   import Icon from './ui/icon.svelte'
 
@@ -236,6 +238,7 @@
     analyzing = false
   })
   async function analyze(value: Moment) {
+    if (!bridge.analyze) return
     const token = ++analysis
     const snapshot = { ...value }
     analyzing = true
@@ -257,38 +260,69 @@
 
 {#snippet controls()}
   <div class="controls">
-    <form
-      onsubmit={(e) => {
-        e.preventDefault()
-        void search()
-      }}
-    >
-      <Icon name="search" size={17} />
-      <input
-        type="search"
-        aria-label="Describe a sound"
-        placeholder="Describe a sound"
-        maxlength={TEXT_LIMIT}
-        autocomplete="off"
-        spellcheck="false"
-        bind:value={query}
-      />
-      <button aria-label="Search" title="Search" class="primary" disabled={!query.trim() && !reference && !adjusted}>
-        <svg
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
+    {#if bridge.savedPrompts}
+      <div class="saved">
+        <Select.Root
+          type="single"
+          items={bridge.savedPrompts.map((value) => ({ value, label: value }))}
+          value={query}
+          allowDeselect={false}
+          onValueChange={(value) => {
+            query = value
+            void search()
+          }}
         >
-          <path d="M4 12h16m-7-7 7 7-7 7" />
-        </svg>
-      </button>
-    </form>
+          <Select.Trigger class="sound-trigger" aria-label="Saved sounds">
+            <span>{query || 'Choose a saved sound'}</span><Chevron />
+          </Select.Trigger>
+          <Select.Portal>
+            <Select.Content class="library-select-menu mood-menu" align="start" sideOffset={6} collisionPadding={10}>
+              <Select.Viewport>
+                {#each bridge.savedPrompts as prompt (prompt)}
+                  <Select.Item value={prompt} label={prompt} class="library-select-item">
+                    <span>{prompt}</span>{#if query === prompt}<span aria-hidden="true">✓</span>{/if}
+                  </Select.Item>
+                {/each}
+              </Select.Viewport>
+            </Select.Content>
+          </Select.Portal>
+        </Select.Root>
+      </div>
+    {:else}
+      <form
+        onsubmit={(e) => {
+          e.preventDefault()
+          void search()
+        }}
+      >
+        <Icon name="search" size={17} />
+        <input
+          type="search"
+          aria-label="Describe a sound"
+          placeholder="Describe a sound"
+          maxlength={TEXT_LIMIT}
+          autocomplete="off"
+          spellcheck="false"
+          bind:value={query}
+        />
+        <button aria-label="Search" title="Search" class="primary" disabled={!query.trim() && !reference && !adjusted}>
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 12h16m-7-7 7 7-7 7" />
+          </svg>
+        </button>
+      </form>
+    {/if}
+    {#if bridge.assisted}<small class="assisted">New searches and moments use your paired computer.</small>{/if}
     <div class="suggestions">
       {#if reference}
         <button
@@ -299,9 +333,11 @@
             void search()
           }}
         >
-          <span>{reference.title}</span><small>{rangeOf(reference.end)}</small><Icon name="close" size={15} />
+          <span>{reference.title}</span><small>
+            {bridge.savedPrompts ? 'Indexed section' : rangeOf(reference.end)}
+          </small><Icon name="close" size={15} />
         </button>
-      {:else if !submitted}
+      {:else if !submitted && !bridge.savedPrompts}
         {#each PROMPTS as prompt, i}
           <button
             onclick={() => {
@@ -428,17 +464,24 @@
                 if (focus) more(focus)
               }}
             >
-              More like this moment
+              {bridge.savedPrompts ? 'More like this section' : 'More like this moment'}
             </button>
-            <button
-              disabled={!focus?.end || analyzing}
-              onclick={() => {
-                if (focus) void analyze(focus)
-              }}
-            >
-              {analyzing ? 'Listening locally…' : 'Analyze with MOSS'}
-            </button>
-            <small>{focus?.end ? rangeOf(focus.end) : 'Choose a point on the timeline'}</small>
+            {#if bridge.analyze}<button
+                disabled={!focus?.end || analyzing}
+                onclick={() => {
+                  if (focus) void analyze(focus)
+                }}
+              >
+                {analyzing ? 'Listening locally…' : 'Analyze with MOSS'}
+              </button>
+            {/if}
+            <small>
+              {bridge.savedPrompts
+                ? 'Uses the indexed section'
+                : focus?.end
+                  ? rangeOf(focus.end)
+                  : 'Choose a point on the timeline'}
+            </small>
           </div>
         </section>
       {/if}
@@ -460,12 +503,19 @@
       <div role="status" class="status">
         {#if searching}Searching your library…{:else if failure}{failure}{:else if submitted}{hits.length
             ? 'Best passages · ' + submitted
-            : 'No other matching recordings'}{:else}Search by sound or pause a song to use its last {LOOKBACK} seconds.{/if}
+            : 'No other matching recordings'}{:else if bridge.savedPrompts}Choose a saved sound or a section of the
+          current song.{:else}Search by sound or pause a song to use its last {LOOKBACK} seconds.{/if}
       </div>
       {#each hits as hit (hit.id)}
         <div class="hit">
           <button class="art" aria-label={'Play ' + hit.title + ' at ' + clock(hit.at)} onclick={() => listen(hit)}>
-            <img alt="" loading="lazy" src={coverUrl(hit.id, ART_SIZE)} />
+            <img
+              alt=""
+              loading="lazy"
+              src={coverUrl(hit.id, ART_SIZE)}
+              onerror={(event) => event.currentTarget.toggleAttribute('hidden', true)}
+              onload={(event) => event.currentTarget.toggleAttribute('hidden', false)}
+            />
             <Icon name="play" size={18} />
           </button>
           <button class="name" onclick={() => inspectHit(hit)}>
@@ -481,6 +531,31 @@
 {/if}
 
 <style>
+  .saved :global(.sound-trigger) {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    padding: 0 12px;
+    min-height: 42px;
+    gap: 8px;
+    cursor: pointer;
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius);
+    background: var(--ui-muted);
+    color: var(--ui-text);
+    font: inherit;
+  }
+  .saved :global(.sound-trigger span) {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .assisted {
+    display: block;
+    margin-top: 8px;
+    color: var(--ui-text-muted);
+  }
+
   .sound-dig {
     position: fixed;
     inset: var(--filter-height, 0px) var(--sidebar, 0px) calc(var(--botbar, 60px) + var(--sheet-height, 0px))

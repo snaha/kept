@@ -63,14 +63,18 @@ export type Timeline = {
 }
 export type Instruments = Record<string, boolean>
 export type MomentBridge = {
+  savedPrompts?: string[]
+  assisted?: boolean
   status(): Promise<boolean>
   timeline(id: string): Promise<Timeline>
   search(text: string, id?: string, end?: number, weights?: number[], albumIds?: string[]): Promise<SoundMatches>
-  analyze(id: string, end: number): Promise<Instruments>
+  analyze?(id: string, end: number): Promise<Instruments>
 }
 export function localSong(track?: Track) {
   if (track?.source !== 'local') return
   const ref = resolveTrackPlayback(track)
+  if (ref?.kind === 'native-asset') return ref.assetId
+  if (track.catalogRef?.kind === 'asset' && !ref && track.available) return track.catalogRef.id
   if (ref?.kind === 'navidrome-stream') return ref.songId
 }
 export function moment(track: Track | undefined, time: number): Moment | undefined {
