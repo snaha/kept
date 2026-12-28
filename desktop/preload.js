@@ -167,6 +167,17 @@ function exposeCatalog() {
     ask: (request) => assistantCall('ask', request),
     cancel: (id) => assistantCall('cancel', id),
   })
+  const momentCall = async (request) => {
+    const reply = await ipcRenderer.invoke('moments:request', request)
+    if (reply.error) throw new Error('Local sound analysis unavailable.')
+    return reply.value
+  }
+  contextBridge.exposeInMainWorld('musicMoments', {
+    status: () => momentCall({ kind: 'status' }),
+    timeline: (id) => momentCall({ kind: 'timeline', id }),
+    search: (text, id, end, weights, albumIds) => momentCall({ kind: 'search', text, id, end, weights, albumIds }),
+    analyze: (id, end) => momentCall({ kind: 'analyze', id, end }),
+  })
 
   // "Tidy up library", the run and what it found (desktop/tidy-up.js).
   const tidyCall = async (operation, request) => {

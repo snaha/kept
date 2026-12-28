@@ -3,7 +3,7 @@ import type { Track, Source } from './music.ts'
 export type PlaybackAdapter = {
   available(track: Track): void
   prepare(track: Track): Promise<void>
-  start(track: Track): Promise<void>
+  start(track: Track, offset?: number): Promise<void>
   pause(): Promise<void>
   canReplace?(): boolean
   stop?(): void
@@ -48,7 +48,7 @@ export class PlaybackController {
     adapter.available(track)
   }
 
-  play(track: Track) {
+  play(track: Track, offset = 0) {
     return this.schedule(async (current) => {
       const next = this.adapters[track.source]
       if (!next) throw new Error('This music source is not supported by this build.')
@@ -71,7 +71,7 @@ export class PlaybackController {
       this.active = track.source
       this.current = track
       try {
-        await next.start(track)
+        await next.start(track, offset)
       } catch (error) {
         await next.pause().catch(() => {})
         throw error

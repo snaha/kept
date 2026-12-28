@@ -41,6 +41,57 @@ export const bootstrap = (controlAudit = false) => {
   }
   w.__auditImport = () =>
     changed({ importSummary: { id: 'fixture', songs: 480, albums: 240, skipped: 0, unavailable: 0, offline: 0 } })
+
+  if (new URLSearchParams(location.search).has('moments')) {
+    w.musicMoments = {
+      status: async () => true,
+      timeline: async () => ({
+        duration: 180,
+        points: [32, 74, 122],
+        apple: false,
+        bpm: 115,
+        wave: Array.from({ length: 180 }, (_, i) => 20 + Math.abs(Math.sin(i) * 75)),
+        traits: Array.from({ length: 18 }, (_, i) => [i % 3 ? 80 : 0, i * 5, 100 - i * 5]),
+      }),
+      search: async (text, id, end, weights) => {
+        w.lastMoment = { text, id, end, weights }
+        const sections = [1, 2, 3, 4, 5]
+          .filter((n) => 'song-' + n + '-1' !== id)
+          .map((n) => ({
+            id: 'song-' + n + '-1',
+            title: 'Catalog song ' + n + ' take 1',
+            artist: 'Artist',
+            album: 'Album ' + n,
+            albumId: 'album-' + n,
+            at: n * 20,
+            duration: 180,
+          }))
+        const songs = sections.map((hit) => ({ ...hit, at: 0 }))
+        if (songs.length > 1) songs.push(...songs.splice(0, 1))
+        const byCoverage = (a, b) => b.id.localeCompare(a.id)
+        return {
+          sections,
+          peakSongs: sections.map((hit) => ({ ...hit, at: 0 })),
+          consistentSongs: songs.toSorted(byCoverage),
+          consistentSections: sections.toSorted(byCoverage),
+          sustainedSections: songs.map((song) => sections.find((item) => item.id === song.id)),
+          ranges: Object.fromEntries(
+            sections.map((hit, index) => [
+              hit.id,
+              [
+                [10, 40],
+                [60, 110 + index * 10],
+                [150, 180],
+              ],
+            ]),
+          ),
+          albumMatches: {},
+          songs,
+        }
+      },
+      analyze: async () => ({ vocals: true, drums: false, guitar: true }),
+    }
+  }
   w.desktop = {
     acknowledgeImport: async (id) => {
       if (desktopStatus.importSummary?.id === id) changed({ importSummary: undefined })

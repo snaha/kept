@@ -562,7 +562,7 @@ try {
     )
     run('press', 'Home')
     run('wait', '--fn', `!document.querySelector('.record') && !!document.querySelector('.grid [data-collection-id]')`)
-    run('click', '.presets button')
+    run('click', '.presets .reset-preset')
     run('wait', '.mixed .record-play')
     if (mobile) run('click', '.tabs button:first-child')
     run('hover', '.random-pick')
@@ -1266,13 +1266,10 @@ try {
       run('wait', '--fn', `getComputedStyle(document.querySelector('.browse')).opacity === '1'`)
     }
     run('click', button('Dig into your music'))
-    evaluate(`(() => {
-      const preset = document.querySelector('.presets select')
-      preset.value = 'Rainy afternoon'
-      preset.dispatchEvent(new Event('change', { bubbles: true }))
-    })()`)
+    run('click', '.mood-trigger')
+    run('click', '.mood-menu [role="option"]:nth-child(2)')
     assert(
-      "document.querySelector('.presets select').value === 'Rainy afternoon' && document.querySelector('.mood-map').classList.contains('active')",
+      "document.querySelector('.mood-trigger span').textContent.trim() === 'Rainy afternoon' && document.querySelector('.mood-map').classList.contains('active')",
       'A preset activates the mood map',
     )
     if (mobile) {
@@ -1286,7 +1283,7 @@ try {
       run('click', '.handle')
       run('click', '.tabs button:last-child')
     }
-    const mood = evaluate("document.querySelector('.presets select').value")
+    const mood = evaluate("document.querySelector('.mood-trigger span').textContent.trim()")
     run('click', 'input[aria-label="Tag an album"]')
     run('press', 'ArrowDown')
     run('press', 'Enter')
@@ -1298,9 +1295,12 @@ try {
       '--fn',
       `document.activeElement.ariaLabel === 'Tag an album' && document.querySelector('.guide').textContent.includes('1 tagged')`,
     )
-    assert(`document.querySelector('.presets select').value === ${mood}`, 'Tagging must restore the selected mood')
+    assert(
+      `document.querySelector('.mood-trigger span').textContent.trim() === ${mood}`,
+      'Tagging must restore the selected mood',
+    )
     capture(size, 'dig-after-tagging')
-    run('click', '.presets button')
+    run('click', '.presets .reset-preset')
     run('click', button('Albums'))
     run('click', button('Settings'))
     run('click', '#settings-tab-library')

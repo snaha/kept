@@ -10,6 +10,14 @@ and [dated validation](core-validation.md) for earlier results.
 
 The desktop gate builds the Rust desktop binary and runs the synthetic engine tests. The SSH sender, ARM simulations and hardware playback checks remain separate. Run the [engine checks](../engine/README.md#build-and-verify) and [sender tests](../engine/pi-one.md) separately from desktop CI.
 
+### Dig by sound
+
+The [Dig component tests](../frontend/src/lib/dig-moments.svelte.test.ts) verify the default album and song grid, desktop Display dismissal and switching to timestamped matches and back without another search. Run `python3 spikes/sound/check-song-ranking.py` with NumPy to check sustained sound against a single peak, equal splits, partial tails, short recordings, adjacent highlights and album totals before truncation. Component tests cover exact match jumps and duration, the three-song exception, aliases, majority grouping and the retained top song, ring coverage, miniature timelines, album badges and sorting both views without repeating the search. The synthetic ranking tests verify that each sort runs before truncation. These tests use synthetic scores.
+
+The [integration tests](../frontend/src/lib/reliability.svelte.test.ts) exercise match coverage for album tracks outside the ranked list, filtered jumps into the full album queue, missing analysis, and choosing a mood from the sidebar list. The four-size journey selects a mood and checks that tagging preserves it.
+
+The moment component tests cover the exclusive **By sound** and **By mood & energy** sections, query retention, ranking by sound preferences alone, clearing preferences, short references, exclusion of nonlocal songs, a paused reference that stays fixed while the user refines a query, explicit MOSS requests and stale search replies. Desktop tests check the request boundary and unavailable worker. The synthetic browser fixture accepts `?moments` for interactive checks. Play a result, pause it and choose **More like this moment**. Verify the range ends at the pause and starts at most 15 seconds earlier. The queue must stay paused during refinement. Model quality, physical touch and audio underruns still need separate listening tests.
+
 Test names/behaviors are searchable anchors, avoiding drifting line numbers.
 Component cases below live in
 [`reliability.svelte.test.ts`](../frontend/src/lib/reliability.svelte.test.ts).
