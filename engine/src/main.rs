@@ -3,6 +3,9 @@ mod catalog;
 #[cfg(any(target_os = "macos", feature = "desktop"))]
 mod desktop;
 mod player;
+mod sound;
+#[path = "sound-worker.rs"]
+mod sound_worker;
 mod store;
 use axum::{
     Json, Router,
@@ -52,6 +55,7 @@ struct Engine {
     password: String,
     snapshot: Mutex<Snapshot>,
     artwork: tokio::sync::Semaphore,
+    sound: Option<Arc<sound::Sound>>,
 }
 impl Engine {
     fn scan(self: &Arc<Self>) {
@@ -144,7 +148,7 @@ async fn rest(
     #[cfg(any(target_os = "macos", feature = "desktop"))]
     if method == "ping" && engine.mixed {
         return reply(
-            json!({"keptNative":false,"keptMixed":role == Access::Host,"keptShared":true}),
+            json!({"keptSound":engine.sound.is_some(),"keptNative":false,"keptMixed":role == Access::Host,"keptShared":true}),
         );
     }
     if method == "startScan" {
@@ -174,7 +178,7 @@ async fn rest(
     let id = param(&q, "id");
     match method {
         "ping" => reply(
-            json!({"keptNative":engine.player.is_some() && role != Access::Listen, "keptShared":engine.shared}),
+            json!({"keptSound":engine.sound.is_some(),"keptNative":engine.player.is_some() && role != Access::Listen, "keptShared":engine.shared}),
         ),
         "getUser" => reply(
             json!({"user":{"username":param(&q,"u"),"adminRole":engine.shared && role == Access::Host,"streamRole":true}}),
@@ -347,6 +351,34 @@ async fn rest(
     }
 }
 
+async fn by_sound(
+    State(engine): State<Arc<Engine>>,
+    sharing: Option<axum::Extension<Sharing>>,
+    Query(q): Query<Params>,
+    Json(query): Json<sound::Request>,
+) -> Response {
+    if access(&q, &engine.password, sharing.as_ref().map(|s| &s.0)).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Some(service) = engine.sound.clone() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    const ATTEMPTS: usize = 3;
+    for _ in 0..ATTEMPTS {
+        let catalog = engine.snapshot.lock().unwrap().catalog.clone();
+        let value = service.clone().run(catalog.clone(), query.clone()).await;
+        let latest = engine.snapshot.lock().unwrap().catalog.clone();
+        if Arc::ptr_eq(&catalog, &latest) || (value.is_ok() && sound::compatible(&catalog, &latest))
+        {
+            return match value {
+                Ok(data) => Json(data).into_response(),
+                Err(_) => StatusCode::UNPROCESSABLE_ENTITY.into_response(),
+            };
+        }
+    }
+    StatusCode::CONFLICT.into_response()
+}
+
 async fn transport(
     State(engine): State<Arc<Engine>>,
     sharing: Option<axum::Extension<Sharing>>,
@@ -460,6 +492,7 @@ async fn main() -> store::Result<()> {
         mixed,
         player,
         library,
+        sound: sound::Sound::open(&database),
         database,
         roots,
         shared,
@@ -475,10 +508,12 @@ async fn main() -> store::Result<()> {
         .unwrap_or_else(|_| DEFAULT_PORT.into())
         .parse::<u16>()?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+    sound_worker::watch(&engine);
     artwork::warm(&engine);
     engine.scan();
     let mut app = Router::new()
         .route("/rest/{method}", get(rest))
+        .route("/sound", axum::routing::post(by_sound))
         .route(
             "/player",
             axum::routing::post(transport).layer(

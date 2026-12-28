@@ -1,5 +1,7 @@
 # Kept desktop app
 
+The Apple Silicon Mac and Linux desktop packages include **By sound**. See [how local indexing and Pi pairing work](../spikes/sound/library-study.md).
+
 Electron shell that starts the bundled Rust player and shows the frontend in a
 window with the OS's native frame (switchable to frameless under Settings → Appearance; the
 window is rebuilt, since a frame can't be added to an open one). Choose **Open my library** to use the suggested Music folder or **Change** to pick a different one. Use **Add another folder** for additional locations. **More options** lets you start empty or copy an available profile. It creates an admin account with a
@@ -14,6 +16,7 @@ ordinary Wi-Fi traffic is unencrypted. See [phone sharing](../frontend/README.md
     pnpm navidrome          # optional for compatibility development
     pnpm ffmpeg             # builds the audio-only LGPL ffmpeg into bin/ (a C compiler and make; about a minute)
     pnpm models             # puts the OpenL3 sound model into models/ (KEPT_OPENL3_DIR, or python3 to export it)
+    pnpm build:sound        # after ffmpeg, build the local CLAP bundle with Rust 1.92+ and Python 3.13
     pnpm build:engine       # Rust 1.88+ for this computer. Linux needs pkg-config and libasound2-dev
     pnpm build:frontend     # builds ../frontend into dist/
     pnpm dev                # runs the app from source
@@ -316,13 +319,13 @@ Each profile has a process lock and separate ports. Separate profiles can run to
 
 The desktop renderer uses the stable `app://music/` origin. On the first upgrade, its old localhost-origin preferences, tags, browser history and custom background are migrated inside the same Chromium profile before loading the library UI. A startup screen appears immediately; a failed or timed-out import shows a recoverable notice and retries on the next launch. The HTTP frontend serves phone connections on the home network and remains available for local storage migration.
 
-The **portable** archive contains the app, an empty `Data/` folder, a launcher and instructions. Extract everything to a writable directory and use **Open Kept.command** on macOS or **Open Kept.sh** on Linux. Opening the app directly uses the normal preview location instead of the adjacent Data folder. The Linux launcher uses AppImage extraction mode so FUSE is not required.
+The **portable** archive contains the app, an empty `Data/` folder, a launcher and instructions. Extract everything to a writable directory and use **Open Kept.command** on macOS or **Open Kept.sh** on Linux. Opening the app directly uses the normal preview location instead of the adjacent Data folder. The Linux launcher runs the unpacked app directly, so FUSE is not required.
 
 Keep `Data/` when replacing the app for an update. Duplicate the complete folder to compare versions with independent state. Audio remains in its original folder; music-folder paths and system permissions may need updating on another computer.
 
 When upgrading a portable Music folder, replace the app and launcher together with Kept and Open Kept from the new archive, retain `Data/`, and remove the old launcher.
 
-On Linux, replace `Kept.AppImage` with the same-named file from the new portable download. When updating an older portable folder with a versioned AppImage filename, replace `Open Kept.sh` too and retain `Data/`.
+On Linux, replace the `App` folder and `Open Kept.sh` together, keeping `Data/`. Older portable releases used an AppImage instead of the App folder.
 
 Supported launch options:
 

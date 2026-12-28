@@ -530,7 +530,7 @@ test('the declared ffmpeg build is LGPL, audio only and pinned', () => {
       .split(',')
   for (const decoder of ['mp3', 'flac', 'aac', 'alac', 'vorbis', 'opus', 'pcm_s16le', 'pcm_s16be'])
     assert.ok(enabled('decoder').includes(decoder), decoder)
-  assert.deepEqual(enabled('demuxer'), ['mp3', 'flac', 'mov', 'ogg', 'wav', 'aiff'])
+  assert.deepEqual(enabled('demuxer'), ['mp3', 'flac', 'mov', 'ogg', 'wav', 'aiff', 'aac'])
   assert.deepEqual([enabled('encoder'), enabled('muxer')], [['pcm_f32le'], ['pcm_f32le']])
   assert.match(FFMPEG_SOURCE_SHA256, /^[0-9a-f]{64}$/)
   const notice = (id) => THIRD_PARTY_NOTICES.find((entry) => entry.id === id)

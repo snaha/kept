@@ -34,7 +34,10 @@ const TEST_RATE: u32 = 48000;
 const TEST_CHANNELS: u16 = 2;
 type Outcome = Result<(), &'static str>;
 type Message = (Value, oneshot::Sender<Value>);
-pub struct Player(mpsc::SyncSender<Message>);
+pub struct Player(
+    mpsc::SyncSender<Message>,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+);
 
 #[derive(Default, Serialize, Deserialize)]
 struct Queue {
@@ -283,6 +286,8 @@ impl Player {
                 })
                 .ok()
         });
+        let active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = active.clone();
         thread::Builder::new()
             .name("kept-audio".into())
             .spawn(move || {
@@ -376,15 +381,19 @@ impl Player {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
                     }
+                    let playing = owner.sink.as_ref().is_some_and(|s| !s.is_paused());
+                    flag.store(playing,std::sync::atomic::Ordering::Release);
                     #[cfg(unix)]
                     if let Some(status) = &status {
-                        let playing = owner.sink.as_ref().is_some_and(|s| !s.is_paused());
                         status.store(playing, std::sync::atomic::Ordering::Release);
                     }
                     owner.prepare_next();
                 }
             })?;
-        Ok(Self(tx))
+        Ok(Self(tx, active))
+    }
+    pub fn playing(&self) -> bool {
+        self.1.load(std::sync::atomic::Ordering::Acquire)
     }
     pub async fn request(&self, cmd: Value) -> Option<Value> {
         let (tx, rx) = oneshot::channel();
@@ -633,7 +642,7 @@ impl Owner {
                 .as_u64()
                 .filter(|v| *v <= u64::from(MAX_VOLUME))
                 .ok_or("Invalid volume")? as u8;
-            let sink = self.load(&first.0, Duration::ZERO)?;
+            let sink = self.load(&first.0, Self::start_offset(cmd)?)?;
             self.queue.volume = volume;
             sink.set_volume(f32::from(volume) / f32::from(MAX_VOLUME));
             self.listen += 1;
@@ -646,6 +655,18 @@ impl Owner {
         self.revision += 1;
         self.queue_dirty = true;
         Ok(())
+    }
+
+    fn start_offset(cmd: &Value) -> Result<Duration, &'static str> {
+        const MAX_OFFSET_SECONDS: f64 = 604_800.0;
+        let Some(value) = cmd.get("offset") else {
+            return Ok(Duration::ZERO);
+        };
+        let seconds = value
+            .as_f64()
+            .filter(|s| (0.0..=MAX_OFFSET_SECONDS).contains(s))
+            .ok_or("Invalid start time")?;
+        Duration::try_from_secs_f64(seconds).map_err(|_| "Invalid start time")
     }
 
     fn command(&mut self, cmd: &Value) -> Outcome {
@@ -879,7 +900,7 @@ impl Owner {
                     }
                     let sink = self.load(
                         &entries.get(index).ok_or("Invalid selection")?.0,
-                        Duration::ZERO,
+                        Self::start_offset(cmd)?,
                     )?;
                     self.listen += 1;
                     self.queue.entries = entries;

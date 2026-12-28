@@ -1,7 +1,7 @@
 {
   "name": "kept-desktop",
   "productName": "Kept",
-  "version": "0.9.2",
+  "version": "0.10.0",
   "private": true,
   "description": "Kept music player with native Rust playback",
   "type": "module",
@@ -17,6 +17,7 @@
     "prepare:build": "pnpm build:titles && node scripts/prepare-build.mjs",
     "dist": "pnpm validate && pnpm dist:package",
     "dist:mac": "pnpm validate && pnpm dist:mac:package",
+    "build:sound": "cargo build --manifest-path ../engine/sound-model/Cargo.toml --release --locked && sh scripts/build-sound.sh",
     "build:engine": "node scripts/build-engine.mjs",
     "pack:mac:dir": "pnpm build:engine && pnpm prepare:build && pnpm build:preload && node scripts/package-mac.mjs --dir",
     "pack:mac": "node scripts/package-mac.mjs",
@@ -25,8 +26,9 @@
     "validate": "node ../frontend/tests/validate.mjs",
     "test:pi": "sh tests/pi/validate.sh",
     "test:integration": "node --test tests/sharing-integration.test.mjs",
-    "dist:package": "pnpm build:engine && pnpm prepare:build && pnpm ffmpeg && pnpm fpcalc && pnpm models --strict && pnpm build:preload && pnpm build:frontend && electron-builder --config builder-config.json --linux --publish never && pnpm pack:portable",
-    "dist:mac:package": "node scripts/check-mac-distribution.mjs && pnpm ffmpeg && pnpm fpcalc && pnpm models --strict && pnpm build:frontend && pnpm pack:mac:dir && pnpm pack:mac && pnpm pack:portable",
+    "dist:package": "sh scripts/build-linux-native.sh && pnpm dist:linux:prepared",
+    "dist:linux:prepared": "pnpm prepare:build && pnpm fpcalc && pnpm models --strict && sh scripts/build-sound.sh && pnpm build:preload && pnpm build:frontend && electron-builder --config builder-config.json --linux --publish never && pnpm pack:portable",
+    "dist:mac:package": "node scripts/check-mac-distribution.mjs && pnpm ffmpeg && pnpm fpcalc && pnpm models --strict && pnpm build:sound && pnpm build:frontend && pnpm pack:mac:dir && pnpm pack:mac && pnpm pack:portable",
     "dev:app:quick": "pnpm build:titles && pnpm build:engine && pnpm ffmpeg && pnpm fpcalc && pnpm models && pnpm build:preload && pnpm build:frontend && node scripts/repo-app.mjs",
     "ffmpeg": "node scripts/build-ffmpeg.mjs",
     "fpcalc": "node scripts/fetch-fpcalc.mjs",
@@ -129,6 +131,10 @@
       "node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm"
     ],
     "extraResources": [
+      {
+        "from": "bin/sound",
+        "to": "sound"
+      },
       {
         "from": "bin/kept-engine",
         "to": "kept-engine"

@@ -1,6 +1,6 @@
 import { afterEach, it, expect, vi } from 'vitest'
 import { render, cleanup } from 'vitest-browser-svelte'
-import { tick } from 'svelte'
+import { mount, tick, unmount } from 'svelte'
 import Timeline from './musical-timeline.svelte'
 import { soundGrid, moment, rangeOf, type Hit, type SoundMatches, type MomentBridge } from './moments'
 import Grid from './Grid.svelte'
@@ -82,6 +82,26 @@ it('keeps the paused reference fixed through text refinement and leaves the queu
   expect(api.analyze).toHaveBeenCalledWith('b', 2)
   expect(player.song?.queueEntryId).toBe('occurrence')
   expect(player.playing).toBe(false)
+})
+it('keeps the native occurrence, asset and cover distinct in sound results', async () => {
+  const song = { ...hit, occurrence: 'item-ref', coverArt: 'cover-ref' }
+  const api = { ...bridge(), native: true, search: async () => ({ ...matches, songs: [song] }) }
+  vi.stubGlobal('desktop', { rustEngine: true })
+  const panel = mount(DigMoments, { target: document.body, props: { bridge: api } })
+  try {
+    await tick()
+    button('Quiet piano with strings').click()
+    await vi.waitFor(() =>
+      expect(panel.songs()[0]).toMatchObject({
+        id: 'local:track:item-ref',
+        catalogRef: { kind: 'asset', id: 'a' },
+        coverId: 'cover-ref',
+      }),
+    )
+  } finally {
+    await unmount(panel)
+    vi.unstubAllGlobals()
+  }
 })
 it('does not replace a newer search with a late reply', async () => {
   const api = bridge()
@@ -330,4 +350,67 @@ it('opens a passage at its start and uses its end for backward-looking analysis'
   expect(slider.valueAsNumber).toBe(hit.at)
   button('Analyze with MOSS').click()
   expect(api.analyze).toHaveBeenCalledWith(hit.id, matches.ranges.a[0][1])
+})
+
+it('offers only indexed sounds without a connected encoder', async () => {
+  const api = bridge()
+  const prompt = 'Soft harmonies'
+  render(DigMoments, { bridge: { ...api, savedPrompts: [prompt], analyze: undefined }, bySection: true })
+  expect(document.querySelector('[aria-label="Describe a sound"]')).toBeFalsy()
+  const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Saved sounds"]')!
+  trigger.focus()
+  trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await vi.waitFor(() => expect(document.querySelector('[role=option]')).toBeTruthy())
+  const option = document.querySelector<HTMLElement>('[role=option]')!
+  option.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }))
+  await vi.waitFor(() => expect(api.search).toHaveBeenCalledWith(prompt, undefined, undefined, undefined, undefined))
+  await vi.waitFor(() => expect(button('Timeline')).toBeTruthy())
+  button('Timeline').click()
+  await tick()
+  expect(document.body.textContent).toContain('More like this section')
+  expect(document.body.textContent).not.toContain('MOSS')
+})
+
+it('waits for the first indexed recording and only runs the latest requested phrase', async () => {
+  const api = bridge()
+  let indexed = 0
+  const total = 2
+  const progress = async () => ({ state: 'indexing' as const, indexed, total })
+  const onsubmit = vi.fn()
+  render(DigMoments, { bridge: { ...api, progress }, onsubmit })
+  await tick()
+  button('Quiet piano with strings').click()
+  await tick()
+  const input = document.querySelector<HTMLInputElement>('[aria-label="Describe a sound"]')!
+  input.value = 'Soft harmonies'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  await tick()
+  input.form!.requestSubmit()
+  await tick()
+  expect(api.search).not.toHaveBeenCalled()
+  expect(document.body.textContent).toContain('Search will start')
+  expect(onsubmit).toHaveBeenCalledTimes(2)
+  indexed = 1
+  const timeout = 4000
+  await vi.waitFor(() => expect(api.search).toHaveBeenCalledTimes(1), { timeout })
+  expect(vi.mocked(api.search).mock.calls[0][0]).toBe('Soft harmonies')
+  expect(onsubmit).toHaveBeenCalledTimes(2)
+})
+
+it('can cancel a queued search after erasing the phrase', async () => {
+  const api = bridge()
+  const progress = async () => ({ state: 'indexing' as const, indexed: 0, total: 1 })
+  render(DigMoments, { bridge: { ...api, progress } })
+  await tick()
+  button('Quiet piano with strings').click()
+  await tick()
+  const input = document.querySelector<HTMLInputElement>('[aria-label="Describe a sound"]')!
+  input.value = ''
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  await tick()
+  expect(document.body.textContent).toContain('Search will start')
+  button('Clear').click()
+  await tick()
+  expect(document.body.textContent).not.toContain('Search will start')
+  expect(api.search).not.toHaveBeenCalled()
 })

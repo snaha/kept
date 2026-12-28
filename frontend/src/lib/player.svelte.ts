@@ -277,7 +277,7 @@ const localAdapter: PlaybackAdapter = {
   },
   async start(track, offset = 0) {
     if (native) {
-      await native.start(localWindow(), player.volume)
+      await native.start(localWindow(), player.volume, offset)
       nativeActivity(true)
       window.musicJobs?.reportPlayback({ kind: 'track-start' })
       return
@@ -602,7 +602,7 @@ function rebuildShuffle() {
 }
 export function play(queue: Track[], index = 0, operationId?: string, offset = 0) {
   if (remote.send) {
-    remote.send({ type: 'command', name: 'tracks', tracks: queue, index })
+    remote.send({ type: 'command', name: 'tracks', tracks: queue, index, ...(offset ? { offset } : {}) })
     return queueVersion
   }
   if (blocked(queue[Math.max(0, index)])) return -1

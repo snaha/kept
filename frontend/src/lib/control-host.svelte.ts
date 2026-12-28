@@ -53,7 +53,7 @@ export type ControlCommand =
   | { type: 'command'; name: 'seek'; value: number; entryId: string }
   | { type: 'command'; name: 'play' | 'add'; collection: Tile }
   | { type: 'command'; name: 'queue'; tracks: Track[] }
-  | { type: 'command'; name: 'tracks'; tracks: Track[]; index: number }
+  | { type: 'command'; name: 'tracks'; tracks: Track[]; index: number; offset?: number }
   | { type: 'command'; name: 'history'; tracks: Track[]; index: number; order: Order; permutation: number[] }
   | { type: 'command'; name: 'jump' | 'remove'; entryId: string }
   | { type: 'command'; name: 'move'; entryId: string; targetId: string }
@@ -359,7 +359,8 @@ export function applyCommand(command: unknown) {
           replayQueue(playable, c.index, c.order, c.permutation)
         })
       return applyTracks(tracks, true, (playable) => {
-        play(playable, c.index)
+        if (c.offset !== undefined && (!Number.isFinite(c.offset) || c.offset < 0)) return
+        play(playable, c.index, undefined, c.offset)
       })
     }
     case 'jump': {

@@ -123,6 +123,22 @@ const navidromeBin = app.isPackaged
   : path.join(here, 'bin', 'navidrome')
 const rustBin = path.join(app.isPackaged ? process.resourcesPath : path.join(here, 'bin'), 'kept-engine')
 const rustAvailable = existsSync(rustBin)
+function nativeSoundEnvironment(directory) {
+  if (process.env.KEPT_SOUND_INDEX || process.env.KEPT_ANALYSIS === 'off' || analysisLimit()) return {}
+  const bundle = path.join(path.dirname(rustBin), 'sound')
+  const runtime = path.join(bundle, 'runtime')
+  const encoder = path.join(runtime, 'kept-sound-model')
+  const ffmpeg = path.join(path.dirname(rustBin), 'ffmpeg')
+  if (!existsSync(encoder) || !existsSync(ffmpeg)) return {}
+  return {
+    KEPT_SOUND_AUTO: '1',
+    KEPT_SOUND_SETTINGS: path.join(directory, 'analysis.json'),
+    KEPT_SOUND_ENCODER: encoder,
+    KEPT_SOUND_MODELS: path.join(bundle, 'portable'),
+    ORT_DYLIB_PATH: path.join(runtime, 'ort'),
+    KEPT_FFMPEG: ffmpeg,
+  }
+}
 const compatibility = existsSync(navidromeBin) && (app.isPackaged || process.env.KEPT_EDITION === 'compat')
 const page = 'app://music/'
 // Kept is offline by default: Navidrome never calls out; consented lookups are Kept's own.
@@ -276,7 +292,9 @@ const HTTP_SERVER_ERROR = 500
 const HTTP_BAD_GATEWAY = 502
 function createRustFrontend(port) {
   return http.createServer((req, res) => {
-    if (!req.url?.startsWith('/') || !['GET', 'HEAD'].includes(req.method)) {
+    const sound =
+      req.method === 'POST' && req.url?.split('?')[0] === '/sound' && req.headers['content-type'] === 'application/json'
+    if (!req.url?.startsWith('/') || (!sound && !['GET', 'HEAD'].includes(req.method))) {
       res.writeHead(HTTP_BAD_REQUEST)
       res.end()
       return
@@ -287,7 +305,7 @@ function createRustFrontend(port) {
         port,
         path: req.url,
         method: req.method,
-        headers: req.headers.range ? { range: req.headers.range } : {},
+        headers: sound ? { 'content-type': 'application/json' } : req.headers.range ? { range: req.headers.range } : {},
       },
       (reply) => {
         res.writeHead(reply.statusCode, reply.headers)
@@ -301,7 +319,8 @@ function createRustFrontend(port) {
       res.writeHead(HTTP_BAD_GATEWAY)
       res.end()
     })
-    upstream.end()
+    if (sound) req.pipe(upstream)
+    else upstream.end()
   })
 }
 
@@ -1446,6 +1465,7 @@ app
             env: rust
               ? {
                   ...process.env,
+                  ...nativeSoundEnvironment(profile.directory),
                   KEPT_WEB: dist,
                   KEPT_WEB_PORT: String(phonePort),
                   KEPT_LOOPBACK_ONLY: nativeQueue ? process.env.KEPT_LOOPBACK_ONLY : '1',

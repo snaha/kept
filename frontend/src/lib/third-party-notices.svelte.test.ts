@@ -29,6 +29,8 @@ describe('third-party notices', () => {
       expect.arrayContaining([
         'Navidrome 0.64.2',
         'ONNX Runtime Web 1.20.1',
+        'ONNX Runtime 1.26.0',
+        expect.stringMatching(/^LAION CLAP HTSAT unfused /),
         'OpenL3 music, 512 dimensions',
         'Interface libraries',
       ]),
@@ -78,7 +80,7 @@ describe('third-party notices', () => {
     await tick()
     expect(document.querySelector('.settings-dialog h2')?.textContent).toBe('About')
     expect(document.querySelector('#settings-panel')?.textContent).toContain(
-      'MP3, FLAC, MP4/M4A (AAC or ALAC), Ogg (Vorbis or Opus), and PCM WAV and AIFF',
+      'MP3, FLAC, raw AAC, MP4/M4A (AAC or ALAC), Ogg (Vorbis or Opus), and PCM WAV and AIFF',
     )
     expect(document.querySelector('#settings-panel')?.getAttribute('aria-labelledby')).toBe('settings-tab-about')
     const strip = document.querySelector<HTMLElement>('[role="tablist"]')!,

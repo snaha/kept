@@ -54,8 +54,10 @@ stages have not run; a partial run is never a full pass. Setting a single
 `pnpm --dir desktop dev:app`, `dist:mac` and `dist` require validation before
 creating the app/package. CI runs this same gate in its required `checks` job
 and uploads evidence even on failure. The dependent packaging jobs use
-`dist:mac:package` / `dist:package` after that gate, avoiding a duplicate browser
-run per platform. Those package-only helpers do not establish validation.
+`dist:mac:package` and `dist:linux:prepared` after that gate, avoiding a duplicate browser
+run per platform. Linux CI first builds the native engine, decoder and sound helper
+inside Ubuntu 22.04 on each architecture. It checks packaged glibc requirements
+for those binaries and ONNX Runtime. Local `dist:package` uses the host toolchain. Those package-only helpers do not establish validation.
 
 For iteration, `dev`, `dev:hot`, `build:frontend`, `build:preload` and
 `dev:app:quick` remain explicit development/compile shortcuts. Their success is

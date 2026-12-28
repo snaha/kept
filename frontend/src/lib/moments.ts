@@ -6,7 +6,15 @@ export const STEP = 10
 const MINUTE = 60
 export const clock = (at: number) => Math.floor(at / MINUTE) + ':' + String(Math.floor(at % MINUTE)).padStart(2, '0')
 export type Moment = { id: string; title: string; end: number }
-export type Hit = Omit<Moment, 'end'> & { artist: string; album: string; albumId: string; duration: number; at: number }
+export type Hit = Omit<Moment, 'end'> & {
+  coverArt?: string
+  occurrence?: string
+  artist: string
+  album: string
+  albumId: string
+  duration: number
+  at: number
+}
 export type MatchRange = [number, number]
 export const SOUND_SORTS = ['Best match', 'Most consistent', 'Best passage'] as const
 export type SoundSort = (typeof SOUND_SORTS)[number]
@@ -62,15 +70,26 @@ export type Timeline = {
   bpm: number
 }
 export type Instruments = Record<string, boolean>
+export type SoundIndexProgress = {
+  state: 'waiting' | 'paused' | 'playback' | 'indexing' | 'ready' | 'retry' | 'partial' | 'failed'
+  indexed: number
+  total: number
+}
 export type MomentBridge = {
+  native?: boolean
+  progress?: () => Promise<SoundIndexProgress>
+  savedPrompts?: string[]
+  assisted?: boolean
   status(): Promise<boolean>
   timeline(id: string): Promise<Timeline>
   search(text: string, id?: string, end?: number, weights?: number[], albumIds?: string[]): Promise<SoundMatches>
-  analyze(id: string, end: number): Promise<Instruments>
+  analyze?(id: string, end: number): Promise<Instruments>
 }
 export function localSong(track?: Track) {
   if (track?.source !== 'local') return
   const ref = resolveTrackPlayback(track)
+  if (ref?.kind === 'native-asset') return ref.assetId
+  if (track.catalogRef?.kind === 'asset' && !ref && track.available) return track.catalogRef.id
   if (ref?.kind === 'navidrome-stream') return ref.songId
 }
 export function moment(track: Track | undefined, time: number): Moment | undefined {

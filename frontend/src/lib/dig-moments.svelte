@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack, tick, type Snippet } from 'svelte'
+  import { playbackResolver } from './playback-ref'
   import { coverUrl } from './api.svelte'
   import { localId, type Collection, type Track } from './music'
   import { player, play, seek, enqueue } from './player.svelte'
@@ -8,6 +9,7 @@
     soundGrid,
     matchedTracks,
     type SoundSort,
+    type SoundIndexProgress,
     rangeOf,
     localSong,
     moment,
@@ -19,6 +21,8 @@
     type Moment,
     type MomentBridge,
   } from './moments'
+  import { Select } from 'bits-ui'
+  import Chevron from './ui/disclosure-chevron.svelte'
   import Timeline from './musical-timeline.svelte'
   import Icon from './ui/icon.svelte'
 
@@ -52,7 +56,7 @@
   let advanced = $state(false)
   let results = $state<HTMLElement>()
   export function hasContent() {
-    return !!((bySection && timelineId) || submitted || searching || failure)
+    return !!((bySection && timelineId) || submitted || queued || searching || failure)
   }
   function reset() {
     bySection = false
@@ -113,8 +117,49 @@
     Object.fromEntries(Object.entries(matches?.albumMatches ?? {}).map(([id, count]) => [localId('album', id), count])),
   )
   export function status() {
-    return searching ? 'Searching your library…' : failure
+    return searching ? 'Searching your library…' : queued ? waiting : failure
   }
+  let progress = $state<SoundIndexProgress>()
+  const waiting = $derived(
+    progress?.state === 'playback'
+      ? 'Search will start after playback and indexing resume.'
+      : progress?.state === 'paused'
+        ? 'Search will start when analysis resumes.'
+        : 'Search will start when music is ready.',
+  )
+  const INDEX_POLL_MS = 1000
+  const IDLE_POLL_MS = 5000
+  let queued = $state(false)
+  $effect(() => {
+    const read = bridge.progress
+    progress = undefined
+    if (!read || !open) return
+    let disposed = false
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      try {
+        const next = await read()
+        if (disposed) return
+        progress = next
+        if (queued && last) {
+          if (next.indexed) void search(last, false)
+          else if (next.state === 'partial' || next.state === 'failed' || next.state === 'ready') {
+            queued = false
+            failure = 'No searchable recordings are available.'
+          }
+        }
+      } catch {
+        // Keep the last known progress through transient server restarts.
+      } finally {
+        if (!disposed) timer = setTimeout(poll, progress?.state === 'ready' ? IDLE_POLL_MS : INDEX_POLL_MS)
+      }
+    }
+    void poll()
+    return () => {
+      disposed = true
+      clearTimeout(timer)
+    }
+  })
   let searching = $state(false)
   let failure = $state('')
   let submitted = $state('')
@@ -130,17 +175,23 @@
   const title = $derived(inspect?.title ?? player.song?.title)
   const at = $derived(inspect?.at ?? player.time)
 
+  function artwork(hit: Hit) {
+    return bridge.native ? hit.coverArt : hit.id
+  }
   function track(hit: Hit): Track {
+    const occurrence = window.desktop?.rustEngine ? hit.occurrence : undefined
+    const coverId = artwork(hit)
     return {
       source: 'local',
-      id: localId('track', hit.id),
+      id: localId('track', occurrence ?? hit.id),
+      catalogRef: occurrence ? { kind: 'asset', id: hit.id } : undefined,
       rawId: hit.id,
       title: hit.title,
       album: hit.album,
       artist: hit.artist,
       albumId: hit.albumId ? localId('album', hit.albumId) : undefined,
-      coverId: hit.id,
-      cover: coverUrl(hit.id, ART_SIZE),
+      coverId,
+      cover: coverUrl(coverId, ART_SIZE),
       duration: hit.duration,
       available: true,
     }
@@ -175,13 +226,14 @@
     const scope = albumScope
     if (open)
       untrack(() => {
-        if (last && lastScope !== scope) void search(last)
+        if (last && lastScope !== scope) void search(last, false)
       })
   })
-  async function search(params = parameters()) {
+  async function search(params = parameters(), userInitiated = true) {
     const token = ++owner
     const { text, source, axes } = params
     failure = ''
+    queued = false
     if (!text && !source && !axes) {
       last = undefined
       matches = undefined
@@ -191,10 +243,20 @@
     }
     last = params
     lastScope = albumScope
-    onsubmit?.()
+    if (userInitiated) {
+      onsubmit?.()
+      if (results) results.scrollTop = 0
+    }
     searching = true
-    if (results) results.scrollTop = 0
     try {
+      if (bridge.progress) {
+        const current = await bridge.progress()
+        if (token !== owner) return
+        if (!current.indexed && current.total && !['ready', 'partial', 'failed'].includes(current.state)) {
+          queued = true
+          return
+        }
+      }
       const next = await bridge.search(
         text,
         source?.id,
@@ -203,6 +265,21 @@
         albumScope ? JSON.parse(albumScope) : undefined,
       )
       if (token !== owner) return
+      if (window.desktop?.rustEngine) {
+        for (const list of [
+          next.songs,
+          next.sections,
+          next.consistentSongs,
+          next.peakSongs,
+          next.consistentSections,
+          next.sustainedSections,
+        ]) {
+          for (const hit of list ?? [])
+            if (hit.occurrence) {
+              playbackResolver.update({ kind: 'asset', id: hit.id }, { kind: 'native-asset', assetId: hit.id }, -1)
+            }
+        }
+      }
       matches = next
       submitted = text || (source ? 'Similar moments' : 'Sound preferences')
     } catch {
@@ -236,6 +313,7 @@
     analyzing = false
   })
   async function analyze(value: Moment) {
+    if (!bridge.analyze) return
     const token = ++analysis
     const snapshot = { ...value }
     analyzing = true
@@ -257,38 +335,80 @@
 
 {#snippet controls()}
   <div class="controls">
-    <form
-      onsubmit={(e) => {
-        e.preventDefault()
-        void search()
-      }}
-    >
-      <Icon name="search" size={17} />
-      <input
-        type="search"
-        aria-label="Describe a sound"
-        placeholder="Describe a sound"
-        maxlength={TEXT_LIMIT}
-        autocomplete="off"
-        spellcheck="false"
-        bind:value={query}
-      />
-      <button aria-label="Search" title="Search" class="primary" disabled={!query.trim() && !reference && !adjusted}>
-        <svg
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
+    {#if bridge.savedPrompts}
+      <div class="saved">
+        <Select.Root
+          type="single"
+          items={bridge.savedPrompts.map((value) => ({ value, label: value }))}
+          value={query}
+          allowDeselect={false}
+          onValueChange={(value) => {
+            query = value
+            void search()
+          }}
         >
-          <path d="M4 12h16m-7-7 7 7-7 7" />
-        </svg>
-      </button>
-    </form>
+          <Select.Trigger class="sound-trigger" aria-label="Saved sounds">
+            <span>{query || 'Choose a saved sound'}</span><Chevron />
+          </Select.Trigger>
+          <Select.Portal>
+            <Select.Content class="library-select-menu mood-menu" align="start" sideOffset={6} collisionPadding={10}>
+              <Select.Viewport>
+                {#each bridge.savedPrompts as prompt (prompt)}
+                  <Select.Item value={prompt} label={prompt} class="library-select-item">
+                    <span>{prompt}</span>{#if query === prompt}<span aria-hidden="true">✓</span>{/if}
+                  </Select.Item>
+                {/each}
+              </Select.Viewport>
+            </Select.Content>
+          </Select.Portal>
+        </Select.Root>
+      </div>
+    {:else}
+      <form
+        onsubmit={(e) => {
+          e.preventDefault()
+          void search()
+        }}
+      >
+        <Icon name="search" size={17} />
+        <input
+          type="search"
+          aria-label="Describe a sound"
+          placeholder="Describe a sound"
+          maxlength={TEXT_LIMIT}
+          autocomplete="off"
+          spellcheck="false"
+          bind:value={query}
+        />
+        <button aria-label="Search" title="Search" class="primary" disabled={!query.trim() && !reference && !adjusted}>
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 12h16m-7-7 7 7-7 7" />
+          </svg>
+        </button>
+      </form>
+    {/if}
+    {#if progress && progress.state !== 'ready'}
+      <small class="assisted" role="status">
+        {#if progress.state === 'paused'}Sound analysis paused{:else if progress.state === 'playback'}Analysis waits for
+          playback to finish{:else if progress.state === 'failed'}Indexing stopped. Rescan to retry.{:else if progress.state === 'partial'}Some
+          recordings could not be decoded{:else if progress.state === 'retry'}Some tracks need another try{:else}Indexing
+          sound{/if}
+        · {progress.indexed} of {progress.total}
+        {#if queued}
+          · Search will start when music is ready.{/if}
+      </small>
+    {/if}
+    {#if bridge.assisted}<small class="assisted">New searches and moments use your paired computer.</small>{/if}
     <div class="suggestions">
       {#if reference}
         <button
@@ -299,9 +419,11 @@
             void search()
           }}
         >
-          <span>{reference.title}</span><small>{rangeOf(reference.end)}</small><Icon name="close" size={15} />
+          <span>{reference.title}</span><small>
+            {bridge.savedPrompts ? 'Indexed section' : rangeOf(reference.end)}
+          </small><Icon name="close" size={15} />
         </button>
-      {:else if !submitted}
+      {:else if !submitted && !bridge.savedPrompts}
         {#each PROMPTS as prompt, i}
           <button
             onclick={() => {
@@ -353,7 +475,7 @@
             ({weights.filter(Boolean).length})
           </span>{/if}<span class="caret"></span>
       </button>
-      {#if submitted || reference || query || adjusted || failure || searching}<button onclick={reset}>
+      {#if submitted || reference || query || adjusted || failure || queued || searching}<button onclick={reset}>
           Clear
         </button>{/if}
     </div>
@@ -428,17 +550,24 @@
                 if (focus) more(focus)
               }}
             >
-              More like this moment
+              {bridge.savedPrompts ? 'More like this section' : 'More like this moment'}
             </button>
-            <button
-              disabled={!focus?.end || analyzing}
-              onclick={() => {
-                if (focus) void analyze(focus)
-              }}
-            >
-              {analyzing ? 'Listening locally…' : 'Analyze with MOSS'}
-            </button>
-            <small>{focus?.end ? rangeOf(focus.end) : 'Choose a point on the timeline'}</small>
+            {#if bridge.analyze}<button
+                disabled={!focus?.end || analyzing}
+                onclick={() => {
+                  if (focus) void analyze(focus)
+                }}
+              >
+                {analyzing ? 'Listening locally…' : 'Analyze with MOSS'}
+              </button>
+            {/if}
+            <small>
+              {bridge.savedPrompts
+                ? 'Uses the indexed section'
+                : focus?.end
+                  ? rangeOf(focus.end)
+                  : 'Choose a point on the timeline'}
+            </small>
           </div>
         </section>
       {/if}
@@ -458,14 +587,21 @@
         </div>
       {/if}
       <div role="status" class="status">
-        {#if searching}Searching your library…{:else if failure}{failure}{:else if submitted}{hits.length
+        {#if searching}Searching your library…{:else if queued}{waiting}{:else if failure}{failure}{:else if submitted}{hits.length
             ? 'Best passages · ' + submitted
-            : 'No other matching recordings'}{:else}Search by sound or pause a song to use its last {LOOKBACK} seconds.{/if}
+            : 'No other matching recordings'}{:else if bridge.savedPrompts}Choose a saved sound or a section of the
+          current song.{:else}Search by sound or pause a song to use its last {LOOKBACK} seconds.{/if}
       </div>
       {#each hits as hit (hit.id)}
         <div class="hit">
           <button class="art" aria-label={'Play ' + hit.title + ' at ' + clock(hit.at)} onclick={() => listen(hit)}>
-            <img alt="" loading="lazy" src={coverUrl(hit.id, ART_SIZE)} />
+            {#if artwork(hit)}<img
+                alt=""
+                loading="lazy"
+                src={coverUrl(artwork(hit), ART_SIZE)}
+                onerror={(event) => event.currentTarget.toggleAttribute('hidden', true)}
+                onload={(event) => event.currentTarget.toggleAttribute('hidden', false)}
+              />{/if}
             <Icon name="play" size={18} />
           </button>
           <button class="name" onclick={() => inspectHit(hit)}>
@@ -481,6 +617,31 @@
 {/if}
 
 <style>
+  .saved :global(.sound-trigger) {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    padding: 0 12px;
+    min-height: 42px;
+    gap: 8px;
+    cursor: pointer;
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius);
+    background: var(--ui-muted);
+    color: var(--ui-text);
+    font: inherit;
+  }
+  .saved :global(.sound-trigger span) {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .assisted {
+    display: block;
+    margin-top: 8px;
+    color: var(--ui-text-muted);
+  }
+
   .sound-dig {
     position: fixed;
     inset: var(--filter-height, 0px) var(--sidebar, 0px) calc(var(--botbar, 60px) + var(--sheet-height, 0px))

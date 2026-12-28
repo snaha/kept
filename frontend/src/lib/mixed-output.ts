@@ -76,9 +76,9 @@ export function mixedOutput(url: string, publish: (state: NativePosition) => voi
     poll(owner)
   }
   return {
-    start(entries: LocalEntry[], volume: number) {
+    start(entries: LocalEntry[], volume: number, offset = 0) {
       windowKey = JSON.stringify(entries)
-      return begin('run', { entries, volume })
+      return begin('run', { entries, volume, ...(offset ? { offset } : {}) })
     },
     follow(entries: LocalEntry[]) {
       const key = JSON.stringify(entries)

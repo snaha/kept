@@ -16,6 +16,7 @@ export const session = $state<{
   base: string
   authQs: string
   username: string
+  sound?: boolean
   sharedRust?: boolean
   nativeAudio: boolean
   mixedAudio?: boolean
@@ -132,6 +133,9 @@ async function signIn(c: Creds, share?: Partial<LanShare>, startup?: AbortSignal
   session.username = c.username
   session.admin = false
   session.controlSecret = c.controlSecret
+  session.sound = Boolean(
+    (window.desktop ? nativeAudio || mixedAudio : base === location.origin) && 'keptSound' in r && r.keptSound === true,
+  )
   session.sharedRust = 'keptShared' in r && r.keptShared === true
   session.nativeAudio = nativeAudio
   session.mixedAudio = mixedAudio
@@ -151,6 +155,7 @@ export function logout() {
   if (!window.desktop) playbackResolver.clear()
   writePreference('creds', null)
   session.controlSecret = undefined
+  session.sound = false
   session.sharedRust = false
   session.nativeAudio = false
   session.mixedAudio = false
