@@ -15,7 +15,7 @@ Stable releases appear in descending version order. Each version links to its do
 
 Apple Silicon Mac and Linux x64 and ARM64 desktop packages include the encoder and model. This adds about 627 MiB before compression. Open **Dig → By sound** in a native local library. Kept builds a private index in the background on systems with at least four available logical CPUs and 4 GiB of RAM. Automatic analysis is disabled on Raspberry Pi. Search is available as recordings become ready. Playback and the existing analysis pause control suspend indexing.
 
-A connected browser uses the host’s model. Standalone Raspberry Pi builds still need a prepared index. They support offline saved phrases and can use a paired computer for new phrases and precise moments. See the [setup guide](../../spikes/sound/library-study.md). MOSS remains a separate Mac experiment.
+A connected browser uses the host’s model. Standalone Raspberry Pi builds still need a prepared index. They support offline saved phrases and can use a paired computer for new phrases and precise moments. See the [setup guide](https://github.com/snaha/kept/blob/v0.10.0/spikes/sound/library-study.md). MOSS remains a separate Mac experiment.
 
 ## [v0.9.2](https://github.com/snaha/kept/releases/tag/v0.9.2) · 2026-12-28
 
