@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest an improvement to Kept.
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      description: Describe where you get stuck today. Use made-up examples to keep your library private.
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: How would you like Kept to work?
+      description: Mention the device or view you use and any workaround you have tried.
+    validations:
+      required: true

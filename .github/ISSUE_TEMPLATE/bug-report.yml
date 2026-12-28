@@ -1,0 +1,35 @@
+name: Bug report
+description: Report a problem with playback, your library or the interface.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report will be public. Use invented album and track names. Remove personal paths, artwork, credentials, share links and QR codes from screenshots or logs. Never attach music files or your profile.
+  - type: input
+    id: version
+    attributes:
+      label: Kept version
+      description: Check Settings → About, or give the release tag or commit you used.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and installation
+      placeholder: Ubuntu 24.04, x64 AppImage
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: Start with the view you opened and list the actions you took.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened and what did you expect?
+      description: Mention whether playback continued and how often the problem occurs.
+    validations:
+      required: true
