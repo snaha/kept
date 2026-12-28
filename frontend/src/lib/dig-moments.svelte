@@ -8,6 +8,7 @@
     soundGrid,
     matchedTracks,
     type SoundSort,
+    type SoundIndexProgress,
     rangeOf,
     localSong,
     moment,
@@ -117,6 +118,34 @@
   export function status() {
     return searching ? 'Searching your library…' : failure
   }
+  const INDEX_POLL_MS = 1000
+  const IDLE_POLL_MS = 5000
+  let progress = $state<SoundIndexProgress>()
+  let queued = $state(false)
+  $effect(() => {
+    const read = bridge.progress
+    progress = undefined
+    if (!read || !open) return
+    let disposed = false
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      try {
+        const next = await read()
+        if (disposed) return
+        progress = next
+        if (queued && next.indexed && last) void search(last)
+      } catch {
+        // Keep the last known progress through transient server restarts.
+      } finally {
+        if (!disposed) timer = setTimeout(poll, progress?.state === 'ready' ? IDLE_POLL_MS : INDEX_POLL_MS)
+      }
+    }
+    void poll()
+    return () => {
+      disposed = true
+      clearTimeout(timer)
+    }
+  })
   let searching = $state(false)
   let failure = $state('')
   let submitted = $state('')
@@ -184,6 +213,7 @@
     const token = ++owner
     const { text, source, axes } = params
     failure = ''
+    queued = false
     if (!text && !source && !axes) {
       last = undefined
       matches = undefined
@@ -197,6 +227,14 @@
     searching = true
     if (results) results.scrollTop = 0
     try {
+      if (bridge.progress) {
+        const current = await bridge.progress()
+        if (token !== owner) return
+        if (!current.indexed && current.total && current.state !== 'ready') {
+          queued = true
+          return
+        }
+      }
       const next = await bridge.search(
         text,
         source?.id,
@@ -321,6 +359,15 @@
           </svg>
         </button>
       </form>
+    {/if}
+    {#if progress && progress.state !== 'ready'}
+      <small class="assisted" role="status">
+        {#if progress.state === 'paused'}Sound analysis paused{:else if progress.state === 'playback'}Analysis waits for
+          playback to finish{:else if progress.state === 'retry'}Some tracks need another try{:else}Indexing sound{/if}
+        · {progress.indexed} of {progress.total}
+        {#if queued}
+          · Search will start when music is ready.{/if}
+      </small>
     {/if}
     {#if bridge.assisted}<small class="assisted">New searches and moments use your paired computer.</small>{/if}
     <div class="suggestions">

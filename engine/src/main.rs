@@ -4,6 +4,8 @@ mod catalog;
 mod desktop;
 mod player;
 mod sound;
+#[path = "sound-worker.rs"]
+mod sound_worker;
 mod store;
 use axum::{
     Json, Router,
@@ -361,13 +363,20 @@ async fn by_sound(
     let Some(service) = engine.sound.clone() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let catalog = engine.snapshot.lock().unwrap().catalog.clone();
-    match service.run(catalog.clone(), query).await {
-        Ok(value) if Arc::ptr_eq(&catalog, &engine.snapshot.lock().unwrap().catalog) => {
-            Json(value).into_response()
+    const ATTEMPTS: usize = 3;
+    for _ in 0..ATTEMPTS {
+        let catalog = engine.snapshot.lock().unwrap().catalog.clone();
+        let value = service.clone().run(catalog.clone(), query.clone()).await;
+        let latest = engine.snapshot.lock().unwrap().catalog.clone();
+        if Arc::ptr_eq(&catalog, &latest) || (value.is_ok() && sound::compatible(&catalog, &latest))
+        {
+            return match value {
+                Ok(data) => Json(data).into_response(),
+                Err(_) => StatusCode::UNPROCESSABLE_ENTITY.into_response(),
+            };
         }
-        _ => StatusCode::UNPROCESSABLE_ENTITY.into_response(),
     }
+    StatusCode::CONFLICT.into_response()
 }
 
 async fn transport(
@@ -499,6 +508,7 @@ async fn main() -> store::Result<()> {
         .unwrap_or_else(|_| DEFAULT_PORT.into())
         .parse::<u16>()?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+    sound_worker::watch(&engine);
     artwork::warm(&engine);
     engine.scan();
     let mut app = Router::new()

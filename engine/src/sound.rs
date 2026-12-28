@@ -29,7 +29,7 @@ const MAX_CACHE: usize = if cfg!(target_pointer_width = "32") {
     512 << 20
 };
 
-#[derive(Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Request {
     kind: String,
@@ -63,12 +63,14 @@ impl Item {
 }
 #[derive(Default)]
 struct Cache {
+    generation: i64,
     catalog: Weak<Catalog>,
     items: Vec<Item>,
 }
 pub struct Sound {
-    path: PathBuf,
-    encoder: Option<PathBuf>,
+    pub(super) worker: Option<crate::sound_worker::Worker>,
+    pub(super) path: PathBuf,
+    pub(super) encoder: Option<PathBuf>,
     assistant: Option<PathBuf>,
     cache: Mutex<Cache>,
     quick: Mutex<Cache>,
@@ -88,12 +90,32 @@ fn location(path: &Path) -> String {
     format!("{:x}", md5::compute(path.as_os_str().as_encoded_bytes()))
 }
 
+// An additive scan may complete a query against its original subset. Revocations,
+// replacements and renamed assets require a fresh query before publishing.
+pub(super) fn compatible(old: &Catalog, new: &Catalog) -> bool {
+    old.files.iter().all(|(id, path)| {
+        if new.files.get(id) != Some(path) || old.modified.get(id) != new.modified.get(id) {
+            return false;
+        }
+        #[cfg(any(target_os = "macos", feature = "desktop"))]
+        if old.versions.get(id) != new.versions.get(id) {
+            return false;
+        }
+        true
+    })
+}
 impl Sound {
     pub fn open(database: &Path) -> Option<Arc<Self>> {
-        let path = env::var_os("KEPT_SOUND_INDEX")
+        let mut path = env::var_os("KEPT_SOUND_INDEX")
             .map(PathBuf::from)
             .unwrap_or_else(|| database.with_file_name("sound.sqlite"));
-        if !path.is_file() {
+        let auto = env::var_os("KEPT_SOUND_AUTO").is_some()
+            && env::var_os("KEPT_SOUND_INDEX").is_none()
+            && !path.is_file();
+        if auto {
+            path = database.with_file_name("sound-clap-v1.sqlite");
+        }
+        if !auto && !path.is_file() {
             return None;
         }
         let encoder = env::var_os("KEPT_SOUND_ENCODER")
@@ -101,7 +123,11 @@ impl Sound {
             .filter(|p| {
                 p.is_absolute() && p.is_file() && env::var_os("KEPT_SOUND_MODELS").is_some()
             });
+        if auto && encoder.is_none() {
+            return None;
+        }
         Some(Arc::new(Self {
+            worker: auto.then(crate::sound_worker::Worker::new),
             path,
             assistant: env::var_os("KEPT_SOUND_SOCKET")
                 .map(PathBuf::from)
@@ -121,8 +147,23 @@ impl Sound {
         .await?
     }
     fn query(&self, catalog: &Arc<Catalog>, q: Request) -> Result<Value> {
+        if let Some(worker) = &self.worker {
+            if q.kind == "status" {
+                let indexed =
+                    Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                        .and_then(|db| {
+                            db.query_row("SELECT COUNT(*) FROM binding", [], |row| {
+                                row.get::<_, usize>(0)
+                            })
+                        })
+                        .unwrap_or_default();
+                return Ok(
+                    json!({"encoder":true,"prompts":[],"assisted":false,"state":*worker.state.lock().unwrap(),"indexed":indexed.min(catalog.files.len()),"total":catalog.files.len()}),
+                );
+            }
+        }
         let db = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
+        db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;")?;
         if db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? != INDEX_VERSION {
             return Err("Unsupported sound index".into());
         }
@@ -177,7 +218,7 @@ impl Sound {
         let saved = if q.id.is_none()
             && q.weights.is_none()
             && !q.text.trim().is_empty()
-            && db.table_exists(None, "quick")?
+            && (self.worker.is_some() || db.table_exists(None, "quick")?)
         {
             db.query_row(
                 "SELECT rowid FROM prompt WHERE text=? COLLATE NOCASE",
@@ -194,8 +235,16 @@ impl Sound {
             &self.cache
         };
         let mut cache = store.lock().map_err(|_| "Search unavailable")?;
-        if !cache.catalog.ptr_eq(&Arc::downgrade(catalog)) {
+        let generation = if self.worker.is_some() {
+            db.query_row("SELECT revision FROM generation", [], |row| {
+                row.get::<_, i64>(0)
+            })?
+        } else {
+            0
+        };
+        if generation != cache.generation || !cache.catalog.ptr_eq(&Arc::downgrade(catalog)) {
             *cache = Cache::default();
+            cache.generation = generation;
             cache.items = load(&db, catalog, saved.is_some())?;
             cache.catalog = Arc::downgrade(catalog)
         }
@@ -570,6 +619,18 @@ fn rank_scores(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_additive_scans_can_keep_in_flight_matches() {
+        let mut old = Catalog::default();
+        old.files.insert("first".into(), PathBuf::from("a"));
+        let mut new = Catalog::default();
+        assert!(!compatible(&old, &new));
+        new.files = old.files.clone();
+        new.files.insert("second".into(), PathBuf::from("b"));
+        assert!(compatible(&old, &new));
+        new.files.insert("first".into(), PathBuf::from("c"));
+        assert!(!compatible(&old, &new));
+    }
     fn recording(id: &str, values: &[u8], duration: f64) -> Item {
         Item {
             id: id.to_owned(),

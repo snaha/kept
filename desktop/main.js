@@ -123,6 +123,22 @@ const navidromeBin = app.isPackaged
   : path.join(here, 'bin', 'navidrome')
 const rustBin = path.join(app.isPackaged ? process.resourcesPath : path.join(here, 'bin'), 'kept-engine')
 const rustAvailable = existsSync(rustBin)
+function nativeSoundEnvironment(directory) {
+  if (process.env.KEPT_SOUND_INDEX || process.env.KEPT_ANALYSIS === 'off') return {}
+  const bundle = path.join(path.dirname(rustBin), 'sound')
+  const runtime = path.join(bundle, 'runtime')
+  const encoder = path.join(runtime, 'kept-sound-model')
+  const ffmpeg = path.join(path.dirname(rustBin), 'ffmpeg')
+  if (!existsSync(encoder) || !existsSync(ffmpeg)) return {}
+  return {
+    KEPT_SOUND_AUTO: '1',
+    KEPT_SOUND_SETTINGS: path.join(directory, 'analysis.json'),
+    KEPT_SOUND_ENCODER: encoder,
+    KEPT_SOUND_MODELS: path.join(bundle, 'portable'),
+    ORT_DYLIB_PATH: path.join(runtime, 'ort'),
+    KEPT_FFMPEG: ffmpeg,
+  }
+}
 const compatibility = existsSync(navidromeBin) && (app.isPackaged || process.env.KEPT_EDITION === 'compat')
 const page = 'app://music/'
 // Kept is offline by default: Navidrome never calls out; consented lookups are Kept's own.
@@ -1449,6 +1465,7 @@ app
             env: rust
               ? {
                   ...process.env,
+                  ...nativeSoundEnvironment(profile.directory),
                   KEPT_WEB: dist,
                   KEPT_WEB_PORT: String(phonePort),
                   KEPT_LOOPBACK_ONLY: nativeQueue ? process.env.KEPT_LOOPBACK_ONLY : '1',

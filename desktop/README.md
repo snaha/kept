@@ -1,6 +1,6 @@
 # Kept desktop app
 
-For experimental native **By sound** search, see the [private index and encoder setup](../spikes/sound/library-study.md).
+The Apple Silicon Mac and Linux desktop packages include **By sound**. See [how local indexing and Pi pairing work](../spikes/sound/library-study.md).
 
 Electron shell that starts the bundled Rust player and shows the frontend in a
 window with the OS's native frame (switchable to frameless under Settings → Appearance; the
@@ -16,6 +16,7 @@ ordinary Wi-Fi traffic is unencrypted. See [phone sharing](../frontend/README.md
     pnpm navidrome          # optional for compatibility development
     pnpm ffmpeg             # builds the audio-only LGPL ffmpeg into bin/ (a C compiler and make; about a minute)
     pnpm models             # puts the OpenL3 sound model into models/ (KEPT_OPENL3_DIR, or python3 to export it)
+    pnpm build:sound        # after ffmpeg, build the local CLAP bundle with Rust 1.92+ and Python 3.13
     pnpm build:engine       # Rust 1.88+ for this computer. Linux needs pkg-config and libasound2-dev
     pnpm build:frontend     # builds ../frontend into dist/
     pnpm dev                # runs the app from source

@@ -34,7 +34,10 @@ const TEST_RATE: u32 = 48000;
 const TEST_CHANNELS: u16 = 2;
 type Outcome = Result<(), &'static str>;
 type Message = (Value, oneshot::Sender<Value>);
-pub struct Player(mpsc::SyncSender<Message>);
+pub struct Player(
+    mpsc::SyncSender<Message>,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+);
 
 #[derive(Default, Serialize, Deserialize)]
 struct Queue {
@@ -283,6 +286,8 @@ impl Player {
                 })
                 .ok()
         });
+        let active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = active.clone();
         thread::Builder::new()
             .name("kept-audio".into())
             .spawn(move || {
@@ -376,15 +381,19 @@ impl Player {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
                     }
+                    let playing = owner.sink.as_ref().is_some_and(|s| !s.is_paused());
+                    flag.store(playing,std::sync::atomic::Ordering::Release);
                     #[cfg(unix)]
                     if let Some(status) = &status {
-                        let playing = owner.sink.as_ref().is_some_and(|s| !s.is_paused());
                         status.store(playing, std::sync::atomic::Ordering::Release);
                     }
                     owner.prepare_next();
                 }
             })?;
-        Ok(Self(tx))
+        Ok(Self(tx, active))
+    }
+    pub fn playing(&self) -> bool {
+        self.1.load(std::sync::atomic::Ordering::Acquire)
     }
     pub async fn request(&self, cmd: Value) -> Option<Value> {
         let (tx, rx) = oneshot::channel();

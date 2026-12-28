@@ -1,5 +1,7 @@
 //! Optional CPU encoder. Only the engine supplies the path, never a network client.
 //! One bounded request per process so weights are released on memory-constrained hosts.
+mod index;
+mod signals;
 use ort::{session::Session, value::Tensor};
 use rustfft::{FftPlanner, num_complex::Complex};
 use serde_json::Value;
@@ -141,6 +143,9 @@ fn reference(dir: &Path, file: &str, end: f64) -> Result<Vec<f32>> {
 fn main() -> Result<()> {
     let path = env::var_os("KEPT_SOUND_MODELS").ok_or("Missing model directory")?;
     let dir = Path::new(&path);
+    if env::args().nth(1).as_deref() == Some("--index") {
+        return index::run(dir);
+    }
     let q: Value = serde_json::from_reader(io::stdin())?;
     let v = if let Some(phrase) = q["text"].as_str() {
         text(dir, phrase)?

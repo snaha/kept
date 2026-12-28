@@ -350,3 +350,26 @@ it('offers only indexed sounds without a connected encoder', async () => {
   expect(document.body.textContent).toContain('More like this section')
   expect(document.body.textContent).not.toContain('MOSS')
 })
+
+it('waits for the first indexed recording and only runs the latest requested phrase', async () => {
+  const api = bridge()
+  let indexed = 0
+  const total = 2
+  const progress = async () => ({ state: 'indexing' as const, indexed, total })
+  render(DigMoments, { bridge: { ...api, progress } })
+  await tick()
+  button('Quiet piano with strings').click()
+  await tick()
+  const input = document.querySelector<HTMLInputElement>('[aria-label="Describe a sound"]')!
+  input.value = 'Soft harmonies'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  await tick()
+  input.form!.requestSubmit()
+  await tick()
+  expect(api.search).not.toHaveBeenCalled()
+  expect(document.body.textContent).toContain('Search will start')
+  indexed = 1
+  const timeout = 4000
+  await vi.waitFor(() => expect(api.search).toHaveBeenCalledTimes(1), { timeout })
+  expect(vi.mocked(api.search).mock.calls[0][0]).toBe('Soft harmonies')
+})

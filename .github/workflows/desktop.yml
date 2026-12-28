@@ -121,6 +121,9 @@ jobs:
         working-directory: desktop
         run: |
           pnpm dist:mac:package
+          for resources in release/mac-arm64/*.app/Contents/Resources; do
+            python3 ../spikes/sound/check-native-index.py "$resources/kept-engine" "$resources"
+          done
           node --input-type=module <<'JS'
           import { appendFileSync, readFileSync } from 'node:fs'
           import { macNotarizationRequired } from './scripts/mac-distribution.mjs'
@@ -175,6 +178,7 @@ jobs:
           players=(desktop/release/linux*-unpacked/resources/kept-engine)
           test -x "${players[0]}"
           for player in "${players[@]}"; do
+            python3 spikes/sound/check-native-index.py "$player" "$(dirname "$player")"
             highest=$(objdump -T "$player" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
             echo "$player requires $highest"
             printf '%s\n' "$highest" GLIBC_2.35 | sort -VC

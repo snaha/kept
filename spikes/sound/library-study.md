@@ -2,7 +2,19 @@
 
 ## Native engine
 
-Enable this experiment on the computer running the Rust engine. Kept’s desktop, phone listening and control views share that host’s index and authenticated search endpoint. Browsers need no model. External music servers that do not advertise this capability keep their existing Dig experience.
+### Desktop
+
+Install the native desktop app and choose **Dig → By sound**. Apple Silicon Mac, Linux x64 and Linux ARM64 builds include CLAP, ONNX Runtime, the Rust encoder and the decoder. No Python, model download, account or API key is required at runtime. The bundle occupies approximately 627 MiB before compression.
+
+Kept starts indexing the current local catalog after it settles. A private database named `sound-clap-v1.sqlite` lives alongside the profile’s Rust catalog. Music is opened for reading. A new search can wait for the first indexed recording. Kept keeps existing results usable as more recordings are indexed. Search again to include newly available tracks. A scan that removes or replaces a source causes Kept to recheck in-flight results against the new catalog.
+
+The background process yields to native playback and the desktop analysis pause setting. It resumes after playback or a manual pause ends. Scans reuse completed analysis, recalculate activity levels across the updated collection and retry unavailable files. Keep the profile database private. It contains hashes and audio-derived features.
+
+For development, run `pnpm --dir desktop ffmpeg` and `pnpm --dir desktop build:sound` before starting Kept. Building requires Rust 1.92+, Python 3.13 with venv and an internet connection for dependencies and the pinned model. KEPT_SOUND_CHECKPOINT selects an existing directory containing the complete pinned checkpoint. KEPT_SOUND_PYTHON selects an already provisioned interpreter. Distribution builds run the model step automatically. The build checks hashes and compares both exported encoders and the assembled helper with PyTorch. The packaged smoke test takes the engine executable and resources directory as arguments.
+
+### Clients and standalone hosts
+
+Kept’s desktop, phone listening and control views share that host’s index and authenticated search endpoint. Browsers need no model. External music servers that do not advertise this capability keep their existing Dig experience.
 
 | Host configuration | Search | More like this moment |
 | --- | --- | --- |
@@ -12,7 +24,7 @@ Enable this experiment on the computer running the Rust engine. Kept’s desktop
 
 Songs favors sustained matches. Sections ranks individual ten-second windows. Coverage estimates the share of time above a relative threshold in the collection. It does not measure confidence. The three lanes estimate vocal, drum and bass activity. Exact copies share analysis.
 
-### Prepare a private pack on a Mac or Linux computer
+### Optional manual pack for standalone use or pairing
 
 Use a trusted local copy of [CLAP HTSAT unfused](https://huggingface.co/laion/clap-htsat-unfused), including its processor and tokenizer. Check the checkpoint’s terms before redistribution. Set CHECKPOINT to that directory, MUSIC to the library and PACK to a new private directory outside the library. Run the following from the checkout with Python 3.11+, NumPy, SciPy, PyTorch, Transformers 4.x, ONNX and ONNX Runtime installed. The build also needs Cargo (tested with Rust 1.92), ffmpeg and ffprobe. The tested Python combination used PyTorch 2.10 and Transformers 4.53.1. Use an ONNX Runtime wheel containing the shared library for the host. The Rust helper uses the 1.22 API.
 
@@ -25,11 +37,19 @@ Repeat --music for additional folders. Add --prompt "your phrase" for each extra
 
 Preparation reads the recordings, computes full-precision embeddings on Metal or CPU, exports the two ONNX encoders and builds the local helper. It can take substantial time and memory. Run it outside listening sessions. Search uses Rust and the optional helper. Python is only needed for preparation and the optional pairing service.
 
-Only current catalog files with matching bindings, sizes and modification times qualify. If an initial scan replaces the catalog during a search, repeat it after the scan completes. After adding or changing music, prepare a new pack and restart with its wrapper. Keep the pack private. It contains paths, hashes, prompts and derived audio data. Only run executables built locally from trusted sources.
+Only current catalog files with matching bindings, sizes and modification times qualify. The manual pack takes precedence over automatic indexing. To update a manual pack after adding or changing music, prepare a new pack and restart with its wrapper. Keep the pack private. It contains paths, hashes, prompts and derived audio data. Only run executables built locally from trusted sources.
 
 ### Use a prepared index on a Pi
 
-Transfer only the private sound.sqlite to a protected directory. The index omits plaintext paths and titles but still contains sensitive hashes and features. If the files have moved, put a JSON array of absolute local filenames in FILES on the destination. Use Python 3.11+ and the standalone portable-index.py script to verify the local bytes by SHA-256 and write a new index. Set COPY to the transferred database and INDEX to a new file outside the music folder.
+For full automatic updates on a low-power device, open the desktop host’s listening or control URL from the Pi. The desktop owns the model and index.
+
+For a standalone Pi, use the manual pack’s sound.sqlite or export a consistent snapshot of the desktop database. Set DESKTOP_INDEX to sound-clap-v1.sqlite and COPY to a new file in a private directory. Use the export command even if the desktop is running so committed changes in the write-ahead log travel with the snapshot.
+
+```sh
+python3 spikes/sound/portable-index.py "$COPY" --snapshot "$DESKTOP_INDEX"
+```
+
+Transfer only the exported database to a protected directory on the Pi. Repeat the export and binding after library changes. Standalone snapshots do not sync automatically.  The index omits plaintext paths and titles but still contains sensitive hashes and features. If the files have moved, put a JSON array of absolute local filenames in FILES on the destination. Use Python 3.11+ and the standalone portable-index.py script to verify the local bytes by SHA-256 and write a new index. Set COPY to the transferred database and INDEX to a new file outside the music folder.
 
 ```sh
 python3 portable-index.py "$INDEX" --from-index "$COPY" --files "$FILES"
@@ -40,7 +60,7 @@ The second command runs from the extracted Pi bundle. Alternatively put sound.sq
 
 ### Optional private pairing
 
-Use a trusted SSH connection with Unix socket forwarding enabled. Create a fresh owner-only temporary directory on each host with mktemp -d. Choose short absolute socket filenames inside them. Set LOCAL_SOCKET to the encoder-side filename and PI_SOCKET to the Pi-side filename. Start the encoder on the computer holding the pack and original files, then run SSH in another terminal on that computer.
+Use an optional manual pack with the same recordings as the Pi and a trusted SSH connection with Unix socket forwarding enabled. Create a fresh owner-only temporary directory on each host with mktemp -d. Choose short absolute socket filenames inside them. Set LOCAL_SOCKET to the encoder-side filename and PI_SOCKET to the Pi-side filename. Start the encoder on the computer holding the pack and original files, then run SSH in another terminal on that computer.
 
 ```sh
 "$PACK/with-sound" python3 spikes/sound/assist.py "$LOCAL_SOCKET"

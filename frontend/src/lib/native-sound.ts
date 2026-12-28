@@ -1,4 +1,4 @@
-import type { MomentBridge, SoundMatches, Timeline } from './moments'
+import type { MomentBridge, SoundIndexProgress, SoundMatches, Timeline } from './moments'
 
 export async function nativeSound(base: string, auth: string, owner: AbortSignal): Promise<MomentBridge> {
   async function call<T>(kind: string, params: Record<string, unknown> = {}): Promise<T> {
@@ -12,8 +12,9 @@ export async function nativeSound(base: string, auth: string, owner: AbortSignal
     if (!response.ok) throw new Error('Sound index unavailable')
     return response.json()
   }
-  const status = await call<{ encoder: boolean; assisted: boolean; prompts: string[] }>('status')
+  const status = await call<{ encoder: boolean; assisted: boolean; prompts: string[]; state?: string }>('status')
   return {
+    progress: status.state ? () => call<SoundIndexProgress>('status') : undefined,
     assisted: status.assisted,
     savedPrompts: status.encoder ? undefined : status.prompts,
     status: async () => true,

@@ -128,10 +128,17 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--from-index", type=Path)
     parser.add_argument(
+        "--snapshot",
+        type=Path,
+        help="Export a consistent copy of a desktop index for another device",
+    )
+    parser.add_argument(
         "--files", type=Path, help="Local JSON file list for re-binding"
     )
     parser.add_argument("--prompt", action="append", default=[])
     args = parser.parse_args()
+    if args.snapshot and (args.from_index or args.files or args.prompt):
+        parser.error("Use --snapshot on its own")
     if bool(args.from_index) != bool(args.files):
         parser.error("Supply both --from-index and --files")
     if args.output.exists():
@@ -141,15 +148,36 @@ def main():
         db = sqlite3.connect(target)
         try:
             db.execute("PRAGMA trusted_schema=OFF")
-            if args.from_index:
+            if args.from_index or args.snapshot:
+                source = args.from_index or args.snapshot
+                # macOS SQLite may need to create the shared-memory sidecar
+                # when the last desktop WAL writer has closed.
+                mode = "rw" if args.snapshot else "ro"
                 src = sqlite3.connect(
-                    args.from_index.resolve().as_uri() + "?mode=ro", uri=True
+                    source.resolve().as_uri() + "?mode=" + mode, uri=True
                 )
                 try:
+                    src.execute("PRAGMA query_only=ON")
                     src.backup(db)
                 finally:
                     src.close()
-                rebind(db, json.loads(args.files.read_text()))
+                # A desktop writer may be live and using WAL. Transfer just one file,
+                # with the saved-score rows together for low-memory Pi searches.
+                db.execute("PRAGMA journal_mode=DELETE")
+                if db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='quick' AND type='view'"
+                ).fetchone():
+                    db.executescript("""
+                        DROP VIEW quick;
+                        CREATE TABLE quick(key TEXT PRIMARY KEY,timeline TEXT,scores BLOB);
+                        INSERT INTO quick SELECT key,json_object('duration',json_extract(timeline,'$.duration'),
+                            'traits',json_extract(timeline,'$.traits')),scores FROM recording
+                            WHERE key IN (SELECT key FROM binding);
+                        DELETE FROM recording WHERE key NOT IN (SELECT key FROM binding);
+                        DROP TABLE generation;
+                    """)
+                if args.files:
+                    rebind(db, json.loads(args.files.read_text()))
             else:
                 publish(db, args.prompt)
             count = db.execute("SELECT count(*) FROM binding").fetchone()[0]

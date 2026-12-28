@@ -62,7 +62,13 @@ export type Timeline = {
   bpm: number
 }
 export type Instruments = Record<string, boolean>
+export type SoundIndexProgress = {
+  state: 'waiting' | 'paused' | 'playback' | 'indexing' | 'ready' | 'retry'
+  indexed: number
+  total: number
+}
 export type MomentBridge = {
+  progress?: () => Promise<SoundIndexProgress>
   savedPrompts?: string[]
   assisted?: boolean
   status(): Promise<boolean>
