@@ -4,6 +4,21 @@
 
 Stable releases appear in descending version order. Each version links to its downloads and release notes. Dates are GitHub publication dates in UTC. Kept was called **Music** before v0.7.0.
 
+## [v0.9.2](https://github.com/snaha/kept/releases/tag/v0.9.2) · 2026-12-28
+
+### What's new
+
+- **Choose a mood in Dig.** The mood picker now follows Kept’s theme and marks the active choice. Reset sits beside the picker.
+- **Switch views more easily.** Dismiss the Display menu with Escape or a click outside it.
+
+### Experimental sound search
+
+The source checkout includes a Mac prototype for searching by sound, exploring matching sections and finding similar moments during playback. It requires a separately prepared local index and the compatibility engine. The downloads below do not include this prototype.
+
+### Upgrading
+
+Quit Kept before installing. For portable installations, keep the Data folder and use the included launcher.
+
 ## [v0.9.1](https://github.com/snaha/kept/releases/tag/v0.9.1) · 2026-12-25
 
 ### What's new
