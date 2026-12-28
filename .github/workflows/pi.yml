@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/pi.yml'
       - 'engine/**'
+      - '!engine/**/*.md'
 permissions:
   contents: read
 jobs:

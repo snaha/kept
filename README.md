@@ -1,17 +1,54 @@
-# <img src="frontend/public/icon-192.png" width="48" alt=""> Kept
+<p align="center">
+  <img src="frontend/public/app-icons/stamp.png" width="144" height="144" alt="Kept" title="Kept — local music player for macOS and Linux">
+</p>
 
-**A local music player for macOS and Linux.** Browse your albums by cover, search offline and play music straight from your folders or external drives. No streaming account required.
+**Find the records you forgot you owned.** Kept is a local music player and library manager for macOS and Linux. Pick a mood, find albums that sound like a favorite, or recover the names behind a folder of poorly tagged tracks. All three work offline.
 
-**[Download Kept](https://github.com/snaha/kept/releases/latest)** · [Install](#install) · [Quick start](#first-start) · [Plugins](#library-plugins) · [Troubleshooting](#troubleshooting) · [Develop](#building-from-source) · [Changelog](CHANGELOG.md)
+**[Download Kept](https://github.com/snaha/kept/releases/latest)** · [Install](#install) · [Quick start](#first-start) · [Dig](#dig) · [Local search](#local-search) · [Library cleanup](#library-cleanup) · [Compatibility](#compatibility) · [Changelog](CHANGELOG.md)
 
-[![Kept’s album grid with Night Ferry playing and playback controls below the covers](docs/screenshots/library.webp)](docs/screenshots/library.webp)
+[![Dig with Focus time selected, a mood map, fine-tuning sliders and a mix of square album covers and round song discs](docs/screenshots/dig.webp)](docs/screenshots/dig.webp)
 
-| Browse with Cover Flow | Build a queue |
+## Dig
+
+**Looking for something quiet to work to?** Open **Dig** and pick **Focus time**. Drag the dot toward **Calm** or **Intense** to change the results. Slide **Mix** toward **Albums** for whole records or **Songs** for individual tracks.
+
+- **Give neglected records a turn.** Choose **Never played in Kept** or **Last played over 6 months ago**. You can also browse albums added in the last 30 days or revisit albums whose titles or artist credits you just fixed.
+- **Fine-tune the sound.** Steer between familiar and forgotten, acoustic and electric, or vocal and instrumental. Familiarity comes from your listening history. Kept estimates energy locally. Your own **Album preferences & Dig tags** take precedence, and songs inherit the mood of their album.
+- **Start from a favorite.** Open an album’s **⋯ → More like this** to hear other artists with a similar sound. Kept analyzes short excerpts on your computer and slows that work during playback. You can play a match or queue it for later.
+
+[![Blue Interval with five similar albums by other artists and buttons to play or queue each one](docs/screenshots/similar-albums.webp)](docs/screenshots/similar-albums.webp)
+
+*Screenshots use a synthetic library and demo artwork.*
+
+## Local search
+
+| What you remember | Where to start |
 | --- | --- |
-| [![Five album sleeves in Cover Flow with Blue Interval selected](docs/screenshots/cover-flow.webp)](docs/screenshots/cover-flow.webp) | [![Blue Interval track list with a Queue button beside each song](docs/screenshots/tracks.webp)](docs/screenshots/tracks.webp) |
-| Flip through records, then open **Details** to see the tracks. | Use **+ Queue** to add a song without interrupting playback. |
+| Part of a title or artist name | Press **/**, type in **Search music**, then press **Enter** to search the full catalog. The desktop index matches word beginnings and ignores case and accents. For example, `blue int` finds *Blue Interval*. |
+| A genre or a year | Filter the album wall by typing a genre or year. Open **All music** to browse genres, favorites or albums tagged for Dig. |
+| A song on a particular record | Open the cover and use **Search album**. For a library-wide search, narrow **All results** to **Songs**, **Albums**, **Artists** or **Playlists** where available. |
+| A missing credit or cover | Open **Settings → Library → Manage library**. Combine a text search with **Filters → Missing information** to find songs that need attention. |
 
-*Screenshots use a synthetic library with original demo artwork. Select an image to enlarge it.*
+**Prefer to ask in words?** Try “Build a quiet queue from albums I rarely play.” Enable **Settings → Online → Assistant** and press **⌘J** or **Ctrl+J**. You can run an OpenAI-compatible model server locally with Ollama or use Anthropic with your own key. The selected server receives your prompt and tool results, including titles and artists. Audio stays on your computer. The assistant is optional.
+
+## Library cleanup
+
+**Kept repairs missing tags in its catalog and leaves your music files untouched.** Its [Rust title and artist recovery engine](desktop/README.md#offline-title-and-artist-recovery) checks filenames, track numbers, neighboring songs and a bundled MusicBrainz artist index. It can separate a title from a filename and propose a missing artist independently, without a network request.
+
+[![Tidy up library recommends shortening a title to Signal and leaves the artist and spelling changes unchecked for review](docs/screenshots/tidy-up.webp)](docs/screenshots/tidy-up.webp)
+
+By default, Kept applies recommended fixes after indexing and leaves uncertain changes for review. To review them first, turn off automatic filling under **Settings → Library → Library health**. In **Manage library**, open the status menu and choose **Tidy up library** to compare suggestions, audition a sample and apply only the fields you select. **History** lets you undo a field or an entire step.
+
+## Compatibility
+
+| What you use | How it works with Kept |
+| --- | --- |
+| Local folders and external drives | The standard desktop download includes the Rust player. Play FLAC, MP3, AAC, ALAC, WAV, Ogg Vorbis and mono or stereo Ogg Opus. No server or streaming account required. |
+| Navidrome | The [browser client](frontend/README.md) connects to an existing Navidrome server through its Subsonic API. The separate [desktop compatibility build](desktop/README.md#desktop-engines) bundles Navidrome as a selectable engine. When switching to native, Kept can import Navidrome playlists if every track matches. Changes don’t sync back. |
+| Phone or tablet | Scan **Share → Control** to drive the native desktop queue, or **Share → Library** to listen independently. Keep Kept running on a [trusted network](frontend/README.md#sharing). |
+| Raspberry Pi | Use the Linux ARM64 desktop app or the [standalone player](engine/pi/README.md) for 32-bit and 64-bit Raspberry Pi OS. The standalone player keeps playing when you close the browser. |
+| MusicBrainz and AcoustID | Optional online lookups can send metadata to MusicBrainz. With your own AcoustID key, Kept can send a fingerprint and duration for identification. Audio files stay local. |
+| Other music services | [Library plugins](#library-plugins) can put connected playlists and local albums in the same queue. Spotify requires a separately installed adapter and Premium for playback. |
 
 ## Install
 
@@ -24,7 +61,7 @@ Open the [latest release](https://github.com/snaha/kept/releases/latest) and exp
 | [Linux](#linux), 64-bit ARM desktop | `Kept-<version>-arm64.AppImage` or `kept-desktop_<version>_arm64.deb` |
 | [Raspberry Pi OS](engine/pi/README.md), standalone | `pi-arm64.tar.gz` for 64-bit or `pi-armv6.tar.gz` for 32-bit |
 
-Windows and Intel Macs are currently unsupported. On Raspberry Pi OS Bookworm or newer, the [standalone Rust player](engine/README.md) runs without Electron or Navidrome. Control it in a browser and close the tab when you’re done choosing music. Playback continues on the Pi.
+Windows and Intel Macs are currently unsupported. The [standalone Pi player](engine/README.md) requires Raspberry Pi OS Bookworm or newer.
 
 ### macOS
 
@@ -61,17 +98,16 @@ Use **Ctrl+Q** to quit.
 2. Choose **Open my library**. Covers appear as the scan progresses, so you can start listening while Kept indexes the rest. Choose **More options → Explore without music** if you want to look around before adding music.
 3. Open a cover to see its tracks. Play the whole album, start at a particular song, or use **+ Queue** to line up a track for later.
 
-Kept plays local music with its built-in Rust engine. The optional [compatibility edition](desktop/README.md#desktop-engines) also includes Navidrome. Change the folders Kept scans in **Settings → Library**.
+Change the folders Kept scans in **Settings → Library**. Switch between the grid and Cover Flow in **Display → Layout**.
 
-## Find something to play
+[![Kept’s album grid with Night Ferry playing and playback controls below the covers](docs/screenshots/library.webp)](docs/screenshots/library.webp)
 
-| What you want to do | Where to go |
+| Browse with Cover Flow | Build a queue |
 | --- | --- |
-| Flip through records one at a time | Open the **Display** menu and choose **Layout → Cover Flow**. Choose **Grid** to see the wall again. |
-| Find a song when you only remember part of its name | Type in **Search music** and press **Enter** to search beyond the covers on screen. |
-| Narrow the choice by mood or energy | Open **Dig**. The results depend on the information available for each album. |
-| See local and connected playlists together | Switch **Albums** to **Playlists**. Open **All music** and choose a library under **Source**. |
-| Pick up on a phone | Open **Share** and scan a QR code on the same trusted network. With the Mac’s Rust player, **Library** plays on your phone and **Control** operates the Mac’s queue. |
+| [![Five album sleeves in Cover Flow with Blue Interval selected](docs/screenshots/cover-flow.webp)](docs/screenshots/cover-flow.webp) | [![Blue Interval track list with a Queue button beside each song](docs/screenshots/tracks.webp)](docs/screenshots/tracks.webp) |
+| Flip through records, then open **Details** to see the tracks. | Use **+ Queue** to add a song without interrupting playback. |
+
+To see connected playlists, switch **Albums** to **Playlists**. Open **All music** and choose a library under **Source**.
 
 Keep Kept running while listening on a phone. The share link grants access to your library, and ordinary HTTP traffic on Wi-Fi is unencrypted. Keep the link private and use a trusted network or Tailscale. See [phone sharing](frontend/README.md#sharing).
 

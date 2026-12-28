@@ -43,18 +43,30 @@ jobs:
     if: github.event.action != 'labeled' || contains(fromJSON('["build:mac","build:linux","build:all"]'), github.event.label.name)
     runs-on: ubuntu-latest
     outputs:
+      docs_only: ${{ steps.changes.outputs.docs_only }}
       channel: ${{ steps.options.outputs.channel }}
       mac: ${{ steps.options.outputs.mac }}
       linux: ${{ steps.options.outputs.linux }}
       publish: ${{ steps.options.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - id: options
         run: node desktop/scripts/desktop-plan.mjs
+      # Keep build labels working even on docs PRs. Compare the PR merge commit
+      # with its base parent so a final docs commit cannot hide earlier code.
+      - id: changes
+        if: github.event_name == 'pull_request' && steps.options.outputs.mac != 'true' && steps.options.outputs.linux != 'true'
+        run: |
+          if git diff --quiet --no-renames HEAD^1 HEAD -- . ':!*.md' ':!docs/**' ':!.github/ISSUE_TEMPLATE/**'; then
+            echo 'docs_only=true' >> "$GITHUB_OUTPUT"
+          fi
   checks:
     # A skipped run for an unrelated label must not mask a failing checks result.
     name: ${{ github.event.action == 'labeled' && !contains(fromJSON('["build:mac","build:linux","build:all"]'), github.event.label.name) && 'ignored label' || 'checks' }}
     needs: prepare
+    if: needs.prepare.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
