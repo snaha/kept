@@ -42,6 +42,28 @@
   $effect(() => {
     if (session.api) untrack(() => setMode('albums'))
   })
+  let moments = $state<Window['musicMoments']>()
+  const momentScope = $derived.by(() => {
+    const status = desktop.status
+    if (status?.phase === 'ready' && status.url === session.base && status.username === session.username)
+      return JSON.stringify([status.profile?.directory, status.musicFolders, status.username, status.url])
+    return undefined
+  })
+  $effect(() => {
+    const bridge = window.musicMoments
+    moments = undefined
+    if (!bridge || !session.api || !momentScope) return
+    let active = true
+    void bridge
+      .status()
+      .then((enabled) => {
+        if (active && enabled) moments = bridge
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  })
   let retry = $state(0)
   const connection = $derived.by(() => {
     const status = desktop.status
@@ -249,7 +271,14 @@
 {:else if !session.api}
   <Login />
 {:else}
-  <Grid bind:this={grid} tiles={library.tiles} onpick={pick} activeId={tileIdOf(player.song?.albumId)} hidden={idle} />
+  <Grid
+    {moments}
+    bind:this={grid}
+    tiles={library.tiles}
+    onpick={pick}
+    activeId={tileIdOf(player.song?.albumId)}
+    hidden={idle}
+  />
   {#if player.shortcutsOpen}
     <aside class="hint" aria-label="Keyboard shortcuts">
       <div class="hint-title">
@@ -323,7 +352,11 @@
     </aside>
   {/if}
   {#if assistantAvailable()}<AssistantBar />{/if}
-  <Bar hidden={idle} onshowinlibrary={() => grid?.showPlayingAlbum()} />
+  <Bar
+    onmoment={moments ? (seed) => grid?.openMoment(seed) : undefined}
+    hidden={idle}
+    onshowinlibrary={() => grid?.showPlayingAlbum()}
+  />
   <!-- one visualizer for both places: behind the grid as the background material, and fullscreen. Opening it fullscreen
     carries on from the picture the background shows -->
   {#if player.visOpen || bg.material === 'viz'}<Visualizer background={!player.visOpen} />{/if}

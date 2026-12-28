@@ -1,3 +1,4 @@
+import { createMoments } from './moments.js'
 import { dockIcon } from './dock-icon.js'
 import { albumDiscovery } from './musicbrainz.js'
 import {
@@ -813,6 +814,22 @@ app
           writeJSON(groupingFile, grouping)
         },
       }
+      const moments = createMoments({
+        directory: path.join(here, '../spikes/sound'),
+        database: path.join(dataDir, 'navidrome.db'),
+        folders: () => profileMusicFolders(config),
+      })
+      app.once('before-quit', () => moments.close())
+      ipcMain.handle('moments:request', async (event, request) => {
+        trusted(event)
+        if (rust || app.isPackaged || switchingProfile || phase !== 'ready' || shuttingDown || !local)
+          return { error: true }
+        try {
+          return { value: await moments.run(request) }
+        } catch {
+          return { error: true }
+        }
+      })
       for (const [name, call] of Object.entries(tidyRequests))
         ipcMain.handle(`tidy:${name}`, async (event, request) => {
           trusted(event)

@@ -665,6 +665,42 @@ describe('component integration and occurrence identity', () => {
     }
   })
 
+  it('shows album matches beyond the ranked hits and jumps from the filtered list with the album queue intact', async () => {
+    session.api = api({
+      getAlbum: async () => ok({ album: { song: [child(), child('two', 'Second'), child('three', 'Third')] } }),
+    })
+    render(CollectionDetails, {
+      tile,
+      onclose: () => {},
+      matches: {
+        songs: [],
+        sections: [],
+        albumMatches: {},
+        ranges: {
+          one: [],
+          two: [
+            [0, 60],
+            [90, 150],
+          ],
+        },
+      },
+    })
+    await vi.waitFor(() => expect(document.querySelectorAll('.track-row')).toHaveLength(3))
+    expect(document.querySelector('.track-matches span')?.textContent).toBe('0%')
+    expect(document.querySelector('.track-matches.strong span')?.textContent).toBe('67%')
+    expect(document.querySelectorAll('.unindexed')).toHaveLength(1)
+    document.querySelector<HTMLButtonElement>('.search-tracks')?.click()
+    await tick()
+    const field = document.querySelector<HTMLInputElement>('.track-search input')!
+    field.value = 'Second'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    await tick()
+    expect(document.querySelectorAll('.track-row')).toHaveLength(1)
+    document.querySelectorAll<HTMLButtonElement>('.track-matches button')[1].click()
+    await vi.waitFor(() => expect(player.song?.rawId).toBe('two'))
+    expect(player.time).toBe(90)
+    expect(player.queue.map((t) => t.rawId)).toEqual(['one', 'two', 'three'])
+  })
   it('shares generated album art, saves regeneration and keeps the playing occurrence', async () => {
     const alias = 'local:album:server-alias'
     const previous = library.albumIdentities
@@ -1390,16 +1426,19 @@ describe('review regressions', () => {
         await tick()
       }
       await mode('Dig into your music')
-      const select = document.querySelector<HTMLSelectElement>('.presets select')!
-      select.selectedIndex = 1
-      select.dispatchEvent(new Event('change', { bubbles: true }))
+      const trigger = document.querySelector<HTMLButtonElement>('.mood-trigger')!
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      await vi.waitFor(() => expect(document.querySelector('.mood-menu [role="option"]')).toBeTruthy())
+      const first = document.querySelectorAll<HTMLElement>('.mood-menu [role="option"]')[1]
+      first.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }))
       await tick()
+      expect(trigger.textContent?.trim()).toBe('Rainy afternoon')
       expect(browseItems()).toHaveLength(0)
       await mode('Albums')
       expect(document.querySelector('.dig-panel')).toBeNull()
       expect(browseItems()).toEqual([tile])
       await mode('Dig into your music')
-      expect(document.querySelector<HTMLSelectElement>('.presets select')!.value).toBe(select.value)
+      expect(document.querySelector('.mood-trigger')?.textContent?.trim()).toBe('Rainy afternoon')
       expect(browseItems()).toHaveLength(0)
     } finally {
       Object.assign(dig, saved)

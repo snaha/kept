@@ -246,6 +246,8 @@ function releaseNative() {
   native?.stop()
   native = undefined
 }
+
+let startOffset = 0
 const localAdapter: PlaybackAdapter = {
   available(track) {
     initPlayback()
@@ -273,7 +275,7 @@ const localAdapter: PlaybackAdapter = {
     // The desktop keeps this song's folder reachable, also when it is taken out of the library meanwhile.
     if (ref.kind === 'navidrome-stream') window.musicJobs?.reportPlayback({ kind: 'track', songId: ref.songId })
   },
-  async start(track) {
+  async start(track, offset = 0) {
     if (native) {
       await native.start(localWindow(), player.volume)
       nativeActivity(true)
@@ -282,7 +284,8 @@ const localAdapter: PlaybackAdapter = {
     }
     localTrack = track
     scrobbled = false
-    audio.currentTime = 0
+    startOffset = offset
+    audio.currentTime = offset
     await audio.play()
     scrobble(track, false)
   },
@@ -307,6 +310,7 @@ const localAdapter: PlaybackAdapter = {
   async seek(seconds) {
     if (native) return native.seek(player.song?.queueEntryId ?? '', seconds / player.duration)
     audio.currentTime = seconds
+    startOffset = Math.min(startOffset, seconds)
   },
 }
 function playbackFor(provider: Provider) {
@@ -530,7 +534,7 @@ function blocked(track: Track | undefined) {
   }
   return false
 }
-async function start(index: number) {
+async function start(index: number, offset = 0) {
   if (remote.send) return
   const track = player.queue[index]
   if (!track) return
@@ -555,12 +559,12 @@ async function start(index: number) {
   player.checking = ''
   player.transportNotice = ''
   player.error = ''
-  player.time = 0
+  player.time = offset
   player.duration = track.duration ?? 0
   playing(false)
   const startedAt = performance.now()
   try {
-    await controller.play(track)
+    await controller.play(track, offset)
     if (mine !== intent) {
       logPlayback('start-superseded', { intent: mine })
       return
@@ -596,7 +600,7 @@ function rebuildShuffle() {
     cursor = 0
   }
 }
-export function play(queue: Track[], index = 0, operationId?: string) {
+export function play(queue: Track[], index = 0, operationId?: string, offset = 0) {
   if (remote.send) {
     remote.send({ type: 'command', name: 'tracks', tracks: queue, index })
     return queueVersion
@@ -614,7 +618,7 @@ export function play(queue: Track[], index = 0, operationId?: string) {
   player.index = Math.max(0, index)
   if (player.order === 'random') player.order = 'normal'
   rebuildShuffle()
-  if (player.queue.length) void start(player.order === 'shuffle' ? perm[0] : player.index)
+  if (player.queue.length) void start(player.order === 'shuffle' ? perm[0] : player.index, offset)
   return queueVersion
 }
 export function appendToSession(tracks: Track[], version: number, mixUpcoming = false) {
@@ -971,6 +975,8 @@ export async function pause() {
     await controller.pause()
     if (mine === intent) {
       player.checking = ''
+      if (!native && controller.active === 'local' && localTrack?.queueEntryId === player.song?.queueEntryId)
+        player.time = audio.currentTime
       playing(false)
       player.pending = false
     }
@@ -1049,7 +1055,11 @@ export function initPlayback() {
     if (controller.active !== 'local' || player.pending || player.song?.id !== localTrack?.id) return
     player.time = audio.currentTime
     player.duration = audio.duration || localTrack?.duration || 0
-    if (!scrobbled && localTrack && (player.time > player.duration / 2 || player.time > 240)) {
+    if (
+      !scrobbled &&
+      localTrack &&
+      (player.time - startOffset > player.duration / 2 || player.time - startOffset > 240)
+    ) {
       scrobbled = true
       scrobble(localTrack, true)
     }

@@ -11,7 +11,7 @@
   import { providerFor, providerName } from './providers.svelte'
   import { session } from './api.svelte'
   import { library, trackPages, pick, addCollection, grid, type Tile } from './library.svelte'
-  import { collectionTrackIsCurrent, play, player, toggle, enqueue, setOrder } from './player.svelte'
+  import { collectionTrackIsCurrent, play, player, seek, toggle, enqueue, setOrder } from './player.svelte'
   import { artworkPalette, fallbackPalette, imageHue, cachedHue } from './artwork-palette'
   import { catalog, coverRevision, localFavorite, metadata, saveMetadata } from './discovery.svelte'
   import CollectionPlayback from './CollectionPlayback.svelte'
@@ -24,13 +24,22 @@
   import { isVirtualCollection } from './virtual-catalog'
   import Icon from './ui/icon.svelte'
   import AlbumView from './album-view.svelte'
+  import { localSong, type SoundMatches } from './moments'
+  import TrackMatches from './track-matches.svelte'
   import type { Track } from './music'
   let {
+    matches,
     tile,
     onclose,
     selectedTrack = '',
     startTagging = false,
-  }: { selectedTrack?: string; startTagging?: boolean; tile: Tile; onclose: () => void } = $props()
+  }: {
+    matches?: SoundMatches
+    selectedTrack?: string
+    startTagging?: boolean
+    tile: Tile
+    onclose: () => void
+  } = $props()
   const takeFocus = untrack(() => library.focusDetailsOnOpen)
   const playlist = $derived(tile.kind === 'playlist')
   let tagPanel = $state<HTMLDivElement>()
@@ -177,10 +186,14 @@
     const frame = requestAnimationFrame(() => row.scrollIntoView({ block: 'nearest' }))
     return () => cancelAnimationFrame(frame)
   }
-  function listen(index: number) {
+  function listen(index: number, offset?: number) {
     const track = tracks[index]
     if (!track?.available) return
-    if (collectionTrackIsCurrent(tile, tracks, index)) {
+    if (offset !== undefined && player.duration && localSong(track) && localSong(track) === localSong(player.song)) {
+      void seek(offset / player.duration)
+      return
+    }
+    if (offset === undefined && collectionTrackIsCurrent(tile, tracks, index)) {
       void toggle()
       return
     }
@@ -190,6 +203,8 @@
     play(
       queue,
       queue.findIndex((song) => song.playbackOriginIndex === index),
+      undefined,
+      offset,
     )
   }
   // A menu (including More like this), search or review belongs to the album the user chose.
@@ -587,6 +602,9 @@
     {#if loading && !tracks.length}<p class="notice" role="status">Loading tracks…</p>{/if}
     {#each shown as { track, index } (`${index}:${track.id}`)}
       {@const current = collectionTrackIsCurrent(tile, tracks, index)}
+      {@const soundId = matches && localSong(track)}
+      {@const ranges = soundId ? matches?.ranges[soundId] : undefined}
+      {@const duration = (soundId ? matches?.durations?.[soundId] : undefined) ?? track.duration}
       {@const identity = playlist
         ? `${track.title} — ${track.artist || 'Unknown artist'}, track ${index + 1}`
         : track.title}
@@ -620,6 +638,17 @@
           </span>
           <span class="duration">{fmt(track.duration)}</span>
         </button>
+        {#if ranges && duration}
+          <TrackMatches
+            {ranges}
+            {duration}
+            title={identity}
+            disabled={!track.available}
+            onjump={(offset) => listen(index, offset)}
+          />
+        {:else if matches}
+          <span class="unindexed" title="Sound analysis unavailable">—</span>
+        {/if}
         {#if trackReviewable && track.catalogRef?.kind === 'asset'}<button
             class="track-add"
             aria-pressed={reviewedTrack?.id === track.id}
@@ -853,6 +882,7 @@
     opacity: 1;
   }
   .track-list {
+    container-type: inline-size;
     margin-top: 32px;
   }
   .track-row {
@@ -861,6 +891,21 @@
     gap: 8px;
     padding: 8px;
     border-bottom: 1px solid var(--play-line);
+  }
+  .unindexed {
+    width: clamp(150px, 27cqw, 260px);
+    margin-inline: 6px;
+    color: var(--play-muted);
+    text-align: center;
+  }
+  @container (max-width: 580px) {
+    .unindexed {
+      display: none;
+    }
+    .track-row:has(:global(.track-matches)) {
+      flex-wrap: wrap;
+      row-gap: 0;
+    }
   }
   .track-row:first-child {
     border-top: 1px solid var(--play-line);

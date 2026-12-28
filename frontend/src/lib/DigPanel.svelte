@@ -2,11 +2,15 @@
   import { onDestroy, type Snippet } from 'svelte'
   import { dig, digActive, resetDig, resetMood, choosePreset, presets } from './discovery.svelte'
   import { HALF_MIX, FULL_MIX } from './mixed-grid.svelte'
+  import { Select } from 'bits-ui'
+  import Chevron from './ui/disclosure-chevron.svelte'
   import Slider from './ui/slider.svelte'
   import Icon from './ui/icon.svelte'
   import TraitMarker from './trait-marker.svelte'
   let {
     mobile,
+    embedded = false,
+    covered = false,
     sheetOpen = $bindable(true),
     fineTune = $bindable(false),
     mix = $bindable(HALF_MIX),
@@ -16,6 +20,8 @@
   }: {
     children?: Snippet
     mobile: boolean
+    embedded?: boolean
+    covered?: boolean
     sheetOpen: boolean
     fineTune: boolean
     mix?: number
@@ -96,6 +102,12 @@
   let mixing = $state(false)
   let tagging = $state(false)
   const presetLabel = $derived(dig.preset || (digActive() ? 'Custom' : 'All moods'))
+  const moods = [{ value: 'all', label: 'All moods' }, ...presets.map(([label]) => ({ label, value: label }))]
+  let presetOpen = $state(false)
+  const presetHidden = $derived(covered || ((mobile || embedded) && !sheetOpen))
+  $effect(() => {
+    if (presetHidden) presetOpen = false
+  })
   function changePreset(label: string) {
     finishDrag()
     const preset = presets.find(([name]) => name === label)
@@ -104,8 +116,8 @@
   }
 </script>
 
-<section id="dig-controls" class="dig-panel" class:mobile aria-label="Dig into your music">
-  {#if mobile}
+<section id="dig-controls" class="dig-panel" class:mobile class:embedded aria-label="Dig into your music">
+  {#if mobile && !embedded}
     <button
       class="handle"
       aria-expanded={sheetOpen}
@@ -132,12 +144,12 @@
         swiped = false
       }}
     >
-      <strong>Mood & energy</strong><span>{sheetOpen ? 'Close' : presetLabel}</span><Icon name="back" />
+      <strong>By mood & energy</strong><span>{sheetOpen ? 'Close' : presetLabel}</span><Icon name="back" />
     </button>
-  {:else}
-    <h2>Mood & energy</h2>
+  {:else if !embedded}
+    <h2>By mood & energy</h2>
   {/if}
-  <div id="mood-controls" hidden={mobile && !sheetOpen}>
+  <div id="mood-controls" hidden={!embedded && mobile && !sheetOpen}>
     <select class="explore" aria-label="Explore albums" bind:value={dig.scope}>
       <option value="">All albums</option>
       <option value="added">Added in the last 30 days</option>
@@ -146,16 +158,32 @@
       <option value="unplayed">Never played in Kept</option>
     </select>
     <div class="presets">
-      <select
-        aria-label="Mood preset"
-        value={dig.preset || (digActive() ? 'custom' : '')}
-        onchange={(event) => changePreset(event.currentTarget.value)}
+      <Select.Root
+        type="single"
+        items={moods}
+        bind:open={presetOpen}
+        disabled={presetHidden}
+        allowDeselect={false}
+        bind:value={() => dig.preset || (digActive() ? 'custom' : 'all'), changePreset}
       >
-        <option value="">All moods</option>
-        {#if !dig.preset && digActive()}<option value="custom" disabled>Custom</option>{/if}
-        {#each presets as preset (preset[0])}<option value={preset[0]}>{preset[0]}</option>{/each}
-      </select>
+        <Select.Trigger class="mood-trigger" aria-label="Mood preset">
+          <span>{presetLabel}</span><Chevron />
+        </Select.Trigger>
+        <Select.Portal>
+          <Select.Content class="library-select-menu mood-menu" align="start" sideOffset={6} collisionPadding={10}>
+            <Select.Viewport>
+              {#each moods as item (item.value)}
+                <Select.Item value={item.value} label={item.label} class="library-select-item">
+                  <span>{item.label}</span>
+                  {#if presetLabel === item.label}<span aria-hidden="true">✓</span>{/if}
+                </Select.Item>
+              {/each}
+            </Select.Viewport>
+          </Select.Content>
+        </Select.Portal>
+      </Select.Root>
       <button
+        class="reset-preset"
         onclick={() => {
           finishDrag()
           mix = HALF_MIX
@@ -290,6 +318,12 @@
   .mobile {
     padding: 0 16px 10px;
   }
+  .embedded {
+    padding: 0 18px 16px;
+  }
+  .embedded .presets {
+    margin-top: 0;
+  }
   h2,
   strong {
     font-size: 17px;
@@ -297,8 +331,7 @@
     letter-spacing: -0.3px;
     margin: 0;
   }
-  button,
-  select {
+  button {
     font: inherit;
     color: inherit;
     cursor: pointer;
@@ -310,7 +343,7 @@
     cursor: default;
   }
   button:focus-visible,
-  select:focus-visible {
+  .presets :global(.mood-trigger:focus-visible) {
     outline: 2px solid var(--ui-text);
     outline-offset: 2px;
   }
@@ -359,6 +392,15 @@
     transform: rotate(-90deg);
   }
   .explore {
+    min-height: 42px;
+    background: var(--ui-muted);
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius);
+    color: var(--ui-text);
+    padding: 8px 10px;
+    font: inherit;
+    cursor: pointer;
+    margin-bottom: 12px;
     width: 100%;
     flex: none;
   }
@@ -368,16 +410,39 @@
   .mobile .presets {
     margin-top: 4px;
   }
-  select {
+  .presets :global(.mood-trigger) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     flex: 1;
     min-width: 0;
     background: var(--ui-muted);
-    padding: 8px 10px;
+    color: var(--ui-text);
+    font: inherit;
+    cursor: pointer;
+    padding: 0 11px 0 13px;
     border: 1px solid var(--ui-border);
-    border-radius: 7px;
+    border-radius: var(--ui-radius);
     min-height: 42px;
   }
-  .mobile select {
+  .presets :global(.mood-trigger span) {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .presets :global(.mood-trigger:is(:hover, [aria-expanded='true'])) {
+    border-color: var(--ui-text-muted);
+  }
+  :global(.library-select-menu.mood-menu) {
+    width: max(226px, var(--bits-select-anchor-width));
+    max-height: min(460px, var(--bits-select-content-available-height));
+    transform-origin: var(--bits-select-content-transform-origin);
+  }
+  :global(.mood-menu .library-select-item[data-selected]) {
+    font-weight: 600;
+    color: var(--ui-text);
+  }
+  .mobile .presets :global(.mood-trigger) {
     min-height: 44px;
     font-size: 16px;
   }

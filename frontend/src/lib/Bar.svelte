@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { moment, type Moment } from './moments'
   import Notification from './notification.svelte'
   import { hasRemix, generatedCover, trackSleeve } from './sleeves.svelte'
   import { phone } from './mobile.svelte'
@@ -61,8 +62,15 @@
     }
   })
   import Share from './Share.svelte'
-  let { hidden, onshowinlibrary }: { hidden: boolean; onshowinlibrary?: () => void } = $props()
+  let {
+    hidden,
+    onshowinlibrary,
+    onmoment,
+  }: { onmoment?: (seed: Moment) => void; hidden: boolean; onshowinlibrary?: () => void } = $props()
   // publish the bar height so the song list can pad for it
+  const pausedMoment = $derived(
+    onmoment && !player.playing && !player.pending && !player.error ? moment(player.song, player.time) : undefined,
+  )
   let barHeight = $state(0)
   $effect(() => {
     document.documentElement.style.setProperty('--botbar', `${barHeight}px`)
@@ -520,10 +528,34 @@
                 </span>{#if !announceWait}{player.song.artist}{#if player.song.album}{' · '}{player.song
                       .album}{/if}{/if}
               </span>
+              {#if pausedMoment && !phone.current}
+                <button
+                  class="more-moment"
+                  aria-label="More like this moment"
+                  title="Search Dig using up to the last 15 seconds"
+                  onclick={() => {
+                    if (pausedMoment) onmoment?.(pausedMoment)
+                  }}
+                >
+                  ≈ More like this moment
+                </button>
+              {/if}
             </span>
           </span>
         {:else}
           <span class="left"></span>
+        {/if}
+        {#if pausedMoment && phone.current}
+          <button
+            class="more-moment compact"
+            aria-label="More like this moment"
+            title="Search the last 15 seconds"
+            onclick={() => {
+              if (pausedMoment) onmoment?.(pausedMoment)
+            }}
+          >
+            ≈ Dig
+          </button>
         {/if}
         <span class="ctl">
           <span class="btns">
@@ -715,6 +747,41 @@
     padding: 0 8px;
     margin-left: -16px;
     text-align: left;
+  }
+  .bar .more-moment {
+    pointer-events: auto;
+    position: relative;
+    z-index: 2;
+    align-self: flex-start;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ui-accent);
+    max-width: 100%;
+    padding: 1px 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .bar .more-moment.compact {
+    position: absolute;
+    left: 56px;
+    top: 50%;
+    transform: translateY(-50%);
+    height: 40px;
+    width: 40px;
+    border-radius: 8px;
+    background: var(--play-line);
+  }
+  @media (max-width: 365px) {
+    .bar .more-moment.compact {
+      left: 6px;
+      top: -20px;
+      height: 26px;
+      background: var(--ui-muted);
+    }
+  }
+  .bar .more-moment:hover {
+    text-decoration: underline;
   }
   .bar img,
   .cover-fallback {
