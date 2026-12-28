@@ -9,6 +9,7 @@ use std::{
 };
 const POLL: Duration = Duration::from_millis(200);
 const SETTLE: Duration = Duration::from_secs(2);
+const MAX_RETRIES: u32 = 3;
 const RETRY: Duration = Duration::from_secs(60);
 pub struct Worker {
     settings: Option<PathBuf>,
@@ -74,6 +75,7 @@ pub(super) fn watch(engine: &Arc<Engine>) {
         let Some(encoder) = service.encoder.as_ref() else {
             return;
         };
+        let mut failures = 0;
         let mut current: Weak<Catalog> = Weak::new();
         let mut task: Option<Task> = None;
         let mut next = Some(Instant::now() + SETTLE);
@@ -84,9 +86,14 @@ pub(super) fn watch(engine: &Arc<Engine>) {
             let set = |s| *worker.state.lock().unwrap() = s;
             if !current.ptr_eq(&Arc::downgrade(&catalog)) {
                 task = None;
+                failures = 0;
                 current = Arc::downgrade(&catalog);
                 next = Some(Instant::now() + SETTLE);
                 set("waiting");
+            }
+            if failures > MAX_RETRIES {
+                set("failed");
+                continue;
             }
             if next.is_none() && task.is_none() {
                 continue;
@@ -106,8 +113,9 @@ pub(super) fn watch(engine: &Arc<Engine>) {
                         next = None;
                     }
                     _ => {
+                        failures += 1;
                         set("retry");
-                        next = Some(Instant::now() + RETRY);
+                        next = Some(Instant::now() + RETRY * failures);
                     }
                 }
                 task = None;
@@ -119,8 +127,9 @@ pub(super) fn watch(engine: &Arc<Engine>) {
                         next = None;
                     }
                     Err(_) => {
+                        failures += 1;
                         set("retry");
-                        next = Some(Instant::now() + RETRY);
+                        next = Some(Instant::now() + RETRY * failures);
                     }
                 }
             }

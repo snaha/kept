@@ -50,31 +50,37 @@ struct Item {
     size: u64,
     modified: u64,
 }
-impl Item {
-    fn valid(&self, path: &Path) -> bool {
-        path.metadata().is_ok_and(|s| {
-            s.len() == self.size
-                && s.modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-                    .is_some_and(|d| d.as_nanos() == u128::from(self.modified))
-        })
-    }
+fn valid_file(path: &Path, size: u64, modified: u64) -> bool {
+    path.metadata().is_ok_and(|s| {
+        s.len() == size
+            && s.modified()
+                .ok()
+                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .is_some_and(|d| d.as_nanos() == u128::from(modified))
+    })
+}
+#[derive(Default)]
+struct Progress {
+    catalog: Weak<Catalog>,
+    generation: i64,
+    count: usize,
 }
 #[derive(Default)]
 struct Cache {
     generation: i64,
     catalog: Weak<Catalog>,
-    items: Vec<Item>,
+    items: Arc<Vec<Item>>,
 }
 pub struct Sound {
     pub(super) worker: Option<crate::sound_worker::Worker>,
     pub(super) path: PathBuf,
     pub(super) encoder: Option<PathBuf>,
     assistant: Option<PathBuf>,
+    progress: Mutex<Progress>,
     cache: Mutex<Cache>,
     quick: Mutex<Cache>,
     slots: Arc<tokio::sync::Semaphore>,
+    metadata: Arc<tokio::sync::Semaphore>,
 }
 fn floats(bytes: &[u8]) -> Result<Vec<f32>> {
     let data: Vec<_> = bytes
@@ -113,7 +119,7 @@ impl Sound {
             && env::var_os("KEPT_SOUND_INDEX").is_none()
             && !path.is_file();
         if auto {
-            path = database.with_file_name("sound-clap-v1.sqlite");
+            path = database.with_file_name("sound-clap-v2.sqlite");
         }
         if !auto && !path.is_file() {
             return None;
@@ -133,32 +139,75 @@ impl Sound {
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute() && encoder.is_none()),
             encoder,
+            progress: Mutex::default(),
             cache: Mutex::default(),
             quick: Mutex::default(),
-            slots: Arc::new(tokio::sync::Semaphore::new(MAX_PENDING)),
+            slots: Arc::new(tokio::sync::Semaphore::new(1)),
+            metadata: Arc::new(tokio::sync::Semaphore::new(MAX_PENDING)),
         }))
     }
     pub async fn run(self: Arc<Self>, catalog: Arc<Catalog>, q: Request) -> Result<Value> {
-        let permit = self.slots.clone().try_acquire_owned()?;
+        // Waiting for a search slot is asynchronous. A disconnected HTTP request
+        // drops its waiter, and progress and timeline requests never queue behind inference.
+        let slots = if q.kind == "search" {
+            &self.slots
+        } else {
+            &self.metadata
+        };
+        let permit = slots.clone().acquire_owned().await?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             self.query(&catalog, q)
         })
         .await?
     }
+    fn count(&self, catalog: &Arc<Catalog>) -> Result<usize> {
+        let db = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        db.execute_batch("PRAGMA trusted_schema=OFF;BEGIN;")?;
+        if !db.table_exists(None, "generation")? {
+            return Ok(0);
+        }
+        let generation = db.query_row("SELECT revision FROM generation", [], |row| row.get(0))?;
+        let owner = Arc::downgrade(catalog);
+        let mut saved = self.progress.lock().map_err(|_| "Progress unavailable")?;
+        if saved.generation != generation || !saved.catalog.ptr_eq(&owner) {
+            let mut query = db.prepare("SELECT size,modified FROM binding WHERE location=?")?;
+            let mut count = 0;
+            for path in catalog.files.values() {
+                let Some((size, time)) = query
+                    .query_row([location(path)], |row| {
+                        Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?))
+                    })
+                    .optional()?
+                else {
+                    continue;
+                };
+                if valid_file(path, size, time) {
+                    count += 1;
+                }
+            }
+            *saved = Progress {
+                catalog: owner,
+                generation,
+                count,
+            };
+        }
+        Ok(saved.count)
+    }
     fn query(&self, catalog: &Arc<Catalog>, q: Request) -> Result<Value> {
         if let Some(worker) = &self.worker {
             if q.kind == "status" {
-                let indexed =
-                    Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                        .and_then(|db| {
-                            db.query_row("SELECT COUNT(*) FROM binding", [], |row| {
-                                row.get::<_, usize>(0)
-                            })
-                        })
-                        .unwrap_or_default();
+                let indexed = if self.path.is_file() {
+                    self.count(catalog)?
+                } else {
+                    0
+                };
+                let mut state = *worker.state.lock().unwrap();
+                if state == "ready" && indexed < catalog.files.len() {
+                    state = "partial"
+                }
                 return Ok(
-                    json!({"encoder":true,"prompts":[],"assisted":false,"state":*worker.state.lock().unwrap(),"indexed":indexed.min(catalog.files.len()),"total":catalog.files.len()}),
+                    json!({"encoder":true,"prompts":[],"assisted":false,"state":state,"indexed":indexed,"total":catalog.files.len()}),
                 );
             }
         }
@@ -245,13 +294,14 @@ impl Sound {
         if generation != cache.generation || !cache.catalog.ptr_eq(&Arc::downgrade(catalog)) {
             *cache = Cache::default();
             cache.generation = generation;
-            cache.items = load(&db, catalog, saved.is_some())?;
+            cache.items = Arc::new(load(&db, catalog, saved.is_some())?);
             cache.catalog = Arc::downgrade(catalog)
         }
-        let items: Vec<_> = cache
-            .items
+        let snapshot = cache.items.clone();
+        drop(cache);
+        let items: Vec<_> = snapshot
             .iter()
-            .filter(|r| r.valid(&catalog.files[&r.id]))
+            .filter(|r| valid_file(&catalog.files[&r.id], r.size, r.modified))
             .collect();
         if items.is_empty() {
             return Err("No indexed tracks".into());
@@ -287,6 +337,7 @@ impl Sound {
                 None => self.encode(json!({"text":q.text.trim()}))?,
             })
         }
+        drop(db);
         let mut omit = None;
         if let Some(id) = &q.id {
             let item = items
@@ -430,7 +481,7 @@ fn load(db: &Connection, catalog: &Catalog, quick: bool) -> Result<Vec<Item>> {
         }
         let album = song["albumId"].as_str().unwrap_or_default().to_owned();
         let meta = json!({
-            "id":id, "albumId":album, "duration":duration,
+            "id":id, "albumId":album, "duration":duration, "occurrence":song["occurrence"],"coverArt":song["coverArt"],
             "title":song["title"].as_str().unwrap_or_default(),
             "artist":song["artist"].as_str().unwrap_or_default(),
             "album":song["album"].as_str().unwrap_or_default(),

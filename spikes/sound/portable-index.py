@@ -173,9 +173,28 @@ def main():
                         INSERT INTO quick SELECT key,json_object('duration',json_extract(timeline,'$.duration'),
                             'traits',json_extract(timeline,'$.traits')),scores FROM recording
                             WHERE key IN (SELECT key FROM binding);
-                        DELETE FROM recording WHERE key NOT IN (SELECT key FROM binding);
+
                         DROP TABLE generation;
                     """)
+                    if db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE name='recording' AND type='view'"
+                    ).fetchone():
+                        db.executescript("""
+                            CREATE TABLE exported(key TEXT PRIMARY KEY,timeline TEXT,windows BLOB);
+                            INSERT INTO exported SELECT key,timeline,windows FROM recording WHERE key IN (SELECT key FROM binding);
+                            DROP VIEW recording;
+                            ALTER TABLE exported RENAME TO recording;
+                            DROP TABLE vectors;
+                            DROP TABLE traits;
+                            DROP TABLE unreadable;
+                            DROP TABLE IF EXISTS detached;
+                            DROP TABLE IF EXISTS pending;
+                            VACUUM;
+                        """)
+                    else:
+                        db.execute(
+                            "DELETE FROM recording WHERE key NOT IN (SELECT key FROM binding)"
+                        )
                 if args.files:
                     rebind(db, json.loads(args.files.read_text()))
             else:

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack, tick, type Snippet } from 'svelte'
+  import { playbackResolver } from './playback-ref'
   import { coverUrl } from './api.svelte'
   import { localId, type Collection, type Track } from './music'
   import { player, play, seek, enqueue } from './player.svelte'
@@ -55,7 +56,7 @@
   let advanced = $state(false)
   let results = $state<HTMLElement>()
   export function hasContent() {
-    return !!((bySection && timelineId) || submitted || searching || failure)
+    return !!((bySection && timelineId) || submitted || queued || searching || failure)
   }
   function reset() {
     bySection = false
@@ -116,11 +117,18 @@
     Object.fromEntries(Object.entries(matches?.albumMatches ?? {}).map(([id, count]) => [localId('album', id), count])),
   )
   export function status() {
-    return searching ? 'Searching your library…' : failure
+    return searching ? 'Searching your library…' : queued ? waiting : failure
   }
+  let progress = $state<SoundIndexProgress>()
+  const waiting = $derived(
+    progress?.state === 'playback'
+      ? 'Search will start after playback and indexing resume.'
+      : progress?.state === 'paused'
+        ? 'Search will start when analysis resumes.'
+        : 'Search will start when music is ready.',
+  )
   const INDEX_POLL_MS = 1000
   const IDLE_POLL_MS = 5000
-  let progress = $state<SoundIndexProgress>()
   let queued = $state(false)
   $effect(() => {
     const read = bridge.progress
@@ -133,7 +141,13 @@
         const next = await read()
         if (disposed) return
         progress = next
-        if (queued && next.indexed && last) void search(last)
+        if (queued && last) {
+          if (next.indexed) void search(last, false)
+          else if (next.state === 'partial' || next.state === 'failed' || next.state === 'ready') {
+            queued = false
+            failure = 'No searchable recordings are available.'
+          }
+        }
       } catch {
         // Keep the last known progress through transient server restarts.
       } finally {
@@ -161,17 +175,23 @@
   const title = $derived(inspect?.title ?? player.song?.title)
   const at = $derived(inspect?.at ?? player.time)
 
+  function artwork(hit: Hit) {
+    return bridge.native ? hit.coverArt : hit.id
+  }
   function track(hit: Hit): Track {
+    const occurrence = window.desktop?.rustEngine ? hit.occurrence : undefined
+    const coverId = artwork(hit)
     return {
       source: 'local',
-      id: localId('track', hit.id),
+      id: localId('track', occurrence ?? hit.id),
+      catalogRef: occurrence ? { kind: 'asset', id: hit.id } : undefined,
       rawId: hit.id,
       title: hit.title,
       album: hit.album,
       artist: hit.artist,
       albumId: hit.albumId ? localId('album', hit.albumId) : undefined,
-      coverId: hit.id,
-      cover: coverUrl(hit.id, ART_SIZE),
+      coverId,
+      cover: coverUrl(coverId, ART_SIZE),
       duration: hit.duration,
       available: true,
     }
@@ -206,10 +226,10 @@
     const scope = albumScope
     if (open)
       untrack(() => {
-        if (last && lastScope !== scope) void search(last)
+        if (last && lastScope !== scope) void search(last, false)
       })
   })
-  async function search(params = parameters()) {
+  async function search(params = parameters(), userInitiated = true) {
     const token = ++owner
     const { text, source, axes } = params
     failure = ''
@@ -223,14 +243,16 @@
     }
     last = params
     lastScope = albumScope
-    onsubmit?.()
+    if (userInitiated) {
+      onsubmit?.()
+      if (results) results.scrollTop = 0
+    }
     searching = true
-    if (results) results.scrollTop = 0
     try {
       if (bridge.progress) {
         const current = await bridge.progress()
         if (token !== owner) return
-        if (!current.indexed && current.total && current.state !== 'ready') {
+        if (!current.indexed && current.total && !['ready', 'partial', 'failed'].includes(current.state)) {
           queued = true
           return
         }
@@ -243,6 +265,21 @@
         albumScope ? JSON.parse(albumScope) : undefined,
       )
       if (token !== owner) return
+      if (window.desktop?.rustEngine) {
+        for (const list of [
+          next.songs,
+          next.sections,
+          next.consistentSongs,
+          next.peakSongs,
+          next.consistentSections,
+          next.sustainedSections,
+        ]) {
+          for (const hit of list ?? [])
+            if (hit.occurrence) {
+              playbackResolver.update({ kind: 'asset', id: hit.id }, { kind: 'native-asset', assetId: hit.id }, -1)
+            }
+        }
+      }
       matches = next
       submitted = text || (source ? 'Similar moments' : 'Sound preferences')
     } catch {
@@ -363,7 +400,9 @@
     {#if progress && progress.state !== 'ready'}
       <small class="assisted" role="status">
         {#if progress.state === 'paused'}Sound analysis paused{:else if progress.state === 'playback'}Analysis waits for
-          playback to finish{:else if progress.state === 'retry'}Some tracks need another try{:else}Indexing sound{/if}
+          playback to finish{:else if progress.state === 'failed'}Indexing stopped. Rescan to retry.{:else if progress.state === 'partial'}Some
+          recordings could not be decoded{:else if progress.state === 'retry'}Some tracks need another try{:else}Indexing
+          sound{/if}
         · {progress.indexed} of {progress.total}
         {#if queued}
           · Search will start when music is ready.{/if}
@@ -436,7 +475,7 @@
             ({weights.filter(Boolean).length})
           </span>{/if}<span class="caret"></span>
       </button>
-      {#if submitted || reference || query || adjusted || failure || searching}<button onclick={reset}>
+      {#if submitted || reference || query || adjusted || failure || queued || searching}<button onclick={reset}>
           Clear
         </button>{/if}
     </div>
@@ -548,7 +587,7 @@
         </div>
       {/if}
       <div role="status" class="status">
-        {#if searching}Searching your library…{:else if failure}{failure}{:else if submitted}{hits.length
+        {#if searching}Searching your library…{:else if queued}{waiting}{:else if failure}{failure}{:else if submitted}{hits.length
             ? 'Best passages · ' + submitted
             : 'No other matching recordings'}{:else if bridge.savedPrompts}Choose a saved sound or a section of the
           current song.{:else}Search by sound or pause a song to use its last {LOOKBACK} seconds.{/if}
@@ -556,13 +595,13 @@
       {#each hits as hit (hit.id)}
         <div class="hit">
           <button class="art" aria-label={'Play ' + hit.title + ' at ' + clock(hit.at)} onclick={() => listen(hit)}>
-            <img
-              alt=""
-              loading="lazy"
-              src={coverUrl(hit.id, ART_SIZE)}
-              onerror={(event) => event.currentTarget.toggleAttribute('hidden', true)}
-              onload={(event) => event.currentTarget.toggleAttribute('hidden', false)}
-            />
+            {#if artwork(hit)}<img
+                alt=""
+                loading="lazy"
+                src={coverUrl(artwork(hit), ART_SIZE)}
+                onerror={(event) => event.currentTarget.toggleAttribute('hidden', true)}
+                onload={(event) => event.currentTarget.toggleAttribute('hidden', false)}
+              />{/if}
             <Icon name="play" size={18} />
           </button>
           <button class="name" onclick={() => inspectHit(hit)}>

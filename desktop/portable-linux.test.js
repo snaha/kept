@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { stageLinuxPortable } from './scripts/portable-linux.mjs'
 
-test('Linux portable updates keep the launcher and data while starting the new app image', async () => {
+test('Linux portable updates keep the launcher and data while starting the unpacked app', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'music portable '))
   const release = path.join(directory, 'release'),
     installed = path.join(directory, 'installed'),
@@ -15,24 +15,44 @@ test('Linux portable updates keep the launcher and data while starting the new a
     await Promise.all([mkdir(release), mkdir(path.join(installed, 'Data'), { recursive: true }), mkdir(update)])
     const marker = path.join(installed, 'Data', 'library.json')
     await writeFile(marker, 'existing library')
-    for (const version of ['preview.1', 'preview.2']) {
+    for (const version of ['1.0.0-preview.1', '1.0.0-preview.2']) {
       await writeFile(
         path.join(release, `Kept-${version}.AppImage`),
-        `#!/bin/sh\nprintf '%s\\n' '${version}' "$APPIMAGE_EXTRACT_AND_RUN" "$@"\n`,
+        `#!/bin/sh
+set -eu
+test "$1" = --appimage-extract
+mkdir squashfs-root
+cat > squashfs-root/AppRun <<'EOF'
+#!/bin/sh
+test -x "$APPDIR/AppRun" || exit 1
+test "$APPIMAGE" = "$APPDIR/AppRun" || exit 1
+if [ "$#" -eq 2 ]; then
+  exec "$APPIMAGE" --profile "second profile" "$@"
+fi
+printf '%s\\n' '${version}' "$@"
+EOF
+chmod +x squashfs-root/AppRun
+`,
         { mode: 0o755 },
       )
+      await stageLinuxPortable(release, version.endsWith('.1') ? installed : update, version)
     }
-    await stageLinuxPortable(release, installed, 'preview.1')
     const launcher = path.join(installed, 'Open Kept.sh')
     const originalLauncher = await readFile(launcher, 'utf8')
-    await stageLinuxPortable(release, update, 'preview.2')
-    await cp(path.join(update, 'Kept.AppImage'), path.join(installed, 'Kept.AppImage'))
+    await cp(path.join(update, 'App'), path.join(installed, 'App'), { recursive: true })
     assert.equal(await readFile(launcher, 'utf8'), originalLauncher)
     assert.equal(await readFile(marker, 'utf8'), 'existing library')
     const output = execFileSync(launcher, ['--profile', 'test profile'], { encoding: 'utf8' }).trim().split('\n')
+    const relaunched = execFileSync(launcher, { encoding: 'utf8' }).trim().split('\n')
+    assert.deepEqual(relaunched, [
+      '1.0.0-preview.2',
+      '--profile',
+      'second profile',
+      '--data-dir',
+      path.join(installed, 'Data'),
+    ])
     assert.deepEqual(output, [
-      'preview.2',
-      '1',
+      '1.0.0-preview.2',
       '--data-dir',
       path.join(installed, 'Data'),
       '--profile',

@@ -6,9 +6,9 @@
 
 Install the native desktop app and choose **Dig → By sound**. Apple Silicon Mac, Linux x64 and Linux ARM64 builds include CLAP, ONNX Runtime, the Rust encoder and the decoder. No Python, model download, account or API key is required at runtime. The bundle occupies approximately 627 MiB before compression.
 
-Kept starts indexing the current local catalog after it settles. A private database named `sound-clap-v1.sqlite` lives alongside the profile’s Rust catalog. Music is opened for reading. A new search can wait for the first indexed recording. Kept keeps existing results usable as more recordings are indexed. Search again to include newly available tracks. A scan that removes or replaces a source causes Kept to recheck in-flight results against the new catalog.
+Kept starts indexing the current local catalog after it settles. Automatic analysis is disabled on Raspberry Pi, below four available logical CPUs or below 4 GiB of RAM. Use a desktop host or an exported index there. A private database named `sound-clap-v2.sqlite` lives alongside the profile’s Rust catalog. Music is opened for reading. Detached recordings disappear from search immediately. Kept retains their local analysis for 30 days so reconnecting a drive can reuse it. A new search can wait for the first indexed recording. Kept keeps existing results usable as more recordings are indexed. Search again to include newly available tracks. A scan that removes or replaces a source causes Kept to recheck in-flight results against the new catalog.
 
-The background process yields to native playback and the desktop analysis pause setting. It resumes after playback or a manual pause ends. Scans reuse completed analysis, recalculate activity levels across the updated collection and retry unavailable files. Keep the profile database private. It contains hashes and audio-derived features.
+The background process yields to native playback and the desktop analysis pause setting. It resumes after playback or a manual pause ends. Scans reuse completed analysis, recalculate activity levels across the updated collection and retry temporary failures. Unsupported files are skipped until their size or modification time changes. Keep the profile database private. It contains hashes and audio-derived features.
 
 For development, run `pnpm --dir desktop ffmpeg` and `pnpm --dir desktop build:sound` before starting Kept. Building requires Rust 1.92+, Python 3.13 with venv and an internet connection for dependencies and the pinned model. KEPT_SOUND_CHECKPOINT selects an existing directory containing the complete pinned checkpoint. KEPT_SOUND_PYTHON selects an already provisioned interpreter. Distribution builds run the model step automatically. The build checks hashes and compares both exported encoders and the assembled helper with PyTorch. The packaged smoke test takes the engine executable and resources directory as arguments.
 
@@ -43,7 +43,7 @@ Only current catalog files with matching bindings, sizes and modification times 
 
 For full automatic updates on a low-power device, open the desktop host’s listening or control URL from the Pi. The desktop owns the model and index.
 
-For a standalone Pi, use the manual pack’s sound.sqlite or export a consistent snapshot of the desktop database. Set DESKTOP_INDEX to sound-clap-v1.sqlite and COPY to a new file in a private directory. Use the export command even if the desktop is running so committed changes in the write-ahead log travel with the snapshot.
+For a standalone Pi, use the manual pack’s sound.sqlite or export a consistent snapshot of the desktop database. Set DESKTOP_INDEX to sound-clap-v2.sqlite and COPY to a new file in a private directory. Use the export command even if the desktop is running so committed changes in the write-ahead log travel with the snapshot.
 
 ```sh
 python3 spikes/sound/portable-index.py "$COPY" --snapshot "$DESKTOP_INDEX"

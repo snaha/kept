@@ -43,7 +43,7 @@ Branch: ${info.branch}
 
 ## Open this portable app
 
-Extract this entire folder to a writable location. ${process.platform === 'darwin' ? 'Double-click Open Kept.command. Open the launcher, rather than the app inside it, to use the adjacent Data folder.' : 'Run ./Open\\ Kept.sh. The launcher extracts the AppImage at runtime, so FUSE is not required.'}
+Extract this entire folder to a writable location. ${process.platform === 'darwin' ? 'Double-click Open Kept.command. Open the launcher, rather than the app inside it, to use the adjacent Data folder.' : 'Run ./Open\\ Kept.sh. The App folder includes the model. FUSE is not required.'}
 
 The launcher keeps library indexes, history, preferences in Data/profiles/. Audio files remain in the music folder you choose.
 
@@ -55,9 +55,7 @@ Settings → About shows the build and data folder and lets you create or switch
 
 When upgrading from Music, replace the old app and launcher with Kept and Open Kept from this download, keeping Data. Remove the old launcher so it cannot start the previous version.
 
-For an update, quit the app and replace only the app${process.platform === 'darwin' ? ' bundle' : ' image'}, keeping Data and the launcher. To compare versions, duplicate the whole folder before replacing the app in one copy. Each copied Data folder is independent. Never point two running versions at the same profile.
-
-${process.platform === 'darwin' ? '' : 'On Linux, replace Kept.AppImage with the file of the same name from the new portable download. When updating an older portable folder with a versioned AppImage filename, replace Open Kept.sh as well, keeping Data.\n'}
+For an update, quit the app and replace ${process.platform === 'darwin' ? 'the app bundle' : 'the App folder and Open Kept.sh'}, keeping Data. To compare versions, duplicate the whole folder before replacing the app in one copy. Each copied Data folder is independent. Never point two running versions at the same profile.
 
 ## What stays on this computer
 

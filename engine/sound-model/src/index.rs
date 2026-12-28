@@ -12,7 +12,11 @@ use std::{
 
 const RATE_LOW: usize = 8000;
 const METER: usize = RATE / 10;
-const BATCH: usize = 32;
+const MIN_BATCH: usize = 8;
+const GROWTH_FACTOR: usize = 8;
+fn unreadable(reason: &str) -> Box<dyn std::error::Error + Send + Sync> {
+    io::Error::new(io::ErrorKind::InvalidData, reason.to_owned()).into()
+}
 const MAX_WINDOWS: usize = 8640;
 const AXES: usize = 3;
 
@@ -74,15 +78,15 @@ fn decode(path: &Path, rate: usize, mut consume: impl FnMut(&[f32]) -> Result<()
                 return Ok(());
             }
             if data.len() % 4 != 0 {
-                return Err("Incomplete sample".into());
+                return Err(unreadable("Incomplete sample"));
             }
             let x = floats(&data);
             if !x.iter().all(|v| v.is_finite()) {
-                return Err("Bad audio".into());
+                return Err(unreadable("Bad audio"));
             }
             consume(&x)?;
         }
-        Err("Recording too long".into())
+        Err(unreadable("Recording too long"))
     })();
     if result.is_err() {
         let _ = child.kill();
@@ -90,7 +94,7 @@ fn decode(path: &Path, rate: usize, mut consume: impl FnMut(&[f32]) -> Result<()
     let status = child.wait()?;
     result?;
     if !status.success() {
-        return Err("Decode failed".into());
+        return Err(unreadable("Decode failed"));
     }
     Ok(())
 }
@@ -158,7 +162,7 @@ impl Model {
             Ok(())
         })?;
         if samples == 0 {
-            return Err("Empty recording".into());
+            return Err(unreadable("Empty recording"));
         }
         let mut signals = super::signals::Signals::new();
         decode(path, RATE_LOW, |pcm| {
@@ -181,7 +185,7 @@ impl Model {
         }
         let timeline = json!({"duration":samples as f64/RATE as f64,"wave":wave,"points":points,"apple":false,"bpm":bpm});
         db.execute(
-            "INSERT OR REPLACE INTO recording VALUES(?1,?2,?3,?4,?5)",
+            "INSERT OR REPLACE INTO vectors VALUES(?1,?2,?3,?4,?5)",
             params![
                 key,
                 timeline.to_string(),
@@ -198,12 +202,14 @@ impl Model {
 // Readers see the previous complete generation until this transaction commits.
 fn publish(db: &mut Connection) -> Result<()> {
     let tx = db.transaction()?;
-    tx.execute_batch("DELETE FROM binding; INSERT INTO binding SELECT * FROM live;")?;
+    tx.execute_batch(
+        "DELETE FROM binding; INSERT INTO binding SELECT * FROM live; DELETE FROM pending;",
+    )?;
     let mut rows = vec![];
     let mut raw: Vec<[f64; 4]> = vec![];
     {
         let mut stmt = tx.prepare(
-            "SELECT key,raw FROM recording WHERE key IN (SELECT key FROM binding) ORDER BY key",
+            "SELECT key,raw FROM vectors WHERE key IN (SELECT key FROM binding) ORDER BY key",
         )?;
         let mut cursor = stmt.query([])?;
         while let Some(row) = cursor.next()? {
@@ -231,7 +237,7 @@ fn publish(db: &mut Connection) -> Result<()> {
                 })
                 .collect();
             tx.execute(
-                "UPDATE recording SET timeline=json_set(timeline,'$.traits',json(?1)) WHERE key=?2",
+                "INSERT INTO traits(key,activity) VALUES(?2,?1) ON CONFLICT(key) DO UPDATE SET activity=excluded.activity WHERE activity<>excluded.activity",
                 params![serde_json::to_string(&traits)?, key],
             )?;
         }
@@ -262,7 +268,7 @@ fn bind(db: &mut Connection, model: &mut Model, path: &Path) -> Result<bool> {
     let (size, time) = stat(path)?;
     if db
         .query_row(
-            "SELECT 1 FROM live WHERE location=? AND size=? AND modified=?",
+            "SELECT 1 FROM live WHERE location=?1 AND size=?2 AND modified=?3 UNION ALL SELECT 1 FROM unreadable WHERE location=?1 AND size=?2 AND modified=?3",
             params![location, size, time],
             |_| Ok(()),
         )
@@ -275,18 +281,35 @@ fn bind(db: &mut Connection, model: &mut Model, path: &Path) -> Result<bool> {
     io::copy(&mut fs::File::open(path)?, &mut hash)?;
     let key = format!("{:x}", hash.finalize());
     let known = db
-        .query_row("SELECT 1 FROM recording WHERE key=?", [&key], |_| Ok(()))
+        .query_row("SELECT 1 FROM vectors WHERE key=?", [&key], |_| Ok(()))
         .optional()?
         .is_some();
-    if !known {
-        model.analyze(db, path, &key)?;
+    if !known && let Err(error) = model.analyze(db, path, &key) {
+        if error
+            .downcast_ref::<io::Error>()
+            .is_some_and(|e| e.kind() == io::ErrorKind::InvalidData)
+            && stat(path)? == (size, time)
+        {
+            db.execute(
+                "INSERT OR REPLACE INTO unreadable VALUES(?,?,?)",
+                params![location, size, time],
+            )?;
+            return Ok(false);
+        }
+        return Err(error);
     }
     if stat(path)? != (size, time) {
         if !known {
-            db.execute("DELETE FROM recording WHERE key=?", [&key])?;
+            db.execute("DELETE FROM vectors WHERE key=?", [&key])?;
         }
         return Err("Changed file".into());
     }
+    // A playback pause can terminate the worker before the next publication.
+    // Checkpoint verified content so a restart need not re-read entire files.
+    db.execute(
+        "INSERT OR REPLACE INTO pending VALUES(?,?,?,?)",
+        params![location, key, size, time],
+    )?;
     db.execute(
         "INSERT OR REPLACE INTO live VALUES(?,?,?,?)",
         params![location, key, size, time],
@@ -312,8 +335,12 @@ pub fn run(dir: &Path) -> Result<()> {
     )?;
     let tx = db.transaction()?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS binding(location TEXT PRIMARY KEY,key TEXT,size INTEGER,modified INTEGER);
-        CREATE TABLE IF NOT EXISTS recording(key TEXT PRIMARY KEY,timeline TEXT,windows BLOB,raw TEXT,scores BLOB);
-        CREATE VIEW IF NOT EXISTS quick AS SELECT key,timeline,scores FROM recording;
+        CREATE TABLE IF NOT EXISTS pending(location TEXT PRIMARY KEY,key TEXT,size INTEGER,modified INTEGER);
+        CREATE TABLE IF NOT EXISTS vectors(key TEXT PRIMARY KEY,timeline TEXT,windows BLOB,raw TEXT,scores BLOB);
+        CREATE TABLE IF NOT EXISTS traits(key TEXT PRIMARY KEY,activity TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS unreadable(location TEXT PRIMARY KEY,size INTEGER,modified INTEGER);
+        CREATE VIEW IF NOT EXISTS recording AS SELECT key,json_set(timeline,'$.traits',json(activity)) AS timeline,windows,scores FROM vectors JOIN traits USING(key);
+        CREATE VIEW IF NOT EXISTS quick AS SELECT key,json_object('duration',json_extract(timeline,'$.duration'),'traits',json(activity)) AS timeline,scores FROM vectors JOIN traits USING(key);
         CREATE TABLE IF NOT EXISTS prompt(text TEXT PRIMARY KEY,vector BLOB);
         CREATE TABLE IF NOT EXISTS generation(revision INTEGER);
         INSERT INTO generation SELECT 0 WHERE NOT EXISTS(SELECT 1 FROM generation);
@@ -326,21 +353,38 @@ pub fn run(dir: &Path) -> Result<()> {
     }
     tx.commit()?;
     let before: i64 = db.query_row("SELECT COUNT(*) FROM binding", [], |row| row.get(0))?;
-    let mut changed = 0;
+    let mut changed: usize = 0;
+    let mut committed = 0;
     let mut failed = 0;
+    let mut resumed = false;
     // Keep old, eligible results searchable while work is in flight.
     for path in &paths {
         if let Ok((size, time)) = stat(path) {
             let id = format!("{:x}", md5::compute(path.as_os_str().as_encoded_bytes()));
-            db.execute("INSERT OR IGNORE INTO live SELECT * FROM binding WHERE location=? AND size=? AND modified=?",params![id,size,time])?;
+            if db.execute("INSERT OR IGNORE INTO live SELECT * FROM binding WHERE location=? AND size=? AND modified=?",params![id,size,time])? == 0 {
+                resumed |= db.execute("INSERT OR IGNORE INTO live SELECT * FROM pending WHERE location=? AND size=? AND modified=?",params![id,size,time])? > 0;
+            }
         }
     }
+    if resumed {
+        publish(&mut db)?;
+    } else {
+        db.execute("DELETE FROM pending", [])?;
+    }
+    let initial: usize = db.query_row("SELECT COUNT(*) FROM live", [], |row| row.get(0))?;
+    let mut batch = if initial == 0 {
+        1
+    } else {
+        MIN_BATCH.max(initial / GROWTH_FACTOR)
+    };
     for path in &paths {
         match bind(&mut db, &mut model, path) {
             Ok(true) => {
                 changed += 1;
-                if changed == 1 || changed % BATCH == 0 {
+                if changed - committed >= batch {
                     publish(&mut db)?;
+                    committed = changed;
+                    batch = MIN_BATCH.max((initial + changed) / GROWTH_FACTOR);
                 }
             }
             Ok(false) => {}
@@ -350,13 +394,23 @@ pub fn run(dir: &Path) -> Result<()> {
         }
     }
     let count: i64 = db.query_row("SELECT COUNT(*) FROM live", [], |row| row.get(0))?;
-    if before != count || changed > 0 {
+    if (!resumed && before != count && committed == 0) || changed > committed {
         publish(&mut db)?;
     }
-    db.execute(
-        "DELETE FROM recording WHERE key NOT IN (SELECT key FROM binding)",
-        [],
-    )?;
+    // Catalog snapshots can omit offline volumes or files awaiting verification.
+    // Unbind immediately, but allow a month for content-addressed reuse on reconnect.
+    if failed == 0 {
+        db.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS detached(key TEXT PRIMARY KEY, since INTEGER);
+             DELETE FROM detached WHERE key IN (SELECT key FROM binding);
+             INSERT OR IGNORE INTO detached SELECT key,unixepoch() FROM vectors WHERE key NOT IN (SELECT key FROM binding);
+             DELETE FROM vectors WHERE key IN (SELECT key FROM detached WHERE since < unixepoch('now','-30 days'));
+             DELETE FROM detached WHERE key NOT IN (SELECT key FROM vectors);
+             DELETE FROM traits WHERE key NOT IN (SELECT key FROM binding);
+             COMMIT;",
+        )?;
+    }
     if failed > 0 {
         return Err("Some recordings unavailable".into());
     }

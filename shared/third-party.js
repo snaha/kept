@@ -24,7 +24,7 @@ export const FFMPEG_CONFIGURE = Object.freeze([
   '--disable-avdevice',
   '--disable-swscale',
   '--enable-protocol=file,pipe',
-  '--enable-demuxer=mp3,flac,mov,ogg,wav,aiff',
+  '--enable-demuxer=mp3,flac,mov,ogg,wav,aiff,aac',
   '--enable-parser=mpegaudio,flac,aac,vorbis,opus',
   '--enable-decoder=mp3,mp3float,flac,aac,alac,vorbis,opus,pcm_u8,pcm_s8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be',
   '--enable-filter=aresample,aformat,anull,atrim',
@@ -76,10 +76,10 @@ export const THIRD_PARTY_NOTICES = Object.freeze([
     name: 'FFmpeg',
     version: FFMPEG_VERSION,
     licence: 'LGPL-2.1-or-later',
-    use: 'Decodes audio files so Kept can analyse how they sound. It runs as a separate program and nothing in Kept is linked with it.',
+    use: 'Decodes audio for By sound and mood analysis. It runs as a separate program and nothing in Kept is linked with it.',
     source: FFMPEG_SOURCE_URL,
     terms: [
-      'The bundled decoder analyses MP3, FLAC, MP4/M4A (AAC or ALAC), Ogg (Vorbis or Opus), and PCM WAV and AIFF.',
+      'The bundled decoder analyses MP3, FLAC, raw AAC, MP4/M4A (AAC or ALAC), Ogg (Vorbis or Opus), and PCM WAV and AIFF.',
       'This software uses code of FFmpeg (https://ffmpeg.org) licensed under the LGPL version 2.1 or later (https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html).',
       'Shipped unmodified. It is built from the source archive above with the configure line below, by desktop/scripts/build-ffmpeg.mjs in the Kept repository.',
       'Built without the GPL and non-free parts (--disable-gpl --disable-nonfree) and without any external library.',
@@ -104,6 +104,28 @@ export const THIRD_PARTY_NOTICES = Object.freeze([
         },
       ]
     : []),
+  {
+    id: 'clap',
+    name: 'LAION CLAP HTSAT unfused',
+    version: '8fa0f1c6d0433df6e97c127f64b2a1d6c0dcda8a',
+    licence: 'Apache-2.0',
+    use: 'Maps recordings and descriptions to local By sound results.',
+    source: 'https://huggingface.co/laion/clap-htsat-unfused/tree/8fa0f1c6d0433df6e97c127f64b2a1d6c0dcda8a',
+    terms: [
+      'Kept converts the encoders to ONNX and computes saved phrase vectors. See sound/model-notice.txt and sound/CLAP.md in the app resources.',
+    ],
+  },
+  {
+    id: 'onnxruntime-native',
+    name: 'ONNX Runtime',
+    version: '1.26.0',
+    licence: 'MIT',
+    use: 'Runs the By sound encoders locally on the CPU.',
+    source: 'https://github.com/microsoft/onnxruntime/tree/v1.26.0',
+    terms: [
+      'Copyright (c) Microsoft Corporation. See sound/ORT-LICENSE and sound/ORT-ThirdPartyNotices.txt in the app resources.',
+    ],
+  },
   {
     id: 'onnxruntime-web',
     name: 'ONNX Runtime Web',

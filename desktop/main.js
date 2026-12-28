@@ -124,7 +124,7 @@ const navidromeBin = app.isPackaged
 const rustBin = path.join(app.isPackaged ? process.resourcesPath : path.join(here, 'bin'), 'kept-engine')
 const rustAvailable = existsSync(rustBin)
 function nativeSoundEnvironment(directory) {
-  if (process.env.KEPT_SOUND_INDEX || process.env.KEPT_ANALYSIS === 'off') return {}
+  if (process.env.KEPT_SOUND_INDEX || process.env.KEPT_ANALYSIS === 'off' || analysisLimit()) return {}
   const bundle = path.join(path.dirname(rustBin), 'sound')
   const runtime = path.join(bundle, 'runtime')
   const encoder = path.join(runtime, 'kept-sound-model')

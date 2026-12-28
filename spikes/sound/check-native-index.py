@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import math
+import sqlite3
 import struct
 import wave
 import os
@@ -37,6 +38,7 @@ def snapshot(files):
             dict(
                 id="a" + asset,
                 name="Test",
+                coverArt="art-" + asset,
                 artist="Fixture",
                 tracks=[dict(assetId=asset, id="e" + asset, title=asset, duration=21)],
             )
@@ -138,7 +140,12 @@ def run(root):
                 assert len(slow.result()["durations"]) in (2, 4)
             assert len(fetch("search", text=saved)["durations"]) >= 2
             wait("ready", 4)
-            assert len(fetch("search", text=saved)["durations"]) == 4
+            result = fetch("search", text=saved)
+            assert len(result["durations"]) == 4
+            assert result["sections"]
+            for hit in result["sections"]:
+                assert hit["occurrence"] == "e" + hit["id"]
+                assert hit["coverArt"] == "art-" + hit["id"]
             assert len(fetch("timeline", id="tone0")["traits"]) == 3
             reference = fetch("search", id="tone0", end=15)
             assert len(reference["durations"]) == 4 and reference["ranges"]["tone0"]
@@ -146,7 +153,7 @@ def run(root):
             fetch(endpoint="player", name="replace", ids=["tone1"], offset=3)
             make(files[0], 1100)
             publish(files[:3])
-            wait("playback", 3)
+            wait("playback", 2)
             assert set(fetch("search", text=saved)["durations"]) == {"tone1", "tone2"}
             fetch(endpoint="player", name="toggle")
             wait("ready", 3)
@@ -161,6 +168,26 @@ def run(root):
                 publish(files[1:3])
                 assert set(slow.result()["durations"]) == {"tone1", "tone2"}
             wait("ready", 2)
+            # Temporarily detached content stays cached but not searchable.
+            with sqlite3.connect(root / "db/sound-clap-v2.sqlite") as db:
+                assert db.execute("SELECT COUNT(*) FROM binding").fetchone()[0] == 2
+                assert db.execute("SELECT COUNT(*) FROM vectors").fetchone()[0] == 5
+                # Simulate a playback interruption before the next batch commit.
+                db.execute("INSERT INTO pending SELECT * FROM binding")
+                db.execute("DELETE FROM binding")
+            publish(files[:3])
+            wait("ready", 3)
+            with sqlite3.connect(root / "db/sound-clap-v2.sqlite") as db:
+                assert db.execute("SELECT COUNT(*) FROM pending").fetchone()[0] == 0
+            assert len(fetch("search", text=saved)["durations"]) == 3
+            bad = folder / "unreadable.wav"
+            bad.write_bytes(b"synthetic unreadable test")
+            publish([*files[1:3], bad])
+            wait("partial", 2)
+            assert len(fetch("search", text=saved)["durations"]) == 2
+            make(bad, 660)
+            publish([*files[1:3], bad])
+            wait("ready", 3)
             print(
                 "Passed automatic indexing, playback pause, cache refresh, and live catalog replacement"
             )
