@@ -2,7 +2,6 @@
 # Distribution builds prepare the model once. End users need no Python or network.
 set -eu
 cd "$(dirname "$0")/.."
-cargo build --manifest-path ../engine/sound-model/Cargo.toml --release --locked
 if [ -z "${KEPT_SOUND_PYTHON:-}" ]; then
   python3 -m venv bin/sound-build
   KEPT_SOUND_PYTHON="$PWD/bin/sound-build/bin/python"

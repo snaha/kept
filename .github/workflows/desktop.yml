@@ -143,6 +143,7 @@ jobs:
     needs: [prepare, checks]
     if: needs.prepare.outputs.linux == 'true'
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { arch: x64, runner: ubuntu-latest }
@@ -164,14 +165,26 @@ jobs:
         working-directory: desktop
       - run: pnpm install --frozen-lockfile
         working-directory: tagsmith
-      # pnpm ffmpeg builds the bundled decoder (nasm for its x86 assembly); pnpm models exports the sound model with PyTorch.
-      - run: sudo apt-get update && sudo apt-get install -y nasm libasound2-dev pkg-config
+      # Link all locally compiled native binaries against the oldest supported glibc.
+      # Use the runner's Rust and Node toolchains on each native architecture.
+      - name: Build native binaries on Ubuntu 22.04
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src \
+            -v "$(rustc --print sysroot):/opt/rust:ro" \
+            -v "$(command -v node):/usr/local/bin/node:ro" \
+            -e RUNNER_UID="$(id -u)" -e RUNNER_GID="$(id -g)" ubuntu:22.04 bash -ec '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends build-essential pkg-config libasound2-dev nasm curl ca-certificates xz-utils util-linux file
+              export PATH="/opt/rust/bin:$PATH"
+              setpriv --reuid="$RUNNER_UID" --regid="$RUNNER_GID" --clear-groups env HOME=/tmp sh desktop/scripts/build-linux-native.sh
+            '
       - uses: actions/setup-python@v5
         with: { python-version: '3.13' }
       # The required checks job ran the complete validation for this checkout.
-      - run: pnpm dist:package
+      - run: pnpm dist:linux:prepared
         working-directory: desktop
-      - name: Check packaged player against Ubuntu 22.04 glibc
+      - name: Check packaged player, decoder and sound model against Ubuntu 22.04 glibc
         shell: bash
         run: |
           set -euo pipefail
@@ -179,9 +192,12 @@ jobs:
           test -x "${players[0]}"
           for player in "${players[@]}"; do
             python3 spikes/sound/check-native-index.py "$player" "$(dirname "$player")"
-            highest=$(objdump -T "$player" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
-            echo "$player requires $highest"
-            printf '%s\n' "$highest" GLIBC_2.35 | sort -VC
+            resources=$(dirname "$player")
+            for binary in "$player" "$resources/ffmpeg" "$resources/sound/runtime/kept-sound-model" "$resources/sound/runtime/ort"; do
+              highest=$(objdump -T "$binary" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
+              echo "$binary requires $highest"
+              printf '%s\n' "$highest" GLIBC_2.35 | sort -VC
+            done
           done
       - uses: actions/upload-artifact@v4
         with:
