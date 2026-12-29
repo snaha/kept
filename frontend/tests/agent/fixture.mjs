@@ -44,6 +44,14 @@ export const bootstrap = (controlAudit = false) => {
 
   if (new URLSearchParams(location.search).has('moments')) {
     w.musicMoments = {
+      progress: new URLSearchParams(location.search).has('indexing')
+        ? async () => ({
+            state: 'indexing',
+            indexed: 40,
+            total: 480,
+            progress: { completed: 44, seconds: 110, duration: 242, etaSeconds: 4100 },
+          })
+        : undefined,
       status: async () => true,
       timeline: async () => ({
         duration: 180,

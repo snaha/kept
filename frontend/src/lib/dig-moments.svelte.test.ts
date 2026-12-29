@@ -2,7 +2,16 @@ import { afterEach, it, expect, vi } from 'vitest'
 import { render, cleanup } from 'vitest-browser-svelte'
 import { mount, tick, unmount } from 'svelte'
 import Timeline from './musical-timeline.svelte'
-import { soundGrid, moment, rangeOf, type Hit, type SoundMatches, type MomentBridge } from './moments'
+import {
+  waitingForSound,
+  soundEta,
+  soundGrid,
+  moment,
+  rangeOf,
+  type Hit,
+  type SoundMatches,
+  type MomentBridge,
+} from './moments'
 import Grid from './Grid.svelte'
 import { dig } from './discovery.svelte'
 import DigMoments from './dig-moments.svelte'
@@ -371,11 +380,63 @@ it('offers only indexed sounds without a connected encoder', async () => {
   expect(document.body.textContent).not.toContain('MOSS')
 })
 
-it('waits for the first indexed recording and only runs the latest requested phrase', async () => {
+it('opens small libraries at completion and keeps partial results usable', () => {
+  const small = { indexed: 1, total: 2 }
+  expect(waitingForSound({ ...small, state: 'indexing' })).toBe(true)
+  expect(waitingForSound({ ...small, indexed: 2, state: 'indexing' })).toBe(false)
+  expect(waitingForSound({ ...small, state: 'partial' })).toBe(false)
+  for (const state of ['paused', 'playback', 'retry'] as const) {
+    expect(waitingForSound({ ...small, state })).toBe(false)
+    expect(waitingForSound({ ...small, indexed: 0, state })).toBe(true)
+  }
+  expect(waitingForSound({ ...small, state: 'indexing', starter: false })).toBe(false)
+  expect(waitingForSound({ ...small, state: 'waiting' })).toBe(false)
+  expect(soundEta(0)).toBe('')
+  expect(soundEta()).toBe('Estimating time…')
+  expect(soundEta(1)).toBe('Under a minute left')
+})
+
+it('finishes publication without restarting the estimate', async () => {
+  const progress = async () => ({
+    state: 'indexing' as const,
+    indexed: 0,
+    total: 2,
+    progress: { completed: 2, seconds: 0, duration: 0 },
+  })
+  render(DigMoments, { bridge: { ...bridge(), progress } })
+  await tick()
+  expect(document.body.innerText).toContain('Finishing…')
+  expect(document.body.innerText).not.toContain('Estimating')
+})
+
+it('hides the active clock and ETA while playback owns the audio resources', async () => {
+  const total = 20
+  const details = { completed: 3, seconds: 30, duration: 120, etaSeconds: 180 }
+  let state: 'indexing' | 'playback' = 'indexing'
+  const progress = async () => ({ state, indexed: 2, total, progress: details })
   const api = bridge()
-  let indexed = 0
-  const total = 2
-  const progress = async () => ({ state: 'indexing' as const, indexed, total })
+  render(DigMoments, { bridge: { ...api, progress } })
+  await tick()
+  button('Quiet piano with strings').click()
+  await tick()
+  expect(api.search).not.toHaveBeenCalled()
+  expect(document.body.textContent).toContain('About 3 min left')
+  state = 'playback'
+  const timeout = 4000
+  await vi.waitFor(() => expect(document.body.innerText).toContain('Paused for playback'), { timeout })
+  expect(document.body.textContent).toContain('3 of 20')
+  expect(document.body.textContent).not.toContain('min left')
+  expect(document.body.textContent).not.toContain('Song 0:30')
+  expect(document.body.innerText).toContain('2 searchable')
+  expect(api.search).toHaveBeenCalledTimes(1)
+})
+
+it('waits for ten searchable songs and only runs the latest requested phrase', async () => {
+  const api = bridge()
+  let indexed = 2
+  const total = 951
+  const details = { completed: 3, seconds: 30, duration: 120, etaSeconds: 3900 }
+  const progress = async () => ({ state: 'indexing' as const, indexed, total, progress: details })
   const onsubmit = vi.fn()
   render(DigMoments, { bridge: { ...api, progress }, onsubmit })
   await tick()
@@ -390,7 +451,12 @@ it('waits for the first indexed recording and only runs the latest requested phr
   expect(api.search).not.toHaveBeenCalled()
   expect(document.body.textContent).toContain('Search will start')
   expect(onsubmit).toHaveBeenCalledTimes(2)
-  indexed = 1
+  expect(document.body.textContent).toContain('3 of 951')
+  expect(document.body.textContent).toContain('Song 0:30 / 2:00')
+  expect(document.body.textContent).toContain('About 1 hr 5 min left')
+  expect(document.querySelector('progress')?.value).toBe(3.25)
+  const minimum = 10
+  indexed = minimum
   const timeout = 4000
   await vi.waitFor(() => expect(api.search).toHaveBeenCalledTimes(1), { timeout })
   expect(vi.mocked(api.search).mock.calls[0][0]).toBe('Soft harmonies')

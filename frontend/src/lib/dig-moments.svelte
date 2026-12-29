@@ -6,6 +6,10 @@
   import { player, play, seek, enqueue } from './player.svelte'
   import {
     clock,
+    soundMinimum,
+    waitingForSound,
+    soundEta,
+    MATCH_COLOR,
     soundGrid,
     matchedTracks,
     type SoundSort,
@@ -120,12 +124,27 @@
     return searching ? 'Searching your library…' : queued ? waiting : failure
   }
   let progress = $state<SoundIndexProgress>()
+  const windowProgress = $derived(progress?.state === 'indexing' ? progress.progress : undefined)
+  const completed = $derived(
+    Math.min(progress?.total ?? 0, Math.max(progress?.indexed ?? 0, progress?.progress?.completed ?? 0)),
+  )
+  const fraction = $derived(
+    windowProgress?.duration ? Math.min(1, windowProgress.seconds / windowProgress.duration) : 0,
+  )
+  const songProgress = $derived.by(() => {
+    const seconds = windowProgress?.seconds ?? 0
+    const duration = windowProgress?.duration
+    return duration ? `${clock(seconds)} / ${clock(Math.max(duration, seconds))}` : clock(seconds)
+  })
+  const threshold = $derived(progress ? soundMinimum(progress.total) : 0)
   const waiting = $derived(
     progress?.state === 'playback'
       ? 'Search will start after playback and indexing resume.'
       : progress?.state === 'paused'
         ? 'Search will start when analysis resumes.'
-        : 'Search will start when music is ready.',
+        : threshold > 1
+          ? `Search will start when ${threshold} songs are ready.`
+          : 'Search will start when music is ready.',
   )
   const INDEX_POLL_MS = 1000
   const IDLE_POLL_MS = 5000
@@ -142,7 +161,7 @@
         if (disposed) return
         progress = next
         if (queued && last) {
-          if (next.indexed) void search(last, false)
+          if (next.indexed && !waitingForSound(next)) void search(last, false)
           else if (next.state === 'partial' || next.state === 'failed' || next.state === 'ready') {
             queued = false
             failure = 'No searchable recordings are available.'
@@ -252,8 +271,12 @@
       if (bridge.progress) {
         const current = await bridge.progress()
         if (token !== owner) return
-        if (!current.indexed && current.total && !['ready', 'partial', 'failed'].includes(current.state)) {
+        if (waitingForSound(current)) {
           queued = true
+          return
+        }
+        if (!current.indexed) {
+          failure = 'No searchable recordings are available.'
           return
         }
       }
@@ -398,15 +421,39 @@
       </form>
     {/if}
     {#if progress && progress.state !== 'ready'}
-      <small class="assisted" role="status">
-        {#if progress.state === 'paused'}Sound analysis paused{:else if progress.state === 'playback'}Analysis waits for
-          playback to finish{:else if progress.state === 'failed'}Indexing stopped. Rescan to retry.{:else if progress.state === 'partial'}Some
-          recordings could not be decoded{:else if progress.state === 'retry'}Some tracks need another try{:else}Indexing
-          sound{/if}
-        · {progress.indexed} of {progress.total}
-        {#if queued}
-          · Search will start when music is ready.{/if}
-      </small>
+      <div class="index-progress" style:--match={MATCH_COLOR}>
+        <div class="index-row">
+          <strong role="status">
+            {#if progress.state === 'paused'}Sound analysis paused{:else if progress.state === 'playback'}Paused for
+              playback{:else if progress.state === 'failed'}Indexing stopped{:else if progress.state === 'partial'}Index
+              incomplete{:else if progress.state === 'retry'}Waiting to retry{:else if !progress.total || progress.state === 'waiting'}Preparing
+              sound index{:else}Indexing sound{/if}
+          </strong>
+          {#if progress.total}<span>{completed} of {progress.total}</span>{/if}
+        </div>
+        {#if progress.total}
+          <progress
+            aria-label="Songs analyzed"
+            max={progress.total}
+            value={Math.min(progress.total, completed + fraction)}
+          ></progress>
+        {/if}
+        {#if progress.state === 'failed'}Rescan to retry.
+        {:else if progress.state === 'partial'}Some recordings could not be decoded.
+        {:else if progress.state === 'indexing' && progress.total}
+          <div class="index-row">
+            <span>
+              {#if completed === progress.total}Finishing…{:else}Song {songProgress}{/if}
+            </span>
+            {#if completed < progress.total}<span>{soundEta(windowProgress?.etaSeconds)}</span>{/if}
+          </div>
+        {/if}
+        {#if queued}<span>{waiting}</span>
+        {:else if waitingForSound(progress) && threshold > 1}<span>Search opens at {threshold} songs.</span>
+        {:else if progress.state === 'indexing' || progress.indexed > 0}<span>
+            {progress.indexed} searchable
+          </span>{/if}
+      </div>
     {/if}
     {#if bridge.assisted}<small class="assisted">New searches and moments use your paired computer.</small>{/if}
     <div class="suggestions">
@@ -635,6 +682,43 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .index-progress {
+    display: grid;
+    gap: 6px;
+    margin-top: 12px;
+    color: var(--ui-text-muted);
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .index-row {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .index-row strong {
+    color: var(--ui-text);
+    font-weight: 600;
+  }
+  .index-progress progress {
+    width: 100%;
+    height: 5px;
+    border: 0;
+    appearance: none;
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--ui-border);
+    accent-color: var(--match);
+  }
+  progress::-webkit-progress-bar {
+    background: var(--ui-border);
+  }
+  progress::-webkit-progress-value {
+    background: var(--match);
+  }
+  progress::-moz-progress-bar {
+    background: var(--match);
   }
   .assisted {
     display: block;

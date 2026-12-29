@@ -3,16 +3,59 @@ use super::*;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf};
 use std::{
     io::{BufRead, Read},
     process::Stdio,
-    time::SystemTime,
+    time::{Instant, SystemTime},
 };
 
 const RATE_LOW: usize = 8000;
 const METER: usize = RATE / 10;
 const MIN_BATCH: usize = 8;
+const FIRST_BATCH: usize = 10;
+const WINDOW_SECONDS: f64 = (WINDOW / RATE) as f64;
+const MIN_ETA_WINDOWS: usize = 12;
+
+// Work is proportional to the number of encoder windows, including short tails.
+// Exclude cached recordings and restart timing after a pause or catalog change.
+struct Progress {
+    started: Option<Instant>,
+    elapsed: std::time::Duration,
+    remaining: usize,
+    encoded: usize,
+    completed: usize,
+    checking_moves: bool,
+}
+impl Progress {
+    fn windows(seconds: f64) -> usize {
+        (seconds / WINDOW_SECONDS)
+            .ceil()
+            .clamp(1., MAX_WINDOWS as f64) as usize
+    }
+    fn report(&self, seconds: f64, duration: f64) {
+        let used = if seconds > 0. {
+            Self::windows(seconds).min(Self::windows(duration))
+        } else {
+            0
+        };
+        let left = self.remaining.saturating_sub(used);
+        let eta = if self.checking_moves {
+            None
+        } else if left == 0 {
+            Some(0)
+        } else if self.encoded >= MIN_ETA_WINDOWS {
+            let active = self.elapsed + self.started.map(|s| s.elapsed()).unwrap_or_default();
+            Some((active.as_secs_f64() * left as f64 / self.encoded as f64).ceil() as u64)
+        } else {
+            None
+        };
+        println!(
+            "{}",
+            json!({"completed":self.completed, "seconds":seconds, "duration":duration, "etaSeconds":eta})
+        );
+    }
+}
 const GROWTH_FACTOR: usize = 8;
 fn unreadable(reason: &str) -> Box<dyn std::error::Error + Send + Sync> {
     io::Error::new(io::ErrorKind::InvalidData, reason.to_owned()).into()
@@ -102,7 +145,7 @@ fn decode(path: &Path, rate: usize, mut consume: impl FnMut(&[f32]) -> Result<()
 struct Model {
     audio: Option<Session>,
     dir: PathBuf,
-    mel: Vec<f32>,
+    mel: MelBank,
     axes: Vec<Vec<f32>>,
     prompts: Vec<(String, Vec<f32>)>,
 }
@@ -126,14 +169,28 @@ impl Model {
         Ok(Self {
             audio: None,
             dir: dir.to_owned(),
-            mel,
+            mel: MelBank::new(&mel),
             axes,
             prompts,
         })
     }
-    fn analyze(&mut self, db: &Connection, path: &Path, key: &str) -> Result<()> {
+    fn analyze(
+        &mut self,
+        db: &Connection,
+        path: &Path,
+        key: &str,
+        duration: f64,
+        progress: &mut Option<Progress>,
+    ) -> Result<()> {
+        if let Some(p) = progress {
+            p.started = Some(Instant::now());
+        }
         if self.audio.is_none() {
-            self.audio = Some(session(&self.dir.join("audio.onnx"))?);
+            // The low-priority worker yields entirely to playback. Leave CPU headroom for UI and search.
+            const MAX_INDEX_THREADS: usize = 4;
+            let cores = std::thread::available_parallelism().map_or(1, usize::from);
+            let threads = (cores / 2).clamp(1, MAX_INDEX_THREADS);
+            self.audio = Some(session_with_threads(&self.dir.join("audio.onnx"), threads)?);
         }
         let model = self.audio.as_mut().ok_or("Missing model")?;
         let mut samples = 0;
@@ -159,6 +216,10 @@ impl Model {
                 return Err("Invalid audio output".into());
             }
             matrix.extend_from_slice(v);
+            if let Some(p) = progress {
+                p.encoded += 1;
+                p.report(samples as f64 / RATE as f64, duration);
+            }
             Ok(())
         })?;
         if samples == 0 {
@@ -203,7 +264,9 @@ impl Model {
 fn publish(db: &mut Connection) -> Result<()> {
     let tx = db.transaction()?;
     tx.execute_batch(
-        "DELETE FROM binding; INSERT INTO binding SELECT * FROM live; DELETE FROM pending;",
+        "INSERT OR REPLACE INTO cached_file SELECT key,size,modified FROM binding
+         WHERE NOT EXISTS (SELECT 1 FROM live WHERE live.location=binding.location AND live.key=binding.key);
+         DELETE FROM binding; INSERT INTO binding SELECT * FROM live; DELETE FROM pending;",
     )?;
     let mut rows = vec![];
     let mut raw: Vec<[f64; 4]> = vec![];
@@ -263,7 +326,13 @@ fn stat(path: &Path) -> Result<(u64, u64)> {
             .try_into()?,
     ))
 }
-fn bind(db: &mut Connection, model: &mut Model, path: &Path) -> Result<bool> {
+fn bind(
+    db: &mut Connection,
+    model: &mut Model,
+    path: &Path,
+    duration: f64,
+    progress: &mut Option<Progress>,
+) -> Result<bool> {
     let location = format!("{:x}", md5::compute(path.as_os_str().as_encoded_bytes()));
     let (size, time) = stat(path)?;
     if db
@@ -284,7 +353,7 @@ fn bind(db: &mut Connection, model: &mut Model, path: &Path) -> Result<bool> {
         .query_row("SELECT 1 FROM vectors WHERE key=?", [&key], |_| Ok(()))
         .optional()?
         .is_some();
-    if !known && let Err(error) = model.analyze(db, path, &key) {
+    if !known && let Err(error) = model.analyze(db, path, &key, duration, progress) {
         if error
             .downcast_ref::<io::Error>()
             .is_some_and(|e| e.kind() == io::ErrorKind::InvalidData)
@@ -320,7 +389,15 @@ fn bind(db: &mut Connection, model: &mut Model, path: &Path) -> Result<bool> {
 pub fn run(dir: &Path) -> Result<()> {
     let mut line = String::new();
     io::stdin().lock().read_line(&mut line)?;
-    let paths: Vec<PathBuf> = serde_json::from_str(&line)?;
+    let reporting = env::args().nth(2).as_deref() == Some("--progress");
+    let paths: Vec<(PathBuf, f64)> = if reporting {
+        serde_json::from_str(&line)?
+    } else {
+        serde_json::from_str::<Vec<PathBuf>>(&line)?
+            .into_iter()
+            .map(|p| (p, 0.))
+            .collect()
+    };
     // The parent owns the lifetime of this process, even on abrupt desktop exit.
     std::thread::spawn(|| {
         let mut b = [0];
@@ -335,6 +412,7 @@ pub fn run(dir: &Path) -> Result<()> {
     )?;
     let tx = db.transaction()?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS binding(location TEXT PRIMARY KEY,key TEXT,size INTEGER,modified INTEGER);
+        CREATE TABLE IF NOT EXISTS cached_file(key TEXT PRIMARY KEY,size INTEGER,modified INTEGER);
         CREATE TABLE IF NOT EXISTS pending(location TEXT PRIMARY KEY,key TEXT,size INTEGER,modified INTEGER);
         CREATE TABLE IF NOT EXISTS vectors(key TEXT PRIMARY KEY,timeline TEXT,windows BLOB,raw TEXT,scores BLOB);
         CREATE TABLE IF NOT EXISTS traits(key TEXT PRIMARY KEY,activity TEXT NOT NULL);
@@ -358,13 +436,44 @@ pub fn run(dir: &Path) -> Result<()> {
     let mut failed = 0;
     let mut resumed = false;
     // Keep old, eligible results searchable while work is in flight.
-    for path in &paths {
-        if let Ok((size, time)) = stat(path) {
-            let id = format!("{:x}", md5::compute(path.as_os_str().as_encoded_bytes()));
-            if db.execute("INSERT OR IGNORE INTO live SELECT * FROM binding WHERE location=? AND size=? AND modified=?",params![id,size,time])? == 0 {
-                resumed |= db.execute("INSERT OR IGNORE INTO live SELECT * FROM pending WHERE location=? AND size=? AND modified=?",params![id,size,time])? > 0;
+    // Resolve likely moves before measuring new audio. A metadata match changes
+    // priority only. bind still hashes the file before reusing a recording.
+    let prior = db
+        .prepare("SELECT size,modified FROM binding UNION SELECT size,modified FROM pending UNION SELECT size,modified FROM cached_file")?
+        .query_map([], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, u64>(1)?)))?
+        .collect::<rusqlite::Result<HashSet<_>>>()?;
+    let mut relocated = Vec::new();
+    let mut work = Vec::new();
+    for (path, duration) in paths {
+        let Ok((size, time)) = stat(&path) else {
+            // An offline source still needs a retry, but has no encoder work this pass.
+            failed += 1;
+            continue;
+        };
+        let id = format!("{:x}", md5::compute(path.as_os_str().as_encoded_bytes()));
+        if db.execute("INSERT OR IGNORE INTO live SELECT * FROM binding WHERE location=? AND size=? AND modified=?",params![id,size,time])? > 0 {
+                continue;
             }
+        if db.execute("INSERT OR IGNORE INTO live SELECT * FROM pending WHERE location=? AND size=? AND modified=?",params![id,size,time])? > 0 {
+                resumed = true;
+                continue;
+            }
+        if db
+            .query_row(
+                "SELECT 1 FROM unreadable WHERE location=? AND size=? AND modified=?",
+                params![id, size, time],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some()
+        {
+            continue;
         }
+        if prior.contains(&(size, time)) {
+            relocated.push((path, duration));
+            continue;
+        }
+        work.push((path, duration));
     }
     if resumed {
         publish(&mut db)?;
@@ -372,25 +481,55 @@ pub fn run(dir: &Path) -> Result<()> {
         db.execute("DELETE FROM pending", [])?;
     }
     let initial: usize = db.query_row("SELECT COUNT(*) FROM live", [], |row| row.get(0))?;
-    let mut batch = if initial == 0 {
-        1
-    } else {
-        MIN_BATCH.max(initial / GROWTH_FACTOR)
+    let mut progress = reporting.then(|| Progress {
+        started: None,
+        elapsed: std::time::Duration::ZERO,
+        remaining: work.iter().map(|(_, d)| Progress::windows(*d)).sum(),
+        encoded: 0,
+        completed: initial,
+        checking_moves: !relocated.is_empty(),
+    });
+    // Make small batches durable and searchable even if playback interrupts
+    // the initial scan. Dig separately gates the first automatic query.
+    let batch_size = |count: usize| {
+        if count < FIRST_BATCH {
+            1
+        } else {
+            MIN_BATCH.max(count / GROWTH_FACTOR)
+        }
     };
-    for path in &paths {
-        match bind(&mut db, &mut model, path) {
+    let mut batch = batch_size(initial);
+    let move_count = relocated.len();
+    for (position, (path, duration)) in relocated.into_iter().chain(work).enumerate() {
+        // Withhold the ETA until the move candidates have been checked.
+        if position == move_count
+            && let Some(p) = &mut progress
+        {
+            p.checking_moves = false;
+        }
+        match bind(&mut db, &mut model, &path, duration, &mut progress) {
             Ok(true) => {
                 changed += 1;
                 if changed - committed >= batch {
                     publish(&mut db)?;
                     committed = changed;
-                    batch = MIN_BATCH.max((initial + changed) / GROWTH_FACTOR);
+                    batch = batch_size(initial + changed);
                 }
             }
             Ok(false) => {}
             Err(_) => {
                 failed += 1;
             }
+        }
+        if let Some(p) = &mut progress {
+            p.completed = initial + changed;
+            if let Some(started) = p.started.take() {
+                p.elapsed += started.elapsed();
+            }
+            if !p.checking_moves {
+                p.remaining = p.remaining.saturating_sub(Progress::windows(duration));
+            }
+            p.report(0., 0.);
         }
     }
     let count: i64 = db.query_row("SELECT COUNT(*) FROM live", [], |row| row.get(0))?;
@@ -407,6 +546,7 @@ pub fn run(dir: &Path) -> Result<()> {
              INSERT OR IGNORE INTO detached SELECT key,unixepoch() FROM vectors WHERE key NOT IN (SELECT key FROM binding);
              DELETE FROM vectors WHERE key IN (SELECT key FROM detached WHERE since < unixepoch('now','-30 days'));
              DELETE FROM detached WHERE key NOT IN (SELECT key FROM vectors);
+             DELETE FROM cached_file WHERE key NOT IN (SELECT key FROM vectors);
              DELETE FROM traits WHERE key NOT IN (SELECT key FROM binding);
              COMMIT;",
         )?;
