@@ -4,6 +4,18 @@
 
 Stable releases appear in descending version order. Each version links to its downloads and release notes. Dates are GitHub publication dates in UTC. Kept was called **Music** before v0.7.0.
 
+## [v0.10.1](https://github.com/snaha/kept/releases/tag/v0.10.1) · 2026-12-29
+
+### What's new
+
+- **Follow indexing in Dig → By sound.** See progress within the current song, how many songs are searchable and an estimate of the time remaining. Playback pauses indexing and the estimate recalculates when work resumes.
+- **Start with more results.** Type a search while Kept first indexes your library. Your latest search runs once ten songs are searchable, or when a smaller collection finishes. Pausing analysis keeps existing searchable songs available.
+- **Faster local analysis.** Kept skips unnecessary calculations and can use up to four CPU threads while indexing. It analyzes the same audio windows with the same model.
+
+### Upgrading
+
+Kept reuses your existing 0.10.0 sound index. If your library is already indexed, the progress display appears the next time Kept has new music to analyze.
+
 ## [v0.10.0](https://github.com/snaha/kept/releases/tag/v0.10.0) · 2026-12-28
 
 ### What's new
