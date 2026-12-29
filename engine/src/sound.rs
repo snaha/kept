@@ -87,7 +87,7 @@ fn floats(bytes: &[u8]) -> Result<Vec<f32>> {
         .chunks_exact(4)
         .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
         .collect();
-    if bytes.len() % 4 != 0 || data.iter().any(|x| !x.is_finite() || x.abs() > 2.) {
+    if !bytes.len().is_multiple_of(4) || data.iter().any(|x| !x.is_finite() || x.abs() > 2.) {
         return Err("Invalid embedding".into());
     }
     Ok(data)
@@ -161,7 +161,7 @@ impl Sound {
         })
         .await?
     }
-    fn count(&self, catalog: &Arc<Catalog>) -> Result<usize> {
+    pub(super) fn count(&self, catalog: &Arc<Catalog>) -> Result<usize> {
         let db = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.execute_batch("PRAGMA trusted_schema=OFF;BEGIN;")?;
         if !db.table_exists(None, "generation")? {
@@ -195,21 +195,22 @@ impl Sound {
         Ok(saved.count)
     }
     fn query(&self, catalog: &Arc<Catalog>, q: Request) -> Result<Value> {
-        if let Some(worker) = &self.worker {
-            if q.kind == "status" {
-                let indexed = if self.path.is_file() {
-                    self.count(catalog)?
-                } else {
-                    0
-                };
-                let mut state = *worker.state.lock().unwrap();
-                if state == "ready" && indexed < catalog.files.len() {
-                    state = "partial"
-                }
-                return Ok(
-                    json!({"encoder":true,"prompts":[],"assisted":false,"state":state,"indexed":indexed,"total":catalog.files.len()}),
-                );
+        if let Some(worker) = &self.worker
+            && q.kind == "status"
+        {
+            // Observe completion before counting so ready cannot use a pre-publication count.
+            let (mut state, progress, starter) = worker.status(catalog);
+            let indexed = if self.path.is_file() {
+                self.count(catalog)?
+            } else {
+                0
+            };
+            if state == "ready" && indexed < catalog.files.len() {
+                state = "partial"
             }
+            return Ok(
+                json!({"encoder":true,"prompts":[],"assisted":false,"state":state,"starter":starter,"progress":progress,"indexed":indexed,"total":catalog.files.len()}),
+            );
         }
         let db = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;")?;
@@ -526,10 +527,10 @@ fn sorted<'a>(
         if !seen.insert(&h.item.key) {
             continue;
         }
-        if let Some(counts) = totals.as_mut() {
-            if !h.item.album.is_empty() {
-                *counts.entry(h.item.album.clone()).or_default() += 1;
-            }
+        if let Some(counts) = totals.as_mut()
+            && !h.item.album.is_empty()
+        {
+            *counts.entry(h.item.album.clone()).or_default() += 1;
         }
         if out.len() < LIMIT {
             let mut meta = h.item.meta.clone();

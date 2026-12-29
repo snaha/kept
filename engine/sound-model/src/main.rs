@@ -23,9 +23,14 @@ const BANDS: usize = 64;
 const FRAMES: usize = WINDOW / HOP + 1;
 const DIM: usize = 512;
 
+const QUERY_THREADS: usize = 2;
+
 fn session(path: &Path) -> Result<Session> {
+    session_with_threads(path, QUERY_THREADS)
+}
+fn session_with_threads(path: &Path, threads: usize) -> Result<Session> {
     Ok(Session::builder()?
-        .with_intra_threads(2)?
+        .with_intra_threads(threads)?
         .with_inter_threads(1)?
         .commit_from_file(path)?)
 }
@@ -59,7 +64,21 @@ fn floats(data: &[u8]) -> Vec<f32> {
 }
 
 // CLAP unfused uses a centered periodic Hann window with reflected edges.
-fn features(samples: &[f32], mel: &[f32]) -> Vec<f32> {
+// Keep bin order and precision. Each FFT bin contributes to very few mel bands.
+struct MelBank(Vec<(usize, usize, f64)>);
+impl MelBank {
+    fn new(weights: &[f32]) -> Self {
+        Self(
+            weights
+                .iter()
+                .enumerate()
+                .filter(|(_, w)| **w != 0.)
+                .map(|(i, w)| (i / BANDS, i % BANDS, f64::from(*w)))
+                .collect(),
+        )
+    }
+}
+fn features(samples: &[f32], mel: &MelBank) -> Vec<f32> {
     let fft = FftPlanner::<f64>::new().plan_fft_forward(FFT);
     let mut frame = vec![Complex::default(); FFT];
     let hann: Vec<_> = (0..FFT)
@@ -74,11 +93,8 @@ fn features(samples: &[f32], mel: &[f32]) -> Vec<f32> {
         }
         fft.process(&mut frame);
         let mut bands = [0f64; BANDS];
-        for (bin, weights) in frame.iter().zip(mel.chunks_exact(BANDS)) {
-            let power = bin.norm_sqr();
-            for (e, w) in bands.iter_mut().zip(weights) {
-                *e += power * f64::from(*w);
-            }
+        for &(bin, band, weight) in &mel.0 {
+            bands[band] += frame[bin].norm_sqr() * weight;
         }
         out.extend(bands.map(|v| (10. * v.max(1e-10).log10()) as f32));
     }
@@ -126,6 +142,7 @@ fn reference(dir: &Path, file: &str, end: f64) -> Result<Vec<f32>> {
     if mel.len() != (FFT / 2 + 1) * BANDS {
         return Err("Invalid filters".into());
     }
+    let mel = MelBank::new(&mel);
     let mut model = session(&dir.join("audio.onnx"))?;
     let mut encode = |samples: &[f32]| -> Result<Vec<f32>> {
         let input = Tensor::from_array(([1, 1, FRAMES, BANDS], features(samples, &mel)))?;

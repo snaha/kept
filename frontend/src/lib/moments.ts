@@ -70,10 +70,29 @@ export type Timeline = {
   bpm: number
 }
 export type Instruments = Record<string, boolean>
+const STARTER_SONGS = 10
 export type SoundIndexProgress = {
+  starter?: boolean
+  progress?: { completed: number; seconds: number; duration: number; etaSeconds?: number }
   state: 'waiting' | 'paused' | 'playback' | 'indexing' | 'ready' | 'retry' | 'partial' | 'failed'
   indexed: number
   total: number
+}
+export const soundMinimum = (total: number) => Math.min(total, STARTER_SONGS)
+export function waitingForSound(index: SoundIndexProgress) {
+  if (['ready', 'partial', 'failed'].includes(index.state)) return false
+  // A paused worker cannot reach the starter threshold. Keep published results usable.
+  if (index.state !== 'indexing' || index.starter === false) return !index.indexed
+  return !index.total || index.indexed < soundMinimum(index.total)
+}
+export function soundEta(seconds?: number) {
+  if (seconds === 0) return ''
+  if (!seconds) return 'Estimating time…'
+  if (seconds < MINUTE) return 'Under a minute left'
+  const minutes = Math.ceil(seconds / MINUTE)
+  const hours = Math.floor(minutes / MINUTE)
+  const rest = minutes % MINUTE
+  return 'About ' + [hours && hours + ' hr', rest && rest + ' min'].filter(Boolean).join(' ') + ' left'
 }
 export type MomentBridge = {
   native?: boolean

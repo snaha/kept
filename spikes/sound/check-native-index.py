@@ -16,6 +16,11 @@ import time
 from urllib.request import Request, urlopen
 
 
+def duration(path):
+    # Leave multiple polling intervals to observe playback and progress.
+    return 180 if path.stem in ("tone1", "extra0", "extra1") else 21
+
+
 def snapshot(files):
     data = {"files": [], "albums": []}
     for path in files:
@@ -40,7 +45,14 @@ def snapshot(files):
                 name="Test",
                 coverArt="art-" + asset,
                 artist="Fixture",
-                tracks=[dict(assetId=asset, id="e" + asset, title=asset, duration=21)],
+                tracks=[
+                    dict(
+                        assetId=asset,
+                        id="e" + asset,
+                        title=asset,
+                        duration=duration(path),
+                    )
+                ],
             )
         )
     return json.dumps(data) + "\n"
@@ -54,7 +66,34 @@ def make(path, freq):
     )
     with wave.open(str(path), "wb") as stream:
         stream.setparams((1, 2, rate, 0, "NONE", ""))
-        stream.writeframes(second * 21)
+        stream.writeframes(second * duration(path))
+
+
+def check_offline_eta(env, root, path):
+    # The worker must retry the missing file without counting its windows.
+    work = [[str(path), duration(path)], [str(root / "absent.wav"), 36000]]
+    with (
+        tempfile.TemporaryFile(mode="w+") as output,
+        subprocess.Popen(
+            [env["KEPT_SOUND_ENCODER"], "--index", "--progress"],
+            stdin=subprocess.PIPE,
+            stdout=output,
+            text=True,
+            env=dict(env, KEPT_SOUND_AUTO=str(root / "offline.sqlite")),
+        ) as worker,
+    ):
+        worker.stdin.write(json.dumps(work) + "\n")
+        worker.stdin.flush()
+        try:
+            assert worker.wait(timeout=90) != 0
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+        output.seek(0)
+        samples = [json.loads(line) for line in output]
+    assert any(p.get("etaSeconds") for p in samples)
+    # Check the final audio window, before the next file could be attempted.
+    assert next(p for p in samples if p["seconds"] == duration(path))["etaSeconds"] == 0
 
 
 def run(root):
@@ -92,6 +131,7 @@ def run(root):
             KEPT_FFMPEG=str(resources / "ffmpeg"),
             ORT_DYLIB_PATH=str(bundle / "runtime/ort"),
         )
+        check_offline_eta(env, root, files[1])
     with subprocess.Popen(
         [sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env
     ) as proc:
@@ -116,10 +156,13 @@ def run(root):
                 )
                 return json.load(urlopen(req, timeout=45))
 
+            samples = []
+
             def wait(state, count):
                 deadline = time.monotonic() + 90
                 while time.monotonic() < deadline:
                     status = fetch()
+                    samples.append(status)
                     if status["state"] == state and status["indexed"] == count:
                         print(state, count, flush=True)
                         return
@@ -130,8 +173,14 @@ def run(root):
 
             wait("paused", 0)
             settings.write_text('{"paused":false}')
-            wait("ready", 2)
             saved = "Quiet piano with strings"
+            wait("indexing", 1)
+            assert samples[-1]["starter"]
+            fetch(endpoint="player", name="replace", ids=["tone0"], offset=3)
+            wait("playback", 1)
+            assert len(fetch("search", text=saved)["durations"]) == 1
+            fetch(endpoint="player", name="toggle")
+            wait("ready", 2)
             assert len(fetch("search", text=saved)["durations"]) == 2
             with ThreadPoolExecutor() as pool:
                 slow = pool.submit(fetch, "search", text="soft sustained sine waves")
@@ -185,9 +234,30 @@ def run(root):
             publish([*files[1:3], bad])
             wait("partial", 2)
             assert len(fetch("search", text=saved)["durations"]) == 2
-            make(bad, 660)
+            make(bad, 990)
             publish([*files[1:3], bad])
             wait("ready", 3)
+            publish(files[1:3])
+            wait("ready", 2)
+            extra = [folder / f"extra{i}.wav" for i in range(10)]
+            for i, path in enumerate(extra):
+                make(path, 1200 + i * 40)
+            # A renamed recording sorts last but must be recovered before
+            # estimating the remaining encoder work for the new recordings.
+            moved = bad.rename(folder / "zz-moved.wav")
+            samples.clear()
+            publish([*files[1:3], moved, *extra])
+            wait("ready", 13)
+            active = [
+                s["progress"]
+                for s in samples
+                if (s.get("progress") or {}).get("seconds")
+            ]
+            assert active and min(p["completed"] for p in active) >= 3
+            assert all(not s["starter"] for s in samples if s["state"] == "indexing")
+            assert any(s["indexed"] == 10 for s in samples)
+            assert any(p["seconds"] > 0 and p.get("etaSeconds") for p in active)
+            assert not samples[-1].get("progress")
             print(
                 "Passed automatic indexing, playback pause, cache refresh, and live catalog replacement"
             )
