@@ -4,6 +4,15 @@
 
 Stable releases appear in descending version order. Each version links to its downloads and release notes. Dates are GitHub publication dates in UTC. Kept was called **Music** before v0.7.0.
 
+## [v0.10.3](https://github.com/snaha/kept/releases/tag/v0.10.3) · 2026-12-30
+
+### What's new
+
+- **Control Kept from your Mac’s media keys.** Play, pause and skip through your local or Spotify queue while another app is in front. Kept uses macOS Now Playing without requesting Accessibility access.
+- **See what’s playing in Control Center.** Check the current track and jump to a different position when the player supports seeking.
+
+If the keys control another app, start playback in Kept again. macOS chooses which player receives media commands.
+
 ## [v0.10.2](https://github.com/snaha/kept/releases/tag/v0.10.2) · 2026-12-30
 
 ### What's new
