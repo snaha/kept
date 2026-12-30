@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm, cache-dependency-path: frontend/pnpm-lock.yaml }
       - run: pnpm --dir frontend install --frozen-lockfile
-      - run: VITE_KEPT_PI=1 pnpm --dir frontend build --outDir "$PWD/web"
+      - run: VITE_KEPT_PI=1 VITE_KEPT_PI_ARCH=${{ matrix.arch }} pnpm --dir frontend build --outDir "$PWD/web"
       - name: Build and smoke test the extracted archive on Bookworm
         run: |
           docker run --rm -v "$PWD:/src" -w /src rust:1.92-bookworm bash -ec '

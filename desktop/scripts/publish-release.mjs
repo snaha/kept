@@ -1,3 +1,4 @@
+import { updateManifest } from './update-manifest.mjs'
 import { createHash } from 'node:crypto'
 import { appendFile, readFile, readdir, rename, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
@@ -43,6 +44,13 @@ const checksums = await Promise.all(
 )
 await writeFile(path.join(release, 'SHA256SUMS.txt'), checksums.join('\n') + '\n')
 assets.push('SHA256SUMS.txt')
+const manifest = preview
+  ? ''
+  : updateManifest(
+      pkg.version,
+      JSON.parse(await readFile(new URL('../../docs/releases/updates.json', import.meta.url), 'utf8')),
+      assets,
+    )
 const notes = `## ${preview ? 'Kept Preview' : 'Kept'}
 
 Commit: ${commit}
@@ -65,6 +73,8 @@ Regular previews use their own profile outside the app. Choose Open my library t
 ${process.env.MUSIC_MAC_INCLUDED === 'true' ? macDownloadNotice(process.env.MUSIC_NOTARIZED === 'true', { productName: preview ? 'Kept Preview' : 'Kept' }) : 'This release does not include Mac downloads.'}
 
 Profiles and personal credentials are not included in these downloads.
+
+${manifest}
 `
 const notesFile = path.join(path.dirname(release), 'release-notes.md')
 await writeFile(notesFile, notes)

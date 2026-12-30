@@ -14,6 +14,22 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 
+// --data-dir follows the selected profile, even on an installed copy.
+// The portable launchers stay next to Kept.app or the extracted Linux App.
+export function desktopTarget({ platform, arch, resourcesPath, execPath, env }) {
+  if (platform === 'darwin' && arch === 'arm64') {
+    return existsSync(path.resolve(resourcesPath, '../../../Open Kept.command')) ? 'portable-mac-arm64' : 'mac'
+  }
+  if (platform !== 'linux' || !['x64', 'arm64'].includes(arch)) return 'unknown'
+  if (
+    path.basename(path.dirname(resourcesPath)) === 'App' &&
+    existsSync(path.resolve(resourcesPath, '../../Open Kept.sh'))
+  )
+    return 'portable-linux-' + arch
+  if (env.APPIMAGE) return 'linux-' + arch
+  return execPath.startsWith('/opt/Kept/') ? 'deb-' + arch : 'unknown'
+}
+
 const CONTROL_SECRET_BYTES = 24
 export const newControlSecret = () => randomBytes(CONTROL_SECRET_BYTES).toString('base64url')
 

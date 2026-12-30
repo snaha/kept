@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { updates } from './updates.svelte'
   import { unavailableLabel } from './music'
   import Notification from './notification.svelte'
   import { trackSleeve, canGenerate, hasRemix, generatedCover, noteCoverScroll } from './sleeves.svelte'
@@ -1232,6 +1233,7 @@
   aria-label="Library toolbar"
 >
   <div class="bar-content">
+    <span id="update-description" hidden>Kept update available in Settings</span>
     <div class="compact-bar" class:mobile={phone.current} class:digging class:phoneSearch class:sorting>
       <div class="library-modes" role="group" aria-label="Library mode">
         {#each BROWSE_MODES as mode (mode)}
@@ -1372,7 +1374,9 @@
         <div class="bar-modes" class:sound-mode={showingSound} class:expanded={toolbar.selecting}>
           <button
             class="icon-button"
+            class:update-ready={phone.current && updates.current?.notify}
             aria-label="Display"
+            aria-describedby={phone.current && updates.current?.notify ? 'update-description' : undefined}
             aria-expanded={toolbar.selecting}
             aria-controls="toolbar-mode-options"
             class:source-active={!!library.artistFilter || (digging && library.source !== 'all')}
@@ -1425,7 +1429,12 @@
               </button>
             {/each}
             {#if phone.current}
-              <button aria-label="Settings" aria-pressed={player.view === 'settings'} onclick={() => open('settings')}>
+              <button
+                class:update-ready={updates.current?.notify}
+                aria-label="Settings"
+                aria-pressed={player.view === 'settings'}
+                onclick={() => open('settings')}
+              >
                 <Icon name="settings" /> Settings
               </button>
             {/if}
@@ -1444,9 +1453,11 @@
           <ControlSwitch />
           <button
             class="icon-button settings-trigger"
+            class:update-ready={updates.current?.notify}
             aria-label="Settings"
+            aria-describedby={updates.current?.notify ? 'update-description' : undefined}
             aria-pressed={player.view === 'settings'}
-            title="Settings"
+            title={updates.current?.notify ? 'Settings · Update available' : 'Settings'}
             onclick={() => open('settings')}
           >
             <Icon name="settings" />
@@ -2258,6 +2269,21 @@
   />{/if}
 
 <style>
+  button.update-ready {
+    position: relative;
+  }
+  button.update-ready::before {
+    content: '';
+    pointer-events: none;
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ui-accent);
+    box-shadow: 0 0 0 2px var(--ui-surface);
+  }
   .scroll {
     --u: calc(100vw / 3312);
     position: fixed;

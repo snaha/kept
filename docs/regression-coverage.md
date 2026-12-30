@@ -10,6 +10,12 @@ and [dated validation](core-validation.md) for earlier results.
 
 The desktop gate builds the Rust desktop binary and runs the synthetic engine tests. The SSH sender, ARM simulations and hardware playback checks remain separate. Run the [engine checks](../engine/README.md#build-and-verify) and [sender tests](../engine/pi-one.md) separately from desktop CI.
 
+### Stable updates
+
+- `desktop/changelog.test.js` covers the release manifest, package formats, ambiguous or missing downloads and rejection of unexpected links. `desktop/profiles.test.js` covers package selection across profile switches. `desktop/main.test.js` checks the native download action against a mismatched package.
+- `frontend/src/lib/updates.svelte.test.ts` covers version and platform filtering, grouped patches, urgent reminders, snooze across restarts, skipping, offline cache, cancellation, opting out in another tab during a check, focus after reminder actions and phone menu dismissal and explicit download actions.
+- Before a release, check Settings → About from an older stable installation with a synthetic library. Confirm the Settings dot clears, the download opens the expected package in the system browser and playback continues. Check both Pi archives from a phone. Physical OS installation and post-publication links require separate verification.
+
 ### Dig by sound
 
 The [paired sound tests](../desktop/pi-transfer.test.js) check certificate pinning before sending credentials, request destinations and incomplete transfers. The [native integration test](../frontend/tests/engine/paired-sound.mjs) exercises one-time pairing, automatic sync, text requests, automatic reconnection after a temporary certificate mismatch, rescoring Pi-only recordings when prompts change, legacy indexes without saved scores, cancellation during Keychain restore, failed publication, revocation and standalone results over an isolated TLS proxy. The [Settings test](../frontend/src/lib/pi-sound.svelte.test.ts) checks entry and clearing of pairing codes. For hardware validation, [pair the Pi](../engine/pi/README.md#pair-by-sound-with-your-mac), confirm local search with the Mac asleep, wake it, add a synthetic recording and verify that playback takes priority. The simulated service cannot establish physical sleep, touch or audio performance.

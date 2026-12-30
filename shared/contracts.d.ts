@@ -44,6 +44,8 @@ export type DesktopStatus = {
   appIcon?: string
   share?: { webPort: number; port: number; password: string; controlSecret?: string }
   build: {
+    updateTarget?: string
+    official?: boolean
     dirty?: boolean
     version: string
     channel: string

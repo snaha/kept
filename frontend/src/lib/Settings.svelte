@@ -4,6 +4,8 @@
   import { restoreDialogFocus } from './artwork-focus'
   import { isElementVisible } from './dom'
   import Button from './ui/button.svelte'
+  import UpdateSettings from './update-settings.svelte'
+  import { updates } from './updates.svelte'
   import ProfileSettings from './ProfileSettings.svelte'
   import LocalPlaylists from './local-playlists.svelte'
   import EngineSwitch from './engine-switch.svelte'
@@ -226,7 +228,11 @@
             tabindex={activeTab === tab.id ? 0 : -1}
             onclick={() => selectTab(tab.id)}
           >
-            {tab.label}
+            {tab.label}{#if tab.id === 'about' && updates.current?.notify}<span
+                class="update-dot"
+                role="img"
+                aria-label="Update available"
+              ></span>{/if}
           </button>
         {/each}
       </div>
@@ -284,6 +290,7 @@
         {:else if activeTab === 'activity'}
           <ChangeHistory {content} />
         {:else if activeTab === 'about'}
+          {#if updates.current}<UpdateSettings client={updates.current} portalTarget={dialog} />{/if}
           <ProfileSettings portalTarget={dialog} />
           <SettingGroup title="Help and licences">
             <SettingRow label="Server" help={session.base} />
@@ -421,6 +428,15 @@
 </dialog>
 
 <style>
+  .update-dot {
+    display: inline-block;
+    margin-left: 6px;
+    vertical-align: middle;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ui-accent);
+  }
   .settings-dialog {
     color: var(--ui-text);
     background: var(--ui-surface);

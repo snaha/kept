@@ -1,3 +1,4 @@
+import { releaseUrl } from '../shared/updates.js'
 import { loadNowPlaying } from './now-playing.js'
 import { piTransfer } from './pi-transfer.js'
 import { createMoments } from './moments.js'
@@ -55,6 +56,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   assertProfileClosed,
   copyProfile,
+  desktopTarget,
   launchProfile,
   listProfiles,
   loadProfile,
@@ -472,6 +474,7 @@ let refreshNative
 let sharedCatalog = false
 let verifiedAssets = new Set()
 let sharedCovers = {}
+const updateTarget = desktopTarget(process)
 const desktopStatus = () => ({
   capabilities: {
     sharedCatalog: rust ? sharedCatalog : true,
@@ -502,7 +505,7 @@ const desktopStatus = () => ({
         controlSecret: st.controlSecret,
       }
     : undefined,
-  build,
+  build: { ...build, updateTarget, official: !!app.isPackaged && !!build.commit && !build.dirty },
   profile: {
     name: profile.name,
     label: config.label || (profile.existing ? 'Kept' : profile.name === 'default' ? 'Preview' : profile.name),
@@ -1174,6 +1177,9 @@ app
         if (discoveries.get(sender) === discovery) discoveries.delete(sender)
       }
     })
+    handleDesktop('open-release', (_event, version, file) =>
+      shell.openExternal(releaseUrl(version, updateTarget, file)),
+    )
     handleDesktop('status', () => desktopStatus())
     handleDesktop('acknowledge-import', (_event, id) => {
       if (!id || config.importSummary?.id !== id) return
