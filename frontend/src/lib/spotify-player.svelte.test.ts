@@ -7,7 +7,7 @@ import type { SubsonicAPI } from 'subsonic-api'
 import { session } from './api.svelte'
 import { disposeHistory } from './listening-history.svelte'
 import type { Track } from './music'
-import { disposePlayback, pause, play, player, seek, toggle } from './player.svelte'
+import { disposePlayback, jumpRandom, pause, play, player, seek, setOrder, toggle } from './player.svelte'
 import { PROVIDER_POLL_MS, STABLE_MS } from './provider-adapter'
 import { disconnectSpotify, spotify, type SpotifyBridge, type SpotifyStatus } from './spotify.svelte'
 import { spotifyTrack } from './spotify-track'
@@ -450,6 +450,126 @@ function observeNowPlaying() {
   const current = () => update.mock.calls.at(-1)?.[0]
   return { current, second, send, dispose, stop }
 }
+
+test('Now Playing Pause cancels a late random selection even when already paused', async () => {
+  const { current, send, dispose } = observeNowPlaying()
+  const lookup = deferred<Track>()
+  const source = () => ({ key: 'fixture', count: 1, find: () => -1, song: () => lookup.promise })
+  try {
+    play([REMOTE])
+    await vi.waitFor(() => expect(current()?.playing).toBe(true))
+    await pause()
+    jumpRandom(source)
+    expect(player.randomRequesting).toBe(true)
+    send(current()!.entry, 'pause', 0)
+    lookup.resolve(LOCAL)
+    await lookup.promise
+    await tick()
+    expect(player.randomRequesting).toBe(false)
+    expect(player.queue).toHaveLength(1)
+    expect(player.playing).toBe(false)
+  } finally {
+    setOrder('normal', source)
+    dispose()
+  }
+})
+
+test('Now Playing retries an unconfirmed provider Pause', async () => {
+  const { current, send, dispose } = observeNowPlaying()
+  try {
+    play([REMOTE])
+    await vi.waitFor(() => expect(current()?.playing).toBe(true))
+    const entry = current()!.entry
+    command.mockRejectedValueOnce(new Error('Unconfirmed pause'))
+    send(entry, 'pause', 0)
+    await vi.waitFor(() => expect(player.suspended).toBe(true))
+    send(entry, 'pause', 0)
+    await vi.waitFor(() => expect(player.pending).toBe(false))
+    expect(command.mock.calls.map(([name]) => name)).toEqual(['play', 'pause', 'pause'])
+  } finally {
+    dispose()
+  }
+})
+
+test('Now Playing cannot resume a failed start as if it were playing', async () => {
+  const { current, send, dispose } = observeNowPlaying()
+  try {
+    play([REMOTE])
+    await vi.waitFor(() => expect(current()?.playing).toBe(true))
+    const pending = deferred<string>()
+    const started = deferred<void>()
+    command.mockImplementation(async (action) => {
+      if (action !== 'play') return undefined
+      started.resolve()
+      return pending.promise
+    })
+    play([REMOTE])
+    await started.promise
+    await tick()
+    const entry = current()!.entry
+    send(entry, 'pause', 0)
+    send(entry, 'play', 0)
+    pending.reject(new Error('Start failed'))
+    await vi.waitFor(() => expect(player.pending).toBe(false))
+    expect(player.playing).toBe(false)
+    expect(player.suspended).toBe(true)
+  } finally {
+    dispose()
+  }
+})
+
+test('Now Playing starts a duplicate occurrence after an interrupted handoff', async () => {
+  const { current, send, dispose } = observeNowPlaying()
+  try {
+    play([REMOTE, REMOTE])
+    await vi.waitFor(() => expect(current()?.playing).toBe(true))
+    const pending = deferred<undefined>()
+    const started = deferred<void>()
+    command.mockImplementationOnce(() => {
+      started.resolve()
+      return pending.promise
+    })
+    send(current()!.entry, 'next', 0)
+    await started.promise
+    await tick()
+    const entry = current()!.entry
+    send(entry, 'pause', 0)
+    send(entry, 'play', 0)
+    pending.resolve(undefined)
+    await vi.waitFor(() => expect(player.pending).toBe(false))
+    expect(player.index).toBe(1)
+    expect(command.mock.calls.at(-1)?.[0]).toBe('play')
+  } finally {
+    dispose()
+  }
+})
+
+test('Now Playing honors Play and Toggle during an unconfirmed Spotify pause', async () => {
+  const { current, send, dispose } = observeNowPlaying()
+  try {
+    play([REMOTE])
+    await vi.waitFor(() => expect(current()?.playing).toBe(true))
+    const entry = current()!.entry
+    for (const action of ['play', 'toggle'] as const) {
+      const pending = deferred<undefined>()
+      const started = deferred<void>()
+      command.mockClear()
+      command.mockImplementationOnce(() => {
+        started.resolve()
+        return pending.promise
+      })
+      send(entry, 'pause', 0)
+      await started.promise
+      send(entry, action, 0)
+      pending.resolve(undefined)
+      await vi.waitFor(() => expect(player.pending).toBe(false))
+      expect(command.mock.calls.map(([name]) => name)).toEqual(['pause', 'resume'])
+      expect(current()?.playing).toBe(true)
+    }
+  } finally {
+    dispose()
+  }
+})
 
 test('Now Playing follows pending and failed starts without losing transport controls', async () => {
   const { current, second, send, dispose } = observeNowPlaying()

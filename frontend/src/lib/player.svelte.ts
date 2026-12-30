@@ -966,12 +966,14 @@ export function prev() {
     if (cursor > 0 && !blocked(player.queue[perm[cursor - 1]])) void start(perm[--cursor])
   } else if (player.index > 0) void start(player.index - 1)
 }
+let pauseIntent = -1
 export async function pause() {
   if (remote.send) return remote.send({ type: 'command', name: 'pause' })
   player.requestRevision++
   player.loadingCollectionId = ''
 
   const mine = ++intent
+  pauseIntent = mine
   cancelRandomLookup()
   cancelPlayOperations()
   player.pending = true
@@ -988,6 +990,23 @@ export async function pause() {
     if (mine === intent) fail(error)
   }
 }
+// The provider can still report playing while a pause is in flight. Resolve
+// explicit commands against the latest intent, then use the same serial lane.
+export function mediaPlayback(action: 'play' | 'pause' | 'toggle') {
+  if (remote.setPlaying && action !== 'toggle') return remote.setPlaying(action === 'play')
+  const pausing = player.pending && pauseIntent === intent
+  if (action === 'pause') {
+    const unconfirmed = player.suspension === 'failed' && controller.active !== undefined
+    if (remote.send || (!pausing && (player.playing || player.pending || unconfirmed))) return pause()
+    // An album request or Random lookup can start audio even while paused.
+    cancelRandomLookup()
+    cancelCollectionLoading()
+    return
+  }
+  if (pausing && !remote.send) return resumeSelected()
+  if (action === 'toggle' || (!player.playing && !player.pending)) return toggle()
+}
+
 export async function toggle() {
   if (remote.send) return remote.send({ type: 'command', name: 'toggle' })
   if (player.loadingCollectionId && !player.pending && !player.song) {
@@ -996,9 +1015,16 @@ export async function toggle() {
   }
   if (player.blockedIndex >= 0) return start(player.blockedIndex)
   if (player.playing || player.pending) return pause()
+  return resumeSelected()
+}
+async function resumeSelected() {
   if (!player.song && player.queue.length) return start(0)
   if (!player.song || blocked(player.song)) return
-  if (player.suspended || controller.current?.id !== player.song.id || player.time >= player.duration - 0.2)
+  if (
+    player.suspended ||
+    controller.current?.queueEntryId !== player.song.queueEntryId ||
+    player.time >= player.duration - 0.2
+  )
     return start(player.index)
   const mine = ++intent
   player.transportNotice = ''

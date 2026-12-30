@@ -1,5 +1,5 @@
 import { session } from './api.svelte'
-import { player, remote, canSeek, next, prev, pause, toggle, seek } from './player.svelte'
+import { player, canSeek, next, prev, mediaPlayback, seek } from './player.svelte'
 
 const ART_SIZE = 256
 const ART_QUALITY = 0.8
@@ -121,12 +121,11 @@ export function startNowPlaying() {
       player.suspension === 'released'
     )
       return
-    if (remote.setPlaying && (action === 'play' || action === 'pause')) return remote.setPlaying(action === 'play')
     if (action === 'next') next()
     else if (action === 'previous') void prev()
-    else if (action === 'toggle' || (action === 'play' && !player.playing && !player.pending)) void toggle()
-    else if (action === 'pause' && (player.playing || player.pending)) void pause()
-    else if (action === 'seek' && !player.suspended && canSeek()) void seek(seconds / player.duration)
+    else if (action === 'seek') {
+      if (!player.suspended && canSeek()) void seek(seconds / player.duration)
+    } else void mediaPlayback(action)
   })
   return () => {
     stop()
