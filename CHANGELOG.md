@@ -4,6 +4,15 @@
 
 Stable releases appear in descending version order. Each version links to its downloads and release notes. Dates are GitHub publication dates in UTC. Kept was called **Music** before v0.7.0.
 
+## [v0.11.0](https://github.com/snaha/kept/releases/tag/v0.11.0) · 2026-12-30
+
+### What's new
+
+- **Find the right update.** Open Settings → About to see what’s changed since your version and get a download for your installation. Installation is always manual.
+- **Keep reminders quiet.** A dot on Settings lets you know when an update is worth a look. Choose Recommended, Every release or Manual only. You can also skip a release or ask for a reminder in a week.
+
+Stable desktop builds and the standalone Pi interface check GitHub for updates once a day by default. Checks send no library information. Select Manual only to stop background checks.
+
 ## [v0.10.3](https://github.com/snaha/kept/releases/tag/v0.10.3) · 2026-12-30
 
 ### What's new
