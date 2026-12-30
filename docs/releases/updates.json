@@ -1,0 +1,8 @@
+[
+  {"version":"0.11.0","category":"Updates","text":"See what changed since your version and get the right download for your device."},
+  {"version":"0.10.3","category":"Playback","platform":"mac","text":"Use Mac media keys for local music and Spotify, even with Kept in the background."},
+  {"version":"0.10.2","category":"By sound","platform":"pi","text":"Pair with a Mac to sync your sound index and search in your own words."},
+  {"version":"0.10.2","category":"By sound","platform":"mac","text":"Share your sound index and free-form searches with a paired Raspberry Pi."},
+  {"version":"0.10.1","category":"Performance","platform":"desktop","text":"Follow indexing progress and see how much time remains."},
+  {"version":"0.10.0","category":"Discovery","text":"Describe a sound in Dig, explore matching sections and find similar moments."}
+]

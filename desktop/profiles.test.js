@@ -4,7 +4,7 @@ import { chmod, mkdtemp, mkdir, writeFile, readFile, readdir, rename, rm, symlin
 import { existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { launchProfile, newProfile, copyProfile, lockProfile, readJSON, writeJSON } from './profiles.js'
+import { desktopTarget, launchProfile, newProfile, copyProfile, lockProfile, readJSON, writeJSON } from './profiles.js'
 
 const LIBRARY_PORT = 4533
 const WEB_PORT = 4534
@@ -304,5 +304,39 @@ test('copy preserves history and preferences but gives the copy its own Control 
     assert.equal(await readFile(path.join(source.directory, 'preferences.json'), 'utf8'), '{"art":true}')
   } finally {
     await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('update downloads follow the installed app across fresh and existing profile relaunches', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'kept-package-'))
+  try {
+    const mac = {
+      platform: 'darwin',
+      arch: 'arm64',
+      resourcesPath: path.join(root, 'Kept.app/Contents/Resources'),
+      env: {},
+    }
+    const linux = {
+      platform: 'linux',
+      arch: 'arm64',
+      resourcesPath: path.join(root, 'App/resources'),
+      env: { APPIMAGE: 'Kept.AppImage' },
+      execPath: '/opt/Kept/kept-desktop',
+    }
+    const fresh = ['--data-dir', path.join(root, 'Data'), '--profile', 'fresh']
+    const existing = ['--use-existing']
+    assert.equal(desktopTarget({ ...mac, argv: fresh }), 'mac')
+    assert.equal(desktopTarget({ ...linux, argv: fresh }), 'linux-arm64')
+    assert.equal(desktopTarget({ ...linux, env: {}, arch: 'x64', argv: fresh }), 'deb-x64')
+    assert.equal(desktopTarget({ ...linux, env: {}, execPath: '/usr/bin/test' }), 'unknown')
+    assert.equal(desktopTarget({ ...mac, arch: 'x64' }), 'unknown')
+    await writeFile(path.join(root, 'Open Kept.command'), '')
+    await writeFile(path.join(root, 'Open Kept.sh'), '')
+    for (const argv of [fresh, existing]) {
+      assert.equal(desktopTarget({ ...mac, argv }), 'portable-mac-arm64')
+      assert.equal(desktopTarget({ ...linux, argv }), 'portable-linux-arm64')
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })

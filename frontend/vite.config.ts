@@ -1,5 +1,6 @@
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import os from 'node:os'
+import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 
 // this machine's LAN address, so a share link made on localhost still opens on a phone
@@ -17,5 +18,10 @@ export default defineConfig({
   server: process.env.MUSIC_HMR_PORT
     ? { hmr: { protocol: 'ws', host: '127.0.0.1', clientPort: Number(process.env.MUSIC_HMR_PORT) } }
     : undefined,
-  define: { __LAN_IP__: JSON.stringify(lanIp) },
+  define: {
+    __LAN_IP__: JSON.stringify(lanIp),
+    'import.meta.env.VITE_KEPT_VERSION': JSON.stringify(
+      JSON.parse(readFileSync(new URL('../desktop/package.json', import.meta.url), 'utf8')).version,
+    ),
+  },
 })

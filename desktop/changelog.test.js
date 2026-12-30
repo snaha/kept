@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { updateChangelog } from './scripts/update-changelog.mjs'
 
+import { updateManifest } from './scripts/update-manifest.mjs'
+import { releaseUrl, targets } from '../shared/updates.js'
+
 const release = (tag) => ({
   tag_name: tag,
   html_url: `https://example.org/releases/tag/${tag}`,
@@ -43,4 +46,35 @@ test('ignore drafts, previews and unpublished tags and report incomplete publica
   assert.equal(updateChangelog(original, releases, assert.fail), original)
   assert.throws(() => updateChangelog(original, releases, assert.fail, 'v2.0.0'), /Expected published/)
   assert.throws(() => updateChangelog(original, [release('v2.0.0')], () => '  '), /Missing release highlights/)
+})
+
+test('stable releases include one verified manual download per installation', () => {
+  const version = '1.2.3'
+  const history = [{ version, category: 'Playback', text: 'Good --> better' }]
+  const files = [
+    'Kept-1.2.3-arm64-not-notarized.dmg',
+    'Kept-1.2.3.AppImage',
+    'Kept-1.2.3-arm64.AppImage',
+    'kept-desktop_1.2.3_amd64.deb',
+    'kept-desktop_1.2.3_arm64.deb',
+    'Kept-stable-abc1234-portable-mac-arm64.zip',
+    'Kept-stable-abc1234-portable-linux-arm64.tar.gz',
+    'Kept-stable-abc1234-portable-linux-x64.tar.gz',
+    'Kept-1.2.3-pi-arm64.tar.gz',
+    'Kept-1.2.3-pi-armv6.tar.gz',
+  ]
+  assert.equal(updateManifest(version, history, files).indexOf('Good -->'), -1)
+  assert.throws(() => updateManifest(version, history, files.slice(1)))
+  assert.throws(() => updateManifest(version, history, [...files, files[0]]))
+  assert.throws(() => updateManifest(version, [], files))
+  assert.throws(() => updateManifest(version, [{ ...history[0], text: {} }], files))
+  targets.forEach((target, i) =>
+    assert.equal(
+      releaseUrl(version, target, files[i]),
+      'https://github.com/snaha/kept/releases/download/v1.2.3/' + files[i],
+    ),
+  )
+  assert.throws(() => releaseUrl(version, 'mac', files[1]))
+  assert.throws(() => releaseUrl(version, 'mac', 'https://example.org'))
+  assert.throws(() => releaseUrl('../main', 'mac'))
 })

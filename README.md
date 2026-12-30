@@ -92,6 +92,18 @@ sudo apt install ./kept-desktop_*_amd64.deb
 
 Use **Ctrl+Q** to quit.
 
+## Updating Kept
+
+Starting with 0.11.0, open **Settings → About → Check for updates** to see the latest stable version, up to four highlights since your version and the download for your installation. On a phone connected to a standalone Pi, the download matches the Pi. Transfer the archive to the Pi and follow the included README. Other web clients point you to the release page for the host. For earlier versions, start with [the latest release](https://github.com/snaha/kept/releases/latest).
+
+Stable desktop packages and the standalone Pi interface check GitHub daily while open. Checks request public release information without sending your library or account details. Preferences and the last successful check are stored locally in the app or browser.
+
+- **Recommended** shows a dot on Settings for a new major or minor version or a critical fix. Routine patches get grouped for a week.
+- **Every release** shows the dot for each new stable version Kept finds.
+- **Manual only** turns off background checks and reminders.
+
+Open About to clear the dot. You can ask for a reminder in a week or skip that version. Downloads open in your browser when you choose them. Installation is always manual.
+
 ## First start
 
 1. Open Kept. Kept selects your Music folder if available. Use **Change** to replace it or **Add another folder** to include another folder or an external drive. Kept scans files in place.

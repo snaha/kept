@@ -989,3 +989,15 @@ test('Now Playing rejects stale windows, foreign frames and commands from the pr
   command(state.owner, 'previous', 0)
   assert.equal(messages.length, 1)
 })
+
+test('About opens only the download for the host package', async (t) => {
+  const { state, dispose } = await mainHarness()
+  t.after(dispose)
+  state.finishMigration()
+  await until(() => state.windows[0].url === 'app://music/', 'Library document did not load')
+  assert.equal((await state.invoke('status')).value.build.updateTarget, 'mac')
+  assert.ok((await state.invoke('open-release', '1.2.3', 'Kept-1.2.3.AppImage')).error)
+  assert.equal(state.openedRelease, undefined)
+  assert.equal((await state.invoke('open-release', '1.2.3', 'Kept-1.2.3-arm64.dmg')).error, undefined)
+  assert.equal(state.openedRelease, 'https://github.com/snaha/kept/releases/download/v1.2.3/Kept-1.2.3-arm64.dmg')
+})

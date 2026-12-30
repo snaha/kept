@@ -184,13 +184,14 @@ export async function mainHarness({
       export const dialog = { showMessageBox(_window, options) { return state.confirmPlugin(options) }, showErrorBox(_title, message) { state.fatal = message; }, async showOpenDialog() { return { canceled: !state.chosen, filePaths: [state.chosen] }; } };
       export const net = { fetch: async () => ({ ok: true }) };
       export const session = { defaultSession: { flushStorageData() {} } };
-      export const shell = {};
+      export const shell = { openExternal: async url => { state.openedRelease = url } };
       export const safeStorage = { isEncryptionAvailable: () => false };
     `,
     profiles: `${access}
       import { existsSync, readFileSync, writeFileSync } from 'node:fs';
       export const readJSON = (file, fallback = {}) => existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : fallback;
       export const writeJSON = (file, value) => { if (state.writeError) throw state.writeError; writeFileSync(file, JSON.stringify(value)); };
+      export const desktopTarget = () => 'mac'
       export const launchProfile = () => { if (state.launchFailure) throw new Error(state.launchFailure); return state.profile; };
       export const newControlSecret = state.newControlSecret
       export const loadProfile = () => state.config;

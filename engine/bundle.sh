@@ -9,7 +9,7 @@ case "$target" in
   arm-unknown-linux-gnueabihf)
     profile=pi
     set -- --no-default-features
-    export VITE_KEPT_PI=1
+    export VITE_KEPT_PI=1 VITE_KEPT_PI_ARCH=armv6
     ;;
   aarch64-unknown-linux-musl) echo "Use aarch64-unknown-linux-gnu for ALSA" >&2; exit 1 ;;
   *[!a-zA-Z0-9_-]*|'') echo 'Expected a Rust target triple' >&2; exit 1 ;;
