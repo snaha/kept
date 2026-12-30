@@ -4,6 +4,18 @@
 
 Stable releases appear in descending version order. Each version links to its downloads and release notes. Dates are GitHub publication dates in UTC. Kept was called **Music** before v0.7.0.
 
+## [v0.10.2](https://github.com/snaha/kept/releases/tag/v0.10.2) · 2026-12-30
+
+### What's new
+
+- **Pair a Raspberry Pi with your Mac.** Kept on the Mac checks for changes every minute and shares sound analysis for matching files over the Pi’s existing HTTPS connection. Music files stay on their devices.
+- **Search in your own words.** With Kept open on your Mac, type a new phrase in Dig → By sound on the Pi. The Mac processes the phrase and the Pi ranks the matches locally.
+- **Keep listening offline.** Saved sounds, timelines and similar sections stay available when your Mac sleeps.
+
+### Getting started
+
+Update both devices. Pairing requires the Pi’s HTTPS proxy and public certificate. Follow the [Pi setup guide](https://github.com/snaha/kept/blob/v0.10.2/engine/pi/README.md#pair-by-sound-with-your-mac), then open Settings → Library on each device. If macOS blocks the connection, allow Kept in System Settings → Privacy & Security → Local Network.
+
 ## [v0.10.1](https://github.com/snaha/kept/releases/tag/v0.10.1) · 2026-12-29
 
 ### What's new
