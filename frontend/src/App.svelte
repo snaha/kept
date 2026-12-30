@@ -16,6 +16,7 @@
   import { catalog } from './lib/discovery.svelte'
   import { restoreFocusOnClose, wrapArtworkTab } from './lib/artwork-focus'
   import { toolbar } from './lib/ui-style.svelte'
+  import { piLink } from './lib/pi-link'
   import { nativeSound } from './lib/native-sound'
   import Grid from './lib/Grid.svelte'
   import Visualizer from './lib/Visualizer.svelte'
@@ -43,6 +44,30 @@
   $effect(() => {
     if (session.api) untrack(() => setMode('albums'))
   })
+  const PAIR_REFRESH_MS = 5000
+  $effect(() => {
+    if (!session.api || !session.pairable) return
+    const base = session.base,
+      auth = session.authQs
+    const owner = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    async function refresh() {
+      try {
+        const result = await piLink(base, auth, 'status', owner.signal)
+        if (owner.signal.aborted) return
+        session.pairState = result
+        if (result.indexed) session.sound = true
+      } catch {
+        if (!owner.signal.aborted && session.pairState) session.pairState = { ...session.pairState, online: false }
+      }
+      if (!owner.signal.aborted) timer = setTimeout(refresh, PAIR_REFRESH_MS)
+    }
+    void refresh()
+    return () => {
+      owner.abort()
+      clearTimeout(timer)
+    }
+  })
   let moments = $state<Window['musicMoments']>()
   const momentScope = $derived.by(() => {
     const status = desktop.status
@@ -54,7 +79,12 @@
     moments = undefined
     if (session.api && session.sound) {
       const owner = new AbortController()
-      void nativeSound(session.base, session.authQs, owner.signal)
+      void nativeSound(
+        session.base,
+        session.authQs,
+        owner.signal,
+        session.pairable ? () => session.pairState : undefined,
+      )
         .then((bridge) => {
           if (!owner.signal.aborted) moments = bridge
         })

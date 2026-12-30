@@ -97,6 +97,7 @@ export function soundEta(seconds?: number) {
 export type MomentBridge = {
   native?: boolean
   progress?: () => Promise<SoundIndexProgress>
+  mac?: () => import('./pi-link').PairState | undefined
   savedPrompts?: string[]
   assisted?: boolean
   status(): Promise<boolean>

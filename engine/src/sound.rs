@@ -23,7 +23,7 @@ const TIMEOUT: Duration = Duration::from_secs(45);
 const MAX_ALBUMS: usize = 100_000;
 const MAX_PROMPT: usize = 256;
 const MAX_PENDING: usize = 4;
-const MAX_CACHE: usize = if cfg!(target_pointer_width = "32") {
+pub(super) const MAX_CACHE: usize = if cfg!(target_pointer_width = "32") {
     80 << 20
 } else {
     512 << 20
@@ -32,8 +32,11 @@ const MAX_CACHE: usize = if cfg!(target_pointer_width = "32") {
 #[derive(Clone, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Request {
-    kind: String,
-    text: String,
+    pub(super) kind: String,
+    pub(super) use_mac: bool,
+    #[serde(skip)]
+    pub(super) embedding: Option<Vec<f32>>,
+    pub(super) text: String,
     id: Option<String>,
     end: Option<f64>,
     weights: Option<[f64; 3]>,
@@ -82,7 +85,7 @@ pub struct Sound {
     slots: Arc<tokio::sync::Semaphore>,
     metadata: Arc<tokio::sync::Semaphore>,
 }
-fn floats(bytes: &[u8]) -> Result<Vec<f32>> {
+pub(super) fn floats(bytes: &[u8]) -> Result<Vec<f32>> {
     let data: Vec<_> = bytes
         .chunks_exact(4)
         .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
@@ -92,7 +95,7 @@ fn floats(bytes: &[u8]) -> Result<Vec<f32>> {
     }
     Ok(data)
 }
-fn location(path: &Path) -> String {
+pub(super) fn location(path: &Path) -> String {
     format!("{:x}", md5::compute(path.as_os_str().as_encoded_bytes()))
 }
 
@@ -335,7 +338,10 @@ impl Sound {
                 .optional()?;
             vectors.push(match data {
                 Some(bytes) => floats(&bytes)?,
-                None => self.encode(json!({"text":q.text.trim()}))?,
+                None => match q.embedding {
+                    Some(v) => v,
+                    None => self.encode(json!({"text":q.text.trim()}))?,
+                },
             })
         }
         drop(db);

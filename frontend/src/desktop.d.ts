@@ -1,3 +1,12 @@
+type PiSoundState = {
+  locked?: boolean
+  paired?: boolean
+  online?: boolean
+  busy: boolean
+  message: string
+  address?: string
+  failed?: boolean
+}
 type DesktopStatus = import('../../shared/contracts').DesktopStatus
 type DesktopProfile = import('../../shared/contracts').DesktopProfile
 type ProfileEntry = import('../../shared/contracts').ProfileEntry
@@ -74,6 +83,12 @@ interface Window {
     >
     readonly rustEngine?: boolean
     switchEngine?: (engine: 'rust' | 'navidrome') => Promise<void>
+    piSound?: {
+      status(): Promise<PiSoundState>
+      send(address: string, code: string): Promise<PiSoundState>
+      retry(): Promise<PiSoundState>
+      forget(): Promise<PiSoundState>
+    }
     resetPhoneAccess?: () => Promise<void>
     localPlaylists?: (request?: {
       action: 'create' | 'rename' | 'replace' | 'delete'

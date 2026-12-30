@@ -1,3 +1,4 @@
+import type { PairState } from './pi-link'
 import { readJsonPreference, readPreference, writePreference } from './preferences'
 import { SubsonicAPI } from 'subsonic-api'
 import { serverUrl } from './connection-security'
@@ -16,6 +17,8 @@ export const session = $state<{
   base: string
   authQs: string
   username: string
+  pairable?: boolean
+  pairState?: PairState
   sound?: boolean
   sharedRust?: boolean
   nativeAudio: boolean
@@ -133,6 +136,13 @@ async function signIn(c: Creds, share?: Partial<LanShare>, startup?: AbortSignal
   session.username = c.username
   session.admin = false
   session.controlSecret = c.controlSecret
+  session.pairState = undefined
+  session.pairable =
+    !window.desktop &&
+    location.protocol === 'https:' &&
+    base === location.origin &&
+    'keptPair' in r &&
+    r.keptPair === true
   session.sound = Boolean(
     (window.desktop ? nativeAudio || mixedAudio : base === location.origin) && 'keptSound' in r && r.keptSound === true,
   )
@@ -155,6 +165,8 @@ export function logout() {
   if (!window.desktop) playbackResolver.clear()
   writePreference('creds', null)
   session.controlSecret = undefined
+  session.pairable = false
+  session.pairState = undefined
   session.sound = false
   session.sharedRust = false
   session.nativeAudio = false

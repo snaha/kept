@@ -110,7 +110,7 @@ fn start(encoder: &Path, index: &Path, catalog: &Catalog) -> Result<Task> {
     Ok(task)
 }
 pub(super) fn watch(engine: &Arc<Engine>) {
-    let Some(service) = engine.sound.clone() else {
+    let Some(service) = engine.sound.lock().unwrap().clone() else {
         return;
     };
     if service.worker.is_none() {

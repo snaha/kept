@@ -80,6 +80,12 @@
   const ART_SIZE = 128
   const TEXT_LIMIT = 256
   let query = $state('')
+  const offlinePhrase = $derived(
+    bridge.mac?.()?.paired &&
+      !bridge.mac?.()?.online &&
+      !!query.trim() &&
+      !bridge.savedPrompts?.some((prompt) => prompt.toLowerCase() === query.trim().toLowerCase()),
+  )
   let reference = $state<Moment>()
   let matches = $state.raw<SoundMatches>()
   const passages = $derived(
@@ -307,7 +313,10 @@
       submitted = text || (source ? 'Similar moments' : 'Sound preferences')
     } catch {
       if (token === owner)
-        failure = 'Could not search this sound. Check that the recording is still indexed and try again.'
+        failure =
+          bridge.mac && text && !bridge.savedPrompts?.includes(text)
+            ? 'Could not reach your Mac. Try a saved sound or a section.'
+            : 'Could not search this sound. Check that the recording is still indexed and try again.'
     } finally {
       if (token === owner) searching = false
     }
@@ -363,7 +372,7 @@
         <Select.Root
           type="single"
           items={bridge.savedPrompts.map((value) => ({ value, label: value }))}
-          value={query}
+          value={bridge.savedPrompts.includes(query) ? query : ''}
           allowDeselect={false}
           onValueChange={(value) => {
             query = value
@@ -371,7 +380,13 @@
           }}
         >
           <Select.Trigger class="sound-trigger" aria-label="Saved sounds">
-            <span>{query || 'Choose a saved sound'}</span><Chevron />
+            <span>
+              {bridge.mac?.()?.online
+                ? 'Saved sounds'
+                : bridge.savedPrompts.includes(query)
+                  ? query
+                  : 'Choose a saved sound'}
+            </span><Chevron />
           </Select.Trigger>
           <Select.Portal>
             <Select.Content class="library-select-menu mood-menu" align="start" sideOffset={6} collisionPadding={10}>
@@ -386,11 +401,12 @@
           </Select.Portal>
         </Select.Root>
       </div>
-    {:else}
+    {/if}
+    {#if !bridge.savedPrompts || bridge.mac?.()?.paired}
       <form
         onsubmit={(e) => {
           e.preventDefault()
-          void search()
+          if (!offlinePhrase) void search()
         }}
       >
         <Icon name="search" size={17} />
@@ -403,7 +419,12 @@
           spellcheck="false"
           bind:value={query}
         />
-        <button aria-label="Search" title="Search" class="primary" disabled={!query.trim() && !reference && !adjusted}>
+        <button
+          aria-label="Search"
+          title="Search"
+          class="primary"
+          disabled={offlinePhrase || (!query.trim() && !reference && !adjusted)}
+        >
           <svg
             width="18"
             height="18"
@@ -455,6 +476,9 @@
           </span>{/if}
       </div>
     {/if}
+    {#if bridge.mac?.()?.paired}<small class="assisted">
+        {bridge.mac?.()?.online ? 'New phrases go to your Mac.' : 'Mac offline · Local search available'}
+      </small>{/if}
     {#if bridge.assisted}<small class="assisted">New searches and moments use your paired computer.</small>{/if}
     <div class="suggestions">
       {#if reference}
@@ -543,7 +567,11 @@
             />
           </label>
         {/each}
-        <button class="primary" disabled={!query.trim() && !reference && !adjusted} onclick={() => void search()}>
+        <button
+          class="primary"
+          disabled={offlinePhrase || (!query.trim() && !reference && !adjusted)}
+          onclick={() => void search()}
+        >
           Apply
         </button>
       </div>
@@ -719,6 +747,9 @@
   }
   progress::-moz-progress-bar {
     background: var(--match);
+  }
+  .saved + form {
+    margin-top: 10px;
   }
   .assisted {
     display: block;

@@ -1,3 +1,4 @@
+import { piTransfer } from './pi-transfer.js'
 import { createMoments } from './moments.js'
 import { dockIcon } from './dock-icon.js'
 import { albumDiscovery } from './musicbrainz.js'
@@ -1081,6 +1082,29 @@ app
           return { error: error.message }
         }
       })
+    let restorePairing
+    if (rust && process.platform === 'darwin') {
+      const transfer = piTransfer(profile.directory, safeStorage, () => nativeSoundEnvironment(profile.directory))
+      restorePairing = transfer.restore
+      app.once('before-quit', transfer.stop)
+      handleDesktop('pi-status', () => transfer.status())
+      handleDesktop('pi-retry', () => transfer.retry())
+      handleDesktop('pi-forget', () => transfer.forget())
+      handleDesktop('pi-send', (event, address, code) =>
+        transfer.start(address, code, async (target) => {
+          const answer = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+            type: 'question',
+            buttons: ['Cancel', 'Pair Pi'],
+            defaultId: 0,
+            cancelId: 0,
+            message: `Pair By sound with ${target}?`,
+            detail:
+              'Use a code from a Pi you trust. Kept automatically shares file hashes and matching sound features over HTTPS. This Mac will process new text searches while Kept is open. No music files are transferred.',
+          })
+          return answer.response === 1 && !event.sender.isDestroyed()
+        }),
+      )
+    }
     const managePlugin = pluginManager(profile.directory, adapters)
     handleDesktop('plugin', async (event, action, value) => {
       let clearCache = false
@@ -1868,6 +1892,7 @@ app
     await initialWindow.loadURL(page)
     bootstrapping = false
     if (config.setupComplete) void start().catch(() => {})
+    if (!shuttingDown) void restorePairing?.()
   })
   .catch((error) => {
     dialog.showErrorBox('Cannot open Kept', error.message)
