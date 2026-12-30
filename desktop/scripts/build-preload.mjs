@@ -1,3 +1,4 @@
+import './build-now-playing.mjs'
 import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
 

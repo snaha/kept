@@ -44,7 +44,10 @@ export const player = $state({
   },
   randomRequesting: false,
   requestRevision: 0,
-  suspended: false,
+  suspension: undefined as 'failed' | 'released' | undefined,
+  get suspended() {
+    return this.suspension !== undefined
+  },
   error: '',
   time: 0,
   duration: 0,
@@ -68,7 +71,7 @@ export const player = $state({
 
 // a phone in Control mode drives the player of the computer that shared the link: while `remote.send` is set, the
 // entry points below hand their request over instead of playing here, and the computer's state comes back into `player`
-export const remote: { send?: (command: ControlCommand) => void } = {}
+export const remote: { send?: (command: ControlCommand) => void; setPlaying?: (playing: boolean) => void } = {}
 let audio: HTMLAudioElement, warmAudio: HTMLAudioElement
 let playbackListeners: AbortController | undefined
 const savedVolume = Number(readPreference('music.volume', '100'))
@@ -329,7 +332,7 @@ function playbackFor(provider: Provider) {
     )
       return
     if (player.suspended) player.error = ''
-    player.suspended = false
+    player.suspension = undefined
     playing(value)
   }
   // Only an active remote session needs a display clock. Wall time detects sleep
@@ -412,7 +415,7 @@ function playbackFor(provider: Provider) {
       lost(message) {
         if (controller.active !== source) return
         controller.releaseSource(source)
-        if (!player.pending) fail(new Error(message))
+        if (!player.pending) fail(new Error(message), 'released')
       },
       paused(trackId) {
         syncPlaying(trackId, false)
@@ -430,7 +433,7 @@ function playbackFor(provider: Provider) {
     adapter.stop()
     if (mine === undefined || mine !== intent) return
     player.pending = false
-    player.suspended = true
+    player.suspension = 'released'
     player.checking = ''
     playing(false)
   })
@@ -448,7 +451,7 @@ export function leavePlayback() {
   if (!player.checking || player.pending || !source || source === 'local' || controller.active !== source) return
   controller.releaseSource(source)
   player.checking = ''
-  player.suspended = true
+  player.suspension = 'released'
   playing(false)
 }
 
@@ -459,17 +462,18 @@ const controller = new PlaybackController({ local: localAdapter, ...Object.fromE
 
 function playing(value: boolean) {
   player.playing = value
-  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = value ? 'playing' : 'paused'
+  if (!window.desktop?.nowPlaying && 'mediaSession' in navigator)
+    navigator.mediaSession.playbackState = value ? 'playing' : 'paused'
 }
-function fail(error: unknown) {
+function fail(error: unknown, reason: 'failed' | 'released' = 'failed') {
   player.checking = ''
   player.error = error instanceof Error ? error.message : String(error)
   player.pending = false
-  player.suspended = true
+  player.suspension = reason
   playing(false)
 }
 function metadata(track: Track) {
-  if (!('mediaSession' in navigator)) return
+  if (window.desktop?.nowPlaying || !('mediaSession' in navigator)) return
   navigator.mediaSession.metadata = new MediaMetadata({
     title: track.title,
     artist: track.artist,
@@ -555,7 +559,7 @@ async function start(index: number, offset = 0) {
   logPlayback('start-request', { source: track.source, trackId: track.id, queueLength: player.queue.length, index })
   player.index = index
   player.pending = true
-  player.suspended = false
+  player.suspension = undefined
   player.checking = ''
   player.transportNotice = ''
   player.error = ''
@@ -1102,7 +1106,7 @@ export function initPlayback() {
     )
   }
 
-  initMediaSession()
+  if (!window.desktop?.nowPlaying) initMediaSession()
 }
 export function disposePlayback() {
   stopFilling()
@@ -1133,7 +1137,7 @@ export function disposePlayback() {
   graph = null
   player.pending = false
   player.playing = false
-  if ('mediaSession' in navigator) {
+  if (!window.desktop?.nowPlaying && 'mediaSession' in navigator) {
     for (const action of ['play', 'pause', 'nexttrack', 'previoustrack', 'seekto'] as const)
       navigator.mediaSession.setActionHandler(action, null)
     navigator.mediaSession.metadata = null

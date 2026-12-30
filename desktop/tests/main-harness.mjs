@@ -166,6 +166,7 @@ export async function mainHarness({
         setIcon(image) { this.icon = image.file
           state.icon = image.file }
         webContents = Object.assign(new EventEmitter(), {
+          ipc: new EventEmitter(),
           send(_channel, status) { state.status = status; },
           setWindowOpenHandler() {}, executeJavaScript: async () => {},
         });

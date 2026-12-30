@@ -239,6 +239,12 @@ oldest saved images first. New titles and regenerated editions use separate
 entries. Provider artwork stays in memory. If storage is unavailable, the
 worker still draws the requested cover.
 
+## Mac media keys
+
+Kept publishes the active track to macOS Now Playing for local and Spotify Connect playback. Previous, Play/Pause, Next and supported seeks control the current Kept queue, including while its window is in the background. macOS decides which player receives media keys. If another app takes over, start playback in Kept again. Kept does not need Accessibility or Input Monitoring access.
+
+On macOS, `pnpm build:preload` compiles the Node-API bridge with Xcode Command Line Tools and the headers from the Node installation. Other platforms and Mac builds without the bridge retain browser Media Session support.
+
 ## Playback on Raspberry Pi
 
 In compatibility mode Kept disables Navidrome's square artwork precache on all platforms. The grid

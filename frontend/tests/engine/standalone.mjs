@@ -294,6 +294,9 @@ test(
     assert.equal(restored.volume, level)
     assert.equal(restored.queue[restored.index].entryId, second)
     assert.deepEqual(restored.queue, moved.queue)
+    assert.ok((await restarted.send('play-current')).playing)
+    assert.ok((await restarted.send('play-current')).playing)
+    assert.equal((await restarted.send('pause')).playing, false)
     assert.ok((await restarted.send('toggle')).playing)
     const unchanged = { revision: restored.revision }
     await restarted.api.startScan()

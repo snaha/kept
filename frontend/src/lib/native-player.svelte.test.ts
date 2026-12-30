@@ -2,6 +2,7 @@ import { tick } from 'svelte'
 import { expect, it, vi } from 'vitest'
 import { session } from './api.svelte'
 import { startControlClient } from './control-client.svelte'
+import { startNowPlaying } from './now-playing.svelte'
 import { startNativePlayer } from './native-player'
 import { player, remote, setVolume, toggle } from './player.svelte'
 
@@ -45,6 +46,69 @@ it('attaches to the native queue, sends commands in order and ignores a retired 
     expect(player.queue).toEqual([])
     expect(player.playing).toBe(false)
   } finally {
+    stop()
+    session.nativeAudio = false
+    session.authQs = ''
+    vi.unstubAllGlobals()
+  }
+})
+
+it('keeps Now Playing attached when the Rust queue replaces browser playback', async () => {
+  type Bridge = NonNullable<NonNullable<Window['desktop']>['nowPlaying']>
+  const update = vi.fn<Bridge['update']>()
+  let send: Parameters<Bridge['listen']>[0] = () => {}
+  const bridge: Bridge = {
+    update,
+    listen(callback) {
+      send = callback
+      return () => (send = () => {})
+    },
+  }
+  const commands: unknown[] = []
+  vi.stubGlobal('desktop', { rustEngine: true, nowPlaying: bridge })
+  vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+    const command = JSON.parse(String(init.body))
+    commands.push(command)
+    return Response.json({
+      index: 1,
+      time: 0,
+      volume: 1,
+      playing: command.name !== 'pause',
+      queue: ['a', 'b'].map((entryId) => ({ entryId, id: 'song', title: 'Tone', duration: 2 })),
+    })
+  })
+  session.api = {} as never
+  session.nativeAudio = true
+  session.authQs = 'u=admin'
+  const stop = startControlClient()
+  const dispose = startNowPlaying()
+  try {
+    await vi.waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({ playing: true })))
+    const entry = update.mock.calls.at(-1)![0]!.entry
+    send(entry, 'seek', 1)
+    await vi.waitFor(() =>
+      expect(commands).toContainEqual(expect.objectContaining({ name: 'seek', entryId: 'b', value: 0.5 })),
+    )
+    send(entry, 'pause', 0)
+    await vi.waitFor(() => expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ playing: false })))
+    const sent = commands.length
+    for (const action of ['play', 'play', 'pause', 'play'] as const) send(entry, action, 0)
+    await vi.waitFor(() =>
+      expect(commands.slice(sent)).toEqual(
+        ['play-current', 'play-current', 'pause', 'play-current'].map((name) => expect.objectContaining({ name })),
+      ),
+    )
+    send(entry, 'pause', 0)
+    await vi.waitFor(() => expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ playing: false })))
+    player.queue[1].title = 'Revised tone'
+    await tick()
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ entry, title: 'Revised tone', playing: false }))
+    session.nativeAudio = false
+    await tick()
+    expect(update).toHaveBeenLastCalledWith()
+    expect(remote.setPlaying).toBeUndefined()
+  } finally {
+    dispose()
     stop()
     session.nativeAudio = false
     session.authQs = ''

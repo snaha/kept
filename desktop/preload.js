@@ -21,6 +21,16 @@ ipcRenderer.on('desktop:visibility', (_event, visible) => {
   for (const listener of visibilityListeners) listener(visible)
 })
 contextBridge.exposeInMainWorld('desktop', {
+  nowPlaying: features.has('nowPlaying')
+    ? {
+        update: (item) => ipcRenderer.send('desktop:now-playing', item),
+        listen: (callback) => {
+          const listener = (_event, entry, action, seconds) => callback(entry, action, seconds)
+          ipcRenderer.on('desktop:remote-command', listener)
+          return () => ipcRenderer.off('desktop:remote-command', listener)
+        },
+      }
+    : undefined,
   onWindowVisibility: (listener) => {
     visibilityListeners.add(listener)
     listener(windowVisible)

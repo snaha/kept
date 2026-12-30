@@ -134,6 +134,12 @@ jobs:
         run: |
           pnpm dist:mac:package
           for resources in release/mac-arm64/*.app/Contents/Resources; do
+            executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$resources/../Info.plist")
+            ELECTRON_RUN_AS_NODE=1 "$resources/../MacOS/$executable" --input-type=module -e '
+              const addon = { exports: {} }
+              process.dlopen(addon, process.argv[1])
+              addon.exports.publish()
+            ' "$resources/now-playing.node"
             python3 ../spikes/sound/check-native-index.py "$resources/kept-engine" "$resources"
           done
           node --input-type=module <<'JS'

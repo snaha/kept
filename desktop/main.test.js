@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events'
+import { nowPlaying } from './now-playing.js'
 import {
   changePlaylists,
   collectArtwork,
@@ -940,4 +942,50 @@ test('compatibility startup invalidates the native evidence marker', async (t) =
   const { value } = await state.invoke('start', { source: 'empty' })
   assert.equal(value.engine, 'navidrome')
   assert.equal(state.config.scannedTitleEvidence, false)
+})
+
+test('Now Playing rejects stale windows, foreign frames and commands from the previous occurrence', () => {
+  const events = []
+  const messages = []
+  const attach = nowPlaying((data, command) => events.push({ state: data && JSON.parse(data), command }))
+  function open() {
+    const frame = { url: 'app://music/' }
+    const contents = Object.assign(new EventEmitter(), {
+      mainFrame: frame,
+      ipc: new EventEmitter(),
+      isDestroyed: () => false,
+      send: (...args) => messages.push(args),
+    })
+    attach(contents)
+    return {
+      contents,
+      report: (item, senderFrame = frame) => contents.ipc.emit('desktop:now-playing', { senderFrame }, item),
+    }
+  }
+  const a = open()
+  const b = open()
+  const song = { entry: 1, playing: true, title: 'Fixture', duration: 20, position: 999, password: 'discard' }
+  a.report(song, { url: 'app://music/' })
+  a.report({ ...song, playing: false })
+  assert.equal(events.length, 0)
+  const boundary = 511
+  a.report({ ...song, title: 'a'.repeat(boundary) + '🎵' })
+  assert.equal(events[0].state.title.isWellFormed(), true)
+  assert.equal(events[0].state.position, song.duration)
+  assert.equal('password' in events[0].state, false)
+  b.report(song)
+  a.report({ ...song, entry: 2 })
+  a.contents.emit('destroyed')
+  assert.equal(events.length, 2)
+  const { command, state } = events.at(-1)
+  command(events[0].state.owner, 'next', 0)
+  command(state.owner, 'seek', 1)
+  assert.deepEqual(messages, [['desktop:remote-command', 1, 'seek', 1]])
+  b.report({ ...song, entry: 2, playing: false })
+  assert.equal(events.at(-1).state.playing, false)
+  assert.notEqual(events.at(-1).state.owner, state.owner)
+  b.contents.emit('render-process-gone')
+  assert.equal(events.at(-1).state, undefined)
+  command(state.owner, 'previous', 0)
+  assert.equal(messages.length, 1)
 })

@@ -1,3 +1,4 @@
+import { startNowPlaying } from './now-playing.svelte'
 import { refreshOnFocus } from './server-favorites.svelte'
 import { initPlayback, disposePlayback } from './player.svelte'
 import { watchScan, watchCatalog, disposeLibrary } from './library.svelte'
@@ -28,6 +29,7 @@ export function startRuntime() {
     watchQueueMetadata(),
     startControlHost(),
     startControlClient(),
+    startNowPlaying(),
   ]
   let active = true
   dispose = () => {
