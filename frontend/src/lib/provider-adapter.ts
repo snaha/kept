@@ -568,7 +568,7 @@ export function createProviderAdapter({
       }
     },
     async resume() {
-      if (!current) return
+      if (!current) throw new Error(`${name()} has no active track. Press Play to retry.`)
       const progress = estimate()
       stopPolling()
       const mine = owner

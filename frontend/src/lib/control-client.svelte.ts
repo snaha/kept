@@ -33,7 +33,7 @@ function resetPlayer() {
   player.index = -1
   player.playing = false
   player.pending = false
-  player.suspended = false
+  player.suspension = undefined
   player.order = 'normal'
   player.error = ''
   player.time = 0
@@ -44,7 +44,7 @@ function applyState(state: ControlState, preserveError: boolean) {
   player.index = state.entryId && player.queue[state.index]?.queueEntryId === state.entryId ? state.index : -1
   player.playing = state.playing
   player.pending = state.pending
-  player.suspended = false
+  player.suspension = undefined
   player.time = state.time
   player.duration = state.duration
   player.volume = state.volume

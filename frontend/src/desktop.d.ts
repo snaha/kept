@@ -52,6 +52,26 @@ interface Window {
     cancel(id?: string): Promise<void>
   }
   desktop?: {
+    nowPlaying?: {
+      update(item?: {
+        entry: number
+        title: string
+        artist?: string
+        album?: string
+        position: number
+        duration: number
+        playing: boolean
+        seekable: boolean
+        artwork?: string
+      }): void
+      listen(
+        callback: (
+          entry: number,
+          action: 'previous' | 'next' | 'play' | 'pause' | 'toggle' | 'seek',
+          seconds: number,
+        ) => void,
+      ): () => void
+    }
     onWindowVisibility?(listener: (visible: boolean) => void): () => void
     readonly limitCoverWarming?: boolean
     cancelDiscovery?(): Promise<void>

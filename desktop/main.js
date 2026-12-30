@@ -1,3 +1,4 @@
+import { loadNowPlaying } from './now-playing.js'
 import { piTransfer } from './pi-transfer.js'
 import { createMoments } from './moments.js'
 import { dockIcon } from './dock-icon.js'
@@ -221,6 +222,17 @@ const legacy = Boolean(
 )
 const rust = !compatibility || (rustAvailable && !(legacy && config?.setupComplete) && config?.engine !== 'navidrome')
 trialFeatures.rustEngine = rust
+const attachNowPlaying = app.commandLine && loadNowPlaying(path.join(path.dirname(rustBin), 'now-playing.node'))
+trialFeatures.nowPlaying = !!attachNowPlaying
+if (attachNowPlaying) {
+  // Audio elements in compatibility playback and previews must not register
+  // a second owner for the process-wide Mac media commands.
+  const disabled = app.commandLine.getSwitchValue('disable-features')
+  app.commandLine.appendSwitch(
+    'disable-features',
+    [disabled, 'HardwareMediaKeyHandling', 'MediaSessionService'].filter(Boolean).join(','),
+  )
+}
 // A provider can play on another device. Keep one queue owner for local and provider tracks.
 const nativeQueue = rust && !adapters.size
 for (const id of adapters.keys()) trialFeatures[`provider-${id}`] = true
@@ -1020,6 +1032,7 @@ app
         console.warn('Kept icon:', error.message)
       }
       const contents = win.webContents
+      attachNowPlaying?.(contents)
       // Playback keeps Chromium timers active, so document.hidden cannot tell the
       // visualizer when this window is minimized. Replay on each document load.
       const sendVisibility = () => {

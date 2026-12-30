@@ -25,6 +25,7 @@ if (process.env.KEPT_EDITION === 'compat') {
 await cp(path.join(root, 'bin/kept-engine'), path.join(resources, 'kept-engine'))
 // The analyser's decoder and model, when this checkout has them (pnpm ffmpeg, pnpm models).
 for (const [from, to] of [
+  ['bin/now-playing.node', 'now-playing.node'],
   ['bin/sound', 'sound'],
   ['bin/ffmpeg', 'ffmpeg'],
   ['bin/ffmpeg.LGPL-2.1.txt', 'ffmpeg.LGPL-2.1.txt'],

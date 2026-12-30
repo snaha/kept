@@ -78,7 +78,7 @@ export function startNativePlayer(credentials: string, base = '') {
   let pendingVolume: { command: ControlCommand } | undefined
   let volumesPending = 0
 
-  function schedule(command?: ControlCommand) {
+  function schedule(command?: ControlCommand | { name: 'play-current' }) {
     clearTimeout(timer)
     // Keep only the newest unsent slider value, without reordering transport commands.
     if (command?.name === 'volume') {
@@ -96,13 +96,14 @@ export function startNativePlayer(credentials: string, base = '') {
       if (owner.signal.aborted) return
       if (pendingVolume === slider) pendingVolume = undefined
       const next = slider?.command ?? command
+      const body = !next ? { name: 'state' } : next.name === 'play-current' ? next : commandBody(next)
       try {
         const response = await fetch(base + '/player?' + credentials, {
           redirect: 'error',
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: AbortSignal.any([owner.signal, AbortSignal.timeout(TIMEOUT_MS)]),
-          body: JSON.stringify({ ...(next ? commandBody(next) : { name: 'state' }), revision }),
+          body: JSON.stringify({ ...body, revision }),
         })
         if (owner.signal.aborted) return
         if (response.status === UNAUTHORIZED) {
@@ -166,11 +167,18 @@ export function startNativePlayer(credentials: string, base = '') {
       }
     })
   }
+  // A snapshot can lag several key presses. Let the engine apply the
+  // requested state in order instead of guessing when to send a toggle.
+  function setPlaying(playing: boolean) {
+    schedule(playing ? { name: 'play-current' } : { type: 'command', name: 'pause' })
+  }
+  if (window.desktop?.rustEngine) remote.setPlaying = setPlaying
   remote.send = schedule
   schedule()
   return () => {
     owner.abort()
     clearTimeout(timer)
+    if (remote.setPlaying === setPlaying) delete remote.setPlaying
     if (remote.send === schedule) delete remote.send
   }
 }

@@ -371,7 +371,7 @@ impl Player {
                                     owner.error = e.into()
                                 } else if !matches!(
                                     cmd["name"].as_str(),
-                                    Some("seek" | "pause" | "toggle")
+                                    Some("seek" | "pause" | "toggle" | "play-current")
                                 ) {
                                     owner.persist()
                                 }
@@ -682,9 +682,13 @@ impl Owner {
                     s.pause()
                 }
             }
-            "toggle" => {
+            "toggle" | "play-current" => {
                 if let Some(s) = &self.sink {
-                    if s.is_paused() { s.play() } else { s.pause() }
+                    if s.is_paused() {
+                        s.play()
+                    } else if name == "toggle" {
+                        s.pause()
+                    }
                 } else {
                     self.start(current)?
                 }
