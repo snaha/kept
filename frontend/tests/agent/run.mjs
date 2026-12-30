@@ -48,6 +48,8 @@ const capture = (size, name) => run('screenshot', path.join(output, `${size}-${n
 // A two-row toolbar can cover the center of the first tile. Click the
 // exposed artwork, verifying that the cover itself receives the pointer.
 const openCover = (selector = '.tile-wrap:first-child .tile') => {
+  // A mode change can finish fetching its tiles after the click returns.
+  run('wait', selector)
   const [x, y] = JSON.parse(
     evaluate(`(() => {
     const tile = document.querySelector('${selector}')
