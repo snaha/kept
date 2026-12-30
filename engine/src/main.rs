@@ -2,8 +2,11 @@ mod artwork;
 mod catalog;
 #[cfg(any(target_os = "macos", feature = "desktop"))]
 mod desktop;
+mod pair;
 mod player;
 mod sound;
+#[path = "sound-sync.rs"]
+mod sound_sync;
 #[path = "sound-worker.rs"]
 mod sound_worker;
 mod store;
@@ -55,7 +58,8 @@ struct Engine {
     password: String,
     snapshot: Mutex<Snapshot>,
     artwork: tokio::sync::Semaphore,
-    sound: Option<Arc<sound::Sound>>,
+    sound: Mutex<Option<Arc<sound::Sound>>>,
+    link: Option<pair::Link>,
 }
 impl Engine {
     fn scan(self: &Arc<Self>) {
@@ -148,7 +152,7 @@ async fn rest(
     #[cfg(any(target_os = "macos", feature = "desktop"))]
     if method == "ping" && engine.mixed {
         return reply(
-            json!({"keptSound":engine.sound.is_some(),"keptNative":false,"keptMixed":role == Access::Host,"keptShared":true}),
+            json!({"keptSound":engine.sound.lock().unwrap().is_some(),"keptNative":false,"keptMixed":role == Access::Host,"keptShared":true}),
         );
     }
     if method == "startScan" {
@@ -178,7 +182,7 @@ async fn rest(
     let id = param(&q, "id");
     match method {
         "ping" => reply(
-            json!({"keptSound":engine.sound.is_some(),"keptNative":engine.player.is_some() && role != Access::Listen, "keptShared":engine.shared}),
+            json!({"keptSound":engine.sound.lock().unwrap().is_some(),"keptPair":engine.link.is_some(),"keptNative":engine.player.is_some() && role != Access::Listen, "keptShared":engine.shared}),
         ),
         "getUser" => reply(
             json!({"user":{"username":param(&q,"u"),"adminRole":engine.shared && role == Access::Host,"streamRole":true}}),
@@ -360,13 +364,35 @@ async fn by_sound(
     if access(&q, &engine.password, sharing.as_ref().map(|s| &s.0)).is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let Some(service) = engine.sound.clone() else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
+    let mut query = query;
+    if query.use_mac {
+        let Some(link) = &engine.link else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        if query.kind != "search" {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        let Some(vector) = link.embed(query.text.trim().to_owned()).await else {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        };
+        query.embedding = Some(vector);
+    }
     const ATTEMPTS: usize = 3;
     for _ in 0..ATTEMPTS {
+        let Some(service) = engine.sound.lock().unwrap().clone() else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
         let catalog = engine.snapshot.lock().unwrap().catalog.clone();
         let value = service.clone().run(catalog.clone(), query.clone()).await;
+        if !engine
+            .sound
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|latest| Arc::ptr_eq(latest, &service))
+        {
+            continue;
+        }
         let latest = engine.snapshot.lock().unwrap().catalog.clone();
         if Arc::ptr_eq(&catalog, &latest) || (value.is_ok() && sound::compatible(&catalog, &latest))
         {
@@ -492,7 +518,12 @@ async fn main() -> store::Result<()> {
         mixed,
         player,
         library,
-        sound: sound::Sound::open(&database),
+        sound: Mutex::new(sound::Sound::open(&database)),
+        link: if !shared {
+            pair::Link::open(&database)
+        } else {
+            None
+        },
         database,
         roots,
         shared,
@@ -521,8 +552,17 @@ async fn main() -> store::Result<()> {
                     .quality(CompressionLevel::Fastest)
                     .compress_when(SizeAbove::new(QUEUE_COMPRESSION_BYTES)),
             ),
-        )
-        .with_state(engine);
+        );
+    if engine.link.is_some() {
+        app = app
+            .route("/sound-pair", axum::routing::post(pair::admin))
+            .route(
+                "/sound-link",
+                axum::routing::post(pair::peer)
+                    .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
+            );
+    }
+    let mut app = app.with_state(engine);
     if shared {
         let keys = Sharing {
             listen: env::var("KEPT_LISTEN_KEY")?,

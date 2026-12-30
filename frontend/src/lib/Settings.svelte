@@ -19,6 +19,8 @@
   import PluginManager from './plugin-manager.svelte'
   import ProviderSettings from './provider-settings.svelte'
   import { installedProviders } from './providers.svelte'
+  import PairMac from './pair-mac.svelte'
+  import PiSound from './pi-sound.svelte'
   import AnalysisSettings from './analysis-settings.svelte'
   import { assistantAvailable } from './assistant.svelte'
   import { consent, setLookupConsent } from './consent.svelte'
@@ -58,7 +60,9 @@
   const manageOffered = $derived(Boolean(onmanage && window.musicCatalog?.openSongs))
   const tabs = $derived([
     // The folders and their metadata belong to the desktop app. A browser uses what the server has.
-    ...(window.desktop || manageOffered || window.musicJobs ? [{ id: 'library', label: 'Library' }] : []),
+    ...(window.desktop || session.pairable || manageOffered || window.musicJobs
+      ? [{ id: 'library', label: 'Library' }]
+      : []),
     // Everything that can send something to a service is in one place.
     { id: 'online', label: 'Online' },
     ...(window.desktop?.plugin ? [{ id: 'plugins', label: 'Plugins' }] : []),
@@ -262,6 +266,8 @@
           {#if desktop.status?.engine}<EngineSwitch {onpair} />{/if}
           {#if desktop.status?.phase === 'ready' && window.desktop?.localPlaylists}<LocalPlaylists />{/if}
           <!-- Sound analysis runs in the desktop app's background worker. -->
+          {#if session.pairable}<PairMac />{/if}
+          {#if window.desktop?.piSound && desktop.status?.phase === 'ready'}<PiSound />{/if}
           {#if window.musicJobs}<AnalysisSettings />{/if}
         {:else if activeTab === 'online'}
           <SettingGroup title="Album and song details">

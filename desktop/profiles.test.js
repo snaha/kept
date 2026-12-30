@@ -275,7 +275,13 @@ test('copy preserves history and preferences but gives the copy its own Control 
     await writeFile(path.join(source.directory, 'music.sqlite'), 'fixture history')
     await writeFile(path.join(source.directory, 'preferences.json'), '{"art":true}')
     const original = await readFile(path.join(source.directory, 'profile.json'), 'utf8')
+    const pairingFiles = ['sound-pair.bin', 'sound-pair.bin.new']
+    for (const file of pairingFiles) await writeFile(path.join(source.directory, file), 'private link')
     const copied = await copyProfile(source, target, directory)
+    for (const file of pairingFiles) {
+      assert.equal(existsSync(path.join(target.directory, file)), false)
+      assert.equal(await readFile(path.join(source.directory, file), 'utf8'), 'private link')
+    }
     assert.equal(copied.name, 'copy')
     assert.deepEqual(copied.musicFolders, ['/Music', '/Archive'])
     assert.equal(await readFile(path.join(source.directory, 'profile.json'), 'utf8'), original)

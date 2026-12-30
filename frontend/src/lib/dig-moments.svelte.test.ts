@@ -1,3 +1,4 @@
+import { nativeSound } from './native-sound'
 import { afterEach, it, expect, vi } from 'vitest'
 import { render, cleanup } from 'vitest-browser-svelte'
 import { mount, tick, unmount } from 'svelte'
@@ -361,6 +362,26 @@ it('opens a passage at its start and uses its end for backward-looking analysis'
   expect(api.analyze).toHaveBeenCalledWith(hit.id, matches.ranges.a[0][1])
 })
 
+it('keeps focus and the typed phrase when the paired Mac goes offline', async () => {
+  const api = bridge()
+  const link = $state({ paired: true, online: true, indexed: true })
+  render(DigMoments, { bridge: { ...api, savedPrompts: ['Soft harmonies'], mac: () => link } })
+  const field = document.querySelector<HTMLInputElement>('[aria-label="Describe a sound"]')!
+  field.focus()
+  field.value = 'bright plucked strings'
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+  link.online = false
+  await tick()
+  expect(document.activeElement).toBe(field)
+  expect(field.value).toBe('bright plucked strings')
+  field.form!.requestSubmit()
+  expect(api.search).not.toHaveBeenCalled()
+  link.online = true
+  await tick()
+  field.form!.requestSubmit()
+  await vi.waitFor(() => expect(api.search).toHaveBeenCalledOnce())
+})
+
 it('offers only indexed sounds without a connected encoder', async () => {
   const api = bridge()
   const prompt = 'Soft harmonies'
@@ -479,4 +500,61 @@ it('can cancel a queued search after erasing the phrase', async () => {
   await tick()
   expect(document.body.textContent).not.toContain('Search will start')
   expect(api.search).not.toHaveBeenCalled()
+})
+
+it('refreshes saved sounds without replacing a focused phrase after a live sync', async () => {
+  const owner = new AbortController()
+  const link = $state({ paired: true, online: false, indexed: true, prompts: ['First fixture'] })
+  const request = vi
+    .spyOn(window, 'fetch')
+    .mockResolvedValueOnce(Response.json({ encoder: false, assisted: false, prompts: link.prompts.slice() }))
+    .mockResolvedValueOnce(Response.json(matches))
+  try {
+    const api = await nativeSound('', '', owner.signal, () => link)
+    render(DigMoments, { bridge: api })
+    const field = document.querySelector<HTMLInputElement>('[aria-label="Describe a sound"]')!
+    field.focus()
+    field.value = 'Second fixture'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    await tick()
+    expect(field.form!.querySelector('button')!.disabled).toBe(true)
+    link.prompts = ['Second fixture']
+    await tick()
+    expect(document.activeElement).toBe(field)
+    expect(field.form!.querySelector('button')!.disabled).toBe(false)
+    field.form!.requestSubmit()
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+    expect(JSON.parse(String(request.mock.calls[1][1]?.body))).toEqual({ kind: 'search', text: 'Second fixture' })
+  } finally {
+    owner.abort()
+    request.mockRestore()
+  }
+})
+
+it('keeps a local encoder available when a paired Mac sleeps', async () => {
+  const owner = new AbortController()
+  const request = vi
+    .spyOn(window, 'fetch')
+    .mockResolvedValueOnce(Response.json({ encoder: true, assisted: false, prompts: [] }))
+    .mockResolvedValueOnce(Response.json(matches))
+  try {
+    const api = await nativeSound('', '', owner.signal, () => ({
+      paired: true,
+      online: false,
+      indexed: true,
+      prompts: [],
+    }))
+    render(DigMoments, { bridge: api })
+    const field = document.querySelector<HTMLInputElement>('[aria-label="Describe a sound"]')!
+    field.value = 'Local fixture'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    await tick()
+    expect(field.form!.querySelector('button')!.disabled).toBe(false)
+    field.form!.requestSubmit()
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+    expect(JSON.parse(String(request.mock.calls[1][1]?.body))).toEqual({ kind: 'search', text: 'Local fixture' })
+  } finally {
+    owner.abort()
+    request.mockRestore()
+  }
 })

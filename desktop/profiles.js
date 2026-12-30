@@ -330,6 +330,8 @@ export async function copyProfile(source, target, defaultMusicFolder) {
       filter: (file) =>
         ![
           '.music-profile.lock',
+          'sound-pair.bin',
+          'sound-pair.bin.new',
           'SingletonLock',
           'SingletonCookie',
           'SingletonSocket',

@@ -166,7 +166,12 @@ try {
     () =>
       launch(
         process.execPath,
-        ['--test', 'frontend/tests/engine/standalone.mjs', 'frontend/tests/engine/desktop.mjs'],
+        [
+          '--test',
+          'frontend/tests/engine/standalone.mjs',
+          'frontend/tests/engine/desktop.mjs',
+          'frontend/tests/engine/paired-sound.mjs',
+        ],
         'real-native',
         { env: { ...env, KEPT_ENGINE: path.join(ROOT, 'desktop/bin/kept-engine'), KEPT_TEST_DESKTOP: '1' } },
       ).completion,

@@ -35,3 +35,54 @@ systemctl --user start kept-standalone
 ```
 
 To stop automatic startup, run `systemctl --user disable --now kept-standalone`.
+
+## Pair By sound with your Mac
+
+Both apps must support pairing. Keep the engine on loopback behind the Pi's
+existing HTTPS proxy. No Mac listener, SSH account, port forwarding or new
+network service is needed. The proxy must serve the Kept web app and pass
+the Authorization header, POST bodies up to 16 MiB and long requests to
+the engine. Allow at least 12 seconds for question polling and enough idle
+time for the first file hash pass.
+
+Point `KEPT_HTTPS_CERT` at the proxy's **public PEM certificate** in the Pi
+service environment. The appliance layout defaults to `private/cert.pem`
+next to the data directory. Keep the private key with the proxy. The Mac
+pins the exact leaf certificate. If the certificate changes, verify the new
+certificate and pair again.
+
+1. Open the Pi's trusted HTTPS address, sign in and choose **Settings → Library → Pair a Mac → Create code**.
+2. On the Mac, open **Settings → Library → By sound on Raspberry Pi**. Enter the same HTTPS address and paste the private code within five minutes. Confirm the destination.
+3. Leave Kept open. The Mac checks for changes every minute while connected. The Pi waits for scans and playback to stop before applying an update. Use **Dig → By sound** on the Pi.
+
+Kept shares file hashes, sizes and saved prompts with the paired Pi. The Pi
+verifies local files by SHA-256, reuses unchanged bindings and requests features
+for matches. Files may have different names or folders. Tag edits change the
+file bytes. Identical copies share one analysis. A partial update leaves the last
+working index in place. The player does not restart.
+
+New search phrases go to the paired Mac while it is online. The Pi ranks results
+locally. Saved sounds, timelines and **More like this section** stay available
+offline. Music, library paths, server passwords and OS credentials do not travel
+through the pairing protocol. Treat the features and hashes as private.
+
+Choose **Disconnect Mac** on the Pi to revoke the link. If you disconnect on
+the Mac while the Pi is offline, also disconnect on the Pi when it returns.
+Disconnecting leaves the local sound index in place.
+
+If the Pi opens in a browser but Kept reports EHOSTUNREACH, check **System
+Settings → Privacy & Security → Local Network** on the Mac. Enable Kept.
+If it is missing, use the plus button where available and select the exact
+app you are running. A replacement build may need permission again.
+
+The Pi checks how much memory the matching sections need before asking
+for analysis. The search matrix limit is 80 MiB on 32-bit boards and
+512 MiB on 64-bit boards. If the matches exceed the limit, Kept keeps the
+previous index and checks again when the catalog or Mac index changes.
+
+For large catalogs the Pi can return its distinct file sizes to narrow
+the match list. A single recording or the filtered list must fit a 15 MiB
+message. Settings reports skipped oversized recordings or a list that is
+still too large. If storage is unavailable, reconnect it and rescan.
+The Pi remembers the last phrase and its vector in memory for filtering
+until another phrase replaces it, the service restarts or you disconnect.

@@ -37,6 +37,15 @@ contextBridge.exposeInMainWorld('desktop', {
   switchProfile: (mode, name) => desktopCall('switch-profile', mode, name),
   showData: () => desktopCall('show-data'),
   changeFolder: (mode, folder) => desktopCall('change-folder', mode, folder),
+  piSound:
+    rustEngine && process.platform === 'darwin'
+      ? {
+          status: () => desktopCall('pi-status'),
+          send: (address, code) => desktopCall('pi-send', address, code),
+          retry: () => desktopCall('pi-retry'),
+          forget: () => desktopCall('pi-forget'),
+        }
+      : undefined,
   resetPhoneAccess: rustEngine ? () => desktopCall('reset-phone-access') : undefined,
   localPlaylists: rustEngine ? (request) => desktopCall('local-playlists', request) : undefined,
   acknowledgeImport: (id) => desktopCall('acknowledge-import', id),
