@@ -99,21 +99,15 @@ jobs:
     if: needs.prepare.outputs.mac == 'true'
     runs-on: macos-15 # Apple Silicon
     outputs:
-      notarized: ${{ steps.package.outputs.notarized }}
+      notarized: ${{ steps.metadata.outputs.notarized }}
     env:
       MUSIC_CHANNEL: ${{ needs.prepare.outputs.channel }}
-      # Stable and preview builds without credentials are explicitly unnotarized.
-      # Only same-repository PRs can access signing credentials.
-      # electron-builder otherwise skips signing on pull requests.
-      CSC_FOR_PULL_REQUEST: 'true'
-      CSC_LINK: ${{ secrets.CSC_LINK }}
-      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    # The signing environment is restricted to version tags and trusted test refs.
+    environment: ${{ needs.prepare.outputs.channel == 'stable' && 'mac-signing' || 'mac-preview' }}
     steps:
       - uses: actions/checkout@v4
-      - run: node desktop/scripts/check-mac-distribution.mjs
+        with:
+          persist-credentials: false
       - run: rustup target add wasm32-unknown-unknown
       - uses: pnpm/action-setup@v4
         with: { version: 11.5.1 }
@@ -130,9 +124,20 @@ jobs:
         with: { python-version: '3.13' }
       # The required checks job ran the complete validation for this checkout.
       - id: package
+        env:
+          KEPT_MAC_SIGN_ONLY: ${{ vars.KEPT_MAC_SIGN_ONLY }}
+          KEPT_SIGNING_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.KEPT_MAC_SIGN_ONLY != 'true' && secrets.APPLE_TEAM_ID || '' }}
         working-directory: desktop
         run: |
           pnpm dist:mac:package
+      - name: Verify native playback and sound indexing
+        working-directory: desktop
+        run: |
           for resources in "$PWD"/release/mac-arm64/*.app/Contents/Resources; do
             executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$resources/../Info.plist")
             ELECTRON_RUN_AS_NODE=1 "$resources/../MacOS/$executable" --input-type=module -e '
@@ -142,6 +147,36 @@ jobs:
             ' "$resources/now-playing.node"
             python3 ../spikes/sound/check-native-index.py "$resources/kept-engine" "$resources"
           done
+      - name: Check packaged Mac signatures
+        if: needs.prepare.outputs.channel == 'stable'
+        working-directory: desktop
+        run: |
+          set -euo pipefail
+          app=release/mac-arm64/Kept.app
+          verify() {
+            codesign --verify --deep --strict "$1"
+            test "$(codesign -dv -vv "$1" 2>&1 | grep '^CDHash=')" = "$expected"
+          }
+          expected=$(codesign -dv -vv "$app" 2>&1 | grep '^CDHash=')
+          test -n "$expected"
+          for file in release/*.zip; do
+            folder=$(mktemp -d)
+            ditto -x -k "$file" "$folder"
+            if [[ "$file" == *-portable-* ]]; then
+              verify "$folder/$(basename "$file" .zip)/Kept.app"
+            else
+              verify "$folder/Kept.app"
+            fi
+            echo "Verified $file"
+          done
+          mount=$(mktemp -d)
+          hdiutil attach release/*.dmg -mountpoint "$mount" -nobrowse -readonly
+          trap 'hdiutil detach "$mount"' EXIT
+          verify "$mount/Kept.app"
+          echo "Verified disk image"
+      - id: metadata
+        working-directory: desktop
+        run: |
           node --input-type=module <<'JS'
           import { appendFileSync, readFileSync } from 'node:fs'
           import { macNotarizationRequired } from './scripts/mac-distribution.mjs'
@@ -149,8 +184,9 @@ jobs:
           appendFileSync(process.env.GITHUB_OUTPUT, `notarized=${macNotarizationRequired(info)}\n`)
           JS
       - uses: actions/upload-artifact@v4
+        if: needs.prepare.outputs.channel != 'stable' || needs.prepare.outputs.publish == 'true'
         with:
-          name: Kept-mac-arm64-${{ env.KEPT_EDITION }}-${{ steps.package.outputs.notarized == 'true' && 'notarized' || 'not-notarized' }}-${{ env.MUSIC_COMMIT }}
+          name: Kept-mac-arm64-${{ env.KEPT_EDITION }}-${{ steps.metadata.outputs.notarized == 'true' && 'notarized' || 'not-notarized' }}-${{ env.MUSIC_COMMIT }}
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 0 }}
           if-no-files-found: error
           path: |

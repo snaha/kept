@@ -1,3 +1,4 @@
+import { teamEnvironment, verifyTeam } from './scripts/mac-team.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, statSync } from 'node:fs'
@@ -215,7 +216,9 @@ for (const channel of ['stable', 'preview'])
     ]) {
       assert.throws(() => requireMacDistribution({ ...env, ...partial }), /Partial credentials/)
     }
-    const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(CSC_|APPLE_)/.test(key)))
+    const cleanEnv = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !/^(CSC_|APPLE_|KEPT_SIGNING_TEAM$|GITHUB_ACTIONS$)/.test(key)),
+    )
     const result = spawnSync(
       process.execPath,
       [new URL('./scripts/check-mac-distribution.mjs', import.meta.url).pathname],
@@ -224,3 +227,36 @@ for (const channel of ['stable', 'preview'])
     assert.equal(result.status, 0)
     assert.match(result.stdout, /NOT NOTARIZED.*Open Anyway required/)
   })
+
+test('pinned local Mac builds use the expected Developer ID without needing notary credentials', () => {
+  const team = 'A123456789'
+  const env = teamEnvironment({}, team)
+  const config = buildConfiguration(pkg, 'stable', 'test', env)
+  assert.equal(config.mac.identity, '(' + team + ')')
+  assert.equal(config.mac.forceCodeSigning, true)
+  assert.equal(config.mac.notarize, false)
+  assert.deepEqual(requireMacDistribution(env), { developerSigned: true, notarizationConfigured: false })
+  assert.throws(() => teamEnvironment({}, ''), /team ID/)
+  assert.throws(() => teamEnvironment(credentials, team), /Unexpected/)
+  assert.throws(() => requireMacDistribution({ ...env, APPLE_ID: 'partial' }), /Partial credentials/)
+  assert.throws(
+    () =>
+      verifyTeam('Kept.app', team, () => {
+        throw new Error('wrong signer')
+      }),
+    /wrong signer/,
+  )
+})
+test('stable Actions downloads require a signing identity and explicit intent for unnotarized builds', () => {
+  const team = 'A123456789'
+  const ci = { GITHUB_ACTIONS: 'true', MUSIC_CHANNEL: 'stable' }
+  assert.throws(() => requireMacDistribution(ci), /Stable Mac releases/)
+  assert.throws(() => requireMacDistribution(teamEnvironment(ci, team)), /Stable Mac releases/)
+  const signed = teamEnvironment({ ...ci, CSC_LINK: 'fixture', CSC_KEY_PASSWORD: 'test-only' }, team)
+  assert.throws(() => requireMacDistribution(signed), /Partial credentials/)
+  const signOnly = { ...signed, KEPT_MAC_SIGN_ONLY: 'true' }
+  assert.deepEqual(requireMacDistribution(signOnly), { developerSigned: true, notarizationConfigured: false })
+  assert.throws(() => requireMacDistribution({ ...signOnly, APPLE_ID: 'partial' }), /Partial credentials/)
+  const env = teamEnvironment({ ...signed, ...credentials, APPLE_TEAM_ID: team }, team)
+  assert.equal(requireMacDistribution(env).notarizationConfigured, true)
+})

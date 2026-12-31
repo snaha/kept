@@ -18,6 +18,10 @@ export function signingConfiguration(env) {
 export function requireMacDistribution(env) {
   const configuration = signingConfiguration(env)
   const notarized = configuration.developerSigned && configuration.notarizationConfigured
+  const stableRelease = env.GITHUB_ACTIONS && env.MUSIC_CHANNEL === 'stable'
+  if (stableRelease && (!env.CSC_LINK || !env.KEPT_SIGNING_TEAM || !env.CSC_KEY_PASSWORD)) {
+    throw new Error('Stable Mac releases require a Developer ID signing certificate, password and team.')
+  }
   const hasNotarizationCredentials = [
     'APPLE_ID',
     'APPLE_APP_SPECIFIC_PASSWORD',
@@ -28,6 +32,17 @@ export function requireMacDistribution(env) {
     'APPLE_KEYCHAIN_PROFILE',
   ].some((key) => env[key])
   const hasSigningCredentials = Boolean(env.CSC_LINK || env.CSC_KEY_PASSWORD || (env.CSC_NAME && env.CSC_NAME !== '-'))
+  if (stableRelease && env.KEPT_MAC_SIGN_ONLY === 'true' && !hasNotarizationCredentials) return configuration
+  // The local team pin is sufficient to sign a private build without a notary account.
+  if (
+    !env.GITHUB_ACTIONS &&
+    env.KEPT_SIGNING_TEAM &&
+    !env.CSC_LINK &&
+    !env.CSC_KEY_PASSWORD &&
+    !hasNotarizationCredentials &&
+    env.CSC_NAME === '(' + env.KEPT_SIGNING_TEAM + ')'
+  )
+    return configuration
   if (!notarized && (hasSigningCredentials || hasNotarizationCredentials)) {
     throw new Error(
       'Configure complete signing and notarization credentials, or omit them for an explicitly unnotarized download. Partial credentials cannot fall back to an unnotarized build. See desktop/README.md#macos.',
