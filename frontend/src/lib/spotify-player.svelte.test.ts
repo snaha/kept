@@ -1,3 +1,4 @@
+import { QueuePlan } from './queue-plan'
 import { useViewport } from './test-viewport'
 import { pick, playDisplayed } from './library.svelte'
 import { startNowPlaying } from './now-playing.svelte'
@@ -1451,3 +1452,31 @@ test.each([true, false])(
     expect(player.incompleteQueue).toBe(false)
   },
 )
+
+test('a growing collection keeps unread tracks after its previous last song played in shuffle', async () => {
+  const length = 3
+  let count = length
+  const plan = new QueuePlan([
+    { count, resolvedCount: () => count, read: async (position) => ({ ...LOCAL, rawId: String(position) }) },
+  ])
+  const random = vi.spyOn(Math, 'random').mockReturnValueOnce(0).mockReturnValueOnce(0.75)
+  try {
+    plan.reset(true, false, [], [])
+  } finally {
+    random.mockRestore()
+  }
+  let id = 0
+  const take = () =>
+    plan.take(
+      () => true,
+      () => String(++id),
+    )
+  const last = await take()
+  expect(last?.rawId).toBe(String(length - 1))
+  plan.reset(false, false, [last!], [])
+  count++
+  const remaining = []
+  while (plan.remaining) remaining.push((await take())?.rawId)
+  expect(remaining).toEqual(['0', '1', String(length)])
+  expect(plan.warning).toBe('')
+})

@@ -136,21 +136,25 @@ export class QueuePlan {
       throw new Error('Too many songs to queue at once. Narrow your selection.')
     range.unknownCount = false
     if (added <= 0) return
-    const next = this.shuffled ? this.offset + 1 : this.positions.indexOf(slot, this.offset) + 1
-    if (!next) throw new Error('Queue order changed during expansion.')
+    let next = this.shuffled ? this.offset + 1 : this.positions.indexOf(slot, this.offset) + 1
+    if (!next) {
+      // The former last slot may already have played or been removed.
+      const first = slot - range.count + 1
+      next = this.positions.findLastIndex((value, index) => index >= this.offset && value >= first && value <= slot) + 1
+    }
     range.count = count
     this.size += added
     for (let i = this.ranges.indexOf(range); i < this.ends.length; i++) this.ends[i] += added
     const shift = (value: number) => (value > slot ? value + added : value)
     if (this.edited) {
-      if (this.edited.indexOf(slot) < this.normalStart) this.normalStart += added
+      if (this.edited.indexOf(slot) + 1 < this.normalStart) this.normalStart += added
       const order: number[] = []
       for (const value of this.edited) {
         order.push(shift(value))
         if (value === slot) for (let i = 1; i <= added; i++) order.push(slot + i)
       }
       this.edited = order
-    } else this.normalStart = shift(this.normalStart)
+    } else if (this.normalStart > slot + 1) this.normalStart += added
     for (const { held } of this.reservations.values()) if (held) held.slot = shift(held.slot)
     const taken = new Uint8Array(this.size)
     taken.set(this.taken.subarray(0, slot + 1))
