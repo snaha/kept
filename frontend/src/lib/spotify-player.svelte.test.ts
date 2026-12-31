@@ -1,5 +1,5 @@
 import { useViewport } from './test-viewport'
-import { playDisplayed } from './library.svelte'
+import { pick, playDisplayed } from './library.svelte'
 import { startNowPlaying } from './now-playing.svelte'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { cleanup, render } from 'vitest-browser-svelte'
@@ -1102,4 +1102,42 @@ test('uncounted ranges expand in place and never delay a selected local track', 
   setOrder('normal', grid)
   await vi.waitFor(() => expect(player.fillingQueue).toBe(false))
   expect(player.queue.map((t) => t.rawId)).toEqual([LOCAL.rawId, ...tracks.map((t) => t.id), last.rawId])
+})
+
+test('playing one Spotify playlist from Random keeps all slots eligible for Shuffle', async () => {
+  const length = 1000
+  const tracks = Array.from({ length }, (_, i) => ({
+    id: String(i).padStart(22, '0'),
+    title: 'Fixture',
+    duration: DURATION,
+  }))
+  const playlist = {
+    source: 'spotify' as const,
+    kind: 'playlist' as const,
+    id: 'spotify:playlist:single',
+    rawId: 'single',
+    title: 'Fixture',
+    sub: '',
+    cover: '',
+    available: true,
+    count: length,
+  }
+  vi.stubGlobal('musicProviders', { spotify: { command, library: async () => ({ tracks }) } })
+  player.order = 'random'
+  await pick(playlist)
+  await vi.waitFor(() => expect(player.fillingQueue).toBe(false))
+  expect(player.order).toBe('normal')
+  expect(player.queueTotal).toBe(length)
+  const grid = () => {
+    throw new Error('Keep the original selection')
+  }
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0.75)
+  try {
+    setOrder('shuffle', grid)
+    await vi.waitFor(() => expect(player.fillingQueue).toBe(false))
+    expect(player.queue.some((track) => Number(track.rawId) > length / 2)).toBe(true)
+  } finally {
+    random.mockRestore()
+    setOrder('normal', grid)
+  }
 })

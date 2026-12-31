@@ -94,7 +94,8 @@ export class QueuePlan {
       order[count++] = slot
     }
     // Resume in collection order after the current occurrence, wrapping to unplayed earlier slots.
-    const start = shuffled ? 0 : (this.entries.get(played.at(-1)?.queueEntryId ?? '') ?? -1) + 1
+    const current = this.entries.get(played.at(-1)?.queueEntryId ?? '') ?? -1
+    const start = shuffled || current >= this.size ? 0 : current + 1
     for (let slot = 0; slot < this.size; slot++) include((start + slot) % this.size)
     for (const slot of this.prepared.keys()) if (slot >= this.size) include(slot)
     this.offset = 0

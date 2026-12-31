@@ -590,7 +590,7 @@ async function startSelection(items: BrowseItem[], view?: BrowseItem[], selected
     (version === undefined ? mine === pickRequest && selection === player.requestRevision : version === queueSession())
   try {
     const stream = view || ('kind' in first && first.kind === 'playlist' && first.source !== 'local')
-    const plan = stream && player.order !== 'random' ? selectionPlan(items) : undefined
+    const plan = stream && !(view && player.order === 'random') ? selectionPlan(items) : undefined
     if (plan) {
       await playPlan(plan, selected, current, operation.id)
       return
