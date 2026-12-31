@@ -4,6 +4,8 @@
   import { hasRemix, generatedCover, trackSleeve } from './sleeves.svelte'
   import { phone } from './mobile.svelte'
   import { control } from './control-client.svelte'
+  import SpotifyOutput from './spotify-output.svelte'
+  import { spotify } from './spotify.svelte'
   import MobileOutput from './mobile-output.svelte'
   import MobileSong from './mobile-song.svelte'
   import Icon from './ui/icon.svelte'
@@ -595,6 +597,8 @@
         </span>
         {#if phone.current}
           <MobileOutput bind:this={output} {mute} />
+        {:else if spotify.connected && spotify.info.devices && (player.song?.source === 'spotify' || (!player.song && !spotify.deviceId))}
+          {#key spotify.account}<SpotifyOutput />{/key}
         {:else}
           <div class="volume" title={`Volume ${volume}%`}>
             <button onclick={mute} disabled={!volumeSupported} aria-label={volume === 0 ? 'Unmute' : 'Mute'}>

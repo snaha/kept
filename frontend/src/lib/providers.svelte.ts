@@ -122,6 +122,7 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
     libraryError: '',
     devicesError: '',
     devices: [] as ProviderDevice[],
+    suggestedMac: undefined as ProviderDevice | undefined,
     results: [] as Track[],
     busy: false,
     connecting: false,
@@ -878,6 +879,7 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
     state.account = status.account
     state.clientId = status.clientId
     state.deviceId = status.deviceId
+    if (status.deviceId) state.suggestedMac = undefined
     state.deviceName = status.deviceName
     state.error = status.error
     const reset = !status.connected || accountChanged || policyChanged
@@ -888,6 +890,7 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
       state.findingDevices = false
       state.devicesError = ''
       state.devices = []
+      state.suggestedMac = undefined
       state.results = []
     } else if (settingsChanged) publishVisible()
     if (status.connected && (reset || keysChanged)) {
@@ -995,6 +998,8 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
         cache = undefined
         void forgetCollections(source)
       }
+      if (reset && source === 'spotify' && !state.deviceId && !state.connecting && window.desktop?.macComputerName)
+        void findDevices()
       void refresh(reset)
     }
   }
@@ -1097,9 +1102,23 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
     const mine = ++deviceSearch
     state.findingDevices = true
     try {
-      const devices = await bridge.devices(refresh)
+      state.suggestedMac = undefined
+      const [devices, computer] = await Promise.all([
+        bridge.devices(refresh),
+        source === 'spotify' && !state.deviceId
+          ? window.desktop?.macComputerName?.().catch(() => undefined)
+          : undefined,
+      ])
       if (mine === deviceSearch) {
         state.devices = devices
+        if (computer?.trim() && !state.deviceId) {
+          const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase().replaceAll('’', "'")
+          const matches = devices.filter(
+            (device) =>
+              device.id && device.type.toLowerCase() === 'computer' && normalize(device.name) === normalize(computer),
+          )
+          if (matches.length === 1) state.suggestedMac = matches[0]
+        }
         state.devicesError = ''
       }
     } catch (error) {
@@ -1120,7 +1139,15 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
       },
     )
   }
-  const select = (id: string) => run((bridge) => bridge.selectDevice(id), apply)
+  const select = (id: string) => {
+    const mine = accountGeneration
+    return run(
+      (bridge) => bridge.selectDevice(id),
+      (status) => {
+        if (mine === accountGeneration) apply(status)
+      },
+    )
+  }
   const search = (query: string) => {
     const mine = accountGeneration
     return run(

@@ -127,9 +127,13 @@
   $effect(() => {
     if (session.connected) clientIdOverride = undefined
   })
+  let picker = $state<HTMLSelectElement>()
   // The device list is ready before the picker opens: a native dropdown does not update while it is open.
   $effect(() => {
-    if (session.connected && session.info.devices) untrack(() => void findDevices())
+    if (session.connected && session.info.devices)
+      untrack(() => {
+        if (!session.findingDevices && !session.connecting) void findDevices()
+      })
   })
 </script>
 
@@ -191,6 +195,60 @@
         </div>
       {/if}
     </SettingRow>
+    {#if session.connected && session.info.devices}
+      <SettingRow
+        label="Play on"
+        help={session.deviceId
+          ? 'Changes apply the next time you start a track.'
+          : session.suggestedMac
+            ? 'Spotify found this Mac. Choose it or another device to start listening.'
+            : 'Open the player on your device, then choose Find devices.'}
+      >
+        {#snippet control()}
+          {#if session.suggestedMac && !session.deviceId}
+            {@const mac = session.suggestedMac}
+            <Button
+              size="sm"
+              disabled={session.busy}
+              onclick={() => {
+                picker?.focus()
+                void select(mac.id)
+              }}
+            >
+              Use this Mac
+            </Button>
+          {/if}
+          <select
+            bind:this={picker}
+            class="setting-input device"
+            aria-label="Play on"
+            value={session.deviceId}
+            onchange={(event) => {
+              const id = event.currentTarget.value
+              event.currentTarget.value = session.deviceId
+              void select(id)
+            }}
+            disabled={session.busy}
+          >
+            <option value="" disabled>{session.deviceName || 'Choose a device'}</option>
+            {#each session.devices as device (device.id)}<option value={device.id}>
+                {device.name}{session.devices.some((other) => other.name === device.name && other.id !== device.id)
+                  ? ' (' + device.type + ')'
+                  : ''}
+              </option>{/each}
+            {#if session.deviceId && !session.devices.some((device) => device.id === session.deviceId)}<option
+                value={session.deviceId}
+              >
+                {session.deviceName}
+              </option>{/if}
+          </select>
+          <Button variant="ghost" size="sm" disabled={session.findingDevices} onclick={() => findDevices(true)}>
+            {session.findingDevices ? 'Finding devices…' : 'Find devices'}
+          </Button>
+        {/snippet}
+        {#if session.devicesError}<p class="setting-error" role="alert">{session.devicesError}</p>{/if}
+      </SettingRow>
+    {/if}
     {#each session.settings as setting (setting.key)}
       <SettingRow
         label={setting.label}
@@ -323,38 +381,6 @@
           </details>
         </SettingRow>
       {/if}
-      {#if session.info.devices}
-        <SettingRow
-          label="Play on"
-          help={session.deviceId
-            ? undefined
-            : 'Choose a playback device. If it is missing, start playback on it and choose Find devices.'}
-        >
-          {#snippet control()}
-            <select
-              class="setting-input device"
-              aria-label="Play on"
-              value={session.deviceId}
-              onchange={(event) => select(event.currentTarget.value)}
-              disabled={session.busy}
-            >
-              <option value="" disabled>{session.deviceName || 'Choose a device'}</option>
-              {#each session.devices as device (device.id)}<option value={device.id}>
-                  {device.name} ({device.type})
-                </option>{/each}
-              {#if session.deviceId && !session.devices.some((device) => device.id === session.deviceId)}<option
-                  value={session.deviceId}
-                >
-                  {session.deviceName}
-                </option>{/if}
-            </select>
-            <Button variant="ghost" size="sm" disabled={session.findingDevices} onclick={() => findDevices(true)}>
-              {session.findingDevices ? 'Finding devices…' : 'Find devices'}
-            </Button>
-          {/snippet}
-          {#if session.devicesError}<p class="setting-error" role="alert">{session.devicesError}</p>{/if}
-        </SettingRow>
-      {/if}
       <details class="setting">
         <summary>Playback diagnostics</summary>
         {#if stats}
@@ -472,6 +498,7 @@
   }
   .device {
     width: 220px;
+    text-overflow: ellipsis;
   }
   .search {
     display: flex;

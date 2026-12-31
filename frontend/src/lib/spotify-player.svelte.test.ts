@@ -1,3 +1,4 @@
+import { useViewport } from './test-viewport'
 import { startNowPlaying } from './now-playing.svelte'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { cleanup, render } from 'vitest-browser-svelte'
@@ -632,4 +633,27 @@ test('Now Playing routes native commands to the live Spotify occurrence and clea
   expect(command).not.toHaveBeenCalled()
   dispose()
   expect(stop).toHaveBeenCalledOnce()
+})
+
+test('the playback bar switches the next Spotify target without restarting the current song', async () => {
+  const device = { name: 'Fixture speaker', type: 'Speaker', id: 'second' }
+  const selectDevice = vi.fn(async () => ({
+    ...SIGNED_OUT,
+    connected: true,
+    deviceName: device.name,
+    deviceId: device.id,
+  }))
+  vi.stubGlobal('musicProviders', { spotify: { command, devices: async () => [device], selectDevice } })
+  play([REMOTE])
+  await vi.waitFor(() => expect(player.playing).toBe(true))
+  await useViewport('desktop')
+  render(Bar, { hidden: false })
+  await tick()
+  document.querySelector<HTMLButtonElement>('.spotify-target')!.click()
+  const target = () => document.querySelector<HTMLButtonElement>('.spotify-outputs button[aria-pressed]')
+  await vi.waitFor(() => expect(target()?.textContent).toContain(device.name))
+  target()!.click()
+  await vi.waitFor(() => expect(spotify.deviceId).toBe(device.id))
+  expect(command).toHaveBeenCalledTimes(1)
+  expect(player.song?.id).toBe(REMOTE.id)
 })

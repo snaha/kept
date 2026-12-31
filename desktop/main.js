@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import { releaseUrl } from '../shared/updates.js'
 import { loadNowPlaying } from './now-playing.js'
 import { piTransfer } from './pi-transfer.js'
@@ -1180,6 +1181,18 @@ app
     handleDesktop('open-release', (_event, version, file) =>
       shell.openExternal(releaseUrl(version, updateTarget, file)),
     )
+    if (process.platform === 'darwin') {
+      const NAME_TIMEOUT_MS = 1500
+      handleDesktop(
+        'mac-computer-name',
+        () =>
+          new Promise((resolve) => {
+            execFile('/usr/sbin/scutil', ['--get', 'ComputerName'], { timeout: NAME_TIMEOUT_MS }, (error, name) =>
+              resolve(error ? undefined : name.trim()),
+            )
+          }),
+      )
+    }
     handleDesktop('status', () => desktopStatus())
     handleDesktop('acknowledge-import', (_event, id) => {
       if (!id || config.importSummary?.id !== id) return
