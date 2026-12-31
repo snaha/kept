@@ -194,7 +194,10 @@ describe('phone control', () => {
       queueEntryId: `entry-${index}`,
       playbackOriginIndex: index,
     }))
+    const localPreference = player.avoidDuplicates
     const initial = {
+      queueTotal: entries.length + 1,
+      avoidDuplicates: !localPreference,
       playing: true,
       pending: false,
       time: REMOTE_TIME,
@@ -227,6 +230,8 @@ describe('phone control', () => {
       part: serialized.slice(-1),
     })
     await tick()
+    expect(player.queueTotal).toBe(initial.queueTotal)
+    expect(player.avoidDuplicates).toBe(!localPreference)
     expect(player.song?.title).toBe('Far away')
     expect(player.playing).toBe(true)
     expect(player.volume).toBe(HOST_VOLUME)
@@ -294,6 +299,8 @@ describe('phone control', () => {
     await tick()
     expect(control.mode).toBe('library')
     expect(socket.readyState).toBe(WebSocket.CLOSED)
+    expect(player.queueTotal).toBe(0)
+    expect(player.avoidDuplicates).toBe(localPreference)
     enqueue([track])
     expect(player.queue.map((t) => t.id)).toEqual([track.id]) // plays here again
     expect(socket.sent.length).toBe(sent)

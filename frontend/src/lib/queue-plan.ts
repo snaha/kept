@@ -4,6 +4,7 @@ import { shuffle } from './shuffle'
 // Position is relative to the frozen collection, never a provider track ID.
 export type QueueRange = {
   count: number
+  title?: string
   identity?(position: number): string | undefined
   read(position: number, current: () => boolean): Promise<Track | undefined>
 }
@@ -20,6 +21,8 @@ export class QueuePlan {
   private readonly prepared = new Map<number, Track>()
   private readonly entries = new Map<string, number>()
   private readonly seen = new Set<string>()
+  private readonly failed = new Set<QueueRange>()
+  warning = ''
   private unique = false
   private generation = 0
 
@@ -81,13 +84,27 @@ export class QueuePlan {
     this.positions = shuffled ? shuffle(count).map((index) => order[index]) : order.subarray(0, count)
   }
 
-  async take(current: () => boolean, newId: () => string) {
+  reserve(tracks: Track[]) {
+    if (this.unique) for (const track of tracks) this.seen.add(songIdentity(track))
+  }
+
+  async take(current: () => boolean, newId: () => string, selected = false) {
     const generation = this.generation
     const valid = () => generation === this.generation && current()
     while (valid() && this.remaining) {
       const slot = this.positions[this.offset]
       const { range, position } = this.locate(slot)
-      const track = this.prepared.get(slot) ?? (await range.read(position, valid))
+      let track = this.prepared.get(slot)
+      if (!track && !this.failed.has(range)) {
+        try {
+          track = await range.read(position, valid)
+        } catch (error) {
+          if (!valid()) return
+          if (selected && range === this.ranges[0]) throw error
+          this.failed.add(range)
+          this.warning = `Skipped ${range.title ?? 'collection'}. ${error instanceof Error ? error.message : String(error)}`
+        }
+      }
       if (!valid()) return
       this.offset++
       if (!track?.available) continue

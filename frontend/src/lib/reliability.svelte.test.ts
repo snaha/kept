@@ -618,6 +618,12 @@ describe('component integration and occurrence identity', () => {
     expect(rows().length).toBeLessThan(MAX_ROWS)
     const first = rows()[0]
     first.focus()
+    const list = first.closest('.list')!
+    list.scrollTop = list.scrollHeight
+    list.dispatchEvent(new Event('scroll'))
+    await tick()
+    expect(document.activeElement).toBe(first)
+    expect(rows().length).toBeLessThan(MAX_ROWS)
     first.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
     await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('Fixture ' + (LENGTH - 1)))
     const last = rows()[rows().length - 1]

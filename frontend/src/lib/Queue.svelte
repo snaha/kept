@@ -53,15 +53,26 @@
       ? 0
       : Math.max(0, Math.min(player.queue.length - windowSize, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN)),
   )
-  const rows = $derived(
-    player.queue.length <= SMALL_QUEUE ? player.queue : player.queue.slice(first, first + windowSize),
+  // Keep the focused occurrence mounted when the user scrolls past it.
+  let focused = $state<number>()
+  const end = $derived(
+    player.queue.length <= SMALL_QUEUE ? player.queue.length : Math.min(player.queue.length, first + windowSize),
   )
+  const rows = $derived.by(() => {
+    const indices = Array.from({ length: end - first }, (_, offset) => first + offset)
+    if (focused !== undefined && player.queue[focused]) {
+      if (focused < first) indices.unshift(focused)
+      else if (focused >= end) indices.push(focused)
+    }
+    return indices
+  })
+  const bottomGap = $derived(player.queue.length - (rows.at(-1) ?? -1) - 1)
   async function focusTrack(index: number, direction = 1) {
     const list = listElement
     if (!list || player.queueTab !== 'queue') return
     while (player.queue[index] && !player.queue[index].available) index += direction
     if (!player.queue[index]) return
-    if (index < first || index >= first + rows.length) {
+    if (index < first || index >= end) {
       list.scrollTop = index * ROW_HEIGHT
       scrollTop = list.scrollTop
       await tick()
@@ -82,6 +93,7 @@
       openActionId = ''
       tabScroll[previousTab] = listElement?.scrollTop ?? 0
       if (tab === 'queue') scrollTop = tabScroll.queue ?? 0
+      focused = undefined
       previousTab = tab
     })
     void tick().then(() => {
@@ -399,11 +411,18 @@
               <Icon name="dig" size={16} />Dig up songs
             </button>
           </div>{/if}
-        {#if first}<div aria-hidden="true" style:height="{first * ROW_HEIGHT}px"></div>{/if}
-        {#each rows as song, offset (song.queueEntryId)}
-          {@const i = first + offset}
+        {#each rows as i, offset (player.queue[i].queueEntryId)}
+          {@const song = player.queue[i]}
+          {@const gap = i - (rows[offset - 1] ?? -1) - 1}
+          {#if gap}<div aria-hidden="true" style:height="{gap * ROW_HEIGHT}px"></div>{/if}
           {@const actionId = `queue-actions-${song.queueEntryId}`}
-          <div class="song" style:height="{ROW_HEIGHT}px" class:current={i === player.index}>
+          <div
+            class="song"
+            style:height="{ROW_HEIGHT}px"
+            class:current={i === player.index}
+            onfocusin={() => (focused = i)}
+            onfocusout={() => (focused = undefined)}
+          >
             <button
               class="select-song"
               data-queue-index={i}
@@ -520,8 +539,8 @@
             </div>
           </div>
         {/each}
-        {#if first + rows.length < player.queue.length}
-          <div aria-hidden="true" style:height="{(player.queue.length - first - rows.length) * ROW_HEIGHT}px"></div>
+        {#if bottomGap}
+          <div aria-hidden="true" style:height="{bottomGap * ROW_HEIGHT}px"></div>
         {/if}
         {#if player.queueTotal > player.queue.length}
           <p class="queue-more">More songs load as you listen.</p>

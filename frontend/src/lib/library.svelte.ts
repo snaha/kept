@@ -472,7 +472,8 @@ export async function playDisplayed(selected?: BrowseItem, view = browseItems(li
   const items = view.filter((item) => playable(item) || (item.available && item.id === selected?.id))
   const index = selected ? items.findIndex((item) => item.id === selected.id) : 0
   if (!items[index]) return
-  if (remote.send) return remote.send({ type: 'command', name: 'displayed', collections: items, index })
+  if (remote.send)
+    return remote.send({ type: 'command', name: 'displayed', collections: items, index, playView: !selected })
   const ordered = index ? [...items.slice(index), ...items.slice(0, index)] : items
   return startSelection(ordered, items, !!selected)
 }
@@ -526,9 +527,10 @@ function selectionPlan(items: BrowseItem[]) {
   if (size > MAX_PLANNED_TRACKS) throw new Error('Too many songs to queue at once. Narrow your selection.')
   // Local server album counts can be stale. In order, use the actual returned
   // rows so the queue stays fully navigable even after a catalog refresh.
-  const hasCollections = items.some((item) => 'kind' in item)
+  const largeTrackList = size >= PLAN_THRESHOLD && items.every((item) => !('kind' in item))
   if (
-    (hasCollections ? player.order !== 'shuffle' : size < PLAN_THRESHOLD) &&
+    player.order !== 'shuffle' &&
+    !largeTrackList &&
     !items.some((item) => 'kind' in item && item.kind === 'playlist' && item.source !== 'local')
   )
     return
@@ -546,6 +548,7 @@ function selectionPlan(items: BrowseItem[]) {
     const indexed = provider?.queueRange(item, recent)
     if (indexed) return indexed
     return {
+      title: item.title,
       count: item.count,
       async read(position, current) {
         const valid = () => current() && api === session.api && account === provider?.state.account
@@ -563,6 +566,8 @@ function selectionPlan(items: BrowseItem[]) {
       },
     }
   })
+  // Some providers omit counts. Follow their page cursors instead of dropping those lists.
+  if (ranges.some((range) => !range.count)) return
   return new QueuePlan(ranges)
 }
 
@@ -585,7 +590,7 @@ async function startSelection(items: BrowseItem[], view?: BrowseItem[], selected
       await playPlan(plan, selected, current, operation.id)
       return
     }
-    const pages = displayedPages(items, current, !!view)
+    const pages = displayedPages(items, current, !!stream)
     const page = await pages.next()
     if (!current()) return
     if (page.done) throw new Error('This collection contains no music tracks.')
@@ -593,7 +598,7 @@ async function startSelection(items: BrowseItem[], view?: BrowseItem[], selected
     version = play(random ? [page.value[0]] : page.value, 0, operation.id)
     if (version < 0) return
     if (random) setOrder('random', () => random)
-    else if (view)
+    else if (stream)
       void continueQueue(
         pages,
         version,

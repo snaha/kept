@@ -751,30 +751,34 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
 
   // Read a single occurrence from the existing index. For cold Spotify lists,
   // request only the page containing it through the normal quota-aware path.
-  function queueRange(tile: Collection, recent: Map<string, Song[]>): QueueRange | undefined {
+  function queueRange(input: Collection, recent: Map<string, Song[]>): QueueRange | undefined {
+    const tile = index.get(input.id) ?? input
     if (tile.kind === 'artist') return
     const kind = tile.kind
     const mine = accountGeneration
     const valid = () => mine === accountGeneration && state.connected && !state.signingOut
-    const cached = () => (loaded(tile) ? lists.get(tile.id)?.songs : undefined)
+    // A cold range uses provider offsets throughout. Indexing compacts excluded
+    // tracks, so changing to the cached list mid-queue shifts later positions.
+    const cached = loaded(tile) ? lists.get(tile.id)?.songs : undefined
     const size =
       kind === 'album'
         ? state.info.cache?.albumPageSize
         : tile.indexGroup
           ? state.info.cache?.savedPageSize
           : state.info.cache?.playlistPageSize
-    if (!cached() && !size) return
+    if (!cached && !size) return
     const PAGE_LIMIT = 12
     return {
-      count: cached()?.length ?? tile.count,
+      title: tile.title,
+      count: cached?.length ?? tile.count,
       identity(position) {
-        const song = cached()?.[position]
+        const song = cached?.[position]
         return song && !song.unavailableReason ? source + ':' + song.id : undefined
       },
       async read(position, current) {
         if (!valid() || !current()) return
-        let song = cached()?.[position]
-        if (!song && size && !cached()) {
+        let song = cached?.[position]
+        if (!song && size && !cached) {
           const offset = Math.floor(position / size) * size
           const key = JSON.stringify([tile.id, offset])
           let songs = recent.get(key)

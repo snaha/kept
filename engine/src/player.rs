@@ -131,6 +131,13 @@ impl Queue {
         }
         self.apply_duplicates(true);
     }
+    fn after_jump(&mut self, previous: usize) {
+        let target = self.cursor();
+        if target > previous {
+            self.permutation[previous + 1..=target].rotate_right(1);
+        }
+        self.apply_duplicates(false);
+    }
     fn edit(&mut self, from: usize, to: Option<usize>) {
         let item = self.entries.remove(from);
         if let Some(to) = to {
@@ -774,9 +781,10 @@ impl Owner {
             }
             "prev" => self.start(self.queue.at(self.queue.cursor().saturating_sub(1)))?,
             "jump" => {
+                let previous = self.queue.cursor();
                 self.start(self.position(cmd, "entryId")?)?;
                 if self.queue.avoid_duplicates && self.queue.order == Order::Shuffle {
-                    self.queue.reorder(Order::Shuffle);
+                    self.queue.after_jump(previous);
                     self.revision += 1;
                     self.queue_dirty = true;
                 }
@@ -825,6 +833,7 @@ impl Owner {
                 } else {
                     None
                 };
+                let has_successor = self.queue.next() < self.queue.entries.len();
                 self.queue.edit(from, to);
                 self.revision += 1;
                 self.queue_dirty = true;
@@ -832,11 +841,13 @@ impl Owner {
                     self.queue.index = i
                 } else {
                     let playing = self.sink.take().is_some_and(|s| !s.is_paused());
-                    self.queue.index = self
-                        .queue
-                        .at(cursor.min(self.queue.entries.len().saturating_sub(1)));
+                    self.queue.index = self.queue.at(if has_successor {
+                        cursor
+                    } else {
+                        cursor.saturating_sub(1)
+                    });
                     if playing
-                        && cursor < self.queue.entries.len()
+                        && has_successor
                         && let Err(e) = self.start(self.queue.index)
                     {
                         self.error = e.into();
@@ -940,7 +951,9 @@ impl Owner {
                     self.queue.apply_duplicates(false);
                 } else {
                     use std::hash::BuildHasher;
-                    let index = if random {
+                    let shuffle_view =
+                        self.queue.order == Order::Shuffle && cmd["playView"] == true;
+                    let index = if random || shuffle_view {
                         std::collections::hash_map::RandomState::new().hash_one(self.queue.serial)
                             as usize
                             % entries.len()
@@ -1224,4 +1237,25 @@ fn unique_shuffle_keeps_current_and_restores_duplicates_on_request() {
     q.avoid_duplicates = false;
     q.apply_duplicates(false);
     assert!(q.next() < q.entries.len());
+}
+
+#[test]
+fn unique_jump_preserves_the_visited_prefix_and_defers_repeats() {
+    let mut queue = Queue {
+        entries: ["one", "two", "three", "four", "two"]
+            .iter()
+            .enumerate()
+            .map(|(i, name)| (name.to_string(), i.to_string()))
+            .collect(),
+        order: Order::Shuffle,
+        avoid_duplicates: true,
+        permutation: (0..5).collect(),
+        index: 3,
+        ..Queue::default()
+    };
+    queue.after_jump(1);
+    assert_eq!(queue.permutation, vec![0, 1, 3, 2, 4]);
+    assert_eq!(queue.next(), 2);
+    queue.index = 2;
+    assert_eq!(queue.next(), queue.entries.len());
 }

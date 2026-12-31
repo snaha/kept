@@ -20,7 +20,7 @@
   let confirm = $state<Action>()
   const current = $derived(lists.find((item) => item.id === selected))
   const ready = $derived(
-    !player.fillingQueue && !!player.queue.length && player.queue.every((song) => song.source === 'local'),
+    !player.incompleteQueue && !!player.queue.length && player.queue.every((song) => song.source === 'local'),
   )
   function choose(id: string) {
     selected = id
@@ -155,7 +155,11 @@
       </div>
       <span role="status">
         {message ||
-          (ready ? 'Saves the current order, including repeated songs.' : 'Queue local songs only to save a playlist.')}
+          (player.incompleteQueue
+            ? 'Only a fully loaded queue can be saved.'
+            : ready
+              ? 'Saves the current order, including repeated songs.'
+              : 'Queue local songs only to save a playlist.')}
       </span>
     </div>
   {:else}

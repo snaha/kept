@@ -40,7 +40,11 @@ function commandBody(command: ControlCommand) {
       return { name: command.name === 'play' ? 'replace' : 'append', ...selection([command.collection]) }
     case 'displayed': {
       const items = command.collections
-      return { name: 'replace', ...selection([...items.slice(command.index), ...items.slice(0, command.index)]) }
+      return {
+        name: 'replace',
+        playView: command.playView,
+        ...selection([...items.slice(command.index), ...items.slice(0, command.index)]),
+      }
     }
     case 'queue':
     case 'tracks':

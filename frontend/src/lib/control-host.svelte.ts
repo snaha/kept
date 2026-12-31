@@ -43,6 +43,7 @@ type PlaybackState = {
   index: number
   entryId?: string
   queueLength: number
+  queueTotal?: number
   order: Order
   avoidDuplicates?: boolean
   error: string
@@ -60,7 +61,7 @@ export type ControlCommand =
   | { type: 'command'; name: 'jump' | 'remove'; entryId: string }
   | { type: 'command'; name: 'move'; entryId: string; targetId: string }
   | { type: 'command'; name: 'order'; order: Order; collections: BrowseItem[]; avoidDuplicates?: boolean }
-  | { type: 'command'; name: 'displayed'; collections: BrowseItem[]; index: number }
+  | { type: 'command'; name: 'displayed'; collections: BrowseItem[]; index: number; playView?: boolean }
   | { type: 'command'; name: 'random'; collections: BrowseItem[] }
 
 const RETRY_MS = 3000
@@ -253,6 +254,7 @@ function controlState(time = Math.floor(player.time)): PlaybackState {
     index: player.index,
     entryId: player.song?.queueEntryId,
     queueLength: player.queue.length,
+    queueTotal: player.queueTotal,
     order: player.order,
     avoidDuplicates: player.avoidDuplicates,
     error: player.error,
@@ -395,7 +397,8 @@ export function applyCommand(command: unknown) {
         let index = 0
         const items = collections.map((item) => ('kind' in item ? item : resolved[index++]))
         if (c.name === 'displayed') {
-          if (items[c.index].available) void playDisplayed(items[c.index], items)
+          if (c.playView === true) void playDisplayed(undefined, items)
+          else if (items[c.index].available) void playDisplayed(items[c.index], items)
           else player.error = UNRESOLVED_ERROR
           return
         }

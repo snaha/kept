@@ -11,6 +11,7 @@ import { disposeHistory } from './listening-history.svelte'
 import type { Track } from './music'
 import {
   disposePlayback,
+  enqueue,
   jump,
   next,
   prev,
@@ -860,4 +861,59 @@ test('shuffle reads the selected Spotify page and ignores a late page after repl
     spotify.info = original
     setOrder('normal', grid)
   }
+})
+
+test('a parked shuffle blocks partial saves and explicit additions leave prepared successors intact', async () => {
+  const size = 100
+  const tracks = Array.from({ length: size }, (_, i) => ({ ...LOCAL, id: 'local:track:' + i, rawId: String(i) }))
+  const grid = () => {
+    throw new Error('Unexpected random lookup')
+  }
+  setOrder('shuffle', grid)
+  try {
+    await playDisplayed(tracks[0], tracks)
+    await vi.waitFor(() => expect(player.fillingQueue).toBe(false))
+    expect(player.incompleteQueue).toBe(true)
+    const ready = player.queue.map((track) => track.queueEntryId)
+    enqueue([LOCAL])
+    expect(player.queue.slice(0, ready.length).map((track) => track.queueEntryId)).toEqual(ready)
+    expect(player.queue.at(-1)?.id).toBe(LOCAL.id)
+    expect(player.queueTotal).toBe(size + 1)
+    next()
+    expect(player.song?.queueEntryId).toBe(ready[1])
+    setOrder('normal', grid)
+    await vi.waitFor(() => expect(player.incompleteQueue).toBe(false))
+    expect(player.queue).toHaveLength(size + 1)
+  } finally {
+    setOrder('normal', grid)
+  }
+})
+
+test('a failed playlist is skipped once and an unknown count follows provider pages', async () => {
+  const playlist = {
+    source: 'spotify' as const,
+    kind: 'playlist' as const,
+    id: 'spotify:playlist:broken',
+    rawId: 'broken',
+    title: 'Fixture',
+    sub: '',
+    cover: '',
+    available: true,
+    count: 100,
+  }
+  const library = vi.fn(async ({ id }: { id: string }) => {
+    if (id === 'broken') throw new Error('List removed')
+    return { tracks: [{ id: REMOTE.rawId, title: 'Fixture', duration: DURATION }] }
+  })
+  vi.stubGlobal('musicProviders', { spotify: { command, library } })
+  const last = { ...LOCAL, id: 'local:track:last', rawId: 'last' }
+  await playDisplayed(LOCAL, [LOCAL, playlist, last])
+  await vi.waitFor(() => expect(player.queue.at(-1)?.id).toBe(last.id))
+  expect(library).toHaveBeenCalledOnce()
+  expect(player.error).toContain('List removed')
+  expect(player.incompleteQueue).toBe(true)
+  const uncatalogued = { ...playlist, id: 'spotify:playlist:unknown', rawId: 'unknown', count: 0 }
+  await playDisplayed(uncatalogued, [uncatalogued])
+  await vi.waitFor(() => expect(player.song?.rawId).toBe(REMOTE.rawId))
+  expect(player.incompleteQueue).toBe(false)
 })

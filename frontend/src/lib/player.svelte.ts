@@ -33,8 +33,9 @@ export type Grid = {
 export const player = $state({
   queue: [] as Track[],
   avoidDuplicates: readPreference('music.avoidDuplicates') === '1',
+  remoteTotal: 0,
   get queueTotal() {
-    return this.queue.length + outstanding
+    return Math.max(this.remoteTotal, this.queue.length + outstanding)
   },
   index: -1,
   blockedIndex: -1,
@@ -66,6 +67,9 @@ export const player = $state({
   volume: 100,
   view: '' as '' | 'now-playing' | 'share' | 'settings' | 'songs',
   viewFrom: 'bottom' as 'bottom' | 'right',
+  get incompleteQueue() {
+    return !!continuation || this.queueTotal > this.queue.length || incomplete
+  },
   get fillingQueue() {
     return !!continuation && !waitingForPlayback
   },
@@ -120,7 +124,7 @@ const QUEUE_BATCH_SIZE = 256
 const REFILL_AT = 32
 function remainingTracks() {
   const position = player.order === 'shuffle' ? cursor : Math.max(player.index, player.blockedIndex)
-  return player.queue.length - position - 1
+  return player.queue.length - position - 1 - (player.order === 'shuffle' ? deferredDuplicates : 0)
 }
 type Continuation = {
   version: number
@@ -153,6 +157,7 @@ const SHUFFLE_AHEAD = 24
 const SHUFFLE_LOW = 6
 let planned: QueuePlan | undefined
 let outstanding = $state(0)
+let incomplete = $state(false)
 
 function fillPlan(plan: QueuePlan) {
   planned = plan
@@ -164,12 +169,16 @@ export async function playPlan(plan: QueuePlan, selected: boolean, current: () =
   const shuffled = player.order === 'shuffle'
   const unique = player.avoidDuplicates
   if (!selected && shuffled) plan.reset(true, unique, [], [])
-  const first = await plan.take(current, randomId)
+  const first = await plan.take(current, randomId, selected)
   if (!current()) return
-  if (!first) throw new Error('This collection contains no music tracks.')
+  if (!first) throw new Error(plan.warning || 'This collection contains no music tracks.')
   if (play([first], 0, operationId, 0, true) < 0) return
   if ((selected && shuffled) || shuffled !== (player.order === 'shuffle') || unique !== player.avoidDuplicates)
     plan.reset(player.order === 'shuffle', player.avoidDuplicates, [first], [])
+  if (plan.warning) {
+    player.error = plan.warning
+    incomplete = true
+  }
   fillPlan(plan)
 }
 
@@ -235,7 +244,13 @@ export async function continueQueue(pages: AsyncGenerator<Track[]> | QueuePlan, 
         const pending = pages.take(current, randomId)
         owner.pending = pending
         const track = await pending
-        if (!current() || !track) break
+        if (!current()) break
+        if (pages.warning) {
+          player.error = pages.warning
+          incomplete = true
+          pages.warning = ''
+        }
+        if (!track) break
         owner.buffer.push(track)
       } else {
         const pending = pages.next()
@@ -252,7 +267,10 @@ export async function continueQueue(pages: AsyncGenerator<Track[]> | QueuePlan, 
       }
     }
   } catch (error) {
-    if (owner === continuation) player.error = error instanceof Error ? error.message : String(error)
+    if (owner === continuation) {
+      incomplete = true
+      player.error = error instanceof Error ? error.message : String(error)
+    }
   } finally {
     if (owner === continuation) {
       publishTracks(owner)
@@ -710,7 +728,7 @@ async function start(index: number, offset = 0) {
 let deferredDuplicates = 0
 function applyDuplicatePolicy(remix = false) {
   deferredDuplicates = 0
-  if (!player.avoidDuplicates || player.order !== 'shuffle' || planned) return
+  if (!player.avoidDuplicates || player.order !== 'shuffle') return
   const seen = new Set<string>()
   const duplicates: number[] = []
   let end = 0
@@ -752,6 +770,7 @@ export function play(queue: Track[], index = 0, operationId?: string, offset = 0
   cancelPlayOperations(operationId)
   if (!operationId) player.loadingCollectionId = ''
   stopFilling()
+  incomplete = false
   queueVersion++
   freshHistoryContext()
   cancelRandomLookup()
@@ -767,17 +786,14 @@ export function appendToSession(tracks: Track[], version: number, mixUpcoming = 
   if (remote.send || version !== queueVersion) return false
   const offset = player.queue.length
   const entries = prepared ? tracks : tracks.map(queueEntry)
-  if (planned && !prepared && player.order === 'shuffle') {
-    const { plan, visited, upcoming } = changePlanOrder(planned)
-    reorderPlan(plan, visited, [...upcoming, ...entries])
-    return true
-  }
+  // Explicit adds follow already prepared songs without reordering them.
+  if (!prepared) planned?.reserve(entries)
   player.queue.push(...entries)
   if (historyContext) historyContext.queue.push(...entries.map((t) => ({ ...t })))
   if (player.order === 'shuffle') {
     // Insert fetched results among unplayed tracks without disturbing the visited prefix.
     const sequence = [...perm]
-    for (const index of prepared ? entries.keys() : shuffle(entries.length)) {
+    for (const index of prepared || planned ? entries.keys() : shuffle(entries.length)) {
       const end = sequence.length
       sequence.push(offset + index)
       if (mixUpcoming) {
@@ -1068,8 +1084,14 @@ export function jump(index: number) {
   if (player.order === 'shuffle') {
     freshHistoryContext()
     player.index = index
-    if (planned) cursor = perm.indexOf(index)
-    else rebuildShuffle()
+    if (planned || player.avoidDuplicates) {
+      const target = perm.indexOf(index)
+      if (target > cursor) {
+        perm.copyWithin(cursor + 2, cursor + 1, target)
+        perm[++cursor] = index
+      } else cursor = target
+      applyDuplicatePolicy()
+    } else rebuildShuffle()
   }
   void start(index)
 }

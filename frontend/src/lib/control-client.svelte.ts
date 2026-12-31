@@ -29,6 +29,7 @@ export function setShareMode(mode: ShareMode) {
   rememberShareMode(mode)
 }
 function resetPlayer() {
+  player.remoteTotal = 0
   player.queue = []
   player.index = -1
   player.playing = false
@@ -48,6 +49,7 @@ function applyState(state: ControlState, preserveError: boolean) {
   player.time = state.time
   player.duration = state.duration
   player.volume = state.volume
+  player.remoteTotal = state.queueTotal ?? 0
   player.order = state.order
   player.avoidDuplicates = state.avoidDuplicates === true
   if (!preserveError) player.error = state.error
@@ -173,7 +175,7 @@ export function startControlClient(socket: (url: string) => WebSocket = (url) =>
     $effect(() => {
       if (session.nativeAudio && session.api) {
         const credentials = session.authQs
-        const localVolume = untrack(() => player.volume)
+        const [localVolume, localDuplicates] = untrack(() => [player.volume, player.avoidDuplicates] as const)
         const stopNative = untrack(() => {
           disposePlayback()
           player.visOpen = false
@@ -185,12 +187,13 @@ export function startControlClient(socket: (url: string) => WebSocket = (url) =>
           untrack(() => {
             resetPlayer()
             player.volume = localVolume
+            player.avoidDuplicates = localDuplicates
           })
         }
       }
       const secret = session.controlSecret
       if (!control.active || !session.api || !secret) return
-      const localVolume = untrack(() => player.volume)
+      const [localVolume, localDuplicates] = untrack(() => [player.volume, player.avoidDuplicates] as const)
       untrack(() => {
         // Invalidate local async work and release its media resources before remote state takes ownership.
         disposePlayback()
@@ -205,6 +208,7 @@ export function startControlClient(socket: (url: string) => WebSocket = (url) =>
         untrack(() => {
           resetPlayer()
           player.volume = localVolume
+          player.avoidDuplicates = localDuplicates
         })
       }
     })
