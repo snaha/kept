@@ -1394,3 +1394,29 @@ test('undoing an unrelated addition leaves suppressed copies out of a complete s
   expect(player.incompleteQueue).toBe(false)
   expect(player.queue.map((t) => t.queueEntryId)).toEqual(before)
 })
+
+test('undoing a moved addition after shuffle restores the original occurrence', async () => {
+  const length = 600
+  const tracks = Array.from({ length }, (_, i) => ({ ...LOCAL, rawId: String(i), id: 'local:track:' + i }))
+  player.order = 'normal'
+  player.avoidDuplicates = true
+  await playDisplayed(tracks[0], tracks)
+  await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+  const original = tracks[length - 1]
+  enqueue([original])
+  const position = player.queue.length - 1
+  const added = player.queue[position].queueEntryId
+  moveQueue(position, position - 1)
+  setOrder('shuffle', () => {
+    throw new Error('Keep the original selection')
+  })
+  loadRemainingQueue()
+  await vi.waitFor(() => expect(player.incompleteQueue).toBe(false))
+  const index = player.queue.findIndex((t) => t.queueEntryId === added)
+  expect(index).toBeGreaterThan(0)
+  removeQueue(index)
+  expect(player.queue.filter((t) => t.id === original.id)).toHaveLength(1)
+  expect(player.queue.some((t) => t.queueEntryId === added)).toBe(false)
+  expect(player.queue).toHaveLength(length)
+  expect(player.incompleteQueue).toBe(false)
+})

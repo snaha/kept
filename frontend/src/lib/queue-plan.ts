@@ -88,6 +88,7 @@ export class QueuePlan {
     const total = this.size + [...this.prepared.keys()].filter((slot) => slot >= this.size).length
     const order = new Uint32Array(total)
     const keys = new Set(this.seen)
+    const addedKeys = new Set(this.seen)
     let count = 0
     const include = (slot: number) => {
       if (this.taken[slot]) return
@@ -95,8 +96,12 @@ export class QueuePlan {
         const ready = this.prepared.get(slot)
         const { range, position } = this.locate(slot)
         const key = ready ? songIdentity(ready) : range?.identity?.(position)
-        if (key && keys.has(key)) return
-        if (key) keys.add(key)
+        // Explicit additions reserve their matches, even after rebuilding
+        // the plan. Let one original reach take() so undo can release it.
+        const identities = slot < this.size ? keys : addedKeys
+        if (key && identities.has(key)) return
+        if (key) identities.add(key)
+        if (slot >= this.size && ready) this.reserve([ready])
       }
       order[count++] = slot
     }
@@ -213,7 +218,7 @@ export class QueuePlan {
   }
 
   private claim(slot: number, track: Track, newId: () => string) {
-    if (this.unique) this.seen.add(songIdentity(track))
+    if (this.unique && slot < this.size) this.seen.add(songIdentity(track))
     const entry = { ...track, queueEntryId: this.prepared.get(slot)?.queueEntryId ?? newId() }
     if (slot < this.size) this.taken[slot] = 1
     this.entries.set(entry.queueEntryId, slot)
@@ -267,7 +272,7 @@ export class QueuePlan {
       const key = songIdentity(track)
       if (this.unique && this.seen.has(key)) continue
       const reservation = this.reservations.get(key)
-      if (reservation) {
+      if (reservation && slot < this.size) {
         reservation.held ??= { slot, track }
         continue
       }
