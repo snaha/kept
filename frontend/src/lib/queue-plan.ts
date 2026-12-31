@@ -40,6 +40,7 @@ export class QueuePlan {
   private readonly ranges: QueueRange[]
   private extra = 0
   private edited?: number[]
+  private normalStart = 0
   constructor(
     ranges: QueueRange[],
     readonly setDraining: (active: boolean) => void = () => {},
@@ -101,6 +102,7 @@ export class QueuePlan {
     const current = this.entries.get(played.at(-1)?.queueEntryId ?? '') ?? -1
     const edited = this.edited
     const start = shuffled ? 0 : edited ? edited.indexOf(current) + 1 : current >= this.size ? 0 : current + 1
+    if (!shuffled) this.normalStart = start
     const length = edited?.length ?? this.size
     for (let i = 0; i < length; i++) {
       const index = (start + i) % length
@@ -133,13 +135,14 @@ export class QueuePlan {
     for (let i = this.ranges.indexOf(range); i < this.ends.length; i++) this.ends[i] += added
     const shift = (value: number) => (value > slot ? value + added : value)
     if (this.edited) {
+      if (this.edited.indexOf(slot) < this.normalStart) this.normalStart += added
       const order: number[] = []
       for (const value of this.edited) {
         order.push(shift(value))
         if (value === slot) for (let i = 1; i <= added; i++) order.push(slot + i)
       }
       this.edited = order
-    }
+    } else this.normalStart = shift(this.normalStart)
     const taken = new Uint8Array(this.size)
     taken.set(this.taken.subarray(0, slot + 1))
     taken.set(this.taken.subarray(slot + 1), slot + 1 + added)
@@ -175,8 +178,14 @@ export class QueuePlan {
     const [moved] = rows.splice(from, 1)
     rows.splice(to, 0, moved)
     const shown = new Set(rows)
-    const rest = this.edited ?? Array.from({ length: this.size }, (_, i) => i)
-    for (const slot of rest) if (!shown.has(slot)) rows.push(slot)
+    // Keep the entire circular traversal, including buffered and deferred rows.
+    const length = this.edited?.length ?? this.size
+    for (let i = 0; i < length; i++) {
+      const index = (this.normalStart + i) % length
+      const slot = this.edited?.[index] ?? index
+      if (!shown.has(slot)) rows.push(slot)
+    }
+    this.normalStart = 0
     this.edited = rows
   }
 

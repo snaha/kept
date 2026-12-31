@@ -1304,3 +1304,31 @@ test.each([true, false])(
     expect(played.indexOf(target)).toBeLessThan(played.indexOf(other))
   },
 )
+
+test('editing a wrapped normal queue preserves the unread suffix across repeated shuffle cycles', async () => {
+  const length = 800
+  const position = 100
+  const tracks = Array.from({ length }, (_, i) => ({ ...LOCAL, rawId: String(i), id: 'local:track:' + i }))
+  const grid = () => {
+    throw new Error('Keep the original selection')
+  }
+  player.order = 'normal'
+  await playDisplayed(tracks[0], tracks)
+  await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+  jump(position)
+  const cycle = async () => {
+    setOrder('shuffle', grid)
+    await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+    setOrder('normal', grid)
+    await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+  }
+  await cycle()
+  moveQueue(2, 1)
+  await cycle()
+  moveQueue(1, 2)
+  await cycle()
+  loadRemainingQueue()
+  await vi.waitFor(() => expect(player.incompleteQueue).toBe(false))
+  const expected = [...tracks.slice(position), ...tracks.slice(0, position)]
+  expect(player.queue.map((t) => t.id)).toEqual(expected.map((t) => t.id))
+})
