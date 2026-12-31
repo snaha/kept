@@ -1,4 +1,4 @@
-import type { QueueRange } from './queue-plan'
+import { RetryableQueueError, type QueueRange } from './queue-plan'
 import { untrack } from 'svelte'
 import { SvelteMap } from 'svelte/reactivity'
 import { libraryIndex, mergeExclusions, renewalAt } from './library-index'
@@ -192,7 +192,7 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
         const when = new Date(until).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' })
         const issue = page.quota ? 'quota reached for' : 'is rate-limiting'
         if (request.kind !== 'albums' && request.kind !== 'playlists' && request.kind !== 'saved')
-          throw new Error(`${state.info.name} ${issue} track loading. Retry after ${when}.`)
+          throw new RetryableQueueError(`${state.info.name} ${issue} track loading. Retry after ${when}.`)
         const label = request.kind === 'saved' ? 'saved tracks' : request.kind
         const message = `${state.info.name} ${issue} ${label}. Kept will retry automatically after ${when}.`
         const previous = listingLimits.get(request.kind)
@@ -756,7 +756,11 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
     if (tile.kind === 'artist') return
     const kind = tile.kind
     const mine = accountGeneration
-    const valid = () => mine === accountGeneration && state.connected && !state.signingOut
+    const account = state.account
+    const assertAccount = () => {
+      if (!state.connected || state.signingOut || account !== state.account || (!account && mine !== accountGeneration))
+        throw new Error(`${state.info.name} account changed. Select the playlist again.`)
+    }
     // A cold range uses provider offsets throughout. Indexing compacts excluded
     // tracks, so changing to the cached list mid-queue shifts later positions.
     const cached = loaded(tile) ? lists.get(tile.id)?.songs : undefined
@@ -779,7 +783,8 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
         return song && !song.unavailableReason ? source + ':' + song.id : undefined
       },
       async read(position, current) {
-        if (!valid() || !current()) return
+        if (!current()) return
+        assertAccount()
         let song = cached?.[position]
         if (!song && size && !cached) {
           const offset = Math.floor(position / size) * size
@@ -789,16 +794,19 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
             if (state.info.cache?.fastIndexMs) busyUntil = Math.max(busyUntil, Date.now() + PLAYBACK_GRACE_MS)
             const page = await readPage(
               { kind, id: tile.rawId, offset, ...(tile.revision ? { revision: tile.revision } : {}) },
-              () => valid() && current(),
+              () => current() && account === state.account && state.connected && !state.signingOut,
             )
-            if (!page || !valid() || !current()) return
+            if (!current()) return
+            assertAccount()
+            if (!page) throw new Error('Playlist disconnected.')
             songs = page.tracks ?? []
             if (recent.size >= PAGE_LIMIT) recent.delete(recent.keys().next().value!)
             recent.set(key, songs)
           }
           song = songs[position - offset]
         }
-        if (song) return { ...mapSong(tile, song), playbackOrigin: tile, playbackOriginIndex: position }
+        if (song)
+          return { ...mapSong(tile, song), playbackOrigin: tile, playbackOriginIndex: cached ? position : undefined }
       },
     }
   }

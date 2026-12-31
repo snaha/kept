@@ -11,6 +11,7 @@ import { disposeHistory } from './listening-history.svelte'
 import type { Track } from './music'
 import {
   disposePlayback,
+  collectionTrackIsCurrent,
   enqueue,
   jump,
   next,
@@ -994,5 +995,76 @@ test('known empty playlists do not disable full-view shuffle', async () => {
   } finally {
     random.mockRestore()
     setOrder('normal', grid)
+  }
+})
+
+test.each(['normal', 'shuffle'] as const)(
+  'a quota limit defers the remote range behind local music in %s order',
+  async (order) => {
+    const playlist = {
+      source: 'spotify' as const,
+      kind: 'playlist' as const,
+      id: 'spotify:playlist:quota',
+      rawId: 'quota',
+      title: 'Fixture',
+      sub: '',
+      cover: '',
+      available: true,
+      count: 1,
+    }
+    const library = vi
+      .fn()
+      .mockResolvedValueOnce({ quota: true, retryAfterMs: 1000 })
+      .mockResolvedValue({ tracks: [{ id: REMOTE.rawId, title: 'Fixture', duration: DURATION }] })
+    vi.stubGlobal('musicProviders', { spotify: { command, library } })
+    const last = { ...LOCAL, id: 'local:track:last', rawId: 'last' }
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.99)
+    try {
+      player.order = order
+      await playDisplayed(LOCAL, [LOCAL, playlist, last])
+      await vi.waitFor(() => expect(player.error).toContain('quota'))
+      expect(player.queue[1].id).toBe(last.id)
+      expect(player.queueTotal).toBe(3)
+      expect(library).toHaveBeenCalledOnce()
+      next()
+      expect(player.song?.id).toBe(last.id)
+      await vi.waitFor(() => expect(player.queue[2]?.rawId).toBe(REMOTE.rawId))
+      expect(player.incompleteQueue).toBe(false)
+    } finally {
+      random.mockRestore()
+    }
+  },
+)
+
+test('cold Spotify pages do not mistake provider offsets for compacted detail rows', async () => {
+  const size = 2
+  const playlist = {
+    source: 'spotify' as const,
+    kind: 'playlist' as const,
+    id: 'spotify:playlist:compact',
+    rawId: 'compact',
+    title: 'Fixture',
+    sub: '',
+    cover: '',
+    available: true,
+    count: size + 1,
+  }
+  const library = vi.fn(({ offset }: { offset: number }) =>
+    Promise.resolve({
+      tracks: [{ id: String(offset).padStart(22, '0'), title: 'Fixture', duration: DURATION }],
+      next: offset ? undefined : size,
+    }),
+  )
+  const original = spotify.info
+  vi.stubGlobal('musicProviders', { spotify: { command, library } })
+  spotify.info = { ...original, cache: { playlistPageSize: size } }
+  try {
+    player.order = 'normal'
+    await playDisplayed(playlist, [playlist])
+    await vi.waitFor(() => expect(player.queue.length).toBe(2))
+    next()
+    expect(collectionTrackIsCurrent(playlist, player.queue, 1)).toBe(true)
+  } finally {
+    spotify.info = original
   }
 })

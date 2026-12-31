@@ -13,7 +13,14 @@ export type QueueRange = {
 export const songIdentity = (song: Track) =>
   song.catalogRef ? song.catalogRef.kind + ':' + song.catalogRef.id : song.source + ':' + song.rawId
 
+export class RetryableQueueError extends Error {}
+
 export class QueuePlan {
+  // Reuse consumed positions for deferred slots so one offline provider cannot
+  // block playable tracks from another range or allocate another playlist.
+  private deferred = 0
+  private readonly delayed = new Set<QueueRange>()
+  private failure?: Error
   private readonly ends: Uint32Array
   private readonly size: number
   private positions: Uint32Array
@@ -39,7 +46,7 @@ export class QueuePlan {
   }
 
   get remaining() {
-    return this.positions.length - this.offset
+    return this.positions.length - this.offset + this.deferred
   }
 
   private locate(slot: number) {
@@ -56,6 +63,9 @@ export class QueuePlan {
   // Return only unplayed rows to the pool. Previously removed entries stay removed.
   reset(shuffled: boolean, unique: boolean, played: Track[], upcoming: Track[]) {
     this.generation++
+    this.deferred = 0
+    this.delayed.clear()
+    this.failure = undefined
     this.unique = shuffled && unique
     this.seen.clear()
     if (this.unique) for (const song of played) this.seen.add(songIdentity(song))
@@ -95,10 +105,19 @@ export class QueuePlan {
     const generation = this.generation
     const valid = () => generation === this.generation && current()
     while (valid() && this.remaining) {
+      if (this.offset === this.positions.length) {
+        this.positions = this.positions.subarray(0, this.deferred)
+        this.offset = 0
+        this.deferred = 0
+        this.delayed.clear()
+        const error = this.failure
+        this.failure = undefined
+        throw error
+      }
       const slot = this.positions[this.offset]
       const { range, position } = this.locate(slot)
       let track = this.prepared.get(slot)
-      if (!track && !this.failed.has(range)) {
+      if (!track && !this.failed.has(range) && !this.delayed.has(range)) {
         try {
           track = await range.read(position, valid)
         } catch (error) {
@@ -106,19 +125,23 @@ export class QueuePlan {
           if (selected && range === this.ranges[0]) throw error
           const message = error instanceof Error ? error.message : String(error)
           if (
-            this.entries.size &&
-            (error instanceof TypeError ||
-              /network|fetch|offline|time.?out|timed out|rate.limit|quota|temporar|unavailable|connection|retry after|ECONN|5\d\d|429/i.test(
-                message,
-              ))
-          )
-            throw error
-          this.failed.add(range)
-          this.warning = `Skipped ${range.title ?? 'collection'}. ${error instanceof Error ? error.message : String(error)}`
+            error instanceof RetryableQueueError ||
+            error instanceof TypeError ||
+            /network|failed to fetch|offline|time.?out|timed out|rate.limit|temporar|connection|retry after|ECONN|\b(5\d\d|429)\b/i.test(
+              message,
+            )
+          ) {
+            this.delayed.add(range)
+            this.failure = error instanceof Error ? error : new Error(message)
+          } else {
+            this.failed.add(range)
+            this.warning = `Skipped ${range.title ?? 'collection'}. ${message}`
+          }
         }
       }
       if (!valid()) return
       this.offset++
+      if (!track && this.delayed.has(range)) this.positions[this.deferred++] = slot
       if (!track?.available) continue
       const key = songIdentity(track)
       if (this.unique && this.seen.has(key)) continue

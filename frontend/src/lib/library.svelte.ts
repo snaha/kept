@@ -516,7 +516,7 @@ export async function pick(t: Tile) {
 const PLAN_THRESHOLD = 512
 const MAX_PLANNED_TRACKS = 1_000_000
 const RECENT_COLLECTIONS = 8
-function selectionPlan(items: BrowseItem[]) {
+async function selectionPlan(items: BrowseItem[], currentSelection: () => boolean) {
   if (
     items.some(
       (item) => 'kind' in item && (!Number.isSafeInteger(item.count) || item.count < 0 || item.kind === 'artist'),
@@ -546,19 +546,21 @@ function selectionPlan(items: BrowseItem[]) {
       return { count: 1, read: async (_, current) => albumSample(item, sample, current, true) }
     }
     const indexed = provider?.queueRange(item, recent)
-    if (indexed) return indexed
+    if (indexed && !indexed.unknownCount) return indexed
     return {
       title: item.title,
-      count: item.count,
-      unknownCount: !!provider && !item.count,
+      count: indexed?.count ?? item.count,
+      unknownCount: indexed?.unknownCount ?? (!!provider && !item.count),
       async read(position, current) {
         const valid = () => current() && api === session.api && account === provider?.state.account
-        if (!valid()) return
+        if (!current()) return
+        if (!valid()) throw new Error('Library account changed. Select the playlist again.')
         let tracks = collections.get(item.id)
         if (!tracks) {
           tracks = []
           for await (const page of trackPages(item, valid, true)) tracks.push(...page)
-          if (!valid()) return
+          if (!current()) return
+          if (!valid()) throw new Error('Library account changed. Select the playlist again.')
           if (collections.size >= RECENT_COLLECTIONS) collections.delete(collections.keys().next().value!)
           collections.set(item.id, tracks)
         }
@@ -567,8 +569,20 @@ function selectionPlan(items: BrowseItem[]) {
       },
     }
   })
-  // Some providers omit counts. Follow their page cursors instead of dropping those lists.
-  if (ranges.some((range) => range.unknownCount)) return
+  // Resolve only the omitted counts before drawing a uniform first slot.
+  // Sequential playback can start immediately using the streaming reader.
+  for (const [index, range] of ranges.entries()) {
+    if (!range.unknownCount) continue
+    if (player.order !== 'shuffle') return
+    try {
+      await range.read(0, currentSelection)
+      if (!currentSelection()) return
+      range.count = collections.get(items[index].id)?.length ?? 0
+    } catch {
+      // A failed probe must not silently erase the collection.
+      return
+    }
+  }
   if (ranges.reduce((sum, range) => sum + range.count, 0) > MAX_PLANNED_TRACKS)
     throw new Error('Too many songs to queue at once. Narrow your selection.')
   return new QueuePlan(ranges.filter((range) => range.count))
@@ -588,7 +602,8 @@ async function startSelection(items: BrowseItem[], view?: BrowseItem[], selected
     (version === undefined ? mine === pickRequest && selection === player.requestRevision : version === queueSession())
   try {
     const stream = view || ('kind' in first && first.kind === 'playlist' && first.source !== 'local')
-    const plan = stream && player.order !== 'random' ? selectionPlan(items) : undefined
+    const plan = stream && player.order !== 'random' ? await selectionPlan(items, current) : undefined
+    if (!current()) return
     if (plan) {
       await playPlan(plan, selected, current, operation.id)
       return
@@ -605,7 +620,8 @@ async function startSelection(items: BrowseItem[], view?: BrowseItem[], selected
       void continueQueue(
         pages,
         version,
-        items.some((item) => 'kind' in item && item.kind === 'playlist' && item.source !== 'local'),
+        player.order !== 'shuffle' &&
+          items.some((item) => 'kind' in item && item.kind === 'playlist' && item.source !== 'local'),
       )
     else {
       for await (const tracks of pages) {
