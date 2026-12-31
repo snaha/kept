@@ -1,4 +1,5 @@
 import { useViewport } from './test-viewport'
+import { playDisplayed } from './library.svelte'
 import { startNowPlaying } from './now-playing.svelte'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { cleanup, render } from 'vitest-browser-svelte'
@@ -8,7 +9,7 @@ import type { SubsonicAPI } from 'subsonic-api'
 import { session } from './api.svelte'
 import { disposeHistory } from './listening-history.svelte'
 import type { Track } from './music'
-import { disposePlayback, jumpRandom, pause, play, player, seek, setOrder, toggle } from './player.svelte'
+import { disposePlayback, jump, next, jumpRandom, pause, play, player, seek, setOrder, toggle } from './player.svelte'
 import { PROVIDER_POLL_MS, STABLE_MS } from './provider-adapter'
 import { disconnectSpotify, spotify, type SpotifyBridge, type SpotifyStatus } from './spotify.svelte'
 import { spotifyTrack } from './spotify-track'
@@ -633,6 +634,45 @@ test('Now Playing routes native commands to the live Spotify occurrence and clea
   expect(command).not.toHaveBeenCalled()
   dispose()
   expect(stop).toHaveBeenCalledOnce()
+})
+
+test('a large Spotify playlist wall loads a bounded prefix, refills on skip and stops on replacement', async () => {
+  const TRACKS = 1024
+  const LISTS = 40
+  const tracks = Array.from({ length: TRACKS }, (_, i) => ({
+    id: String(i).padStart(22, '0'),
+    title: 'Fixture',
+    album: '',
+    artist: '',
+    duration: DURATION,
+  }))
+  const library = vi.fn(async () => ({ tracks }))
+  vi.stubGlobal('musicProviders', { spotify: { command, library } })
+  const items = Array.from({ length: LISTS }, (_, i) => ({
+    source: 'spotify' as const,
+    kind: 'playlist' as const,
+    id: 'spotify:playlist:fixture' + i,
+    rawId: 'fixture' + i,
+    title: 'Fixture',
+    sub: '',
+    cover: '',
+    available: true,
+    count: TRACKS,
+  }))
+  await playDisplayed(items[0], items)
+  await vi.waitFor(() => expect(player.playing).toBe(true))
+  const prefix = player.queue.length
+  expect(prefix).toBeLessThan(TRACKS)
+  expect(player.fillingQueue).toBe(false)
+  expect(library).toHaveBeenCalledTimes(1)
+  jump(prefix - 1)
+  next()
+  await vi.waitFor(() => expect(player.song?.rawId).toBe(tracks[prefix].id))
+  expect(player.queue.map((entry) => entry.rawId)).toEqual(tracks.slice(0, player.queue.length).map((song) => song.id))
+  play([LOCAL])
+  await tick()
+  expect(player.queue.map((entry) => entry.id)).toEqual([LOCAL.id])
+  expect(library).toHaveBeenCalledTimes(1)
 })
 
 test('the playback bar switches the next Spotify target without restarting the current song', async () => {

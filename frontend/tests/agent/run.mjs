@@ -1460,13 +1460,21 @@ try {
     run(
       'wait',
       '--fn',
-      `document.querySelectorAll('.now-playing .song').length === ${songs.length} && document.querySelector('#player-track-list')?.getAttribute('aria-busy') === 'false'`,
+      `Number(document.querySelector('#player-tab-queue span')?.textContent) === ${songs.length} && !!document.querySelector('[data-queue-index="0"]') && document.querySelector('#player-track-list')?.getAttribute('aria-busy') === 'false'`,
     )
     assert(
       `window.__auditCommands.filter(command => command[0] === 'play').length === 1`,
       'Every displayed song must queue without skipping ahead',
     )
     capture(size, 'full-view-queue')
+    assert(`document.querySelectorAll('.now-playing .song').length < 100`, 'Large queues must only mount nearby rows')
+    run('focus', '[data-queue-index="0"]')
+    run('press', 'End')
+    run('wait', '--fn', `document.activeElement?.dataset.queueIndex === '${songs.length - 1}'`)
+    assert(
+      `document.querySelectorAll('.now-playing .song').length < 100 && window.__auditCommands.filter(command => command[0] === 'play').length === 1`,
+      'The last queued song must be reachable without mounting the entire list or starting a second track',
+    )
     results.push({ size, status: 'passed' })
     console.log(`${size}: passed`)
   }

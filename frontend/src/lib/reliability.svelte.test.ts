@@ -603,6 +603,36 @@ describe('component integration and occurrence identity', () => {
     expect(dispose).toHaveBeenCalled()
   })
 
+  it('windows a large queue and keeps keyboard jumps and removal tied to the real occurrence', async () => {
+    const LENGTH = 4000
+    const MAX_ROWS = 80
+    player.queue = Array.from({ length: LENGTH }, (_, index) => ({
+      ...track,
+      title: 'Fixture ' + index,
+      queueEntryId: 'entry-' + index,
+    }))
+    const options = createRawSnippet(() => ({ render: () => '<span></span>' }))
+    render(Queue, { onclose: () => {}, options })
+    await tick()
+    const rows = () => document.querySelectorAll<HTMLButtonElement>('.now-playing .select-song')
+    expect(rows().length).toBeLessThan(MAX_ROWS)
+    const first = rows()[0]
+    first.focus()
+    first.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('Fixture ' + (LENGTH - 1)))
+    const last = rows()[rows().length - 1]
+    expect(last).toBe(document.activeElement)
+    const row = last.closest('.song')!
+    row.querySelector<HTMLButtonElement>('.track-menu')!.click()
+    await tick()
+    row.querySelector<HTMLButtonElement>('[aria-label^="Remove "]')!.click()
+    await tick()
+    expect(player.queue.at(-1)?.queueEntryId).toBe('entry-' + (LENGTH - 2))
+    expect(rows().length).toBeLessThan(MAX_ROWS)
+    rows()[rows().length - 1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('Fixture 0'))
+  })
+
   it('restores the queue scroll when enqueue switches away from history', async () => {
     const queueLength = 24
     const scrollPosition = 300

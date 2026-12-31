@@ -62,7 +62,7 @@ export const player = $state({
   view: '' as '' | 'now-playing' | 'share' | 'settings' | 'songs',
   viewFrom: 'bottom' as 'bottom' | 'right',
   get fillingQueue() {
-    return !!continuation
+    return !!continuation && !waitingForPlayback
   },
   get song() {
     return this.queue[this.index] as Track | undefined
@@ -108,20 +108,29 @@ function cancelRandomLookup() {
 }
 let queueVersion = 0
 
-// Start the selected track immediately, then finish the entire view. Publish in
+// Start the selected track immediately, then stream the view in order. Publish in
 // batches so the UI, history store and remote controls don't copy the queue per album.
 const QUEUE_UPDATE_MS = 150
 const QUEUE_BATCH_SIZE = 256
+const REFILL_AT = 32
+function remainingTracks() {
+  const position = player.order === 'shuffle' ? cursor : Math.max(player.index, player.blockedIndex)
+  return player.queue.length - position - 1
+}
 type Continuation = {
   version: number
   buffer: Track[]
   timer?: ReturnType<typeof setTimeout>
-  pending?: Promise<IteratorResult<Track[]>>
+  pending?: Promise<unknown>
+  resume?: () => void
 }
 let continuation = $state.raw<Continuation>()
+let waitingForPlayback = $state(false)
 
 function stopFilling() {
+  continuation?.resume?.()
   clearTimeout(continuation?.timer)
+  waitingForPlayback = false
   continuation = undefined
 }
 
@@ -132,14 +141,28 @@ function publishTracks(owner: Continuation) {
   if (owner.buffer.length) appendToSession(owner.buffer.splice(0), owner.version, true)
 }
 
-export async function continueQueue(pages: AsyncGenerator<Track[]>, version: number) {
+export async function continueQueue(pages: AsyncGenerator<Track[]>, version: number, limitAhead = false) {
   if (version !== queueVersion || player.order === 'random') return
   const owner: Continuation = { version, buffer: [] }
   continuation = owner
   try {
     while (owner === continuation) {
-      owner.pending = pages.next()
-      const page = await owner.pending
+      // Large playlist walls can contain tens of thousands of cached tracks.
+      // Park the iterator instead of repeatedly copying the growing queue into history and IPC.
+      if (limitAhead && remainingTracks() + owner.buffer.length >= QUEUE_BATCH_SIZE) {
+        publishTracks(owner)
+        waitingForPlayback = true
+        owner.pending = new Promise<void>((resolve) => {
+          owner.resume = resolve
+        })
+        await owner.pending
+        owner.resume = undefined
+        if (owner !== continuation) break
+        waitingForPlayback = false
+      }
+      const pending = pages.next()
+      owner.pending = pending
+      const page = await pending
       if (owner !== continuation || page.done) break
       owner.buffer.push(...page.value)
       const position = player.order === 'shuffle' ? cursor : player.index
@@ -506,6 +529,7 @@ export function collectionTrackIsCurrent(collection: Pick<Collection, 'id'>, tra
     : current.playbackOriginIndex === index
 }
 function prepareNext() {
+  if (continuation?.resume && remainingTracks() <= REFILL_AT) continuation.resume()
   if (remote.send || !playbackListeners) return
   if (session.mixedAudio) {
     if (!player.pending && native) native.follow(localWindow())
@@ -949,6 +973,7 @@ export function next() {
       waiting.finish()
       if (revision === player.requestRevision && version === queueVersion && transport === intent) next()
     }
+    continuation.resume?.()
     void continuation.pending?.then(advance, advance)
   } else {
     void pause()

@@ -426,7 +426,9 @@ const playable = (item: BrowseItem) =>
   (!('kind' in item) || !item.indexing) &&
   (item.source === 'local' || !!remote.send || providerFor(item.source)?.ready())
 
-async function* displayedPages(items: BrowseItem[], current: () => boolean) {
+const PLAYLIST_PAGE_SIZE = 64
+
+async function* displayedPages(items: BrowseItem[], current: () => boolean, streaming: boolean) {
   for (const [index, item] of items.entries()) {
     if (!current()) return
     if (!('kind' in item)) {
@@ -445,7 +447,11 @@ async function* displayedPages(items: BrowseItem[], current: () => boolean) {
         const included = page.filter((track) => track.available).map((track) => ({ ...track, playbackOrigin: item }))
         if (included.length) {
           started = true
-          yield included
+          if (streaming && item.kind === 'playlist' && item.source !== 'local') {
+            // A cached provider page can contain the entire playlist.
+            for (let offset = 0; offset < included.length && current(); offset += PLAYLIST_PAGE_SIZE)
+              yield included.slice(offset, offset + PLAYLIST_PAGE_SIZE)
+          } else yield included
         }
         if (!current()) return
       }
@@ -516,7 +522,7 @@ async function startSelection(items: BrowseItem[], view?: BrowseItem[]) {
     api === session.api &&
     (version === undefined ? mine === pickRequest && selection === player.requestRevision : version === queueSession())
   try {
-    const pages = displayedPages(items, current)
+    const pages = displayedPages(items, current, !!view)
     const page = await pages.next()
     if (!current()) return
     if (page.done) throw new Error('This collection contains no music tracks.')
@@ -524,7 +530,12 @@ async function startSelection(items: BrowseItem[], view?: BrowseItem[]) {
     version = play(random ? [page.value[0]] : page.value, 0, operation.id)
     if (version < 0) return
     if (random) setOrder('random', () => random)
-    else if (view) void continueQueue(pages, version)
+    else if (view)
+      void continueQueue(
+        pages,
+        version,
+        items.some((item) => 'kind' in item && item.kind === 'playlist' && item.source !== 'local'),
+      )
     else {
       for await (const tracks of pages) {
         if (!current() || !appendToSession(tracks, version)) return
