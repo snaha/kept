@@ -301,7 +301,11 @@ export async function continueQueue(pages: AsyncGenerator<Track[]> | QueuePlan, 
       const position = player.order === 'shuffle' ? cursor : player.index
       if (position === player.queue.length - 1 || owner.buffer.length >= QUEUE_BATCH_SIZE) {
         publishTracks(owner)
-        if (owner.drain) await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        if (owner.drain) {
+          // Next at the boundary must wait for this yield, not the completed read.
+          owner.pending = new Promise<void>((resolve) => setTimeout(resolve, 0))
+          await owner.pending
+        }
       } else {
         owner.timer ??= setTimeout(() => publishTracks(owner), QUEUE_UPDATE_MS)
       }

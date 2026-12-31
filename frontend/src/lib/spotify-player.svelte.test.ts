@@ -1332,3 +1332,21 @@ test('editing a wrapped normal queue preserves the unread suffix across repeated
   const expected = [...tracks.slice(position), ...tracks.slice(0, position)]
   expect(player.queue.map((t) => t.id)).toEqual(expected.map((t) => t.id))
 })
+
+test('two skips at the loading boundary let the next queue batch run', async () => {
+  const length = 600
+  const tracks = Array.from({ length }, (_, i) => ({ ...LOCAL, rawId: String(i), id: 'local:track:' + i }))
+  player.order = 'normal'
+  await playDisplayed(tracks[0], tracks)
+  await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+  const boundary = player.queue.length
+  loadRemainingQueue()
+  jump(boundary - 1)
+  next()
+  const MAX_TURNS = 50
+  for (let turn = 0; turn < MAX_TURNS && player.index !== boundary; turn++) await Promise.resolve()
+  expect(player.index).toBe(boundary)
+  next()
+  await vi.waitFor(() => expect(player.index).toBe(boundary + 1))
+  expect(player.song?.id).toBe(tracks[boundary + 1].id)
+})
