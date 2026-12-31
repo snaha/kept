@@ -1,4 +1,7 @@
 [
+  {"version":"0.11.1","category":"Playback","text":"Shuffle the full selection and optionally skip repeated tracks across playlists."},
+  {"version":"0.11.1","category":"Spotify","platform":"desktop","text":"Choose a Spotify device in the player. Kept suggests this Mac when it finds a unique match."},
+  {"version":"0.11.1","category":"Performance","text":"Large playlists load in smaller batches and queue scrolling renders only nearby songs."},
   {"version":"0.11.0","category":"Updates","text":"See what changed since your version and get the right download for your device."},
   {"version":"0.10.3","category":"Playback","platform":"mac","text":"Use Mac media keys for local music and Spotify, even with Kept in the background."},
   {"version":"0.10.2","category":"By sound","platform":"pi","text":"Pair with a Mac to sync your sound index and search in your own words."},
