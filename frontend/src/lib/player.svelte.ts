@@ -145,6 +145,7 @@ let continuation = $state.raw<Continuation>()
 let waitingForPlayback = $state(false)
 
 function stopFilling() {
+  if (continuation?.drain) planned?.setDraining(false)
   planned = undefined
   outstanding = 0
   continuation?.resume?.()
@@ -169,6 +170,7 @@ let incomplete = $state(false)
 
 export function loadRemainingQueue() {
   if (!continuation || remote.send) return
+  planned?.setDraining(true)
   continuation.drain = true
   continuation.resume?.()
 }
@@ -273,6 +275,7 @@ export async function continueQueue(pages: AsyncGenerator<Track[]> | QueuePlan, 
           if (!current()) break
           const warning = (error instanceof Error ? error.message : String(error)) + ' Press Next to retry.'
           player.error = warning
+          if (owner.drain) planned?.setDraining(false)
           owner.drain = false
           owner.retryAt = player.song?.queueEntryId
           await park()
@@ -900,7 +903,12 @@ export function moveQueue(from: number, to: number) {
   const current = player.song
   freshHistoryContext()
   player.blockedIndex = -1
-  planned?.move(player.queue, from, to)
+  if (player.order === 'normal') planned?.move(player.queue, from, to)
+  if (planned && player.order === 'shuffle') {
+    const source = perm.indexOf(from)
+    const target = perm.indexOf(to)
+    if (source > cursor && target > cursor) sequence.splice(target, 0, ...sequence.splice(source, 1))
+  }
   const [entry] = player.queue.splice(from, 1)
   player.queue.splice(to, 0, entry)
   player.index = current ? player.queue.indexOf(current) : -1
@@ -972,6 +980,7 @@ export function setOrder(order: Order, source: () => Grid) {
   if (scope && historyContext && player.order === 'normal' && lastRecordedIndex <= player.index) {
     historyContext.queue.length = player.index + 1
     historyContext.order = 'random'
+    historyContext.incomplete = false
     saveHistory(historyContext)
   } else freshHistoryContext()
   const pendingOrder = planned && !scope ? changePlanOrder(planned) : undefined
@@ -984,6 +993,7 @@ export function setOrder(order: Order, source: () => Grid) {
   }
   if (scope) {
     stopFilling()
+    incomplete = false
     queueVersion++
     player.requestRevision++
     cancelPlayOperations()

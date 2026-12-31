@@ -1202,3 +1202,56 @@ test('a stale playlist count grows when the final provider page advertises more 
     spotify.info = original
   }
 })
+
+test('draining a shuffled selection reads each remaining collection at most once', async () => {
+  const length = 20
+  const tracks = Array.from({ length }, (_, i) => ({
+    id: String(i).padStart(22, '0'),
+    title: 'Fixture',
+    duration: DURATION,
+  }))
+  const library = vi.fn(async () => ({ tracks }))
+  vi.stubGlobal('musicProviders', { spotify: { command, library } })
+  const items = Array.from({ length }, (_, i) => ({
+    source: 'spotify' as const,
+    kind: 'playlist' as const,
+    id: 'spotify:playlist:drain' + i,
+    rawId: 'drain' + i,
+    title: 'Fixture',
+    sub: '',
+    cover: '',
+    available: true,
+    count: length,
+  }))
+  player.order = 'shuffle'
+  player.avoidDuplicates = false
+  await playDisplayed(items[0], items)
+  await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+  library.mockClear()
+  loadRemainingQueue()
+  await vi.waitFor(() => expect(player.incompleteQueue).toBe(false))
+  expect(player.queue).toHaveLength(length * length)
+  expect(library.mock.calls.length).toBeLessThanOrEqual(length)
+})
+
+test('moving shuffled rows preserves the original successor and restores additions in album order', async () => {
+  const length = 600
+  const tracks = Array.from({ length }, (_, i) => ({ ...LOCAL, rawId: String(i), id: 'local:track:' + i }))
+  const added = tracks.slice(0, 5).map((t) => ({ ...t, id: t.id + 'extra', rawId: t.rawId + 'extra' }))
+  const grid = () => {
+    throw new Error('Keep the original selection')
+  }
+  player.order = 'normal'
+  await playDisplayed(tracks[0], tracks)
+  await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+  enqueue(added)
+  setOrder('shuffle', grid)
+  await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+  moveQueue(1, 0)
+  setOrder('normal', grid)
+  await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+  loadRemainingQueue()
+  await vi.waitFor(() => expect(player.incompleteQueue).toBe(false))
+  expect(player.queue[1].id).toBe(tracks[1].id)
+  expect(player.queue.slice(-added.length).map((t) => t.id)).toEqual(added.map((t) => t.id))
+})

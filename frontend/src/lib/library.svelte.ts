@@ -534,6 +534,7 @@ function selectionPlan(items: BrowseItem[]) {
     !items.some((item) => 'kind' in item && item.kind === 'playlist' && item.source !== 'local')
   )
     return
+  let draining = false
   const recent = new Map<string, Song[]>()
   const collections = new Map<string, Track[]>()
   const api = session.api
@@ -545,7 +546,7 @@ function selectionPlan(items: BrowseItem[]) {
       const sample = item.samplePosition
       return { count: 1, read: async (_, current) => albumSample(item, sample, current, true) }
     }
-    const indexed = provider?.queueRange(item, recent)
+    const indexed = provider?.queueRange(item, recent, () => draining)
     if (indexed && !indexed.unknownCount) return indexed
     const unknownCount = indexed?.unknownCount ?? (!!provider && !item.count)
     return {
@@ -563,7 +564,7 @@ function selectionPlan(items: BrowseItem[]) {
           for await (const page of trackPages(item, valid, true)) tracks.push(...page)
           if (!current()) return
           if (!valid()) throw new Error('Library account changed. Select the playlist again.')
-          if (collections.size >= RECENT_COLLECTIONS) collections.delete(collections.keys().next().value!)
+          if (!draining && collections.size >= RECENT_COLLECTIONS) collections.delete(collections.keys().next().value!)
           collections.set(item.id, tracks)
         }
         const track = tracks[position]
@@ -573,7 +574,16 @@ function selectionPlan(items: BrowseItem[]) {
   })
   if (ranges.reduce((sum, range) => sum + range.count, 0) > MAX_PLANNED_TRACKS)
     throw new Error('Too many songs to queue at once. Narrow your selection.')
-  return new QueuePlan(ranges.filter((range) => range.count))
+  return new QueuePlan(
+    ranges.filter((range) => range.count),
+    (active) => {
+      draining = active
+      if (!active) {
+        recent.clear()
+        collections.clear()
+      }
+    },
+  )
 }
 
 async function startSelection(items: BrowseItem[], view?: BrowseItem[], selected = true) {

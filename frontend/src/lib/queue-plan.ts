@@ -39,7 +39,10 @@ export class QueuePlan {
 
   private readonly ranges: QueueRange[]
   private extra = 0
-  constructor(ranges: QueueRange[]) {
+  constructor(
+    ranges: QueueRange[],
+    readonly setDraining: (active: boolean) => void = () => {},
+  ) {
     this.ranges = ranges
     let count = 0
     this.ends = Uint32Array.from(ranges, (range) => (count += range.count))
@@ -97,7 +100,8 @@ export class QueuePlan {
     const current = this.entries.get(played.at(-1)?.queueEntryId ?? '') ?? -1
     const start = shuffled || current >= this.size ? 0 : current + 1
     for (let slot = 0; slot < this.size; slot++) include((start + slot) % this.size)
-    for (const slot of this.prepared.keys()) if (slot >= this.size) include(slot)
+    const extras = [...this.prepared.keys()].filter((slot) => slot >= this.size).sort((a, b) => a - b)
+    for (const slot of extras) include(slot)
     this.offset = 0
     this.positions = shuffled ? shuffle(count).map((index) => order[index]) : order.subarray(0, count)
   }

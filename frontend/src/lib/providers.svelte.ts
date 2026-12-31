@@ -751,7 +751,7 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
 
   // Read a single occurrence from the existing index. For cold Spotify lists,
   // request only the page containing it through the normal quota-aware path.
-  function queueRange(input: Collection, recent: Map<string, Song[]>): QueueRange | undefined {
+  function queueRange(input: Collection, recent: Map<string, Song[]>, draining: () => boolean): QueueRange | undefined {
     const tile = index.get(input.id) ?? input
     if (tile.kind === 'artist') return
     const kind = tile.kind
@@ -803,7 +803,7 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
             if (!page) throw new Error('Playlist disconnected.')
             songs = page.tracks ?? []
             discovered = Math.max(discovered, offset + songs.length, page.next === undefined ? 0 : page.next + 1)
-            if (recent.size >= PAGE_LIMIT) recent.delete(recent.keys().next().value!)
+            if (!draining() && recent.size >= PAGE_LIMIT) recent.delete(recent.keys().next().value!)
             recent.set(key, songs)
           }
           song = songs[position - offset]
