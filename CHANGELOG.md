@@ -4,6 +4,16 @@
 
 Stable releases appear in descending version order. Each version links to its downloads and release notes. Dates are GitHub publication dates in UTC. Kept was called **Music** before v0.7.0.
 
+## [v0.11.1](https://github.com/snaha/kept/releases/tag/v0.11.1) · 2026-12-31
+
+### What's new
+
+- **Choose where Spotify plays.** Kept suggests this Mac when it finds a unique match. Switch devices from the player or Settings → Online.
+- **Shuffle the full selection.** Open Queue and history → Playback options → Shuffle queue. Turn on Avoid duplicate songs to hear each track ID once per source. Local and Spotify copies count separately.
+- **Browse large playlists more smoothly.** Kept prepares upcoming songs as you listen and renders nearby queue rows as you scroll.
+
+The Mac app is signed with Developer ID and has not been notarized by Apple. The first launch may ask for access to Kept Safe Storage. Choose Always Allow if you want macOS to remember your approval for future builds signed by the same developer.
+
 ## [v0.11.0](https://github.com/snaha/kept/releases/tag/v0.11.0) · 2026-12-30
 
 ### What's new
