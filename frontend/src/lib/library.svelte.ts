@@ -552,7 +552,7 @@ function selectionPlan(items: BrowseItem[]) {
       title: item.title,
       count: unknownCount ? 1 : item.count,
       unknownCount,
-      resolvedCount: unknownCount ? () => collections.get(item.id)?.length : undefined,
+      resolvedCount: () => collections.get(item.id)?.length,
       async read(position, current) {
         const valid = () => current() && api === session.api && account === provider?.state.account
         if (!current()) return

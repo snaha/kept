@@ -13,6 +13,9 @@ import {
   disposePlayback,
   collectionTrackIsCurrent,
   enqueue,
+  loadRemainingQueue,
+  moveQueue,
+  replayQueue,
   jump,
   next,
   prev,
@@ -1139,5 +1142,63 @@ test('playing one Spotify playlist from Random keeps all slots eligible for Shuf
   } finally {
     random.mockRestore()
     setOrder('normal', grid)
+  }
+})
+
+test('manual moves survive a shuffle cycle and a local queue can finish loading for save', async () => {
+  const length = 600
+  const tracks = Array.from({ length }, (_, i) => ({ ...LOCAL, rawId: String(i), id: 'local:track:' + i }))
+  const grid = () => {
+    throw new Error('Keep the original selection')
+  }
+  player.order = 'normal'
+  await playDisplayed(tracks[0], tracks)
+  await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+  moveQueue(2, 1)
+  setOrder('shuffle', grid)
+  await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+  setOrder('normal', grid)
+  await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+  expect(player.queue[1].id).toBe(tracks[2].id)
+  loadRemainingQueue()
+  await vi.waitFor(() => expect(player.incompleteQueue).toBe(false))
+  expect(player.queue).toHaveLength(length)
+  expect(player.song?.id).toBe(tracks[0].id)
+  replayQueue([LOCAL], 0, 'normal', [], true)
+  expect(player.partialQueue).toBe(true)
+  expect(player.incompleteQueue).toBe(true)
+})
+
+test('a stale playlist count grows when the final provider page advertises more songs', async () => {
+  const size = 2
+  const playlist = {
+    source: 'spotify' as const,
+    kind: 'playlist' as const,
+    id: 'spotify:playlist:growing',
+    rawId: 'growing',
+    title: 'Fixture',
+    sub: '',
+    cover: '',
+    available: true,
+    count: size,
+  }
+  const tracks = Array.from({ length: size + 1 }, (_, i) => ({
+    id: String(i).padStart(22, '0'),
+    title: 'Fixture',
+    duration: DURATION,
+  }))
+  const library = vi.fn(({ offset }: { offset: number }) =>
+    Promise.resolve({ tracks: tracks.slice(offset, offset + size), next: offset ? undefined : size }),
+  )
+  const original = spotify.info
+  vi.stubGlobal('musicProviders', { spotify: { command, library } })
+  spotify.info = { ...original, cache: { playlistPageSize: size } }
+  try {
+    player.order = 'normal'
+    await pick(playlist)
+    await vi.waitFor(() => expect(player.queue.length).toBe(tracks.length))
+    expect(player.queue.map((t) => t.rawId)).toEqual(tracks.map((t) => t.id))
+  } finally {
+    spotify.info = original
   }
 })

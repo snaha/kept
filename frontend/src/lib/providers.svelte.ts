@@ -774,7 +774,9 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
     // cursors and return fewer tracks than their page-size hint.
     if (!cached && (!size || source !== 'spotify')) return
     const PAGE_LIMIT = 12
+    let discovered = cached?.length ?? tile.count
     return {
+      resolvedCount: () => discovered,
       title: tile.title,
       count: cached?.length ?? tile.count,
       unknownCount: !cached && !tile.count,
@@ -800,6 +802,7 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
             assertAccount()
             if (!page) throw new Error('Playlist disconnected.')
             songs = page.tracks ?? []
+            discovered = Math.max(discovered, offset + songs.length, page.next === undefined ? 0 : page.next + 1)
             if (recent.size >= PAGE_LIMIT) recent.delete(recent.keys().next().value!)
             recent.set(key, songs)
           }

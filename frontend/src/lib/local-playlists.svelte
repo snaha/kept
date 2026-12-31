@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import { library, setMode } from './library.svelte'
-  import { player } from './player.svelte'
+  import { player, loadRemainingQueue } from './player.svelte'
   import SettingGroup from './setting-group.svelte'
   import Button from './ui/button.svelte'
 
@@ -130,14 +130,18 @@
           </Button>
           <Button size="sm" variant="outline" data-action="cancel" disabled={busy} onclick={cancel}>Cancel</Button>
         {:else}
-          <Button
-            size="sm"
-            data-action="replace"
-            disabled={busy || !ready || !name.trim()}
-            onclick={() => update(current ? 'replace' : 'create')}
-          >
-            {current ? 'Replace with queue' : 'Save queue'}
-          </Button>
+          {#if player.canLoadRemaining && player.queue.every((song) => song.source === 'local')}
+            <Button size="sm" disabled={busy} onclick={loadRemainingQueue}>Load all songs</Button>
+          {:else}
+            <Button
+              size="sm"
+              data-action="replace"
+              disabled={busy || !ready || !name.trim()}
+              onclick={() => update(current ? 'replace' : 'create')}
+            >
+              {current ? 'Replace with queue' : 'Save queue'}
+            </Button>
+          {/if}
           {#if current}
             <Button
               size="sm"

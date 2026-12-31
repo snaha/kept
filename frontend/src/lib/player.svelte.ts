@@ -70,6 +70,12 @@ export const player = $state({
   get incompleteQueue() {
     return !!continuation || this.queueTotal > this.queue.length || incomplete
   },
+  get canLoadRemaining() {
+    return !!continuation && waitingForPlayback && !remote.send
+  },
+  get partialQueue() {
+    return incomplete && !continuation
+  },
   get fillingQueue() {
     return !!continuation && !waitingForPlayback
   },
@@ -128,6 +134,7 @@ function remainingTracks() {
 }
 type Continuation = {
   version: number
+  drain?: boolean
   retryAt?: string
   buffer: Track[]
   timer?: ReturnType<typeof setTimeout>
@@ -159,6 +166,12 @@ const SHUFFLE_LOW = 6
 let planned: QueuePlan | undefined
 let outstanding = $state(0)
 let incomplete = $state(false)
+
+export function loadRemainingQueue() {
+  if (!continuation || remote.send) return
+  continuation.drain = true
+  continuation.resume?.()
+}
 
 function fillPlan(plan: QueuePlan) {
   planned = plan
@@ -246,7 +259,7 @@ export async function continueQueue(pages: AsyncGenerator<Track[]> | QueuePlan, 
     while (current() && (!planned || planned.remaining)) {
       // Large playlist walls can contain tens of thousands of cached tracks.
       // Park the iterator instead of repeatedly copying the growing queue into history and IPC.
-      if (limitAhead && remainingTracks() + owner.buffer.length >= limit) {
+      if (limitAhead && !owner.drain && remainingTracks() + owner.buffer.length >= limit) {
         await park()
         if (!current()) break
       }
@@ -260,6 +273,7 @@ export async function continueQueue(pages: AsyncGenerator<Track[]> | QueuePlan, 
           if (!current()) break
           const warning = (error instanceof Error ? error.message : String(error)) + ' Press Next to retry.'
           player.error = warning
+          owner.drain = false
           owner.retryAt = player.song?.queueEntryId
           await park()
           owner.retryAt = undefined
@@ -284,6 +298,7 @@ export async function continueQueue(pages: AsyncGenerator<Track[]> | QueuePlan, 
       const position = player.order === 'shuffle' ? cursor : player.index
       if (position === player.queue.length - 1 || owner.buffer.length >= QUEUE_BATCH_SIZE) {
         publishTracks(owner)
+        if (owner.drain) await new Promise<void>((resolve) => setTimeout(resolve, 0))
       } else {
         owner.timer ??= setTimeout(() => publishTracks(owner), QUEUE_UPDATE_MS)
       }
@@ -300,6 +315,10 @@ export async function continueQueue(pages: AsyncGenerator<Track[]> | QueuePlan, 
       const finished = planned && player.order === 'shuffle' && !planned.remaining ? planned : undefined
       stopFilling()
       planned = finished
+      if (historyContext && !!historyContext.incomplete !== incomplete) {
+        historyContext.incomplete = incomplete
+        saveHistory(historyContext)
+      }
     }
   }
 }
@@ -314,6 +333,7 @@ function remember(index: number) {
   if (!historyContext) {
     const context = $state<ListeningContext>({
       id: randomId(),
+      incomplete: player.incompleteQueue,
       queue: player.queue.map((t) => ({ ...t })),
       origin: player.queue[index]?.playbackOrigin,
       order: player.order,
@@ -880,6 +900,7 @@ export function moveQueue(from: number, to: number) {
   const current = player.song
   freshHistoryContext()
   player.blockedIndex = -1
+  planned?.move(player.queue, from, to)
   const [entry] = player.queue.splice(from, 1)
   player.queue.splice(to, 0, entry)
   player.index = current ? player.queue.indexOf(current) : -1
@@ -1052,7 +1073,15 @@ export function replayHistory(entry: HistoryEntry) {
   const { order, permutation } = context
   if (remote.send) {
     const sequence = order === 'shuffle' ? historyShuffle(permutation, tracks.length, index) : []
-    return remote.send({ type: 'command', name: 'history', tracks, index, order, permutation: sequence })
+    return remote.send({
+      type: 'command',
+      name: 'history',
+      tracks,
+      index,
+      order,
+      permutation: sequence,
+      ...(context.incomplete ? { incomplete: true } : {}),
+    })
   }
   logPlayback('history-selected', { entryId: entry.id, contextId: context.id, index: entry.index })
   const selected = context.queue[entry.index]
@@ -1070,7 +1099,8 @@ export function replayHistory(entry: HistoryEntry) {
   replayPreparedHistory(entry)
 }
 function replayPreparedHistory({ context, index }: HistoryEntry) {
-  if (replayQueue(context.queue.map(historyTrack), index, context.order, context.permutation)) player.queueTab = 'queue'
+  if (replayQueue(context.queue.map(historyTrack), index, context.order, context.permutation, context.incomplete))
+    player.queueTab = 'queue'
 }
 export function isQueuePermutation(value: unknown, length: number): value is number[] {
   return (
@@ -1083,7 +1113,7 @@ export function isQueuePermutation(value: unknown, length: number): value is num
 function historyShuffle(permutation: number[], length: number, index: number) {
   return isQueuePermutation(permutation, length) ? permutation : [...shuffle(length, index)]
 }
-export function replayQueue(queue: Track[], index: number, order: Order, permutation: number[]) {
+export function replayQueue(queue: Track[], index: number, order: Order, permutation: number[], partial = false) {
   if (blocked(queue[index])) return false
   // Start the chosen occurrence, then restore the exact shuffle permutation.
   const previousOrder = player.order
@@ -1092,6 +1122,7 @@ export function replayQueue(queue: Track[], index: number, order: Order, permuta
     player.order = previousOrder
     return false
   }
+  incomplete = partial
   player.order = order === 'random' ? 'normal' : order
   if (player.order === 'shuffle') {
     perm = Uint32Array.from(historyShuffle(permutation, queue.length, index))

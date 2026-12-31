@@ -8,7 +8,16 @@
   import { canDiscoverMusic, grid } from './library.svelte'
   import QueueCover from './queue-cover.svelte'
   import Icon from './ui/icon.svelte'
-  import { jumpRandom, jump, moveQueue, removeQueue, replayHistory, toggle, player } from './player.svelte'
+  import {
+    loadRemainingQueue,
+    jumpRandom,
+    jump,
+    moveQueue,
+    removeQueue,
+    replayHistory,
+    toggle,
+    player,
+  } from './player.svelte'
   import {
     listeningHistory,
     loadHistory,
@@ -545,7 +554,14 @@
           <div aria-hidden="true" style:height="{bottomGap * ROW_HEIGHT}px"></div>
         {/if}
         {#if player.queueTotal > player.queue.length}
-          <p class="queue-more">More songs load as you listen.</p>
+          <p class="queue-more">
+            More songs load as you listen.
+            {#if player.canLoadRemaining}<button class="load-more" onclick={loadRemainingQueue}>
+                Load all songs
+              </button>{/if}
+          </p>
+        {:else if player.partialQueue}
+          <p class="queue-more">This queue is incomplete. Only the loaded songs are available.</p>
         {/if}
       {/if}
     </div>
@@ -694,6 +710,11 @@
   .list-tabs button[aria-selected='true'] {
     color: var(--play-text);
     background: var(--play-line);
+  }
+  .load-more {
+    color: var(--play-text, inherit);
+    text-decoration: underline;
+    padding: 6px;
   }
   .queue-more {
     color: var(--play-muted);

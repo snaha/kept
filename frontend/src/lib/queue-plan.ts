@@ -106,12 +106,14 @@ export class QueuePlan {
   // Slot numbers are internal. Existing occurrence IDs and played history stay intact.
   private expand(range: QueueRange, slot: number) {
     const count = range.resolvedCount?.()
-    if (count === undefined || !range.unknownCount) return
-    const added = count - 1
+    if (count === undefined) return
+    const added = count - range.count
     if (this.size + added > MAX_PLANNED_TRACKS)
       throw new Error('Too many songs to queue at once. Narrow your selection.')
     range.unknownCount = false
     if (added <= 0) return
+    const next = this.shuffled ? this.offset + 1 : this.positions.indexOf(slot, this.offset) + 1
+    if (!next) throw new Error('Queue order changed during expansion.')
     range.count = count
     this.size += added
     for (let i = this.ranges.indexOf(range); i < this.ends.length; i++) this.ends[i] += added
@@ -125,10 +127,9 @@ export class QueuePlan {
     this.prepared.clear()
     for (const [value, song] of ready) this.prepared.set(shift(value), song)
     const order = new Uint32Array(this.positions.length + added)
-    const next = this.offset + 1
     order.set(this.positions.subarray(0, next).map(shift))
     order.set(this.positions.subarray(next).map(shift), next + added)
-    for (let i = 1; i <= added; i++) order[this.offset + i] = slot + i
+    for (let i = 1; i <= added; i++) order[next - 1 + i] = slot + i
     if (this.shuffled) {
       const remaining = order.slice(this.offset)
       order.set(
@@ -138,6 +139,17 @@ export class QueuePlan {
     }
     this.positions = order
     return this.shuffled
+  }
+
+  move(queue: Track[], from: number, to: number) {
+    const first = Math.min(from, to)
+    const rows = queue.slice(first, Math.max(from, to) + 1)
+    const slots = rows.map((row) => this.entries.get(row.queueEntryId ?? '') ?? this.size + this.extra++)
+    const [moved] = rows.splice(from - first, 1)
+    rows.splice(to - first, 0, moved)
+    rows.forEach((row, index) => {
+      if (row.queueEntryId) this.entries.set(row.queueEntryId, slots[index])
+    })
   }
 
   reserve(tracks: Track[]) {
@@ -163,7 +175,7 @@ export class QueuePlan {
       if (!track && !this.failed.has(range) && !this.delayed.has(range)) {
         try {
           track = await range.read(position, valid)
-          if (valid() && range.unknownCount && this.expand(range, slot)) continue
+          if (valid() && range.resolvedCount && this.expand(range, slot - position + range.count - 1)) continue
         } catch (error) {
           if (!valid()) return
           if (selected && range === this.ranges[0]) throw error
