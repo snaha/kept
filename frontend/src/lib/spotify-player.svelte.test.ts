@@ -1377,3 +1377,20 @@ test.each([true, false])(
     expect(player.queue).toHaveLength(length)
   },
 )
+
+test('undoing an unrelated addition leaves suppressed copies out of a complete shuffle', async () => {
+  const length = 100
+  const tracks = Array.from({ length }, (_, i) => ({ ...LOCAL, rawId: String(i), id: 'local:track:' + i }))
+  player.order = 'shuffle'
+  player.avoidDuplicates = true
+  await playDisplayed(tracks[0], [...tracks, ...tracks])
+  await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+  loadRemainingQueue()
+  await vi.waitFor(() => expect(player.incompleteQueue).toBe(false))
+  removeQueue(1)
+  const before = player.queue.map((t) => t.queueEntryId)
+  enqueue([LOCAL])
+  removeQueue(player.queue.length - 1)
+  expect(player.incompleteQueue).toBe(false)
+  expect(player.queue.map((t) => t.queueEntryId)).toEqual(before)
+})

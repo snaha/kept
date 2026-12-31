@@ -31,6 +31,7 @@ export class QueuePlan {
   private taken: Uint8Array
   private readonly prepared = new Map<number, Track>()
   private readonly entries = new Map<string, number>()
+  private readonly reservations = new Map<string, { ids: Set<string>; held?: { slot: number; track: Track } }>()
   private readonly seen = new Set<string>()
   private readonly failed = new Set<QueueRange>()
   warning = ''
@@ -77,6 +78,7 @@ export class QueuePlan {
     this.shuffled = shuffled
     this.unique = shuffled && unique
     this.seen.clear()
+    this.reservations.clear()
     if (this.unique) for (const song of played) this.seen.add(songIdentity(song))
     for (const song of upcoming) {
       const slot = this.entries.get(song.queueEntryId ?? '') ?? this.size + this.extra++
@@ -143,6 +145,7 @@ export class QueuePlan {
       }
       this.edited = order
     } else this.normalStart = shift(this.normalStart)
+    for (const { held } of this.reservations.values()) if (held) held.slot = shift(held.slot)
     const taken = new Uint8Array(this.size)
     taken.set(this.taken.subarray(0, slot + 1))
     taken.set(this.taken.subarray(slot + 1), slot + 1 + added)
@@ -189,12 +192,33 @@ export class QueuePlan {
     this.edited = rows
   }
 
-  isAddition(track: Track) {
-    return (this.entries.get(track.queueEntryId ?? '') ?? this.size) >= this.size
+  reserve(tracks: Track[]) {
+    if (!this.unique) return
+    for (const track of tracks) {
+      const key = songIdentity(track)
+      if (!track.queueEntryId || this.seen.has(key)) continue
+      const reservation = this.reservations.get(key) ?? { ids: new Set<string>() }
+      reservation.ids.add(track.queueEntryId)
+      this.reservations.set(key, reservation)
+    }
   }
 
-  reserve(tracks: Track[]) {
-    if (this.unique) for (const track of tracks) this.seen.add(songIdentity(track))
+  release(track: Track, newId: () => string) {
+    const key = songIdentity(track)
+    const reservation = this.reservations.get(key)
+    if (!reservation?.ids.delete(track.queueEntryId ?? '') || reservation.ids.size) return
+    this.reservations.delete(key)
+    const held = reservation.held
+    if (held) return this.claim(held.slot, held.track, newId)
+  }
+
+  private claim(slot: number, track: Track, newId: () => string) {
+    if (this.unique) this.seen.add(songIdentity(track))
+    const entry = { ...track, queueEntryId: this.prepared.get(slot)?.queueEntryId ?? newId() }
+    if (slot < this.size) this.taken[slot] = 1
+    this.entries.set(entry.queueEntryId, slot)
+    this.prepared.delete(slot)
+    return entry
   }
 
   async take(current: () => boolean, newId: () => string, selected = false) {
@@ -242,12 +266,12 @@ export class QueuePlan {
       if (!track?.available) continue
       const key = songIdentity(track)
       if (this.unique && this.seen.has(key)) continue
-      if (this.unique) this.seen.add(key)
-      const entry = { ...track, queueEntryId: this.prepared.get(slot)?.queueEntryId ?? newId() }
-      if (slot < this.size) this.taken[slot] = 1
-      this.entries.set(entry.queueEntryId, slot)
-      this.prepared.delete(slot)
-      return entry
+      const reservation = this.reservations.get(key)
+      if (reservation) {
+        reservation.held ??= { slot, track }
+        continue
+      }
+      return this.claim(slot, track, newId)
     }
   }
 }
