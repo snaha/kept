@@ -1350,3 +1350,30 @@ test('two skips at the loading boundary let the next queue batch run', async () 
   await vi.waitFor(() => expect(player.index).toBe(boundary + 1))
   expect(player.song?.id).toBe(tracks[boundary + 1].id)
 })
+
+test.each([true, false])(
+  'undoing an addition releases the original shuffle occurrence, drained=%s',
+  async (drained) => {
+    const length = 100
+    const tracks = Array.from({ length }, (_, i) => ({ ...LOCAL, rawId: String(i), id: 'local:track:' + i }))
+    player.order = 'shuffle'
+    player.avoidDuplicates = true
+    await playDisplayed(tracks[0], tracks)
+    await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+    const original = tracks.find((t) => !player.queue.some((row) => row.id === t.id))!
+    const prepared = player.queue.map((t) => t.queueEntryId)
+    enqueue([original])
+    const added = player.queue.at(-1)?.queueEntryId
+    if (drained) {
+      loadRemainingQueue()
+      await vi.waitFor(() => expect(player.incompleteQueue).toBe(false))
+    }
+    removeQueue(player.queue.findIndex((t) => t.queueEntryId === added))
+    loadRemainingQueue()
+    await vi.waitFor(() => expect(player.incompleteQueue).toBe(false))
+    expect(player.queue.slice(0, prepared.length).map((t) => t.queueEntryId)).toEqual(prepared)
+    expect(player.queue.filter((t) => t.id === original.id)).toHaveLength(1)
+    expect(player.queue.some((t) => t.queueEntryId === added)).toBe(false)
+    expect(player.queue).toHaveLength(length)
+  },
+)

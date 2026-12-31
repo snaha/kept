@@ -930,6 +930,11 @@ export function removeQueue(index: number) {
   const sequence = shuffleEntries()
   const current = player.song
   const removingCurrent = index === player.index
+  const undoAddition =
+    player.order === 'shuffle' &&
+    player.avoidDuplicates &&
+    perm.indexOf(index) > cursor &&
+    planned?.isAddition(player.queue[index])
   const successorId = sequence[shuffleAt(cursor + 1) < 0 ? cursor - 1 : cursor + 1]
   freshHistoryContext()
   player.queue.splice(index, 1)
@@ -941,6 +946,18 @@ export function removeQueue(index: number) {
   const selected = removingCurrent ? successor : current
   player.index = selected ? player.queue.indexOf(selected) : -1
   reconcileShuffle(sequence, selected)
+  if (undoAddition && planned) {
+    // Reconsider omitted slots, including ones already passed by the reader.
+    // Keep every visible occurrence and the buffered successors in place.
+    const plan = planned
+    const draining = continuation?.drain
+    const buffer = continuation?.buffer ?? []
+    stopFilling()
+    plan.reset(true, true, [...player.queue, ...buffer], [])
+    if (buffer.length) appendToSession(buffer, queueVersion, false, true)
+    fillPlan(plan)
+    if (draining) loadRemainingQueue()
+  }
   if (removingCurrent) {
     if (selected) void start(player.index)
     else {

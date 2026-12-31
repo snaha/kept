@@ -189,6 +189,10 @@ export class QueuePlan {
     this.edited = rows
   }
 
+  isAddition(track: Track) {
+    return (this.entries.get(track.queueEntryId ?? '') ?? this.size) >= this.size
+  }
+
   reserve(tracks: Track[]) {
     if (this.unique) for (const track of tracks) this.seen.add(songIdentity(track))
   }
