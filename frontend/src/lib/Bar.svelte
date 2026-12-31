@@ -22,6 +22,7 @@
     player,
     seek,
     setOrder,
+    setAvoidDuplicates,
     setVolume,
     toggle,
     type Order,
@@ -448,6 +449,30 @@
             </svg>
           </button>
         {/each}
+        {#if player.order === 'shuffle'}
+          <button
+            role="menuitemcheckbox"
+            aria-checked={player.avoidDuplicates}
+            tabindex={menu ? 0 : -1}
+            title="Play each track once, even if it appears in several playlists"
+            class:on={player.avoidDuplicates}
+            onclick={() => setAvoidDuplicates(!player.avoidDuplicates)}
+          >
+            <span>Avoid duplicate songs</span>
+            <svg
+              class="order-check"
+              viewBox="0 0 24 24"
+              width="18"
+              height="18"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              aria-hidden="true"
+            >
+              <path d="m5 12 4 4L19 6" />
+            </svg>
+          </button>
+        {/if}
       </span>
     </div>
     {#if player.error}

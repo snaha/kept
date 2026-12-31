@@ -121,6 +121,8 @@ Change the folders Kept scans in **Settings → Library**. Switch between the gr
 
 To see connected playlists, switch **Albums** to **Playlists**. Open **All music** and choose a library under **Source**.
 
+Open **Queue and history → Playback options → Shuffle queue** to shuffle the whole selection. Kept keeps the current track playing and prepares a small set of upcoming songs as you listen. Turn on **Avoid duplicate songs** to play a track only once even when several playlists contain it. Kept uses the track ID within each music source. A local recording and a Spotify copy count separately. **Random from the grid** follows the browsing view instead.
+
 Keep Kept running while listening on a phone. The share link grants access to your library, and ordinary HTTP traffic on Wi-Fi is unencrypted. Keep the link private and use a trusted network or Tailscale. See [phone sharing](frontend/README.md#sharing).
 
 ### Keyboard shortcuts

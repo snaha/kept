@@ -1,9 +1,12 @@
+import { QueuePlan, type QueueRange, songIdentity } from './queue-plan'
+import type { Song } from '../../../plugins/library-plugin'
 import { refreshFavorites } from './server-favorites.svelte'
 import type { ScanStatus } from 'subsonic-api'
 import { ok, session } from './api.svelte'
 import {
   setOrder,
   continueQueue,
+  playPlan,
   appendToSession,
   enqueue,
   play,
@@ -471,7 +474,7 @@ export async function playDisplayed(selected?: BrowseItem, view = browseItems(li
   if (!items[index]) return
   if (remote.send) return remote.send({ type: 'command', name: 'displayed', collections: items, index })
   const ordered = index ? [...items.slice(index), ...items.slice(0, index)] : items
-  return startSelection(ordered, items)
+  return startSelection(ordered, items, !!selected)
 }
 
 // A guest credit can match an album with a different display artist. Keep
@@ -509,7 +512,61 @@ export async function pick(t: Tile) {
   return startSelection([t])
 }
 
-async function startSelection(items: BrowseItem[], view?: BrowseItem[]) {
+const PLAN_THRESHOLD = 512
+const MAX_PLANNED_TRACKS = 1_000_000
+const RECENT_COLLECTIONS = 8
+function selectionPlan(items: BrowseItem[]) {
+  if (
+    items.some(
+      (item) => 'kind' in item && (!Number.isSafeInteger(item.count) || item.count < 0 || item.kind === 'artist'),
+    )
+  )
+    return
+  const size = items.reduce((sum, item) => sum + ('kind' in item ? itemCount(item) : 1), 0)
+  if (size > MAX_PLANNED_TRACKS) throw new Error('Too many songs to queue at once. Narrow your selection.')
+  // Local server album counts can be stale. In order, use the actual returned
+  // rows so the queue stays fully navigable even after a catalog refresh.
+  const hasCollections = items.some((item) => 'kind' in item)
+  if (
+    (hasCollections ? player.order !== 'shuffle' : size < PLAN_THRESHOLD) &&
+    !items.some((item) => 'kind' in item && item.kind === 'playlist' && item.source !== 'local')
+  )
+    return
+  const recent = new Map<string, Song[]>()
+  const collections = new Map<string, Track[]>()
+  const api = session.api
+  const ranges = items.map((item): QueueRange => {
+    if (!('kind' in item)) return { count: 1, identity: () => songIdentity(item), read: async () => item }
+    const provider = item.source === 'local' ? undefined : providerFor(item.source)
+    const account = provider?.state.account
+    if (item.samplePosition !== undefined) {
+      const sample = item.samplePosition
+      return { count: 1, read: async (_, current) => albumSample(item, sample, current, true) }
+    }
+    const indexed = provider?.queueRange(item, recent)
+    if (indexed) return indexed
+    return {
+      count: item.count,
+      async read(position, current) {
+        const valid = () => current() && api === session.api && account === provider?.state.account
+        if (!valid()) return
+        let tracks = collections.get(item.id)
+        if (!tracks) {
+          tracks = []
+          for await (const page of trackPages(item, valid, true)) tracks.push(...page)
+          if (!valid()) return
+          if (collections.size >= RECENT_COLLECTIONS) collections.delete(collections.keys().next().value!)
+          collections.set(item.id, tracks)
+        }
+        const track = tracks[position]
+        if (track) return { ...track, playbackOrigin: item, playbackOriginIndex: position }
+      },
+    }
+  })
+  return new QueuePlan(ranges)
+}
+
+async function startSelection(items: BrowseItem[], view?: BrowseItem[], selected = true) {
   const first = items[0]
   const api = session.api
   const mine = ++pickRequest
@@ -522,6 +579,12 @@ async function startSelection(items: BrowseItem[], view?: BrowseItem[]) {
     api === session.api &&
     (version === undefined ? mine === pickRequest && selection === player.requestRevision : version === queueSession())
   try {
+    const stream = view || ('kind' in first && first.kind === 'playlist' && first.source !== 'local')
+    const plan = stream && player.order !== 'random' ? selectionPlan(items) : undefined
+    if (plan) {
+      await playPlan(plan, selected, current, operation.id)
+      return
+    }
     const pages = displayedPages(items, current, !!view)
     const page = await pages.next()
     if (!current()) return

@@ -49,6 +49,7 @@ function applyState(state: ControlState, preserveError: boolean) {
   player.duration = state.duration
   player.volume = state.volume
   player.order = state.order
+  player.avoidDuplicates = state.avoidDuplicates === true
   if (!preserveError) player.error = state.error
   player.loadingCollectionId = state.loadingCollectionId
 }

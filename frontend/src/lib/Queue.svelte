@@ -259,7 +259,13 @@
         tabindex={player.queueTab === 'queue' ? 0 : -1}
         onclick={() => (player.queueTab = 'queue')}
       >
-        Playing next <span>{player.queue.length}{player.fillingQueue ? '…' : ''}</span>
+        Playing next <span
+          title={player.queueTotal > player.queue.length
+            ? `${player.queue.length} ready · more load as you listen`
+            : undefined}
+        >
+          {player.queueTotal}{player.fillingQueue && player.queueTotal === player.queue.length ? '…' : ''}
+        </span>
       </button>
       <button
         id="player-tab-history"
@@ -517,6 +523,9 @@
         {#if first + rows.length < player.queue.length}
           <div aria-hidden="true" style:height="{(player.queue.length - first - rows.length) * ROW_HEIGHT}px"></div>
         {/if}
+        {#if player.queueTotal > player.queue.length}
+          <p class="queue-more">More songs load as you listen.</p>
+        {/if}
       {/if}
     </div>
   </div>
@@ -664,6 +673,11 @@
   .list-tabs button[aria-selected='true'] {
     color: var(--play-text);
     background: var(--play-line);
+  }
+  .queue-more {
+    color: var(--play-muted);
+    text-align: center;
+    font-size: 13px;
   }
   @media (prefers-reduced-motion: no-preference) {
     .list-tabs button,

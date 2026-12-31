@@ -1,0 +1,104 @@
+import type { Track } from './music'
+import { shuffle } from './shuffle'
+
+// Position is relative to the frozen collection, never a provider track ID.
+export type QueueRange = {
+  count: number
+  identity?(position: number): string | undefined
+  read(position: number, current: () => boolean): Promise<Track | undefined>
+}
+
+export const songIdentity = (song: Track) =>
+  song.catalogRef ? song.catalogRef.kind + ':' + song.catalogRef.id : song.source + ':' + song.rawId
+
+export class QueuePlan {
+  private readonly ends: Uint32Array
+  private readonly size: number
+  private positions: Uint32Array
+  private offset = 0
+  private readonly taken: Uint8Array
+  private readonly prepared = new Map<number, Track>()
+  private readonly entries = new Map<string, number>()
+  private readonly seen = new Set<string>()
+  private unique = false
+  private generation = 0
+
+  private readonly ranges: QueueRange[]
+  private extra = 0
+  constructor(ranges: QueueRange[]) {
+    this.ranges = ranges
+    let count = 0
+    this.ends = Uint32Array.from(ranges, (range) => (count += range.count))
+    this.size = count
+    this.taken = new Uint8Array(count)
+    this.positions = Uint32Array.from({ length: count }, (_, index) => index)
+  }
+
+  get remaining() {
+    return this.positions.length - this.offset
+  }
+
+  private locate(slot: number) {
+    let lo = 0
+    let hi = this.ends.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (slot < this.ends[mid]) hi = mid
+      else lo = mid + 1
+    }
+    return { range: this.ranges[lo], position: slot - (this.ends[lo - 1] ?? 0) }
+  }
+
+  // Return only unplayed rows to the pool. Previously removed entries stay removed.
+  reset(shuffled: boolean, unique: boolean, played: Track[], upcoming: Track[]) {
+    this.generation++
+    this.unique = shuffled && unique
+    this.seen.clear()
+    if (this.unique) for (const song of played) this.seen.add(songIdentity(song))
+    for (const song of upcoming) {
+      const slot = this.entries.get(song.queueEntryId ?? '') ?? this.size + this.extra++
+      if (slot < this.size) this.taken[slot] = 0
+      this.prepared.set(slot, song)
+    }
+    const total = this.size + [...this.prepared.keys()].filter((slot) => slot >= this.size).length
+    const order = new Uint32Array(total)
+    const keys = new Set(this.seen)
+    let count = 0
+    const include = (slot: number) => {
+      if (this.taken[slot]) return
+      if (this.unique) {
+        const ready = this.prepared.get(slot)
+        const { range, position } = this.locate(slot)
+        const key = ready ? songIdentity(ready) : range?.identity?.(position)
+        if (key && keys.has(key)) return
+        if (key) keys.add(key)
+      }
+      order[count++] = slot
+    }
+    for (let slot = 0; slot < this.size; slot++) include(slot)
+    for (const slot of this.prepared.keys()) if (slot >= this.size) include(slot)
+    this.offset = 0
+    this.positions = shuffled ? shuffle(count).map((index) => order[index]) : order.subarray(0, count)
+  }
+
+  async take(current: () => boolean, newId: () => string) {
+    const generation = this.generation
+    const valid = () => generation === this.generation && current()
+    while (valid() && this.remaining) {
+      const slot = this.positions[this.offset]
+      const { range, position } = this.locate(slot)
+      const track = this.prepared.get(slot) ?? (await range.read(position, valid))
+      if (!valid()) return
+      this.offset++
+      if (!track?.available) continue
+      const key = songIdentity(track)
+      if (this.unique && this.seen.has(key)) continue
+      if (this.unique) this.seen.add(key)
+      const entry = { ...track, queueEntryId: this.prepared.get(slot)?.queueEntryId ?? newId() }
+      if (slot < this.size) this.taken[slot] = 1
+      this.entries.set(entry.queueEntryId, slot)
+      this.prepared.delete(slot)
+      return entry
+    }
+  }
+}

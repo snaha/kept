@@ -46,6 +46,10 @@ struct Queue {
     order: Order,
     #[serde(default)]
     permutation: Vec<usize>,
+    #[serde(default)]
+    avoid_duplicates: bool,
+    #[serde(default)]
+    deferred: usize,
     index: usize,
     serial: u64,
     volume: u8,
@@ -70,12 +74,50 @@ impl Queue {
     fn at(&self, position: usize) -> usize {
         self.permutation.get(position).copied().unwrap_or(position)
     }
+    fn after(&self, cursor: usize) -> usize {
+        if cursor + 1 >= self.entries.len().saturating_sub(self.deferred) {
+            return self.entries.len();
+        }
+        self.at(cursor + 1)
+    }
     fn next(&self) -> usize {
-        self.at(self.cursor() + 1)
+        self.after(self.cursor())
+    }
+    // Preserve the complete occurrence permutation for editing and restoring.
+    // Keep repeated catalog IDs after the automatic playback boundary.
+    fn apply_duplicates(&mut self, remix: bool) {
+        self.deferred = 0;
+        if !self.avoid_duplicates || self.order != Order::Shuffle || self.entries.is_empty() {
+            return;
+        }
+        let first = self.cursor() + 1;
+        let mut seen = std::collections::HashSet::new();
+        let mut repeats = Vec::new();
+        let mut end = 0;
+        for pos in 0..self.permutation.len() {
+            let index = self.permutation[pos];
+            if seen.insert(&self.entries[index].0) || pos < first {
+                self.permutation[end] = index;
+                end += 1;
+            } else {
+                repeats.push(index);
+            }
+        }
+        self.deferred = repeats.len();
+        self.permutation[end..].copy_from_slice(&repeats);
+        if remix {
+            use std::hash::BuildHasher;
+            let seed = std::collections::hash_map::RandomState::new();
+            for i in (first + 1..end).rev() {
+                let j = first + seed.hash_one(i) as usize % (i + 1 - first);
+                self.permutation.swap(i, j);
+            }
+        }
     }
     fn reorder(&mut self, order: Order) {
         use std::hash::BuildHasher;
         self.order = order;
+        self.deferred = 0;
         self.permutation.clear();
         if order == Order::Normal || self.entries.is_empty() {
             return;
@@ -87,6 +129,7 @@ impl Queue {
             let j = 1 + seed.hash_one(i) as usize % i;
             self.permutation.swap(i, j);
         }
+        self.apply_duplicates(true);
     }
     fn edit(&mut self, from: usize, to: Option<usize>) {
         let item = self.entries.remove(from);
@@ -699,8 +742,16 @@ impl Owner {
                     Some("shuffle") => Order::Shuffle,
                     _ => return Err("Unknown playback order"),
                 };
-                if self.queue.order != order {
-                    self.queue.reorder(order);
+                let avoid = cmd["avoidDuplicates"]
+                    .as_bool()
+                    .unwrap_or(self.queue.avoid_duplicates);
+                if self.queue.order != order || avoid != self.queue.avoid_duplicates {
+                    self.queue.avoid_duplicates = avoid;
+                    if self.queue.order == order {
+                        self.queue.apply_duplicates(true);
+                    } else {
+                        self.queue.reorder(order);
+                    }
                     self.revision += 1;
                     self.queue_dirty = true;
                 }
@@ -718,11 +769,18 @@ impl Owner {
                             .unwrap_or(index)
                     })
                     .filter(|cursor| *cursor > self.queue.cursor())
-                    .map_or_else(|| self.queue.next(), |cursor| self.queue.at(cursor + 1));
+                    .map_or_else(|| self.queue.next(), |cursor| self.queue.after(cursor));
                 self.advance(next)?;
             }
             "prev" => self.start(self.queue.at(self.queue.cursor().saturating_sub(1)))?,
-            "jump" => self.start(self.position(cmd, "entryId")?)?,
+            "jump" => {
+                self.start(self.position(cmd, "entryId")?)?;
+                if self.queue.avoid_duplicates && self.queue.order == Order::Shuffle {
+                    self.queue.reorder(Order::Shuffle);
+                    self.revision += 1;
+                    self.queue_dirty = true;
+                }
+            }
             "volume" => {
                 let volume = cmd["value"]
                     .as_u64()
@@ -787,6 +845,7 @@ impl Owner {
                         self.output = None
                     }
                 }
+                self.queue.apply_duplicates(false);
             }
             "replace" | "append" | "random" | "order" => {
                 let random = matches!(name, "random" | "order");
@@ -877,7 +936,8 @@ impl Owner {
                             self.queue.entries.len()..self.queue.entries.len() + entries.len(),
                         );
                     }
-                    self.queue.entries.extend(entries)
+                    self.queue.entries.extend(entries);
+                    self.queue.apply_duplicates(false);
                 } else {
                     use std::hash::BuildHasher;
                     let index = if random {
@@ -927,6 +987,7 @@ impl Owner {
                         sorted.sort_unstable();
                         if sorted.iter().copied().eq(0..self.queue.entries.len()) {
                             self.queue.permutation = numbers;
+                            self.queue.apply_duplicates(false);
                         }
                     }
                     self.sink = Some(sink);
@@ -959,7 +1020,7 @@ impl Owner {
             "playing":self.sink.as_ref().is_some_and(|s|!s.is_paused()),
             "time":self.sink.as_ref().map(|s|(self.offset + s.get_pos()).as_secs_f64()).unwrap_or_default(),
             "index":if self.queue.entries.is_empty(){-1}else{self.queue.index as i64},
-            "listen":self.listen,"order":self.queue.order,"revision":self.revision,"volume":self.queue.volume,"error":self.error
+            "avoidDuplicates":self.queue.avoid_duplicates,"listen":self.listen,"order":self.queue.order,"revision":self.revision,"volume":self.queue.volume,"error":self.error
         });
         if revision != Some(self.revision) {
             data["permutation"] = json!(&self.queue.permutation);
@@ -1132,4 +1193,35 @@ fn shuffle_keeps_duplicate_occurrences_distinct_across_edits_and_restore() {
     assert_eq!(q.entries[q.at(q.cursor() - 1)].1, "3");
     q.edit(q.next(), None);
     assert_eq!(q.permutation.len(), 2);
+}
+
+#[test]
+fn unique_shuffle_keeps_current_and_restores_duplicates_on_request() {
+    let mut q = Queue {
+        entries: ["one", "two", "one", "three", "two"]
+            .iter()
+            .enumerate()
+            .map(|(i, name)| (name.to_string(), i.to_string()))
+            .collect(),
+        index: 2,
+        avoid_duplicates: true,
+        ..Queue::default()
+    };
+    q.reorder(Order::Shuffle);
+    assert_eq!(q.at(0), 2);
+    let mut played = std::collections::HashSet::new();
+    while q.index < q.entries.len() {
+        assert!(played.insert(q.entries[q.index].0.clone()));
+        let next = q.next();
+        if next == q.entries.len() {
+            break;
+        }
+        q.index = next;
+    }
+    assert_eq!(played.len(), 3);
+    let mut q: Queue = serde_json::from_str(&serde_json::to_string(&q).unwrap()).unwrap();
+    assert_eq!(q.next(), q.entries.len());
+    q.avoid_duplicates = false;
+    q.apply_duplicates(false);
+    assert!(q.next() < q.entries.len());
 }

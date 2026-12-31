@@ -9,7 +9,21 @@ import type { SubsonicAPI } from 'subsonic-api'
 import { session } from './api.svelte'
 import { disposeHistory } from './listening-history.svelte'
 import type { Track } from './music'
-import { disposePlayback, jump, next, jumpRandom, pause, play, player, seek, setOrder, toggle } from './player.svelte'
+import {
+  disposePlayback,
+  jump,
+  next,
+  prev,
+  setAvoidDuplicates,
+  removeQueue,
+  jumpRandom,
+  pause,
+  play,
+  player,
+  seek,
+  setOrder,
+  toggle,
+} from './player.svelte'
 import { PROVIDER_POLL_MS, STABLE_MS } from './provider-adapter'
 import { disconnectSpotify, spotify, type SpotifyBridge, type SpotifyStatus } from './spotify.svelte'
 import { spotifyTrack } from './spotify-track'
@@ -696,4 +710,154 @@ test('the playback bar switches the next Spotify target without restarting the c
   await vi.waitFor(() => expect(spotify.deviceId).toBe(device.id))
   expect(command).toHaveBeenCalledTimes(1)
   expect(player.song?.id).toBe(REMOTE.id)
+})
+
+test('shuffle reaches beyond the loaded prefix, preserves Previous and restores unplayed slots when switched off', async () => {
+  const length = 1000
+  const tracks = Array.from({ length }, (_, i) => ({ ...LOCAL, rawId: String(i), id: 'local:track:' + i }))
+  const grid = () => {
+    throw new Error('Shuffle must keep the original selection')
+  }
+  player.order = 'normal'
+  await playDisplayed(tracks[0], tracks)
+  await vi.waitFor(() => expect(player.fillingQueue).toBe(false))
+  const first = player.song?.queueEntryId
+  const removed = player.queue[1].rawId
+  removeQueue(1)
+  expect(player.queueTotal).toBe(length - 1)
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0.75)
+  setOrder('shuffle', grid)
+  await vi.waitFor(() => expect(player.fillingQueue).toBe(false))
+  random.mockRestore()
+  expect(player.queue.length).toBeLessThan(32)
+  expect(player.queueTotal).toBe(length - 1)
+  expect(player.queue.some((track) => Number(track.rawId) > length / 2)).toBe(true)
+  expect(player.song?.queueEntryId).toBe(first)
+  next()
+  const second = player.song?.queueEntryId
+  expect(second).not.toBe(first)
+  prev()
+  expect(player.song?.queueEntryId).toBe(first)
+  next()
+  expect(player.song?.queueEntryId).toBe(second)
+  setOrder('normal', grid)
+  await vi.waitFor(() => expect(player.fillingQueue).toBe(false))
+  expect(player.queue.some((track) => track.rawId === removed)).toBe(false)
+  expect(player.queueTotal).toBe(length - 1)
+  expect(player.song?.queueEntryId).toBe(second)
+})
+
+test('shuffle collapses repeated provider identities but keeps different recordings with the same title', async () => {
+  const copies = 600
+  const unique = 60
+  const tracks = Array.from({ length: copies }, (_, i) => ({
+    ...LOCAL,
+    rawId: String(i % unique),
+    id: 'local:track:' + i,
+  }))
+  const grid = () => {
+    throw new Error('Unexpected random lookup')
+  }
+  setOrder('shuffle', grid)
+  setAvoidDuplicates(true)
+  try {
+    await playDisplayed(tracks[0], tracks)
+    await vi.waitFor(() => expect(player.fillingQueue).toBe(false))
+    expect(player.queueTotal).toBe(unique)
+    const current = player.song?.queueEntryId
+    setAvoidDuplicates(false)
+    await vi.waitFor(() => expect(player.fillingQueue).toBe(false))
+    expect(player.queueTotal).toBe(copies)
+    expect(player.song?.queueEntryId).toBe(current)
+    setAvoidDuplicates(true)
+    await vi.waitFor(() => expect(player.fillingQueue).toBe(false))
+    expect(player.queueTotal).toBe(unique)
+    const seen = new Set<string>()
+    for (let i = 0; i < unique; i++) {
+      if (i) next()
+      await vi.waitFor(() => expect(player.playing).toBe(true), { interval: 1 })
+      seen.add(player.song!.rawId)
+    }
+    expect(seen.size).toBe(unique)
+    expect(player.queue.length).toBe(unique)
+  } finally {
+    setAvoidDuplicates(false)
+    setOrder('normal', grid)
+  }
+})
+
+test('an in-memory shuffle skips duplicates without losing queue entries', async () => {
+  const grid = () => {
+    throw new Error('Unexpected random lookup')
+  }
+  const other = { ...LOCAL, rawId: 'other', id: 'local:track:other' }
+  setOrder('shuffle', grid)
+  setAvoidDuplicates(true)
+  try {
+    play([LOCAL, LOCAL, other])
+    await vi.waitFor(() => expect(player.playing).toBe(true))
+    next()
+    expect(player.song?.id).toBe(other.id)
+    next()
+    expect(player.song?.id).toBe(other.id)
+    expect(player.queue).toHaveLength(3)
+    setAvoidDuplicates(false)
+    next()
+    expect(player.song?.id).toBe(LOCAL.id)
+  } finally {
+    setAvoidDuplicates(false)
+    setOrder('normal', grid)
+  }
+})
+
+test('shuffle reads the selected Spotify page and ignores a late page after replacement', async () => {
+  const size = 100
+  const length = 2000
+  const original = spotify.info
+  const page = deferred<{ tracks: { id: string; title: string; duration: number }[] }>()
+  const library = vi.fn(({ offset }: { offset: number }) =>
+    offset === 0
+      ? Promise.resolve({
+          tracks: Array.from({ length: size }, (_, i) => ({
+            id: String(i).padStart(22, '0'),
+            title: 'Fixture',
+            duration: DURATION,
+          })),
+        })
+      : page.promise,
+  )
+  vi.stubGlobal('musicProviders', { spotify: { command, library } })
+  spotify.info = { ...original, cache: { playlistPageSize: size } }
+  const grid = () => {
+    throw new Error('Shuffle must keep the original selection')
+  }
+  const playlist = {
+    source: 'spotify' as const,
+    kind: 'playlist' as const,
+    id: 'spotify:playlist:test',
+    rawId: 'test',
+    title: 'Fixture',
+    sub: '',
+    cover: '',
+    available: true,
+    count: length,
+  }
+  try {
+    setOrder('shuffle', grid)
+    vi.spyOn(Math, 'random').mockReturnValue(0.75)
+    await playDisplayed(playlist, [playlist])
+    await vi.waitFor(() => expect(library.mock.calls.length).toBeGreaterThan(1))
+    expect(library.mock.calls[0][0].offset).toBe(0)
+    expect(library.mock.calls[1][0].offset).toBeGreaterThan(size)
+    expect(player.queueTotal).toBe(length)
+    play([LOCAL])
+    page.resolve({ tracks: [{ id: REMOTE.rawId, title: 'Late fixture', duration: DURATION }] })
+    await tick()
+    expect(player.queueTotal).toBe(1)
+    expect(player.song?.source).toBe('local')
+    expect(library).toHaveBeenCalledTimes(2)
+  } finally {
+    spotify.info = original
+    setOrder('normal', grid)
+  }
 })

@@ -16,6 +16,7 @@ import {
   setVolume,
   seek,
   setOrder,
+  setAvoidDuplicates,
   jumpRandom,
   jump,
   moveQueue,
@@ -43,6 +44,7 @@ type PlaybackState = {
   entryId?: string
   queueLength: number
   order: Order
+  avoidDuplicates?: boolean
   error: string
   loadingCollectionId: string
 }
@@ -57,7 +59,7 @@ export type ControlCommand =
   | { type: 'command'; name: 'history'; tracks: Track[]; index: number; order: Order; permutation: number[] }
   | { type: 'command'; name: 'jump' | 'remove'; entryId: string }
   | { type: 'command'; name: 'move'; entryId: string; targetId: string }
-  | { type: 'command'; name: 'order'; order: Order; collections: BrowseItem[] }
+  | { type: 'command'; name: 'order'; order: Order; collections: BrowseItem[]; avoidDuplicates?: boolean }
   | { type: 'command'; name: 'displayed'; collections: BrowseItem[]; index: number }
   | { type: 'command'; name: 'random'; collections: BrowseItem[] }
 
@@ -252,6 +254,7 @@ function controlState(time = Math.floor(player.time)): PlaybackState {
     entryId: player.song?.queueEntryId,
     queueLength: player.queue.length,
     order: player.order,
+    avoidDuplicates: player.avoidDuplicates,
     error: player.error,
     loadingCollectionId: player.loadingCollectionId,
   }
@@ -397,6 +400,8 @@ export function applyCommand(command: unknown) {
           return
         }
         const grid = () => gridFor(items)
+        if (c.name === 'order' && c.order === 'shuffle' && typeof c.avoidDuplicates === 'boolean')
+          setAvoidDuplicates(c.avoidDuplicates)
         return c.name === 'order' ? setOrder(c.order, grid) : jumpRandom(grid, { replaceScope: true })
       })
     }

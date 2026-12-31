@@ -1,3 +1,4 @@
+import type { QueueRange } from './queue-plan'
 import { untrack } from 'svelte'
 import { SvelteMap } from 'svelte/reactivity'
 import { libraryIndex, mergeExclusions, renewalAt } from './library-index'
@@ -748,6 +749,53 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
     }
   }
 
+  // Read a single occurrence from the existing index. For cold Spotify lists,
+  // request only the page containing it through the normal quota-aware path.
+  function queueRange(tile: Collection, recent: Map<string, Song[]>): QueueRange | undefined {
+    if (tile.kind === 'artist') return
+    const kind = tile.kind
+    const mine = accountGeneration
+    const valid = () => mine === accountGeneration && state.connected && !state.signingOut
+    const cached = () => (loaded(tile) ? lists.get(tile.id)?.songs : undefined)
+    const size =
+      kind === 'album'
+        ? state.info.cache?.albumPageSize
+        : tile.indexGroup
+          ? state.info.cache?.savedPageSize
+          : state.info.cache?.playlistPageSize
+    if (!cached() && !size) return
+    const PAGE_LIMIT = 12
+    return {
+      count: cached()?.length ?? tile.count,
+      identity(position) {
+        const song = cached()?.[position]
+        return song && !song.unavailableReason ? source + ':' + song.id : undefined
+      },
+      async read(position, current) {
+        if (!valid() || !current()) return
+        let song = cached()?.[position]
+        if (!song && size && !cached()) {
+          const offset = Math.floor(position / size) * size
+          const key = JSON.stringify([tile.id, offset])
+          let songs = recent.get(key)
+          if (!songs) {
+            if (state.info.cache?.fastIndexMs) busyUntil = Math.max(busyUntil, Date.now() + PLAYBACK_GRACE_MS)
+            const page = await readPage(
+              { kind, id: tile.rawId, offset, ...(tile.revision ? { revision: tile.revision } : {}) },
+              () => valid() && current(),
+            )
+            if (!page || !valid() || !current()) return
+            songs = page.tracks ?? []
+            if (recent.size >= PAGE_LIMIT) recent.delete(recent.keys().next().value!)
+            recent.set(key, songs)
+          }
+          song = songs[position - offset]
+        }
+        if (song) return { ...mapSong(tile, song), playbackOrigin: tile, playbackOriginIndex: position }
+      },
+    }
+  }
+
   async function* pages(tile: Collection, current = () => true, wait = false): AsyncGenerator<Track[]> {
     const bridge = bridgeFor()
     if (tile.source !== source || !bridge?.library || !state.connected || state.signingOut || tile.kind === 'artist')
@@ -1162,6 +1210,7 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
   return {
     source,
     state,
+    queueRange,
     indexLibrary,
     stopIndexing,
     toggleIndex,
