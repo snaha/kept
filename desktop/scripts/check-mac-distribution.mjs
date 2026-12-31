@@ -1,6 +1,8 @@
+import { signingTeam, teamEnvironment } from './mac-team.mjs'
 import { requireMacDistribution, macDownloadNotice } from './mac-distribution.mjs'
 
-const configuration = requireMacDistribution(process.env)
+const env = teamEnvironment(process.env, signingTeam())
+const configuration = requireMacDistribution(env)
 console.log(
   configuration.developerSigned && configuration.notarizationConfigured
     ? 'Signing and notarization configured; app verification pending.'

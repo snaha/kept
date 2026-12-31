@@ -402,11 +402,11 @@ Closing the last window stops the engine. This is a local ad hoc build.
 
 ## macOS
 
-**Stable and preview Mac downloads are available without Apple credentials.** They use an ad-hoc signature, with “not-notarized” in Mac download filenames and the Actions artifact name. On first launch, in the **Apple could not verify** warning, click **Done**, not **Move to Trash**. Then open **System Settings → Privacy & Security**, scroll to **Security**, choose **Open Anyway** for Kept (or Kept Preview), and authenticate with Touch ID or your Mac password. Open the app again if needed. These steps apply to DMG and ZIP downloads.
+**Stable GitHub releases require Developer ID signing and default to Apple notarization.** Private preview artifacts and older Mac downloads without credentials use an ad-hoc signature, with “not-notarized” in Mac download filenames and the Actions artifact name. On first launch, in the **Apple could not verify** warning, click **Done**, not **Move to Trash**. Then open **System Settings → Privacy & Security**, scroll to **Security**, choose **Open Anyway** for Kept (or Kept Preview), and authenticate with Touch ID or your Mac password. Open the app again if needed. These steps apply to DMG and ZIP downloads.
 
 An unnotarized DMG displays these steps in its background and includes `read-me-first.txt`. The PR download comment, release page and portable README also explain them. This is the chosen distribution policy while Apple credentials are unavailable; it does not remove Apple's verification warning or apply to a malware-detection alert. The background source is `build/dmg-unnotarized-background.svg`; its regeneration command is in the SVG comment. Its icon positions match `scripts/build-configuration.mjs`. Notarized builds retain the ordinary installer layout.
 
-Both stable and preview builds use a **Developer ID Application** certificate and Apple notarization when complete credentials are present. Without credentials, both use an ad-hoc signature and explicit not-notarized filenames, download notices and DMG instructions. Partial credentials or failed signing/notarization stop the build instead of downgrading it. Every packaged app passes `codesign --verify --deep --strict`; notarized builds also pass stapled-ticket validation and Gatekeeper assessment. The portable app is copied with macOS metadata preserved and verified again.
+The workflow only passes the release identity to stable version tags. Pull requests and preview jobs receive no release credentials. A stable GitHub build stops if the signing identity is missing. To explicitly publish signed builds without notarization, set the `mac-signing` environment variable `KEPT_MAC_SIGN_ONLY=true` and provide only `CSC_LINK`, `CSC_KEY_PASSWORD` and `APPLE_TEAM_ID`. These downloads retain the unnotarized notice. Leave this variable unset for notarized releases. Every packaged app passes `codesign --verify --deep --strict`; notarized builds also pass stapled-ticket validation and Gatekeeper assessment. The portable app is copied with macOS metadata preserved and verified again.
 
 To build an unnotarized preview locally: `MUSIC_CHANNEL=preview pnpm --dir desktop dist:mac`. A Mac job reports notarization status only after successful packaging; PR/release notices use that result rather than assuming credentials imply success.
 
@@ -414,7 +414,7 @@ To build an unnotarized preview locally: `MUSIC_CHANNEL=preview pnpm --dir deskt
 
 Apple requires an active Developer Program membership for its notary service. An unexpired certificate in Keychain does not prove the membership is active. If membership has expired, renew it before configuring notarization; see [Apple’s access rules](https://developer.apple.com/help/account/access/resolving-access-issues).
 
-In this repository's **Settings → Secrets and variables → Actions**, configure these encrypted repository secrets:
+Under **Settings → Environments**, restrict `mac-signing` to version tags (`v*`) and the trusted main branch. Store the following encrypted secrets in that environment. Keep `mac-preview` free of credentials. Manual stable Mac runs verify the DMG and both ZIP archives without uploading the downloads or publishing a release.
 
 | Secret | Value |
 | --- | --- |
@@ -424,23 +424,25 @@ In this repository's **Settings → Secrets and variables → Actions**, configu
 | `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password generated for that account at account.apple.com |
 | `APPLE_TEAM_ID` | Team ID associated with the signing certificate |
 
-On a Mac that already has the certificate, export the specific **Developer ID Application** identity from Keychain Access → My Certificates as a password-protected `.p12`. Do not export unrelated identities. Upload secrets through GitHub's secret form or `gh secret set`; never commit the certificate, private key or password. For the certificate alone, `base64 -i /private/path/kept-signing.p12 | gh secret set CSC_LINK --repo snaha/kept` sends it directly without printing it. Enter the other secrets using the interactive `gh secret set NAME --repo snaha/kept` prompts. Remove the temporary export after configuring CI.
+On a Mac that already has the certificate, export the specific **Developer ID Application** identity from Keychain Access → My Certificates as a password-protected `.p12`. Do not export unrelated identities. Upload secrets through GitHub's secret form or `gh secret set`; never commit the certificate, private key or password. For the certificate alone, `base64 -i /private/path/kept-signing.p12 | gh secret set CSC_LINK --env mac-signing --repo snaha/kept` sends it directly without printing it. Enter the other secrets using the interactive `gh secret set NAME --env mac-signing --repo snaha/kept` prompts. Remove the temporary export after configuring CI.
 
 Rerun the Mac job after adding the secrets. Old artifacts remain unnotarized and must be replaced by the new download. The workflow does not create an Apple Developer membership or signing credentials.
 
 ### Build on your own Mac
 
-A local build can use the identity already in your keychain and a notarization credential profile:
+For a consistent Keychain identity, run `git config --local kept.macSigningTeam YOURTEAMID` once with the ten-character team ID from `security find-identity -v -p codesigning`. This setting covers linked worktrees. Both `pnpm --dir desktop dev:app` and `dev:app:quick` package a standalone copy signed with that team's Developer ID. The build verifies the signer before replacing the local app. After changing from an ad-hoc build, choose **Always Allow** for Kept Safe Storage on the first trusted launch. The signing key stays in Keychain.
+
+Local Mac packages also use the configured team. Without a notary account they retain the unnotarized warning. Use a Keychain profile for a notarized build.
 
 ```sh
 # Interactive prompts store credentials in Keychain; do not put passwords in shell history.
 xcrun notarytool store-credentials kept-notary
-CSC_NAME='Developer ID Application: Your Name (TEAMID)' APPLE_KEYCHAIN_PROFILE=kept-notary MUSIC_CHANNEL=preview pnpm --dir desktop dist:mac
+APPLE_KEYCHAIN_PROFILE=kept-notary MUSIC_CHANNEL=preview pnpm --dir desktop dist:mac
 ```
 
 `APPLE_KEYCHAIN` optionally selects the keychain containing that profile. Local packaging also accepts the Apple ID credentials above, or `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` for App Store Connect authentication. Partial credentials fail; a different authentication method is not silently substituted.
 
-For development without distribution credentials, use `pnpm --dir desktop dev:app`. This creates `.local-app/Kept.app` with an ad-hoc signature for this Mac; it is not a download to share. Published builds target Apple Silicon; Intel Macs would require a separate Electron and Rust target.
+For development without a configured signing team, use `pnpm --dir desktop dev:app`. This creates `.local-app/Kept.app` with an ad-hoc signature for this Mac; it is not a download to share. Published builds target Apple Silicon; Intel Macs would require a separate Electron and Rust target.
 
 Native release check: download the new DMG through a browser, drag Kept Preview to Applications, and launch it with quarantine intact. An unnotarized preview must show the expected warning and work after the documented Open Anyway approval. Repeat for the stable Kept app. A notarized build should show no “Apple could not verify” warning. Verify the existing preview library/settings remain available. Repeat with the extracted portable launcher using its adjacent Data folder. CI checks Gatekeeper and the staple; Finder's first-launch flow still needs this physical-Mac check.
 
