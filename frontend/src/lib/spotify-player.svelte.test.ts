@@ -1255,3 +1255,52 @@ test('moving shuffled rows preserves the original successor and restores additio
   expect(player.queue[1].id).toBe(tracks[1].id)
   expect(player.queue.slice(-added.length).map((t) => t.id)).toEqual(added.map((t) => t.id))
 })
+
+test('moving an addition across the prepared boundary keeps both neighbours after shuffle', async () => {
+  const length = 600
+  const tracks = Array.from({ length }, (_, i) => ({ ...LOCAL, rawId: String(i), id: 'local:track:' + i }))
+  const grid = () => {
+    throw new Error('Keep the original selection')
+  }
+  player.order = 'normal'
+  await playDisplayed(tracks[0], tracks)
+  await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+  const boundary = player.queue.length
+  enqueue([LOCAL])
+  moveQueue(boundary, boundary - 1)
+  setOrder('shuffle', grid)
+  await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+  setOrder('normal', grid)
+  await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+  loadRemainingQueue()
+  await vi.waitFor(() => expect(player.incompleteQueue).toBe(false))
+  const expected = tracks.map((t) => t.id)
+  expected.splice(boundary - 1, 0, LOCAL.id)
+  expect(player.queue.map((t) => t.id)).toEqual(expected)
+})
+
+test.each([true, false])(
+  'a move after jump and Previous stays on the intended side of its neighbour, up=%s',
+  async (up) => {
+    const length = 100
+    const tracks = Array.from({ length }, (_, i) => ({ ...LOCAL, rawId: String(i), id: 'local:track:' + i }))
+    player.order = 'shuffle'
+    await playDisplayed(tracks[0], tracks)
+    await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+    const position = 3
+    const target = player.queue[position].id
+    const other = player.queue[position - 1].id
+    jump(position)
+    prev()
+    if (up) moveQueue(position, position - 1)
+    else moveQueue(position - 1, position)
+    const played = []
+    for (let i = 0; i < position; i++) {
+      next()
+      played.push(player.song?.id)
+    }
+    expect(played).toContain(target)
+    expect(played).toContain(other)
+    expect(played.indexOf(target)).toBeLessThan(played.indexOf(other))
+  },
+)

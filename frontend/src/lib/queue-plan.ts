@@ -39,6 +39,7 @@ export class QueuePlan {
 
   private readonly ranges: QueueRange[]
   private extra = 0
+  private edited?: number[]
   constructor(
     ranges: QueueRange[],
     readonly setDraining: (active: boolean) => void = () => {},
@@ -98,9 +99,18 @@ export class QueuePlan {
     }
     // Resume in collection order after the current occurrence, wrapping to unplayed earlier slots.
     const current = this.entries.get(played.at(-1)?.queueEntryId ?? '') ?? -1
-    const start = shuffled || current >= this.size ? 0 : current + 1
-    for (let slot = 0; slot < this.size; slot++) include((start + slot) % this.size)
-    const extras = [...this.prepared.keys()].filter((slot) => slot >= this.size).sort((a, b) => a - b)
+    const edited = this.edited
+    const start = shuffled ? 0 : edited ? edited.indexOf(current) + 1 : current >= this.size ? 0 : current + 1
+    const length = edited?.length ?? this.size
+    for (let i = 0; i < length; i++) {
+      const index = (start + i) % length
+      const slot = edited?.[index] ?? index
+      if (slot < this.size || this.prepared.has(slot)) include(slot)
+    }
+    const included = edited ? new Set(edited) : undefined
+    const extras = [...this.prepared.keys()]
+      .filter((slot) => slot >= this.size && !included?.has(slot))
+      .sort((a, b) => a - b)
     for (const slot of extras) include(slot)
     this.offset = 0
     this.positions = shuffled ? shuffle(count).map((index) => order[index]) : order.subarray(0, count)
@@ -122,6 +132,14 @@ export class QueuePlan {
     this.size += added
     for (let i = this.ranges.indexOf(range); i < this.ends.length; i++) this.ends[i] += added
     const shift = (value: number) => (value > slot ? value + added : value)
+    if (this.edited) {
+      const order: number[] = []
+      for (const value of this.edited) {
+        order.push(shift(value))
+        if (value === slot) for (let i = 1; i <= added; i++) order.push(slot + i)
+      }
+      this.edited = order
+    }
     const taken = new Uint8Array(this.size)
     taken.set(this.taken.subarray(0, slot + 1))
     taken.set(this.taken.subarray(slot + 1), slot + 1 + added)
@@ -146,14 +164,20 @@ export class QueuePlan {
   }
 
   move(queue: Track[], from: number, to: number) {
-    const first = Math.min(from, to)
-    const rows = queue.slice(first, Math.max(from, to) + 1)
-    const slots = rows.map((row) => this.entries.get(row.queueEntryId ?? '') ?? this.size + this.extra++)
-    const [moved] = rows.splice(from - first, 1)
-    rows.splice(to - first, 0, moved)
-    rows.forEach((row, index) => {
-      if (row.queueEntryId) this.entries.set(row.queueEntryId, slots[index])
+    // Rows may include explicit additions between the prepared and unread
+    // songs. Store the edited order independently of provider read offsets.
+    const rows = queue.map((row) => {
+      const id = row.queueEntryId!
+      const slot = this.entries.get(id) ?? this.size + this.extra++
+      this.entries.set(id, slot)
+      return slot
     })
+    const [moved] = rows.splice(from, 1)
+    rows.splice(to, 0, moved)
+    const shown = new Set(rows)
+    const rest = this.edited ?? Array.from({ length: this.size }, (_, i) => i)
+    for (const slot of rest) if (!shown.has(slot)) rows.push(slot)
+    this.edited = rows
   }
 
   reserve(tracks: Track[]) {

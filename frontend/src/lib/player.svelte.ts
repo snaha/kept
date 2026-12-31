@@ -907,7 +907,11 @@ export function moveQueue(from: number, to: number) {
   if (planned && player.order === 'shuffle') {
     const source = perm.indexOf(from)
     const target = perm.indexOf(to)
-    if (source > cursor && target > cursor) sequence.splice(target, 0, ...sequence.splice(source, 1))
+    if (source > cursor && target > cursor) {
+      const anchor = sequence[target]
+      const [moved] = sequence.splice(source, 1)
+      sequence.splice(sequence.indexOf(anchor) + (from < to ? 1 : 0), 0, moved)
+    }
   }
   const [entry] = player.queue.splice(from, 1)
   player.queue.splice(to, 0, entry)
