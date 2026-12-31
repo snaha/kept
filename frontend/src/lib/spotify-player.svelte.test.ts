@@ -1420,3 +1420,34 @@ test('undoing a moved addition after shuffle restores the original occurrence', 
   expect(player.queue).toHaveLength(length)
   expect(player.incompleteQueue).toBe(false)
 })
+
+test.each([true, false])(
+  'reshuffle preserves both explicit additions until removed, original=%s',
+  async (hasOriginal) => {
+    const length = 600
+    const tracks = Array.from({ length }, (_, i) => ({ ...LOCAL, rawId: String(i), id: 'local:track:' + i }))
+    player.order = 'normal'
+    player.avoidDuplicates = true
+    await playDisplayed(tracks[0], tracks)
+    await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+    const song = hasOriginal ? tracks[length - 1] : LOCAL
+    enqueue([song, song])
+    const [first, second] = player.queue.slice(-2).map((t) => t.queueEntryId)
+    setOrder('shuffle', () => {
+      throw new Error('Keep the original selection')
+    })
+    loadRemainingQueue()
+    await vi.waitFor(() => expect(player.incompleteQueue).toBe(false))
+    const remove = (id?: string) => {
+      const index = player.queue.findIndex((t) => t.queueEntryId === id)
+      expect(index).toBeGreaterThan(0)
+      removeQueue(index)
+    }
+    remove(first)
+    expect(player.queue.filter((t) => t.id === song.id).map((t) => t.queueEntryId)).toEqual([second])
+    remove(second)
+    expect(player.queue.filter((t) => t.id === song.id)).toHaveLength(hasOriginal ? 1 : 0)
+    expect(player.queue).toHaveLength(length)
+    expect(player.incompleteQueue).toBe(false)
+  },
+)
