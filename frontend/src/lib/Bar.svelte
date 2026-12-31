@@ -4,6 +4,8 @@
   import { hasRemix, generatedCover, trackSleeve } from './sleeves.svelte'
   import { phone } from './mobile.svelte'
   import { control } from './control-client.svelte'
+  import SpotifyOutput from './spotify-output.svelte'
+  import { spotify } from './spotify.svelte'
   import MobileOutput from './mobile-output.svelte'
   import MobileSong from './mobile-song.svelte'
   import Icon from './ui/icon.svelte'
@@ -20,6 +22,7 @@
     player,
     seek,
     setOrder,
+    setAvoidDuplicates,
     setVolume,
     toggle,
     type Order,
@@ -446,6 +449,30 @@
             </svg>
           </button>
         {/each}
+        {#if player.order === 'shuffle'}
+          <button
+            role="menuitemcheckbox"
+            aria-checked={player.avoidDuplicates}
+            tabindex={menu ? 0 : -1}
+            title="Play each track once, even if it appears in several playlists"
+            class:on={player.avoidDuplicates}
+            onclick={() => setAvoidDuplicates(!player.avoidDuplicates)}
+          >
+            <span>Avoid duplicate songs</span>
+            <svg
+              class="order-check"
+              viewBox="0 0 24 24"
+              width="18"
+              height="18"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              aria-hidden="true"
+            >
+              <path d="m5 12 4 4L19 6" />
+            </svg>
+          </button>
+        {/if}
       </span>
     </div>
     {#if player.error}
@@ -595,6 +622,8 @@
         </span>
         {#if phone.current}
           <MobileOutput bind:this={output} {mute} />
+        {:else if spotify.connected && spotify.info.devices && (player.song?.source === 'spotify' || (!player.song && !spotify.deviceId))}
+          {#key spotify.account}<SpotifyOutput />{/key}
         {:else}
           <div class="volume" title={`Volume ${volume}%`}>
             <button onclick={mute} disabled={!volumeSupported} aria-label={volume === 0 ? 'Unmute' : 'Mute'}>

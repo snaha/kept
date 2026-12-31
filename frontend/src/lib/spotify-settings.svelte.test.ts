@@ -48,6 +48,8 @@ beforeEach(() => {
     connecting: false,
     signingOut: false,
     findingDevices: false,
+    info: { name: 'Spotify', devices: true, open: true, search: true },
+    suggestedMac: undefined,
     devicesError: '',
     libraryError: '',
     devices: [],
@@ -254,4 +256,43 @@ test('a plugin toggle restores hidden albums without a request and retains its v
   } finally {
     dispose()
   }
+})
+
+test('offers only a unique matching Mac, leaves the choice explicit and respects a saved device', async () => {
+  Object.assign(spotify, SIGNED_IN)
+  const mac = { ...LAPTOP, name: 'Fixture’s laptop' }
+  const macComputerName = vi.fn(async () => "Fixture's Laptop")
+  vi.stubGlobal('desktop', { macComputerName })
+  const selectDevice = vi.fn(async (id: string) => ({ ...SIGNED_IN, deviceId: id, deviceName: mac.name }))
+  const devices = vi.fn(async () => [mac, SPEAKER])
+  vi.stubGlobal('musicProviders', { spotify: { devices, selectDevice } })
+  render(SpotifySettings)
+  await vi.waitFor(() => expect(button('Use this Mac')).toBeDefined())
+  expect(selectDevice).not.toHaveBeenCalled()
+  button('Use this Mac').click()
+  await vi.waitFor(() => expect(picker().value).toBe(mac.id))
+  expect(selectDevice).toHaveBeenCalledWith(mac.id)
+  expect(button('Use this Mac')).toBeUndefined()
+  await refreshSpotifyDevices(true)
+  expect(macComputerName).toHaveBeenCalledTimes(1)
+  expect(pickerOptions()).toEqual([mac.id, SPEAKER.id])
+})
+
+test('keeps the picker manual for duplicate computer names, speakers and failed name lookup', async () => {
+  Object.assign(spotify, SIGNED_IN)
+  const macComputerName = vi.fn(async () => LAPTOP.name)
+  vi.stubGlobal('desktop', { macComputerName })
+  const devices = vi.fn(async () => [LAPTOP, { ...LAPTOP, id: 'duplicate' }])
+  vi.stubGlobal('musicProviders', { spotify: { devices } })
+  render(SpotifySettings)
+  await vi.waitFor(() => expect(pickerOptions()).toHaveLength(2))
+  expect(button('Use this Mac')).toBeUndefined()
+  devices.mockResolvedValue([{ ...SPEAKER, name: LAPTOP.name }])
+  await refreshSpotifyDevices(true)
+  expect(button('Use this Mac')).toBeUndefined()
+  devices.mockResolvedValue([LAPTOP])
+  macComputerName.mockRejectedValue(new Error('Unavailable'))
+  await refreshSpotifyDevices(true)
+  expect(button('Use this Mac')).toBeUndefined()
+  expect(pickerOptions()).toEqual([LAPTOP.id])
 })

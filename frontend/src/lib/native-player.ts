@@ -15,6 +15,7 @@ type Snapshot = {
   revision: number
   listen?: number
   order?: Order
+  avoidDuplicates?: boolean
   permutation?: number[]
   queue?: (Child & { entryId: string; missing?: boolean; occurrence?: string })[]
   index: number
@@ -39,7 +40,11 @@ function commandBody(command: ControlCommand) {
       return { name: command.name === 'play' ? 'replace' : 'append', ...selection([command.collection]) }
     case 'displayed': {
       const items = command.collections
-      return { name: 'replace', ...selection([...items.slice(command.index), ...items.slice(0, command.index)]) }
+      return {
+        name: 'replace',
+        playView: command.playView,
+        ...selection([...items.slice(command.index), ...items.slice(0, command.index)]),
+      }
     }
     case 'queue':
     case 'tracks':
@@ -56,6 +61,7 @@ function commandBody(command: ControlCommand) {
       return {
         name: command.name,
         order: command.name === 'order' ? command.order : undefined,
+        avoidDuplicates: command.name === 'order' ? command.avoidDuplicates : undefined,
         ...selection(command.collections),
       }
     default:
@@ -131,6 +137,7 @@ export function startNativePlayer(credentials: string, base = '') {
           permutation = state.permutation ?? []
         }
         player.order = state.order ?? 'normal'
+        player.avoidDuplicates = state.avoidDuplicates === true
         player.index = state.index
         player.time = state.time
         player.duration = player.song?.duration ?? 0

@@ -243,7 +243,11 @@ export async function mainHarness({
       }
     `,
     child: `${access}
-      export const execFile = () => { throw new Error('main runs no program in these tests') }
+      export const execFile = (file, args, options, done) => {
+        if (file !== '/usr/sbin/scutil' || args.join(' ') !== '--get ComputerName' || !options.timeout)
+          throw new Error('main runs no program in these tests')
+        done(state.nameError, 'Fixture Mac' + String.fromCharCode(10))
+      }
       import { EventEmitter } from 'node:events';
       import {PassThrough} from 'node:stream'
       export function spawn(_file, _args, options) {

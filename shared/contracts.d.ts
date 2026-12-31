@@ -1,6 +1,7 @@
 import type { Source, Track, Collection, CatalogRef } from './music'
 export type PlaybackOrigin = Pick<Collection, 'id' | 'rawId' | 'source' | 'kind' | 'title' | 'cover'>
 export type ListeningContext = {
+  incomplete?: boolean
   id: string
   queue: Track[]
   origin?: PlaybackOrigin

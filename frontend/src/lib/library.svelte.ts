@@ -1,9 +1,12 @@
+import { MAX_PLANNED_TRACKS, QueuePlan, type QueueRange, songIdentity } from './queue-plan'
+import type { Song } from '../../../plugins/library-plugin'
 import { refreshFavorites } from './server-favorites.svelte'
 import type { ScanStatus } from 'subsonic-api'
 import { ok, session } from './api.svelte'
 import {
   setOrder,
   continueQueue,
+  playPlan,
   appendToSession,
   enqueue,
   play,
@@ -426,7 +429,9 @@ const playable = (item: BrowseItem) =>
   (!('kind' in item) || !item.indexing) &&
   (item.source === 'local' || !!remote.send || providerFor(item.source)?.ready())
 
-async function* displayedPages(items: BrowseItem[], current: () => boolean) {
+const PLAYLIST_PAGE_SIZE = 64
+
+async function* displayedPages(items: BrowseItem[], current: () => boolean, streaming: boolean) {
   for (const [index, item] of items.entries()) {
     if (!current()) return
     if (!('kind' in item)) {
@@ -445,7 +450,11 @@ async function* displayedPages(items: BrowseItem[], current: () => boolean) {
         const included = page.filter((track) => track.available).map((track) => ({ ...track, playbackOrigin: item }))
         if (included.length) {
           started = true
-          yield included
+          if (streaming && item.kind === 'playlist' && item.source !== 'local') {
+            // A cached provider page can contain the entire playlist.
+            for (let offset = 0; offset < included.length && current(); offset += PLAYLIST_PAGE_SIZE)
+              yield included.slice(offset, offset + PLAYLIST_PAGE_SIZE)
+          } else yield included
         }
         if (!current()) return
       }
@@ -463,9 +472,10 @@ export async function playDisplayed(selected?: BrowseItem, view = browseItems(li
   const items = view.filter((item) => playable(item) || (item.available && item.id === selected?.id))
   const index = selected ? items.findIndex((item) => item.id === selected.id) : 0
   if (!items[index]) return
-  if (remote.send) return remote.send({ type: 'command', name: 'displayed', collections: items, index })
+  if (remote.send)
+    return remote.send({ type: 'command', name: 'displayed', collections: items, index, playView: !selected })
   const ordered = index ? [...items.slice(index), ...items.slice(0, index)] : items
-  return startSelection(ordered, items)
+  return startSelection(ordered, items, !!selected)
 }
 
 // A guest credit can match an album with a different display artist. Keep
@@ -503,7 +513,80 @@ export async function pick(t: Tile) {
   return startSelection([t])
 }
 
-async function startSelection(items: BrowseItem[], view?: BrowseItem[]) {
+const PLAN_THRESHOLD = 512
+
+const RECENT_COLLECTIONS = 8
+function selectionPlan(items: BrowseItem[]) {
+  if (
+    items.some(
+      (item) => 'kind' in item && (!Number.isSafeInteger(item.count) || item.count < 0 || item.kind === 'artist'),
+    )
+  )
+    return
+  const size = items.reduce((sum, item) => sum + ('kind' in item ? itemCount(item) : 1), 0)
+  if (size > MAX_PLANNED_TRACKS) throw new Error('Too many songs to queue at once. Narrow your selection.')
+  // Local server album counts can be stale. In order, use the actual returned
+  // rows so the queue stays fully navigable even after a catalog refresh.
+  const largeTrackList = size >= PLAN_THRESHOLD && items.every((item) => !('kind' in item))
+  if (
+    player.order !== 'shuffle' &&
+    !largeTrackList &&
+    !items.some((item) => 'kind' in item && item.kind === 'playlist' && item.source !== 'local')
+  )
+    return
+  let draining = false
+  const recent = new Map<string, Song[]>()
+  const collections = new Map<string, Track[]>()
+  const api = session.api
+  const ranges = items.map((item): QueueRange => {
+    if (!('kind' in item)) return { count: 1, identity: () => songIdentity(item), read: async () => item }
+    const provider = item.source === 'local' ? undefined : providerFor(item.source)
+    const account = provider?.state.account
+    if (item.samplePosition !== undefined) {
+      const sample = item.samplePosition
+      return { count: 1, read: async (_, current) => albumSample(item, sample, current, true) }
+    }
+    const indexed = provider?.queueRange(item, recent, () => draining)
+    if (indexed && !indexed.unknownCount) return indexed
+    const unknownCount = indexed?.unknownCount ?? (!!provider && !item.count)
+    return {
+      title: item.title,
+      count: unknownCount ? 1 : item.count,
+      unknownCount,
+      resolvedCount: () => collections.get(item.id)?.length,
+      async read(position, current) {
+        const valid = () => current() && api === session.api && account === provider?.state.account
+        if (!current()) return
+        if (!valid()) throw new Error('Library account changed. Select the playlist again.')
+        let tracks = collections.get(item.id)
+        if (!tracks) {
+          tracks = []
+          for await (const page of trackPages(item, valid, true)) tracks.push(...page)
+          if (!current()) return
+          if (!valid()) throw new Error('Library account changed. Select the playlist again.')
+          if (!draining && collections.size >= RECENT_COLLECTIONS) collections.delete(collections.keys().next().value!)
+          collections.set(item.id, tracks)
+        }
+        const track = tracks[position]
+        if (track) return { ...track, playbackOrigin: item, playbackOriginIndex: position }
+      },
+    }
+  })
+  if (ranges.reduce((sum, range) => sum + range.count, 0) > MAX_PLANNED_TRACKS)
+    throw new Error('Too many songs to queue at once. Narrow your selection.')
+  return new QueuePlan(
+    ranges.filter((range) => range.count),
+    (active) => {
+      draining = active
+      if (!active) {
+        recent.clear()
+        collections.clear()
+      }
+    },
+  )
+}
+
+async function startSelection(items: BrowseItem[], view?: BrowseItem[], selected = true) {
   const first = items[0]
   const api = session.api
   const mine = ++pickRequest
@@ -516,7 +599,13 @@ async function startSelection(items: BrowseItem[], view?: BrowseItem[]) {
     api === session.api &&
     (version === undefined ? mine === pickRequest && selection === player.requestRevision : version === queueSession())
   try {
-    const pages = displayedPages(items, current)
+    const stream = view || ('kind' in first && first.kind === 'playlist' && first.source !== 'local')
+    const plan = stream && !(view && player.order === 'random') ? selectionPlan(items) : undefined
+    if (plan) {
+      await playPlan(plan, selected, current, operation.id)
+      return
+    }
+    const pages = displayedPages(items, current, !!stream)
     const page = await pages.next()
     if (!current()) return
     if (page.done) throw new Error('This collection contains no music tracks.')
@@ -524,7 +613,13 @@ async function startSelection(items: BrowseItem[], view?: BrowseItem[]) {
     version = play(random ? [page.value[0]] : page.value, 0, operation.id)
     if (version < 0) return
     if (random) setOrder('random', () => random)
-    else if (view) void continueQueue(pages, version)
+    else if (stream)
+      void continueQueue(
+        pages,
+        version,
+        player.order !== 'shuffle' &&
+          items.some((item) => 'kind' in item && item.kind === 'playlist' && item.source !== 'local'),
+      )
     else {
       for await (const tracks of pages) {
         if (!current() || !appendToSession(tracks, version)) return

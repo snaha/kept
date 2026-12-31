@@ -493,6 +493,11 @@ export function createProviderAdapter({
     stable(mine, state)
   }
 
+  function ensureReady() {
+    if (ready()) return
+    if (connected()) throw new Error(`Choose a playback device under Play on in ${name()} settings.`)
+    throw new Error(`Sign in to ${name()} in Settings to play this track.`)
+  }
   return {
     tick() {
       if (!observed || !last?.playing || !current || hidden()) return
@@ -509,12 +514,12 @@ export function createProviderAdapter({
     },
     canReplace: () => !!current && !!replaceOn?.(current.deviceId),
     available(track) {
-      if (!ready()) throw new Error(`Sign in to ${name()} in Settings to play this track.`)
+      ensureReady()
       if (!idOf(track)) throw new Error(`This ${name()} track cannot be played.`)
     },
     async prepare() {},
     async start(track) {
-      if (!ready()) throw new Error(`Sign in to ${name()} in Settings to play this track.`)
+      ensureReady()
       const trackId = idOf(track)
       if (!trackId) throw new Error(`This ${name()} track cannot be played.`)
       stopPolling()

@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld('desktop', {
   start: (options) => desktopCall('start', options),
   chooseFolder: () => desktopCall('choose-folder'),
   finishSetup: () => desktopCall('finish-setup'),
+  macComputerName: process.platform === 'darwin' ? () => desktopCall('mac-computer-name') : undefined,
   openRelease: (version, file) => desktopCall('open-release', version, file),
   profiles: () => desktopCall('profiles'),
   switchProfile: (mode, name) => desktopCall('switch-profile', mode, name),

@@ -85,6 +85,7 @@ interface Window {
     }) => Promise<DesktopStatus>
     chooseFolder: () => Promise<string | null>
     finishSetup: () => Promise<DesktopStatus>
+    macComputerName?(): Promise<string | undefined>
     openRelease?(version: string, file?: string): Promise<void>
     profiles: () => Promise<ProfileEntry[]>
     switchProfile: (mode: 'fresh' | 'copy' | 'continue' | 'existing', name?: string) => Promise<void>

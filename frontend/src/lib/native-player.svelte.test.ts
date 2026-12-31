@@ -4,7 +4,7 @@ import { session } from './api.svelte'
 import { startControlClient } from './control-client.svelte'
 import { startNowPlaying } from './now-playing.svelte'
 import { startNativePlayer } from './native-player'
-import { player, remote, setVolume, toggle } from './player.svelte'
+import { player, remote, setVolume, toggle, setAvoidDuplicates } from './player.svelte'
 
 it('attaches to the native queue, sends commands in order and ignores a retired session', async () => {
   const calls: string[] = []
@@ -250,6 +250,7 @@ it('keeps the native queue order and passes the requested mode and playback scop
       volume: 1,
       error: '',
       order: command.order ?? 'normal',
+      avoidDuplicates: command.avoidDuplicates,
     })
   })
   const original = player.volume
@@ -258,6 +259,9 @@ it('keeps the native queue order and passes the requested mode and playback scop
     remote.send?.({ type: 'command', name: 'order', order: 'shuffle', collections: [] })
     await vi.waitFor(() => expect(player.order).toBe('shuffle'))
     expect(commands).toContainEqual(expect.objectContaining({ name: 'order', order: 'shuffle' }))
+    setAvoidDuplicates(true)
+    await vi.waitFor(() => expect(player.avoidDuplicates).toBe(true))
+    expect(commands).toContainEqual(expect.objectContaining({ name: 'order', order: 'shuffle', avoidDuplicates: true }))
     remote.send?.({
       type: 'command',
       name: 'random',

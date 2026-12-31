@@ -8,7 +8,16 @@
   import { canDiscoverMusic, grid } from './library.svelte'
   import QueueCover from './queue-cover.svelte'
   import Icon from './ui/icon.svelte'
-  import { jumpRandom, jump, moveQueue, removeQueue, replayHistory, toggle, player } from './player.svelte'
+  import {
+    loadRemainingQueue,
+    jumpRandom,
+    jump,
+    moveQueue,
+    removeQueue,
+    replayHistory,
+    toggle,
+    player,
+  } from './player.svelte'
   import {
     listeningHistory,
     loadHistory,
@@ -41,6 +50,46 @@
     new Date(time).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
   let { onclose, options }: { onclose: () => void; options: Snippet } = $props()
   let listElement = $state<HTMLDivElement>()
+  // The sleeve is 48px, plus 8px padding on each side and a divider.
+  const ROW_HEIGHT = 65
+  const OVERSCAN = 8
+  const SMALL_QUEUE = 80
+  let viewportHeight = $state(0)
+  let scrollTop = $state(0)
+  const windowSize = $derived(Math.ceil(viewportHeight / ROW_HEIGHT) + 2 * OVERSCAN)
+  const first = $derived(
+    player.queue.length <= SMALL_QUEUE
+      ? 0
+      : Math.max(0, Math.min(player.queue.length - windowSize, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN)),
+  )
+  // Keep the focused occurrence mounted when the user scrolls past it.
+  let focusedId = $state<string>()
+  const focused = $derived(focusedId ? player.queue.findIndex((song) => song.queueEntryId === focusedId) : -1)
+  const end = $derived(
+    player.queue.length <= SMALL_QUEUE ? player.queue.length : Math.min(player.queue.length, first + windowSize),
+  )
+  const rows = $derived.by(() => {
+    const indices = Array.from({ length: end - first }, (_, offset) => first + offset)
+    if (focused >= 0) {
+      if (focused < first) indices.unshift(focused)
+      else if (focused >= end) indices.push(focused)
+    }
+    return indices
+  })
+  const bottomGap = $derived(player.queue.length - (rows.at(-1) ?? -1) - 1)
+  async function focusTrack(index: number, direction = 1) {
+    const list = listElement
+    if (!list || player.queueTab !== 'queue') return
+    while (player.queue[index] && !player.queue[index].available) index += direction
+    if (!player.queue[index]) return
+    if (index < first || index >= end) {
+      list.scrollTop = index * ROW_HEIGHT
+      scrollTop = list.scrollTop
+      await tick()
+    }
+    if (list.isConnected && player.queueTab === 'queue')
+      list.querySelector<HTMLButtonElement>(`[data-queue-index="${index}"]`)?.focus()
+  }
   const canDig = $derived(canDiscoverMusic())
   const tabScroll: Partial<Record<'queue' | 'history', number>> = {}
   // Enqueue, replay and the playback menu can also switch tabs.
@@ -53,6 +102,8 @@
       if (menu) dismissActions(menu, false)
       openActionId = ''
       tabScroll[previousTab] = listElement?.scrollTop ?? 0
+      if (tab === 'queue') scrollTop = tabScroll.queue ?? 0
+      focusedId = undefined
       previousTab = tab
     })
     void tick().then(() => {
@@ -168,6 +219,13 @@
     ) {
       event.preventDefault()
       event.stopPropagation()
+      if (player.queueTab === 'queue') {
+        const index = Number((event.target as HTMLElement).closest<HTMLElement>('.select-song')?.dataset.queueIndex)
+        const last = player.queue.length - 1
+        const direction = event.key === 'End' || event.key === 'ArrowUp' ? -1 : 1
+        void focusTrack(event.key === 'Home' ? 0 : event.key === 'End' ? last : index + direction, direction)
+        return
+      }
       const tracks = [...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('.select-song')]
       const index = tracks.indexOf(document.activeElement as HTMLButtonElement)
       const next =
@@ -223,7 +281,13 @@
         tabindex={player.queueTab === 'queue' ? 0 : -1}
         onclick={() => (player.queueTab = 'queue')}
       >
-        Playing next <span>{player.queue.length}{player.fillingQueue ? '…' : ''}</span>
+        Playing next <span
+          title={player.queueTotal > player.queue.length
+            ? `${player.queue.length} ready · more load as you listen`
+            : undefined}
+        >
+          {player.queueTotal}{player.fillingQueue && player.queueTotal === player.queue.length ? '…' : ''}
+        </span>
       </button>
       <button
         id="player-tab-history"
@@ -241,6 +305,10 @@
   <div
     class="list"
     bind:this={listElement}
+    bind:clientHeight={viewportHeight}
+    onscroll={(event) => {
+      if (player.queueTab === 'queue') scrollTop = event.currentTarget.scrollTop
+    }}
     aria-label={player.queueTab === 'history' ? 'Recently played tracks' : 'Queued tracks'}
   >
     <div
@@ -353,11 +421,21 @@
               <Icon name="dig" size={16} />Dig up songs
             </button>
           </div>{/if}
-        {#each player.queue as song, i (song.queueEntryId)}
+        {#each rows as i, offset (player.queue[i].queueEntryId)}
+          {@const song = player.queue[i]}
+          {@const gap = i - (rows[offset - 1] ?? -1) - 1}
+          {#if gap}<div aria-hidden="true" style:height="{gap * ROW_HEIGHT}px"></div>{/if}
           {@const actionId = `queue-actions-${song.queueEntryId}`}
-          <div class="song" class:current={i === player.index}>
+          <div
+            class="song"
+            style:height="{ROW_HEIGHT}px"
+            class:current={i === player.index}
+            onfocusin={() => (focusedId = song.queueEntryId)}
+            onfocusout={() => (focusedId = undefined)}
+          >
             <button
               class="select-song"
+              data-queue-index={i}
               onclick={() => listen(i)}
               disabled={!song.available}
               aria-label="{i === player.index && (player.playing || player.pending) ? 'Pause' : 'Play'} {song.title}"
@@ -421,11 +499,11 @@
               onbeforetoggle={positionActions}
               ontoggle={(event) => {
                 if (event.newState === 'open') {
-                  openActionId = actionId
+                  openActionId = event.currentTarget.id
                   event.currentTarget
                     .querySelector<HTMLButtonElement>('button:not(:disabled)')
                     ?.focus({ preventScroll: true })
-                } else if (openActionId === actionId) openActionId = ''
+                } else if (openActionId === event.currentTarget.id) openActionId = ''
               }}
               use:keyboardScope={actionKeys}
             >
@@ -455,10 +533,14 @@
                 role="menuitem"
                 onclick={(event) => {
                   closeActions(event)
-                  removeQueue(i)
+                  const removed = i
+                  removeQueue(removed)
                   void tick().then(() => {
-                    const tracks = listElement?.querySelectorAll<HTMLButtonElement>('.select-song:not(:disabled)')
-                    tracks?.[Math.min(i, tracks.length - 1)]?.focus({ preventScroll: true })
+                    if (!listElement?.isConnected || player.queueTab !== 'queue') return
+                    const following = player.queue.findIndex((song, index) => index >= removed && song.available)
+                    const target = following >= 0 ? following : player.queue.findLastIndex((song) => song.available)
+                    if (target >= 0) void focusTrack(target)
+                    else document.getElementById('player-tab-queue')?.focus({ preventScroll: true })
                   })
                 }}
                 aria-label="Remove {song.title}"
@@ -468,6 +550,19 @@
             </div>
           </div>
         {/each}
+        {#if bottomGap}
+          <div aria-hidden="true" style:height="{bottomGap * ROW_HEIGHT}px"></div>
+        {/if}
+        {#if player.queueTotal > player.queue.length}
+          <p class="queue-more">
+            More songs load as you listen.
+            {#if player.canLoadRemaining}<button class="load-more" onclick={loadRemainingQueue}>
+                Load all songs
+              </button>{/if}
+          </p>
+        {:else if player.partialQueue}
+          <p class="queue-more">This queue is incomplete. Only the loaded songs are available.</p>
+        {/if}
       {/if}
     </div>
   </div>
@@ -540,6 +635,7 @@
     min-height: 0;
     padding: 8px 12px 16px;
     overflow-y: auto;
+    overflow-anchor: none;
     overscroll-behavior: contain;
     scrollbar-width: thin;
     scrollbar-color: var(--play-line) transparent;
@@ -615,6 +711,16 @@
     color: var(--play-text);
     background: var(--play-line);
   }
+  .load-more {
+    color: var(--play-text, inherit);
+    text-decoration: underline;
+    padding: 6px;
+  }
+  .queue-more {
+    color: var(--play-muted);
+    text-align: center;
+    font-size: 13px;
+  }
   @media (prefers-reduced-motion: no-preference) {
     .list-tabs button,
     .song {
@@ -627,6 +733,7 @@
     color: var(--play-text);
   }
   .song {
+    box-sizing: border-box;
     display: flex;
     align-items: center;
     border-bottom: 1px solid var(--play-line);

@@ -1001,3 +1001,11 @@ test('About opens only the download for the host package', async (t) => {
   assert.equal((await state.invoke('open-release', '1.2.3', 'Kept-1.2.3-arm64.dmg')).error, undefined)
   assert.equal(state.openedRelease, 'https://github.com/snaha/kept/releases/download/v1.2.3/Kept-1.2.3-arm64.dmg')
 })
+
+test('Mac device suggestions use the system computer name and tolerate unavailable names', async (t) => {
+  const { state, dispose } = await mainHarness({ platform: 'darwin' })
+  t.after(dispose)
+  assert.deepEqual(await state.invoke('mac-computer-name'), { value: 'Fixture Mac' })
+  state.nameError = new Error('No computer name')
+  assert.deepEqual(await state.invoke('mac-computer-name'), { value: undefined })
+})

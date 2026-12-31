@@ -14,7 +14,10 @@ Production history is not exposed through the LAN frontend server.
 - `history_contexts`: shared queue snapshots, actual selected album/playlist,
   ordering mode and shuffle permutation. Late pages can update the same context;
   deliberate queue edits start a new one. Replaying an event restores its queue
-  and exact occurrence, rather than deriving a playlist from the song's album.
+  and exact occurrence. A queue still loading when replaced records the songs
+  prepared so far. Replay identifies that snapshot as incomplete and prevents
+  saving it as a complete playlist. Choose **Load all songs** before leaving the
+  queue to include the rest in the current history context.
 - `play_search`: FTS5 index of song, artist, album and selected source names.
   Queries treat input as literal word prefixes, support accent-insensitive
   matching, and return bounded pages (50 by default).

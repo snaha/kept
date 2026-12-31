@@ -1,3 +1,4 @@
+import { RetryableQueueError, type QueueRange } from './queue-plan'
 import { untrack } from 'svelte'
 import { SvelteMap } from 'svelte/reactivity'
 import { libraryIndex, mergeExclusions, renewalAt } from './library-index'
@@ -122,6 +123,7 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
     libraryError: '',
     devicesError: '',
     devices: [] as ProviderDevice[],
+    suggestedMac: undefined as ProviderDevice | undefined,
     results: [] as Track[],
     busy: false,
     connecting: false,
@@ -190,7 +192,7 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
         const when = new Date(until).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' })
         const issue = page.quota ? 'quota reached for' : 'is rate-limiting'
         if (request.kind !== 'albums' && request.kind !== 'playlists' && request.kind !== 'saved')
-          throw new Error(`${state.info.name} ${issue} track loading. Retry after ${when}.`)
+          throw new RetryableQueueError(`${state.info.name} ${issue} track loading. Retry after ${when}.`)
         const label = request.kind === 'saved' ? 'saved tracks' : request.kind
         const message = `${state.info.name} ${issue} ${label}. Kept will retry automatically after ${when}.`
         const previous = listingLimits.get(request.kind)
@@ -747,6 +749,71 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
     }
   }
 
+  // Read a single occurrence from the existing index. For cold Spotify lists,
+  // request only the page containing it through the normal quota-aware path.
+  function queueRange(input: Collection, recent: Map<string, Song[]>, draining: () => boolean): QueueRange | undefined {
+    const tile = index.get(input.id) ?? input
+    if (tile.kind === 'artist') return
+    const kind = tile.kind
+    const mine = accountGeneration
+    const account = state.account
+    const assertAccount = () => {
+      if (!state.connected || state.signingOut || account !== state.account || (!account && mine !== accountGeneration))
+        throw new Error(`${state.info.name} account changed. Select the playlist again.`)
+    }
+    // A cold range uses provider offsets throughout. Indexing compacts excluded
+    // tracks, so changing to the cached list mid-queue shifts later positions.
+    const cached = loaded(tile) ? lists.get(tile.id)?.songs : undefined
+    const size =
+      kind === 'album'
+        ? state.info.cache?.albumPageSize
+        : tile.indexGroup
+          ? state.info.cache?.savedPageSize
+          : state.info.cache?.playlistPageSize
+    // Only Spotify guarantees random page offsets. Other plugins can use opaque
+    // cursors and return fewer tracks than their page-size hint.
+    if (!cached && (!size || source !== 'spotify')) return
+    const PAGE_LIMIT = 12
+    let discovered = cached?.length ?? tile.count
+    return {
+      resolvedCount: () => discovered,
+      title: tile.title,
+      count: cached?.length ?? tile.count,
+      unknownCount: !cached && !tile.count,
+      identity(position) {
+        const song = cached?.[position]
+        return song && !song.unavailableReason ? source + ':' + song.id : undefined
+      },
+      async read(position, current) {
+        if (!current()) return
+        assertAccount()
+        let song = cached?.[position]
+        if (!song && size && !cached) {
+          const offset = Math.floor(position / size) * size
+          const key = JSON.stringify([tile.id, offset])
+          let songs = recent.get(key)
+          if (!songs) {
+            if (state.info.cache?.fastIndexMs) busyUntil = Math.max(busyUntil, Date.now() + PLAYBACK_GRACE_MS)
+            const page = await readPage(
+              { kind, id: tile.rawId, offset, ...(tile.revision ? { revision: tile.revision } : {}) },
+              () => current() && account === state.account && state.connected && !state.signingOut,
+            )
+            if (!current()) return
+            assertAccount()
+            if (!page) throw new Error('Playlist disconnected.')
+            songs = page.tracks ?? []
+            discovered = Math.max(discovered, offset + songs.length, page.next === undefined ? 0 : page.next + 1)
+            if (!draining() && recent.size >= PAGE_LIMIT) recent.delete(recent.keys().next().value!)
+            recent.set(key, songs)
+          }
+          song = songs[position - offset]
+        }
+        if (song)
+          return { ...mapSong(tile, song), playbackOrigin: tile, playbackOriginIndex: cached ? position : undefined }
+      },
+    }
+  }
+
   async function* pages(tile: Collection, current = () => true, wait = false): AsyncGenerator<Track[]> {
     const bridge = bridgeFor()
     if (tile.source !== source || !bridge?.library || !state.connected || state.signingOut || tile.kind === 'artist')
@@ -878,6 +945,7 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
     state.account = status.account
     state.clientId = status.clientId
     state.deviceId = status.deviceId
+    if (status.deviceId) state.suggestedMac = undefined
     state.deviceName = status.deviceName
     state.error = status.error
     const reset = !status.connected || accountChanged || policyChanged
@@ -888,6 +956,7 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
       state.findingDevices = false
       state.devicesError = ''
       state.devices = []
+      state.suggestedMac = undefined
       state.results = []
     } else if (settingsChanged) publishVisible()
     if (status.connected && (reset || keysChanged)) {
@@ -995,6 +1064,8 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
         cache = undefined
         void forgetCollections(source)
       }
+      if (reset && source === 'spotify' && !state.deviceId && !state.connecting && window.desktop?.macComputerName)
+        void findDevices()
       void refresh(reset)
     }
   }
@@ -1097,9 +1168,23 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
     const mine = ++deviceSearch
     state.findingDevices = true
     try {
-      const devices = await bridge.devices(refresh)
+      state.suggestedMac = undefined
+      const [devices, computer] = await Promise.all([
+        bridge.devices(refresh),
+        source === 'spotify' && !state.deviceId
+          ? window.desktop?.macComputerName?.().catch(() => undefined)
+          : undefined,
+      ])
       if (mine === deviceSearch) {
         state.devices = devices
+        if (computer?.trim() && !state.deviceId) {
+          const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase().replaceAll('’', "'")
+          const matches = devices.filter(
+            (device) =>
+              device.id && device.type.toLowerCase() === 'computer' && normalize(device.name) === normalize(computer),
+          )
+          if (matches.length === 1) state.suggestedMac = matches[0]
+        }
         state.devicesError = ''
       }
     } catch (error) {
@@ -1120,7 +1205,15 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
       },
     )
   }
-  const select = (id: string) => run((bridge) => bridge.selectDevice(id), apply)
+  const select = (id: string) => {
+    const mine = accountGeneration
+    return run(
+      (bridge) => bridge.selectDevice(id),
+      (status) => {
+        if (mine === accountGeneration) apply(status)
+      },
+    )
+  }
   const search = (query: string) => {
     const mine = accountGeneration
     return run(
@@ -1135,6 +1228,7 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
   return {
     source,
     state,
+    queueRange,
     indexLibrary,
     stopIndexing,
     toggleIndex,

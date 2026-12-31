@@ -328,6 +328,21 @@ describe('control host', () => {
     await vi.waitFor(() => expect(player.playing).toBe(true))
   })
 
+  it('draws the first song from the full phone view only when no song was selected', async () => {
+    const collections = [track, { ...track, id: 'later', rawId: 'later' }]
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+    try {
+      applyCommand({ type: 'command', name: 'order', order: 'shuffle', collections: [] })
+      applyCommand({ type: 'command', name: 'displayed', collections, index: 0, playView: true })
+      await vi.waitFor(() => expect(player.song?.rawId).toBe('later'))
+      applyCommand({ type: 'command', name: 'displayed', collections, index: 0 })
+      await vi.waitFor(() => expect(player.song?.rawId).toBe(track.rawId))
+    } finally {
+      random.mockRestore()
+      applyCommand({ type: 'command', name: 'order', order: 'normal', collections: [] })
+    }
+  })
+
   it('starts at the phone selection and continues in its displayed order', async () => {
     const getAlbum = vi.fn(async () => ({ status: 'ok', album: { song: [{ id: 'next', title: 'Next' }] } }))
     session.api = { getAlbum, scrobble: vi.fn(async () => {}) } as never
@@ -564,6 +579,15 @@ describe('control host', () => {
       applyCommand({ type: 'command', name: 'tracks', tracks: [catalogTrack], index: 0 })
       await vi.waitFor(() => expect(player.error).not.toBe(''))
       expect(player.queue.map((entry) => entry.id)).toEqual([track.id])
+      expect(player.song?.id).toBe(track.id)
+    })
+
+    it('reports an unresolved phone view without replacing current playback', async () => {
+      session.api = { scrobble: vi.fn(async () => {}) } as never
+      play([track], 0)
+      install(async ({ assetIds }) => ({ version: 1, links: Object.fromEntries(assetIds.map((id) => [id, []])) }))
+      applyCommand({ type: 'command', name: 'displayed', collections: [catalogTrack], index: 0, playView: true })
+      await vi.waitFor(() => expect(player.error).toBe('Local track unavailable. Check your music library.'))
       expect(player.song?.id).toBe(track.id)
     })
 

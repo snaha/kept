@@ -16,6 +16,7 @@ import {
   setVolume,
   seek,
   setOrder,
+  setAvoidDuplicates,
   jumpRandom,
   jump,
   moveQueue,
@@ -42,7 +43,9 @@ type PlaybackState = {
   index: number
   entryId?: string
   queueLength: number
+  queueTotal?: number
   order: Order
+  avoidDuplicates?: boolean
   error: string
   loadingCollectionId: string
 }
@@ -54,11 +57,19 @@ export type ControlCommand =
   | { type: 'command'; name: 'play' | 'add'; collection: Tile }
   | { type: 'command'; name: 'queue'; tracks: Track[] }
   | { type: 'command'; name: 'tracks'; tracks: Track[]; index: number; offset?: number }
-  | { type: 'command'; name: 'history'; tracks: Track[]; index: number; order: Order; permutation: number[] }
+  | {
+      type: 'command'
+      name: 'history'
+      tracks: Track[]
+      index: number
+      order: Order
+      permutation: number[]
+      incomplete?: boolean
+    }
   | { type: 'command'; name: 'jump' | 'remove'; entryId: string }
   | { type: 'command'; name: 'move'; entryId: string; targetId: string }
-  | { type: 'command'; name: 'order'; order: Order; collections: BrowseItem[] }
-  | { type: 'command'; name: 'displayed'; collections: BrowseItem[]; index: number }
+  | { type: 'command'; name: 'order'; order: Order; collections: BrowseItem[]; avoidDuplicates?: boolean }
+  | { type: 'command'; name: 'displayed'; collections: BrowseItem[]; index: number; playView?: boolean }
   | { type: 'command'; name: 'random'; collections: BrowseItem[] }
 
 const RETRY_MS = 3000
@@ -251,7 +262,9 @@ function controlState(time = Math.floor(player.time)): PlaybackState {
     index: player.index,
     entryId: player.song?.queueEntryId,
     queueLength: player.queue.length,
+    queueTotal: player.queueTotal,
     order: player.order,
+    avoidDuplicates: player.avoidDuplicates,
     error: player.error,
     loadingCollectionId: player.loadingCollectionId,
   }
@@ -356,7 +369,7 @@ export function applyCommand(command: unknown) {
         })
       if (c.name === 'history')
         return applyTracks(tracks, true, (playable) => {
-          replayQueue(playable, c.index, c.order, c.permutation)
+          replayQueue(playable, c.index, c.order, c.permutation, c.incomplete === true)
         })
       return applyTracks(tracks, true, (playable) => {
         if (c.offset !== undefined && (!Number.isFinite(c.offset) || c.offset < 0)) return
@@ -392,11 +405,16 @@ export function applyCommand(command: unknown) {
         let index = 0
         const items = collections.map((item) => ('kind' in item ? item : resolved[index++]))
         if (c.name === 'displayed') {
-          if (items[c.index].available) void playDisplayed(items[c.index], items)
+          if (c.playView === true) {
+            if (items.some((item) => item.available)) void playDisplayed(undefined, items)
+            else player.error = UNRESOLVED_ERROR
+          } else if (items[c.index].available) void playDisplayed(items[c.index], items)
           else player.error = UNRESOLVED_ERROR
           return
         }
         const grid = () => gridFor(items)
+        if (c.name === 'order' && c.order === 'shuffle' && typeof c.avoidDuplicates === 'boolean')
+          setAvoidDuplicates(c.avoidDuplicates)
         return c.name === 'order' ? setOrder(c.order, grid) : jumpRandom(grid, { replaceScope: true })
       })
     }
