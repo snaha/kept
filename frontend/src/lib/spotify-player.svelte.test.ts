@@ -1068,3 +1068,38 @@ test('cold Spotify pages do not mistake provider offsets for compacted detail ro
     spotify.info = original
   }
 })
+
+test('uncounted ranges expand in place and never delay a selected local track', async () => {
+  const playlist = {
+    source: 'spotify' as const,
+    kind: 'playlist' as const,
+    id: 'spotify:playlist:expand',
+    rawId: 'expand',
+    title: 'Fixture',
+    sub: '',
+    cover: '',
+    available: true,
+    count: 0,
+  }
+  const page = deferred<{ tracks: { id: string; title: string; duration: number }[] }>()
+  vi.stubGlobal('musicProviders', { spotify: { command, library: () => page.promise } })
+  const last = { ...LOCAL, id: 'local:track:last', rawId: 'last' }
+  player.order = 'shuffle'
+  const playRequest = playDisplayed(LOCAL, [LOCAL, playlist, last])
+  await vi.waitFor(() => expect(player.song?.id).toBe(LOCAL.id))
+  const length = 4
+  const tracks = Array.from({ length }, (_, i) => ({
+    id: String(i).padStart(22, '0'),
+    title: 'Fixture',
+    duration: DURATION,
+  }))
+  page.resolve({ tracks })
+  await playRequest
+  await vi.waitFor(() => expect(player.queueTotal).toBe(length + 2))
+  const grid = () => {
+    throw new Error('Keep the original selection')
+  }
+  setOrder('normal', grid)
+  await vi.waitFor(() => expect(player.fillingQueue).toBe(false))
+  expect(player.queue.map((t) => t.rawId)).toEqual([LOCAL.rawId, ...tracks.map((t) => t.id), last.rawId])
+})

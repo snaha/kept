@@ -2,7 +2,9 @@ import type { Track } from './music'
 import { shuffle } from './shuffle'
 
 // Position is relative to the frozen collection, never a provider track ID.
+export const MAX_PLANNED_TRACKS = 1_000_000
 export type QueueRange = {
+  resolvedCount?(): number | undefined
   count: number
   unknownCount?: boolean
   title?: string
@@ -22,10 +24,11 @@ export class QueuePlan {
   private readonly delayed = new Set<QueueRange>()
   private failure?: Error
   private readonly ends: Uint32Array
-  private readonly size: number
+  private size: number
+  private shuffled = false
   private positions: Uint32Array
   private offset = 0
-  private readonly taken: Uint8Array
+  private taken: Uint8Array
   private readonly prepared = new Map<number, Track>()
   private readonly entries = new Map<string, number>()
   private readonly seen = new Set<string>()
@@ -66,6 +69,7 @@ export class QueuePlan {
     this.deferred = 0
     this.delayed.clear()
     this.failure = undefined
+    this.shuffled = shuffled
     this.unique = shuffled && unique
     this.seen.clear()
     if (this.unique) for (const song of played) this.seen.add(songIdentity(song))
@@ -97,6 +101,44 @@ export class QueuePlan {
     this.positions = shuffled ? shuffle(count).map((index) => order[index]) : order.subarray(0, count)
   }
 
+  // An uncounted collection starts as one slot. Only expand it on demand.
+  // Slot numbers are internal. Existing occurrence IDs and played history stay intact.
+  private expand(range: QueueRange, slot: number) {
+    const count = range.resolvedCount?.()
+    if (count === undefined || !range.unknownCount) return
+    const added = count - 1
+    if (this.size + added > MAX_PLANNED_TRACKS)
+      throw new Error('Too many songs to queue at once. Narrow your selection.')
+    range.unknownCount = false
+    if (added <= 0) return
+    range.count = count
+    this.size += added
+    for (let i = this.ranges.indexOf(range); i < this.ends.length; i++) this.ends[i] += added
+    const shift = (value: number) => (value > slot ? value + added : value)
+    const taken = new Uint8Array(this.size)
+    taken.set(this.taken.subarray(0, slot + 1))
+    taken.set(this.taken.subarray(slot + 1), slot + 1 + added)
+    this.taken = taken
+    for (const [id, value] of this.entries) this.entries.set(id, shift(value))
+    const ready = [...this.prepared]
+    this.prepared.clear()
+    for (const [value, song] of ready) this.prepared.set(shift(value), song)
+    const order = new Uint32Array(this.positions.length + added)
+    const next = this.offset + 1
+    order.set(this.positions.subarray(0, next).map(shift))
+    order.set(this.positions.subarray(next).map(shift), next + added)
+    for (let i = 1; i <= added; i++) order[this.offset + i] = slot + i
+    if (this.shuffled) {
+      const remaining = order.slice(this.offset)
+      order.set(
+        shuffle(remaining.length).map((i) => remaining[i]),
+        this.offset,
+      )
+    }
+    this.positions = order
+    return this.shuffled
+  }
+
   reserve(tracks: Track[]) {
     if (this.unique) for (const track of tracks) this.seen.add(songIdentity(track))
   }
@@ -120,6 +162,7 @@ export class QueuePlan {
       if (!track && !this.failed.has(range) && !this.delayed.has(range)) {
         try {
           track = await range.read(position, valid)
+          if (valid() && range.unknownCount && this.expand(range, slot)) continue
         } catch (error) {
           if (!valid()) return
           if (selected && range === this.ranges[0]) throw error

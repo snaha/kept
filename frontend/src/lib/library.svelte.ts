@@ -1,4 +1,4 @@
-import { QueuePlan, type QueueRange, songIdentity } from './queue-plan'
+import { MAX_PLANNED_TRACKS, QueuePlan, type QueueRange, songIdentity } from './queue-plan'
 import type { Song } from '../../../plugins/library-plugin'
 import { refreshFavorites } from './server-favorites.svelte'
 import type { ScanStatus } from 'subsonic-api'
@@ -514,9 +514,9 @@ export async function pick(t: Tile) {
 }
 
 const PLAN_THRESHOLD = 512
-const MAX_PLANNED_TRACKS = 1_000_000
+
 const RECENT_COLLECTIONS = 8
-async function selectionPlan(items: BrowseItem[], currentSelection: () => boolean) {
+function selectionPlan(items: BrowseItem[]) {
   if (
     items.some(
       (item) => 'kind' in item && (!Number.isSafeInteger(item.count) || item.count < 0 || item.kind === 'artist'),
@@ -547,10 +547,12 @@ async function selectionPlan(items: BrowseItem[], currentSelection: () => boolea
     }
     const indexed = provider?.queueRange(item, recent)
     if (indexed && !indexed.unknownCount) return indexed
+    const unknownCount = indexed?.unknownCount ?? (!!provider && !item.count)
     return {
       title: item.title,
-      count: indexed?.count ?? item.count,
-      unknownCount: indexed?.unknownCount ?? (!!provider && !item.count),
+      count: unknownCount ? 1 : item.count,
+      unknownCount,
+      resolvedCount: unknownCount ? () => collections.get(item.id)?.length : undefined,
       async read(position, current) {
         const valid = () => current() && api === session.api && account === provider?.state.account
         if (!current()) return
@@ -569,20 +571,6 @@ async function selectionPlan(items: BrowseItem[], currentSelection: () => boolea
       },
     }
   })
-  // Resolve only the omitted counts before drawing a uniform first slot.
-  // Sequential playback can start immediately using the streaming reader.
-  for (const [index, range] of ranges.entries()) {
-    if (!range.unknownCount) continue
-    if (player.order !== 'shuffle') return
-    try {
-      await range.read(0, currentSelection)
-      if (!currentSelection()) return
-      range.count = collections.get(items[index].id)?.length ?? 0
-    } catch {
-      // A failed probe must not silently erase the collection.
-      return
-    }
-  }
   if (ranges.reduce((sum, range) => sum + range.count, 0) > MAX_PLANNED_TRACKS)
     throw new Error('Too many songs to queue at once. Narrow your selection.')
   return new QueuePlan(ranges.filter((range) => range.count))
@@ -602,8 +590,7 @@ async function startSelection(items: BrowseItem[], view?: BrowseItem[], selected
     (version === undefined ? mine === pickRequest && selection === player.requestRevision : version === queueSession())
   try {
     const stream = view || ('kind' in first && first.kind === 'playlist' && first.source !== 'local')
-    const plan = stream && player.order !== 'random' ? await selectionPlan(items, current) : undefined
-    if (!current()) return
+    const plan = stream && player.order !== 'random' ? selectionPlan(items) : undefined
     if (plan) {
       await playPlan(plan, selected, current, operation.id)
       return

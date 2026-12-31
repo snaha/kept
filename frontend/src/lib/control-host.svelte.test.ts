@@ -582,6 +582,15 @@ describe('control host', () => {
       expect(player.song?.id).toBe(track.id)
     })
 
+    it('reports an unresolved phone view without replacing current playback', async () => {
+      session.api = { scrobble: vi.fn(async () => {}) } as never
+      play([track], 0)
+      install(async ({ assetIds }) => ({ version: 1, links: Object.fromEntries(assetIds.map((id) => [id, []])) }))
+      applyCommand({ type: 'command', name: 'displayed', collections: [catalogTrack], index: 0, playView: true })
+      await vi.waitFor(() => expect(player.error).toBe('Local track unavailable. Check your music library.'))
+      expect(player.song?.id).toBe(track.id)
+    })
+
     it('adds nothing when the catalog cannot be reached, and says so', async () => {
       session.api = { scrobble: vi.fn(async () => {}) } as never
       play([track], 0)

@@ -397,8 +397,10 @@ export function applyCommand(command: unknown) {
         let index = 0
         const items = collections.map((item) => ('kind' in item ? item : resolved[index++]))
         if (c.name === 'displayed') {
-          if (c.playView === true) void playDisplayed(undefined, items)
-          else if (items[c.index].available) void playDisplayed(items[c.index], items)
+          if (c.playView === true) {
+            if (items.some((item) => item.available)) void playDisplayed(undefined, items)
+            else player.error = UNRESOLVED_ERROR
+          } else if (items[c.index].available) void playDisplayed(items[c.index], items)
           else player.error = UNRESOLVED_ERROR
           return
         }
