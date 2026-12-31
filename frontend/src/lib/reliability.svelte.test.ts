@@ -616,11 +616,14 @@ describe('component integration and occurrence identity', () => {
     await tick()
     const rows = () => document.querySelectorAll<HTMLButtonElement>('.now-playing .select-song')
     expect(rows().length).toBeLessThan(MAX_ROWS)
-    const first = rows()[0]
+    const FOCUSED_ROW = 10
+    const first = rows()[FOCUSED_ROW]
     first.focus()
     const list = first.closest('.list')!
     list.scrollTop = list.scrollHeight
     list.dispatchEvent(new Event('scroll'))
+    await tick()
+    player.queue = player.queue.slice(1)
     await tick()
     expect(document.activeElement).toBe(first)
     expect(rows().length).toBeLessThan(MAX_ROWS)
@@ -636,7 +639,7 @@ describe('component integration and occurrence identity', () => {
     expect(player.queue.at(-1)?.queueEntryId).toBe('entry-' + (LENGTH - 2))
     expect(rows().length).toBeLessThan(MAX_ROWS)
     rows()[rows().length - 1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
-    await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('Fixture 0'))
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('Fixture 1'))
   })
 
   it('restores the queue scroll when enqueue switches away from history', async () => {

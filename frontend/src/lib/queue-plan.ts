@@ -4,6 +4,7 @@ import { shuffle } from './shuffle'
 // Position is relative to the frozen collection, never a provider track ID.
 export type QueueRange = {
   count: number
+  unknownCount?: boolean
   title?: string
   identity?(position: number): string | undefined
   read(position: number, current: () => boolean): Promise<Track | undefined>
@@ -78,7 +79,9 @@ export class QueuePlan {
       }
       order[count++] = slot
     }
-    for (let slot = 0; slot < this.size; slot++) include(slot)
+    // Resume in collection order after the current occurrence, wrapping to unplayed earlier slots.
+    const start = shuffled ? 0 : (this.entries.get(played.at(-1)?.queueEntryId ?? '') ?? -1) + 1
+    for (let slot = 0; slot < this.size; slot++) include((start + slot) % this.size)
     for (const slot of this.prepared.keys()) if (slot >= this.size) include(slot)
     this.offset = 0
     this.positions = shuffled ? shuffle(count).map((index) => order[index]) : order.subarray(0, count)
@@ -101,6 +104,15 @@ export class QueuePlan {
         } catch (error) {
           if (!valid()) return
           if (selected && range === this.ranges[0]) throw error
+          const message = error instanceof Error ? error.message : String(error)
+          if (
+            this.entries.size &&
+            (error instanceof TypeError ||
+              /network|fetch|offline|time.?out|timed out|rate.limit|quota|temporar|unavailable|connection|retry after|ECONN|5\d\d|429/i.test(
+                message,
+              ))
+          )
+            throw error
           this.failed.add(range)
           this.warning = `Skipped ${range.title ?? 'collection'}. ${error instanceof Error ? error.message : String(error)}`
         }

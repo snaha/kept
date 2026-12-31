@@ -550,6 +550,7 @@ function selectionPlan(items: BrowseItem[]) {
     return {
       title: item.title,
       count: item.count,
+      unknownCount: !!provider && !item.count,
       async read(position, current) {
         const valid = () => current() && api === session.api && account === provider?.state.account
         if (!valid()) return
@@ -567,8 +568,10 @@ function selectionPlan(items: BrowseItem[]) {
     }
   })
   // Some providers omit counts. Follow their page cursors instead of dropping those lists.
-  if (ranges.some((range) => !range.count)) return
-  return new QueuePlan(ranges)
+  if (ranges.some((range) => range.unknownCount)) return
+  if (ranges.reduce((sum, range) => sum + range.count, 0) > MAX_PLANNED_TRACKS)
+    throw new Error('Too many songs to queue at once. Narrow your selection.')
+  return new QueuePlan(ranges.filter((range) => range.count))
 }
 
 async function startSelection(items: BrowseItem[], view?: BrowseItem[], selected = true) {

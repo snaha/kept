@@ -917,3 +917,82 @@ test('a failed playlist is skipped once and an unknown count follows provider pa
   await vi.waitFor(() => expect(player.song?.rawId).toBe(REMOTE.rawId))
   expect(player.incompleteQueue).toBe(false)
 })
+
+test('shuffle after a jump keeps earlier unplayed rows and resumes at the following slot', async () => {
+  const length = 600
+  const position = 100
+  const tracks = Array.from({ length }, (_, i) => ({ ...LOCAL, rawId: String(i), id: 'local:track:' + i }))
+  const grid = () => {
+    throw new Error('Keep the original selection')
+  }
+  player.order = 'normal'
+  await playDisplayed(tracks[0], tracks)
+  await vi.waitFor(() => expect(player.fillingQueue).toBe(false))
+  jump(position)
+  const current = player.song?.queueEntryId
+  setOrder('shuffle', grid)
+  await vi.waitFor(() => expect(player.fillingQueue).toBe(false))
+  expect(player.index).toBe(0)
+  expect(player.song?.queueEntryId).toBe(current)
+  expect(player.queueTotal).toBe(length)
+  setOrder('normal', grid)
+  await vi.waitFor(() => expect(player.fillingQueue).toBe(false))
+  expect(player.queue[1].rawId).toBe(String(position + 1))
+  expect(player.queueTotal).toBe(length)
+})
+
+test('temporary refill failures leave the same occurrence available for Next', async () => {
+  const playlist = {
+    source: 'spotify' as const,
+    kind: 'playlist' as const,
+    id: 'spotify:playlist:retry',
+    rawId: 'retry',
+    title: 'Fixture',
+    sub: '',
+    cover: '',
+    available: true,
+    count: 1,
+  }
+  const library = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('Network offline'))
+    .mockResolvedValue({ tracks: [{ id: REMOTE.rawId, title: 'Fixture', duration: DURATION }] })
+  vi.stubGlobal('musicProviders', { spotify: { command, library } })
+  player.order = 'normal'
+  await playDisplayed(LOCAL, [LOCAL, playlist])
+  await vi.waitFor(() => expect(player.error).toContain('Network offline'))
+  expect(library).toHaveBeenCalledOnce()
+  expect(player.queueTotal).toBe(2)
+  next()
+  await vi.waitFor(() => expect(player.song?.rawId).toBe(REMOTE.rawId))
+  expect(library).toHaveBeenCalledTimes(2)
+  expect(player.incompleteQueue).toBe(false)
+})
+
+test('known empty playlists do not disable full-view shuffle', async () => {
+  const empty = {
+    source: 'local' as const,
+    kind: 'playlist' as const,
+    id: 'local:playlist:empty',
+    rawId: 'empty',
+    title: 'Fixture',
+    sub: '',
+    cover: '',
+    available: true,
+    count: 0,
+  }
+  const other = { ...LOCAL, id: 'local:track:other', rawId: 'other' }
+  const grid = () => {
+    throw new Error('Keep the original selection')
+  }
+  setOrder('shuffle', grid)
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+  try {
+    await playDisplayed(undefined, [LOCAL, empty, other])
+    expect(player.song?.id).toBe(other.id)
+    expect(player.queueTotal).toBe(2)
+  } finally {
+    random.mockRestore()
+    setOrder('normal', grid)
+  }
+})

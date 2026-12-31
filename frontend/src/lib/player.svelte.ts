@@ -128,6 +128,7 @@ function remainingTracks() {
 }
 type Continuation = {
   version: number
+  retryAt?: string
   buffer: Track[]
   timer?: ReturnType<typeof setTimeout>
   pending?: Promise<unknown>
@@ -197,7 +198,13 @@ function reorderPlan(plan: QueuePlan, visited: Track[], upcoming: Track[]) {
 }
 
 function changePlanOrder(plan: QueuePlan) {
-  const order = player.order === 'shuffle' ? Array.from(perm, (index) => player.queue[index]) : player.queue
+  if (player.order !== 'shuffle')
+    return {
+      plan,
+      visited: player.song ? [player.song] : [],
+      upcoming: [...player.queue.filter((_, index) => index !== player.index), ...(continuation?.buffer ?? [])],
+    }
+  const order = Array.from(perm, (index) => player.queue[index])
   const split = order.indexOf(player.song!) + 1
   return { plan, visited: order.slice(0, split), upcoming: [...order.slice(split), ...(continuation?.buffer ?? [])] }
 }
@@ -225,25 +232,40 @@ export async function continueQueue(pages: AsyncGenerator<Track[]> | QueuePlan, 
   continuation = owner
   const current = () => continuation === owner && owner.version === queueVersion
   const limit = planned && player.order === 'shuffle' ? SHUFFLE_AHEAD : QUEUE_BATCH_SIZE
+  const park = async () => {
+    publishTracks(owner)
+    waitingForPlayback = true
+    owner.pending = new Promise<void>((resolve) => {
+      owner.resume = resolve
+    })
+    await owner.pending
+    owner.resume = undefined
+    if (current()) waitingForPlayback = false
+  }
   try {
     while (current() && (!planned || planned.remaining)) {
       // Large playlist walls can contain tens of thousands of cached tracks.
       // Park the iterator instead of repeatedly copying the growing queue into history and IPC.
       if (limitAhead && remainingTracks() + owner.buffer.length >= limit) {
-        publishTracks(owner)
-        waitingForPlayback = true
-        owner.pending = new Promise<void>((resolve) => {
-          owner.resume = resolve
-        })
-        await owner.pending
-        owner.resume = undefined
-        if (owner !== continuation) break
-        waitingForPlayback = false
+        await park()
+        if (!current()) break
       }
       if ('take' in pages) {
         const pending = pages.take(current, randomId)
         owner.pending = pending
-        const track = await pending
+        let track: Track | undefined
+        try {
+          track = await pending
+        } catch (error) {
+          if (!current()) break
+          const warning = (error instanceof Error ? error.message : String(error)) + ' Press Next to retry.'
+          player.error = warning
+          owner.retryAt = player.song?.queueEntryId
+          await park()
+          owner.retryAt = undefined
+          if (current() && player.error === warning) player.error = ''
+          continue
+        }
         if (!current()) break
         if (pages.warning) {
           player.error = pages.warning
@@ -629,7 +651,11 @@ export function collectionTrackIsCurrent(collection: Pick<Collection, 'id'>, tra
     : current.playbackOriginIndex === index
 }
 function prepareNext() {
-  if (continuation?.resume && remainingTracks() <= (planned && player.order === 'shuffle' ? SHUFFLE_LOW : REFILL_AT))
+  if (
+    continuation?.resume &&
+    (!continuation.retryAt || continuation.retryAt !== player.song?.queueEntryId) &&
+    remainingTracks() <= (planned && player.order === 'shuffle' ? SHUFFLE_LOW : REFILL_AT)
+  )
     continuation.resume()
   if (remote.send || !playbackListeners) return
   if (session.mixedAudio) {
@@ -882,6 +908,7 @@ export function removeQueue(index: number) {
     if (selected) void start(player.index)
     else {
       stopFilling()
+      incomplete = false
       queueVersion++
       void pause()
     }
@@ -1127,7 +1154,7 @@ export function next() {
       if (revision === player.requestRevision && version === queueVersion && transport === intent) next()
     }
     continuation.resume?.()
-    void continuation.pending?.then(advance, advance)
+    void continuation.pending?.then(advance, () => waiting.finish())
   } else {
     void pause()
     player.time = player.duration
@@ -1313,6 +1340,7 @@ export function initPlayback() {
   if (!window.desktop?.nowPlaying) initMediaSession()
 }
 export function disposePlayback() {
+  incomplete = false
   stopFilling()
   intent++
   queueVersion++

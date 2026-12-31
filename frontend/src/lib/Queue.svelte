@@ -54,13 +54,14 @@
       : Math.max(0, Math.min(player.queue.length - windowSize, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN)),
   )
   // Keep the focused occurrence mounted when the user scrolls past it.
-  let focused = $state<number>()
+  let focusedId = $state<string>()
+  const focused = $derived(focusedId ? player.queue.findIndex((song) => song.queueEntryId === focusedId) : -1)
   const end = $derived(
     player.queue.length <= SMALL_QUEUE ? player.queue.length : Math.min(player.queue.length, first + windowSize),
   )
   const rows = $derived.by(() => {
     const indices = Array.from({ length: end - first }, (_, offset) => first + offset)
-    if (focused !== undefined && player.queue[focused]) {
+    if (focused >= 0) {
       if (focused < first) indices.unshift(focused)
       else if (focused >= end) indices.push(focused)
     }
@@ -93,7 +94,7 @@
       openActionId = ''
       tabScroll[previousTab] = listElement?.scrollTop ?? 0
       if (tab === 'queue') scrollTop = tabScroll.queue ?? 0
-      focused = undefined
+      focusedId = undefined
       previousTab = tab
     })
     void tick().then(() => {
@@ -420,8 +421,8 @@
             class="song"
             style:height="{ROW_HEIGHT}px"
             class:current={i === player.index}
-            onfocusin={() => (focused = i)}
-            onfocusout={() => (focused = undefined)}
+            onfocusin={() => (focusedId = song.queueEntryId)}
+            onfocusout={() => (focusedId = undefined)}
           >
             <button
               class="select-song"
@@ -489,11 +490,11 @@
               onbeforetoggle={positionActions}
               ontoggle={(event) => {
                 if (event.newState === 'open') {
-                  openActionId = actionId
+                  openActionId = event.currentTarget.id
                   event.currentTarget
                     .querySelector<HTMLButtonElement>('button:not(:disabled)')
                     ?.focus({ preventScroll: true })
-                } else if (openActionId === actionId) openActionId = ''
+                } else if (openActionId === event.currentTarget.id) openActionId = ''
               }}
               use:keyboardScope={actionKeys}
             >
@@ -527,8 +528,9 @@
                   removeQueue(removed)
                   void tick().then(() => {
                     if (!listElement?.isConnected || player.queueTab !== 'queue') return
-                    const target = Math.min(removed, player.queue.length - 1)
-                    if (target >= 0) void focusTrack(target, target === player.queue.length - 1 ? -1 : 1)
+                    const following = player.queue.findIndex((song, index) => index >= removed && song.available)
+                    const target = following >= 0 ? following : player.queue.findLastIndex((song) => song.available)
+                    if (target >= 0) void focusTrack(target)
                     else document.getElementById('player-tab-queue')?.focus({ preventScroll: true })
                   })
                 }}

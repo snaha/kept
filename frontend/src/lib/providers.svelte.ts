@@ -766,11 +766,14 @@ export function createProvider(source: ProviderSource, name: string, bridgeFor: 
         : tile.indexGroup
           ? state.info.cache?.savedPageSize
           : state.info.cache?.playlistPageSize
-    if (!cached && !size) return
+    // Only Spotify guarantees random page offsets. Other plugins can use opaque
+    // cursors and return fewer tracks than their page-size hint.
+    if (!cached && (!size || source !== 'spotify')) return
     const PAGE_LIMIT = 12
     return {
       title: tile.title,
       count: cached?.length ?? tile.count,
+      unknownCount: !cached && !tile.count,
       identity(position) {
         const song = cached?.[position]
         return song && !song.unavailableReason ? source + ':' + song.id : undefined
