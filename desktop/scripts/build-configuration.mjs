@@ -21,8 +21,7 @@ export function buildConfiguration(pkg, channel, version, env) {
         ? [...pkg.build.extraResources, { from: 'bin/navidrome', to: 'navidrome' }]
         : pkg.build.extraResources,
     productName,
-    // Preserve the installed app identity and its OS permissions across renames.
-    appId: channel === 'preview' ? 'dev.musicapp.desktop.preview' : 'dev.musicapp.desktop',
+    appId: channel === 'preview' ? `${pkg.build.appId}.preview` : pkg.build.appId,
     // Wayland panels find the icon through the window's app id, which Electron takes from desktopName.
     extraMetadata: { version, productName, name, desktopName: `${name}.desktop` },
     ...(unnotarized

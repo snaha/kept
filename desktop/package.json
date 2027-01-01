@@ -46,7 +46,7 @@
     "esbuild": "^0.28.2"
   },
   "build": {
-    "appId": "dev.musicapp.desktop",
+    "appId": "dev.keptapp.desktop",
     "asar": false,
     "files": [
       "package.json",

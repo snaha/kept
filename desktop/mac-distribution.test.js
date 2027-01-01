@@ -100,10 +100,10 @@ test('release publication rejects a tag that differs from the packaged version',
   assert.match(result.stderr, /Release tag must match the desktop package version/)
 })
 
-test('Kept stable and preview packages preserve the installed bundle identities', () => {
+test('Kept stable and preview packages use distinct Kept bundle identities', () => {
   for (const [channel, name, appId, packageName] of [
-    ['stable', 'Kept', 'dev.musicapp.desktop', 'kept-desktop'],
-    ['preview', 'Kept Preview', 'dev.musicapp.desktop.preview', 'kept-preview'],
+    ['stable', 'Kept', 'dev.keptapp.desktop', 'kept-desktop'],
+    ['preview', 'Kept Preview', 'dev.keptapp.desktop.preview', 'kept-preview'],
   ]) {
     const configuration = buildConfiguration(pkg, channel, '1.0.0', credentials)
     assert.equal(configuration.productName, name)
