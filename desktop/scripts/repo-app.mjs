@@ -81,7 +81,7 @@ for (const [from, to] of [
 }
 const plist = path.join(target, 'Contents/Info.plist')
 for (const [key, value] of Object.entries({
-  CFBundleIdentifier: 'dev.musicapp.desktop',
+  CFBundleIdentifier: pkg.build.appId,
   CFBundleName: 'Kept',
   CFBundleDisplayName: 'Kept',
   CFBundleShortVersionString: pkg.version,
