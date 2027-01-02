@@ -4,6 +4,31 @@
 
 Stable releases appear in descending version order. Each version links to its downloads and release notes. Dates are GitHub publication dates in UTC. Kept was called **Music** before v0.7.0.
 
+## [v0.12.0](https://github.com/snaha/kept/releases/tag/v0.12.0) · 2027-01-02
+
+### What's new
+
+- Download updates inside Kept with progress, pause and resume. The browser download stays available.
+- On installed Apple silicon Macs, reuse compatible By sound models and verify the reconstructed app. Pause playback and choose **Restart & Update** when ready. Kept restores the previous app if the new one fails to start.
+- Review linked Spotify adapter updates separately in **Settings → About**.
+- After enabling paired updates on your Raspberry Pi, check and approve its updates from your Mac over HTTPS.
+
+Install 0.12.0 once using the existing download and installation steps. The new controls apply to future releases. Linux desktop packages still use the system installer. See the Pi README for the one-time setup.
+
+Files ending in `.patch` are for Kept’s updater only. Choose the DMG or full ZIP for manual Mac installation.
+
+## [v0.11.2](https://github.com/snaha/kept/releases/tag/v0.11.2) · 2027-01-02
+
+### What's new
+
+- **Load large queues faster.** Kept uses less memory when you load all songs and keeps playback controls available as the queue fills.
+- **Control playback from your phone.** Kept prepares a copy of the queue when a phone connects and stops sending it when the last phone disconnects.
+- **Keep Spotify in sync after skipping.** Kept checks playback after rapid skips and warns you if it can’t confirm a pause.
+
+For the Spotify fix that recognizes the same recording under a different release title, update the Spotify adapter in **Settings → Plugins** and restart Kept when prompted.
+
+The Mac app is signed with Developer ID and has not been notarized by Apple. The new bundle identifier may prompt macOS to ask for Keychain access again.
+
 ## [v0.11.1](https://github.com/snaha/kept/releases/tag/v0.11.1) · 2026-12-31
 
 ### What's new
