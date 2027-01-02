@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { nativeUpdate } from './native-update.js'
 import { releaseUrl } from '../shared/updates.js'
 import { loadNowPlaying } from './now-playing.js'
 import { piTransfer } from './pi-transfer.js'
@@ -225,6 +226,7 @@ const legacy = Boolean(
 )
 const rust = !compatibility || (rustAvailable && !(legacy && config?.setupComplete) && config?.engine !== 'navidrome')
 trialFeatures.rustEngine = rust
+const playingWindows = new Set()
 const attachNowPlaying = app.commandLine && loadNowPlaying(path.join(path.dirname(rustBin), 'now-playing.node'))
 trialFeatures.nowPlaying = !!attachNowPlaying
 if (attachNowPlaying) {
@@ -1037,6 +1039,13 @@ app
       }
       const contents = win.webContents
       attachNowPlaying?.(contents)
+      contents.ipc?.on('desktop:now-playing', (event, item) => {
+        if (event.senderFrame !== contents.mainFrame) return
+        if (item?.playing) playingWindows.add(contents)
+        else playingWindows.delete(contents)
+      })
+      contents.once('destroyed', () => playingWindows.delete(contents))
+      contents.on('render-process-gone', () => playingWindows.delete(contents))
       // Playback keeps Chromium timers active, so document.hidden cannot tell the
       // visualizer when this window is minimized. Replay on each document load.
       const sendVisibility = () => {
@@ -1052,7 +1061,10 @@ app
       win.on('page-title-updated', (event) => event.preventDefault())
       // A window that reloads or dies is not playing any more.
       contents.on('did-start-navigation', (details) => {
-        if (details.isMainFrame && !details.isSameDocument) library?.playbackEnded()
+        if (details.isMainFrame && !details.isSameDocument) {
+          playingWindows.delete(contents)
+          library?.playbackEnded()
+        }
       })
       contents.on('render-process-gone', () => library?.playbackEnded())
       if (process.env.MUSIC_DIAGNOSTICS === '1') {
@@ -1105,6 +1117,19 @@ app
       restorePairing = transfer.restore
       app.once('before-quit', transfer.stop)
       handleDesktop('pi-status', () => transfer.status())
+      handleDesktop('pi-update', (event, action, version) =>
+        transfer.software(action, version, async (address, next) => {
+          const answer = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+            type: 'question',
+            buttons: ['Cancel', 'Update Pi'],
+            defaultId: 0,
+            cancelId: 0,
+            message: 'Install Kept ' + next + ' on your Raspberry Pi?',
+            detail: address + ' will restart its player. Leave playback stopped until the Pi reconnects.',
+          })
+          return answer.response === 1 && !shuttingDown
+        }),
+      )
       handleDesktop('pi-retry', () => transfer.retry())
       handleDesktop('pi-forget', () => transfer.forget())
       handleDesktop('pi-send', (event, address, code) =>
@@ -1177,6 +1202,47 @@ app
         sender.removeListener('destroyed', discovery.cancel)
         if (discoveries.get(sender) === discovery) discoveries.delete(sender)
       }
+    })
+    const official = app.isPackaged && build.channel === 'stable' && build.commit && !build.dirty
+    const supportsUpdate =
+      official &&
+      (updateTarget === 'mac'
+        ? profile.existing && build.developerSigned
+        : updateTarget.startsWith('linux-') || updateTarget.startsWith('deb-'))
+    const updater =
+      supportsUpdate &&
+      nativeUpdate({
+        target: updateTarget,
+        version: build.version,
+        profile: profile.directory,
+        current: path.resolve(process.execPath, '../../..'),
+        downloads: app.getPath('downloads'),
+        quit: () => app.quit(),
+        confirm: async (label, version) => {
+          if (shuttingDown || switchingProfile || playingWindows.size) return false
+          const result = await dialog.showMessageBox({
+            type: 'question',
+            buttons: ['Cancel', label],
+            defaultId: 0,
+            cancelId: 0,
+            message: 'Restart Kept to install ' + version + '?',
+            detail:
+              'Kept will close and reopen. Your library stays in place. If startup fails, Kept will try to restore the previous app.',
+          })
+          return result.response === 1 && !shuttingDown && !switchingProfile && !playingWindows.size
+        },
+      })
+    if (updater) stopUpdates = updater.stop
+    handleDesktop('native-update', async (_event, action, version) => {
+      if (action === 'healthy') {
+        const nonce = process.env.KEPT_UPDATE_NONCE
+        if (nonce && /^[a-f0-9-]{36}$/.test(nonce) && ['setup', 'ready'].includes(phase)) {
+          writeFileSync(path.join(profile.directory, 'updates', 'ready-' + nonce), build.version)
+          delete process.env.KEPT_UPDATE_NONCE
+        }
+      }
+      if (!updater) return { phase: 'unsupported' }
+      return updater.command(action, version)
     })
     handleDesktop('open-release', (_event, version, file) =>
       shell.openExternal(releaseUrl(version, updateTarget, file)),
@@ -1966,6 +2032,7 @@ async function stopServices() {
   for (const result of results) if (result.status === 'rejected') console.error('Kept cleanup:', result.reason)
 }
 
+let stopUpdates
 let shutdownComplete = false,
   shuttingDown = false
 app.on('before-quit', (event) => {
@@ -1978,6 +2045,7 @@ app.on('before-quit', (event) => {
   clearTimeout(catalogChangeTimer)
   for (const discovery of discoveries.values()) discovery.cancel()
   roots.stop()
+  const cleanupUpdates = stopUpdates?.()
   void (async () => {
     if (providers.length) {
       let deadline
@@ -2000,7 +2068,8 @@ app.on('before-quit', (event) => {
     await featureDatabase?.close().catch((error) => console.error('Kept cleanup:', error))
     await catalogDatabase?.close().catch((error) => console.error('Kept cleanup:', error))
     if (app.isReady() && hasInstanceLock) electronSession.defaultSession.flushStorageData()
-  })().finally(() => {
+  })().finally(async () => {
+    await cleanupUpdates
     shutdownComplete = true
     app.quit()
   })

@@ -86,6 +86,18 @@ interface Window {
     chooseFolder: () => Promise<string | null>
     finishSetup: () => Promise<DesktopStatus>
     macComputerName?(): Promise<string | undefined>
+    nativeUpdate?(
+      action: 'status' | 'pause' | 'download' | 'install' | 'healthy',
+      version?: string,
+    ): Promise<{
+      phase: string
+      version?: string
+      received?: number
+      total?: number
+      speed?: number
+      patch?: boolean
+      file?: string
+    }>
     openRelease?(version: string, file?: string): Promise<void>
     profiles: () => Promise<ProfileEntry[]>
     switchProfile: (mode: 'fresh' | 'copy' | 'continue' | 'existing', name?: string) => Promise<void>
@@ -106,6 +118,10 @@ interface Window {
     readonly rustEngine?: boolean
     switchEngine?: (engine: 'rust' | 'navidrome') => Promise<void>
     piSound?: {
+      software?(
+        action: 'status' | 'prepare' | 'apply',
+        version?: string,
+      ): Promise<{ phase: string; version?: string; next?: string }>
       status(): Promise<PiSoundState>
       send(address: string, code: string): Promise<PiSoundState>
       retry(): Promise<PiSoundState>

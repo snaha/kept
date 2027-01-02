@@ -420,3 +420,14 @@ artifact paths. Pending native/audio/performance checks stay explicitly pending.
 - The pairing fixture takes a file offline mid-update, interrupts a batch, resumes the remaining row, restores the file and checks that revoking from the Pi clears the Mac credential.
 - An open Dig view refreshes saved prompts after sync without losing the focused phrase. The browser test checks offline submission and the integration test checks the refreshed pairing status.
 - Sync a smaller Mac manifest with unchanged prompts and verify valid Pi-only songs remain available. Returning to Library settings during a pending claim must show its final result.
+
+### Native and paired updates
+
+[Native tests](../desktop/native-update.test.js) check release selection, resumed responses, corruption, interruption and startup rollback. [Settings tests](../frontend/src/lib/updates.svelte.test.ts) separate download, plugin review and installation. Mac release packaging reconstructs and verifies the smaller archive. On hardware, also check a mismatched model, an interrupted download, a rejected confirmation, playback during staging and the previous version reopening after a failed launch. Exercise the [Pi opt-in](../engine/pi/README.md) with a disposable service and pinned HTTPS before upgrading a real library. Binary rollback does not reverse database migrations.
+
+Check that network failures retain partial Mac patches, quitting releases staging directories and Linux downloads preserve an existing file while allowing later releases. Reopen About after the Pi prepares an update and confirm installation still requires an explicit action. The Pi helper tests include a disk-full failure while writing the failure status.
+
+Verify that a Mac startup receipt survives immediate exit, a missing candidate reopens the original app, and cleanup retains a rollback backup. After replacing the paired Mac, the Pi must drop the old prepared update before allowing a new one.
+Confirm Spotify repair cancellation leaves the adapter unverified. A Pi download must allow player supervision to continue. Cleanup retains the active release and the current work directory. Check for updates during a long sync and ensure a restart still waits for idle playback.
+Simulate a full Pi disk at startup and when publishing a failed download. The active player must still launch without recursion, and pending status must reach the Mac once storage recovers.
+When the latest release changes after About is cached, prompt for a fresh check and clear the stale state when the new release is selected.

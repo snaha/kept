@@ -28,7 +28,7 @@ To update, stop playback, then run these commands from the new archive.
 systemctl --user stop kept-standalone
 base="$HOME/.local/share/kept-standalone"
 mv "$base/web" "$base/web-$(date +%s)"
-cp -R web kept-engine start.sh "$base/"
+cp -R web kept-engine start.sh update-runner.py version "$base/"
 cp kept-pi.service "$HOME/.config/systemd/user/kept-standalone.service"
 systemctl --user daemon-reload
 systemctl --user start kept-standalone
@@ -86,3 +86,26 @@ message. Settings reports skipped oversized recordings or a list that is
 still too large. If storage is unavailable, reconnect it and rescan.
 The Pi remembers the last phrase and its vector in memory for filtering
 until another phrase replaces it, the service restarts or you disconnect.
+
+## Optional paired software updates
+
+Install 0.12.0 manually on both devices first. Use the user service above with
+Python 3.11 or newer, a working GitHub connection and the pinned HTTPS proxy
+described above. Keep the existing data folder and login file. Add
+`KEPT_PAIRED_UPDATES=1` to the service environment alongside `KEPT_HTTPS_CERT`
+and restart the service. This authorizes the paired Mac to request installation
+of newer official stable releases. Leave the setting unset for sound sync alone.
+
+In Settings → About on the Mac choose Check & download. The Pi downloads the
+correct archive directly from the Kept GitHub release and verifies its SHA-256
+digest against GitHub metadata. No SSH, new port or Mac-supplied executable is
+involved. Stop Pi playback and wait for any scan to finish before choosing
+Update Pi and confirming. The player restarts without rebooting the board.
+
+The supervisor keeps the original installation and selects the new software
+under the data folder only after startup succeeds. A failed launch restores the
+previous slot. Removing the opt-in setting returns to the original installation.
+Before manually replacing a supervised installation, stop the service and move
+the data folder's `software` subdirectory aside so an old active slot cannot
+override the new installation. Leave all other catalog, pairing and audio files
+in place.

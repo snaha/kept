@@ -16,7 +16,7 @@ if [ -e "$base" ] || [ -e "$unit" ]; then
 fi
 mkdir -p "$(dirname "$unit")" "$(dirname "$base")"
 mkdir "$base"
-cp -R web kept-engine start.sh "$base/"
+cp -R web kept-engine start.sh update-runner.py version "$base/"
 ln -s "$music" "$base/music"
 password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 test "${#password}" = 32

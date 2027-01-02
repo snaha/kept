@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import { cleanup, render } from 'vitest-browser-svelte'
 import { tick } from 'svelte'
+import { createUpdates, updates } from './updates.svelte'
 import Settings from './Settings.svelte'
 import { player } from './player.svelte'
 import { desktop } from './desktop.svelte'
@@ -266,5 +267,20 @@ test('emptying the queue while naming a playlist keeps the editor focused', asyn
     await expect.element(view.getByRole('button', { name: 'Save queue' })).toBeDisabled()
   } finally {
     player.queue = queue
+  }
+})
+
+test('opening About directly mounts the reminder picker inside the Settings dialog', async () => {
+  desktop.status = ready
+  vi.stubGlobal('desktop', { plugin: async () => ({ plugins: [] }), profiles: async () => [] })
+  const client = createUpdates({ version: '0.12.0', target: 'mac', automatic: true })
+  updates.current = client
+  try {
+    open('about')
+    await tick()
+    expect(document.querySelector('dialog[open] [role=combobox][aria-label="Update reminders"]')).toBeTruthy()
+  } finally {
+    client.stop()
+    updates.current = undefined
   }
 })

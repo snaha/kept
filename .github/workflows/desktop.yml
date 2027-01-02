@@ -169,6 +169,17 @@ jobs:
             fi
             echo "Verified $file"
           done
+          # Reuse only the installed portable models. Verify the reconstructed
+          # bundle against the original signed app before publishing the patch.
+          version=$(plutil -extract version raw -o - package.json)
+          patch="release/Kept-$version-arm64-reuse-models.zip"
+          cp release/Kept-[0-9]*-arm64*.zip "$patch"
+          zip -qd "$patch" 'Kept.app/Contents/Resources/sound/portable/*' '__MACOSX/Kept.app/Contents/Resources/sound/portable/*'
+          restored=$(mktemp -d)
+          ditto -x -k "$patch" "$restored"
+          ditto "$app/Contents/Resources/sound/portable" "$restored/Kept.app/Contents/Resources/sound/portable"
+          verify "$restored/Kept.app"
+          mv "$patch" "${patch%.zip}.patch"
           mount=$(mktemp -d)
           hdiutil attach release/*.dmg -mountpoint "$mount" -nobrowse -readonly
           trap 'hdiutil detach "$mount"' EXIT
@@ -192,6 +203,7 @@ jobs:
           path: |
             desktop/release/*.dmg
             desktop/release/*.zip
+            desktop/release/*.patch
             desktop/release/*-README.md
   linux:
     needs: [prepare, checks]

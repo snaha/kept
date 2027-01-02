@@ -7,6 +7,9 @@ if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
   exit 1
 fi
 umask 077
+if [ "${KEPT_PAIRED_UPDATES:-}" = 1 ] && [ -z "${KEPT_UPDATE_CHANNEL:-}" ]; then
+  exec python3 -I "$here/update-runner.py" "$1"
+fi
 export KEPT_AUDIO="${KEPT_AUDIO:-native}"
 export ND_MUSICFOLDER="$1"
 export KEPT_WEB="$here/web"

@@ -1,3 +1,4 @@
+import { stable } from '../shared/updates.js'
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -173,6 +174,31 @@ export function piTransfer(directory, vault, modelEnvironment) {
       if (!pending && !owner && existsSync(file)) return restore()
     },
     status: () => (pending ? { busy: true, message: 'Pairing…' } : state),
+    async software(action, version, confirm) {
+      if (!owner || !device || pending || !['status', 'prepare', 'apply'].includes(action))
+        throw new Error('Connect to your Pi first.')
+      const session = owner
+      const { signal } = session
+      if (action === 'apply') {
+        if (!stable(version)) throw new Error('Check for Pi updates again.')
+        if (!(await confirm(device.address, version))) return { phase: 'ready', next: version }
+      }
+      signal.throwIfAborted()
+      const request = new AbortController()
+      const transport = client(device, AbortSignal.any([signal, request.signal]))
+      try {
+        const result = await transport.call({ kind: 'software', action, version })
+        signal.throwIfAborted()
+        return {
+          phase: String(result.phase),
+          version: stable(result.version) ? result.version : undefined,
+          next: stable(result.next) ? result.next : undefined,
+        }
+      } finally {
+        request.abort()
+        transport.close()
+      }
+    },
     async retry() {
       if (state.locked && !pending && !owner) await restore()
       return state
