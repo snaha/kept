@@ -375,3 +375,35 @@ test(
     await assert.rejects(database.call('list', { scope: 'desktop:history-test' }), /closing|stopped/)
   },
 )
+
+test('queued history keeps its own nested metadata and shares one sanitized playlist per snapshot', async (t) => {
+  const { module: m, controls } = await createHistoryHarness(t)
+  m.loadHistory()
+  const origin = {
+    id: 'local:playlist:p',
+    rawId: 'p',
+    source: 'local',
+    kind: 'playlist',
+    title: 'Mix',
+    cover: 'private',
+  }
+  const track = {
+    ...night.queue[0],
+    playbackOrigin: origin,
+    catalogRef: { kind: 'asset', id: 'a' },
+    coverVariants: ['art'],
+  }
+  const context = { ...night, origin, queue: [track, track] }
+  m.recordHistory(context, 0, 0)
+  origin.title = 'Changed'
+  track.catalogRef.id = 'b'
+  track.coverVariants.length = 0
+  await m.historyStats()
+  const saved = controls.requests.find(({ method, args }) => method === 'write' && args.contexts.length)?.args
+    .contexts[0]
+  assert.equal(saved.origin.title, 'Mix')
+  assert.equal(saved.origin.cover, '')
+  assert.equal(saved.queue[0].playbackOrigin, saved.queue[1].playbackOrigin)
+  assert.equal(saved.queue[0].catalogRef.id, 'a')
+  assert.deepEqual(saved.queue[0].coverVariants, ['art'])
+})

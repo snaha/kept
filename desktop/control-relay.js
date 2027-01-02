@@ -34,10 +34,19 @@ export function attachControl(server, { controlSecret, hostPassword }) {
   let host = null,
     last = null
   let queueParts = []
+  let onDemand = false
   const send = (ws, message) => {
     if (ws.readyState !== WebSocket.OPEN) return
     if (ws.bufferedAmount > MAX_BUFFERED) return ws.terminate()
     ws.send(JSON.stringify(message))
+  }
+  const notifyHost = () => {
+    if (!host || !onDemand) return
+    if (!phones.size) {
+      last = undefined
+      queueParts = []
+    }
+    send(host, { type: 'listeners', active: phones.size > 0 })
   }
   const hostMessage = () => ({ type: 'host', connected: !!host, state: last })
 
@@ -68,13 +77,15 @@ export function attachControl(server, { controlSecret, hostPassword }) {
       if (role === 'host') {
         const old = host
         host = ws
+        onDemand = url.searchParams.get('demand') === '1'
         last = undefined
         old?.close(4000, 'replaced') // a reloaded window takes over
         queueParts = []
         for (const phone of phones) send(phone, hostMessage())
+        notifyHost()
         ws.on('message', (data) => {
           const m = parse(data)
-          if (host !== ws) return
+          if (host !== ws || (onDemand && !phones.size)) return
           if (m?.type === 'state' && m.state && typeof m.state === 'object') {
             if (last?.queueRevision !== m.state.queueRevision) queueParts = []
             last = m.state
@@ -99,13 +110,16 @@ export function attachControl(server, { controlSecret, hostPassword }) {
         return
       }
       phones.add(ws)
+      if (phones.size === 1) notifyHost()
       send(ws, hostMessage())
       for (const part of queueParts) send(ws, part)
       ws.on('message', (data) => {
         const m = parse(data)
         if (m?.type === 'command' && host) send(host, m)
       })
-      ws.on('close', () => phones.delete(ws))
+      ws.on('close', () => {
+        if (phones.delete(ws) && !phones.size) notifyHost()
+      })
     })
   }
   server.on('upgrade', onUpgrade)

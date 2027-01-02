@@ -49,9 +49,10 @@ class FakeSocket extends EventTarget {
     super()
     FakeSocket.all.push(this)
   }
-  open() {
+  open(active = true) {
     this.readyState = WebSocket.OPEN
     this.onopen?.()
+    this.receive({ type: 'listeners', active })
   }
   send(data: string) {
     this.sent.push(JSON.parse(data))
@@ -117,13 +118,40 @@ afterEach(() => {
 })
 
 describe('control host', () => {
+  it('sends a fresh queue only while phones are listening', async () => {
+    const stop = startControlHost((url) => new FakeSocket(url) as unknown as WebSocket)
+    try {
+      desktop.status = ready(HOST_PORT)
+      await tick()
+      const socket = FakeSocket.all[0]
+      socket.open(false)
+      player.queue = [track]
+      await tick()
+      expect(socket.sent).toEqual([])
+      socket.receive({ type: 'listeners', active: true })
+      await tick()
+      expect(socket.sent.at(-1)).toMatchObject({ type: 'queue', complete: true })
+      socket.receive({ type: 'listeners', active: false })
+      socket.sent.length = 0
+      player.queue = []
+      await tick()
+      expect(socket.sent).toEqual([])
+      socket.receive({ type: 'listeners', active: true })
+      await tick()
+      expect(socket.sent.at(-1)).toMatchObject({ type: 'queue', part: '[]' })
+    } finally {
+      stop()
+    }
+  })
+
   it('connects as host with the admin password while services are ready, publishes state and applies valid commands', async () => {
     const stop = startControlHost((url) => new FakeSocket(url) as unknown as WebSocket)
     desktop.status = ready(HOST_PORT)
     await tick()
     const socket = FakeSocket.all[0]
-    expect(socket.url).toBe('ws://127.0.0.1:4000/control?h=admin-secret')
+    expect(socket.url).toBe('ws://127.0.0.1:4000/control?h=admin-secret&demand=1')
     socket.open()
+    await tick()
     expect(socket.sent[0]).toMatchObject({ type: 'state', state: { playing: false, queueLength: 0, volume: 100 } })
     socket.receive({ type: 'command', name: 'volume', value: 40 })
     expect(player.volume).toBe(40)
@@ -173,7 +201,7 @@ describe('control host', () => {
     desktop.status = ready(4100)
     await tick() // a restart on another port reconnects there
     expect(socket.readyState).toBe(WebSocket.CLOSED)
-    expect(FakeSocket.all.at(-1)!.url).toBe('ws://127.0.0.1:4100/control?h=admin-secret')
+    expect(FakeSocket.all.at(-1)!.url).toBe('ws://127.0.0.1:4100/control?h=admin-secret&demand=1')
     desktop.status = { ...ready(4100), phase: 'starting' }
     await tick()
     expect(FakeSocket.all.at(-1)!.readyState).toBe(WebSocket.CLOSED)
@@ -186,6 +214,7 @@ describe('control host', () => {
     await tick()
     const socket = FakeSocket.all[0]
     socket.open()
+    await tick()
     socket.receive({ type: 'command', name: 'queue', tracks: [track] })
     await tick()
     const [entry] = player.queue
@@ -278,6 +307,7 @@ describe('control host', () => {
       await tick()
       const socket = FakeSocket.all[0]
       socket.open()
+      await tick()
       const [transport, ...frames] = socket.sent as { type: string; part?: string; complete?: boolean }[]
       expect(transport).toMatchObject({
         type: 'state',
@@ -420,6 +450,7 @@ describe('control host', () => {
       await tick()
       const socket = FakeSocket.all[0]
       socket.open()
+      await tick()
       const queue = player.queue
 
       socket.receive({ type: 'command', name: 'tracks', tracks: Array(OVER_LIMIT_COUNT).fill(track), index: 0 })
@@ -495,6 +526,7 @@ describe('control host', () => {
         await tick()
         const socket = FakeSocket.all[0]
         socket.open()
+        await tick()
         socket.receive({ type: 'command', name: 'tracks', tracks: [catalogTrack], index: 0 })
         await vi.waitFor(() => expect(player.playing).toBe(true))
         expect(playbackLinks).toHaveBeenCalledWith({ assetIds: [ASSET] })
@@ -652,6 +684,7 @@ describe('control host', () => {
       await tick()
       const socket = FakeSocket.all[0]
       socket.open()
+      await tick()
       socket.receive({ type: 'command', name: 'queue', tracks: [laterTrack] })
       stop()
       release()

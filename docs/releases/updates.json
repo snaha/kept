@@ -1,4 +1,6 @@
 [
+  {"version":"0.11.2","category":"Performance","platform":"desktop","text":"Load large queues faster and use less memory during playback."},
+  {"version":"0.11.2","category":"Spotify","platform":"desktop","text":"Playback checks handle rapid skips better. Update Spotify in Settings → Plugins to recognize alternate release titles."},
   {"version":"0.11.1","category":"Playback","text":"Shuffle the full selection and optionally skip repeated tracks across playlists."},
   {"version":"0.11.1","category":"Spotify","platform":"desktop","text":"Choose a Spotify device in the player. Kept suggests this Mac when it finds a unique match."},
   {"version":"0.11.1","category":"Performance","text":"Large playlists load in smaller batches and queue scrolling renders only nearby songs."},

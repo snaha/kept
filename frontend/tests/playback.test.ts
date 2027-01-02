@@ -110,3 +110,22 @@ test('an unsupported saved source cannot replace local playback', async () => {
   assert.ok(sounding.has('local'))
   assert.equal(controller.current?.id, 'local:track:1')
 })
+
+test('switching providers requests replacement but still respects a failed pause', async () => {
+  const { adapters, events } = setup()
+  const outgoing = { ...adapters.local }
+  const controller = new PlaybackController({ spotify: outgoing, 'plugin:fixture': adapters.local })
+  await controller.play(track('spotify'))
+  const destination = track('plugin:fixture')
+  outgoing.pause = async () => {
+    throw new Error('device unavailable')
+  }
+  await assert.rejects(controller.play(destination), /device unavailable/)
+  assert.equal(controller.current?.source, 'spotify')
+  outgoing.pause = async (intent) => {
+    assert.equal(intent, 'replace')
+    await adapters.local.pause()
+  }
+  await controller.play(destination)
+  assert.equal(events.at(-1), 'play:plugin:fixture:track:1')
+})

@@ -303,3 +303,42 @@ test('a rejected pause during startup does not promote stale tracks to a takeove
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
   expect(observer.resumed).toHaveBeenCalledExactlyOnceWith(TRACK_ID)
 })
+
+test('pause immediately after a skip keeps checking stale same-device playback', async () => {
+  const { adapter, playback, observer } = setup()
+  const state = {
+    deviceId: 'test-device',
+    playing: true,
+    trackId: 'previous',
+    progress: TRACK_PROGRESS,
+    duration: TRACK_DURATION,
+  }
+  playback.mockResolvedValue(state)
+  await adapter.start(track)
+  await adapter.pause()
+  const stalePolls = 9
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS * stalePolls)
+  expect(observer.lost).not.toHaveBeenCalled()
+  playback.mockResolvedValue({ ...state, trackId: TRACK_ID })
+  const recoveryMs = 2500
+  await vi.advanceTimersByTimeAsync(recoveryMs)
+  expect(observer.resumed).toHaveBeenCalledWith(TRACK_ID)
+})
+
+test('rapid replacements coalesce stale playback reads while pause still checks promptly', async () => {
+  const { adapter, playback } = setup()
+  playback.mockResolvedValue({
+    deviceId: 'test-device',
+    playing: false,
+    trackId: TRACK_ID,
+    progress: 0,
+    duration: TRACK_DURATION,
+  })
+  await adapter.start(track)
+  await adapter.start(track)
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  expect(playback).not.toHaveBeenCalled()
+  await adapter.pause()
+  await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
+  expect(playback).toHaveBeenCalledTimes(1)
+})

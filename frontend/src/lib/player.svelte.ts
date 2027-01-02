@@ -30,8 +30,21 @@ export type Grid = {
   occurrence?(track: Track): number
   song(n: number): Promise<Track | undefined>
 }
+// Provider rows are immutable snapshots. Keep the array shallow and only
+// observe individual fields for editable local catalog entries.
+function queueRow(row: Track) {
+  if (row.source !== 'local') return row
+  const editable = $state(row)
+  return editable
+}
+let activeQueue = $state.raw<Track[]>([])
 export const player = $state({
-  queue: [] as Track[],
+  get queue() {
+    return activeQueue
+  },
+  set queue(rows: Track[]) {
+    activeQueue = rows.map(queueRow)
+  },
   avoidDuplicates: readPreference('music.avoidDuplicates') === '1',
   remoteTotal: 0,
   get queueTotal() {
@@ -171,6 +184,8 @@ let incomplete = $state(false)
 export function loadRemainingQueue() {
   if (!continuation || remote.send) return
   planned?.setDraining(true)
+  clearTimeout(continuation.timer)
+  continuation.timer = undefined
   continuation.drain = true
   continuation.resume?.()
 }
@@ -298,14 +313,18 @@ export async function continueQueue(pages: AsyncGenerator<Track[]> | QueuePlan, 
         if (!current() || page.done) break
         owner.buffer.push(...page.value)
       }
-      const position = player.order === 'shuffle' ? cursor : player.index
-      if (position === player.queue.length - 1 || owner.buffer.length >= QUEUE_BATCH_SIZE) {
-        publishTracks(owner)
-        if (owner.drain) {
-          // Next at the boundary must wait for this yield, not the completed read.
+      const atBoundary = remainingTracks() <= 0
+      if (owner.drain) {
+        // Stage the full import off-screen. Next can consume the buffer at
+        // any time, without serializing every partial queue into history.
+        if (atBoundary || !('take' in pages) || owner.buffer.length % QUEUE_BATCH_SIZE === 0) {
+          if (atBoundary) publishTracks(owner)
+          else if (planned) outstanding = planned.remaining + owner.buffer.length
           owner.pending = new Promise<void>((resolve) => setTimeout(resolve, 0))
           await owner.pending
         }
+      } else if (atBoundary || owner.buffer.length >= QUEUE_BATCH_SIZE) {
+        publishTracks(owner)
       } else {
         owner.timer ??= setTimeout(() => publishTracks(owner), QUEUE_UPDATE_MS)
       }
@@ -317,15 +336,14 @@ export async function continueQueue(pages: AsyncGenerator<Track[]> | QueuePlan, 
     }
   } finally {
     if (owner === continuation) {
+      const changed = historyContext && !!historyContext.incomplete !== incomplete
+      if (historyContext) historyContext.incomplete = incomplete
+      if (changed && !owner.buffer.length) saveHistory(historyContext)
       publishTracks(owner)
       // Retain omitted occurrences so turning duplicate avoidance off can restore them.
       const finished = planned && player.order === 'shuffle' && !planned.remaining ? planned : undefined
       stopFilling()
       planned = finished
-      if (historyContext && !!historyContext.incomplete !== incomplete) {
-        historyContext.incomplete = incomplete
-        saveHistory(historyContext)
-      }
     }
   }
 }
@@ -338,13 +356,25 @@ function freshHistoryContext() {
 }
 function remember(index: number) {
   if (!historyContext) {
+    let rows = $state.raw(player.queue.map((track) => ({ ...track })))
+    let sequence = $state.raw<number[]>(player.order === 'shuffle' ? [...perm] : [])
     const context = $state<ListeningContext>({
       id: randomId(),
       incomplete: player.incompleteQueue,
-      queue: player.queue.map((t) => ({ ...t })),
+      get queue() {
+        return rows
+      },
+      set queue(value: Track[]) {
+        rows = value
+      },
       origin: player.queue[index]?.playbackOrigin,
       order: player.order,
-      permutation: player.order === 'shuffle' ? [...perm] : [],
+      get permutation() {
+        return sequence
+      },
+      set permutation(value: number[]) {
+        sequence = value
+      },
     })
     historyContext = context
   }
@@ -678,12 +708,12 @@ export function collectionTrackIsCurrent(collection: Pick<Collection, 'id'>, tra
     : current.playbackOriginIndex === index
 }
 function prepareNext() {
-  if (
-    continuation?.resume &&
-    (!continuation.retryAt || continuation.retryAt !== player.song?.queueEntryId) &&
-    remainingTracks() <= (planned && player.order === 'shuffle' ? SHUFFLE_LOW : REFILL_AT)
-  )
-    continuation.resume()
+  if (continuation && remainingTracks() <= (planned && player.order === 'shuffle' ? SHUFFLE_LOW : REFILL_AT)) {
+    // A provider read may be stalled. Publish already fetched successors
+    // while there is still time to warm them. Appending calls prepareNext again.
+    if (continuation.drain && continuation.buffer.length) return publishTracks(continuation)
+    if (!continuation.retryAt || continuation.retryAt !== player.song?.queueEntryId) continuation.resume?.()
+  }
   if (remote.send || !playbackListeners) return
   if (session.mixedAudio) {
     if (!player.pending && native) native.follow(localWindow())
@@ -841,8 +871,8 @@ export function appendToSession(tracks: Track[], version: number, mixUpcoming = 
   const entries = prepared ? tracks : tracks.map(queueEntry)
   // Explicit adds follow already prepared songs without reordering them.
   if (!prepared) planned?.reserve(entries)
-  player.queue.push(...entries)
-  if (historyContext) historyContext.queue.push(...entries.map((t) => ({ ...t })))
+  activeQueue = activeQueue.concat(entries.map(queueRow))
+  if (historyContext) historyContext.queue = historyContext.queue.concat(entries.map((t) => ({ ...t })))
   if (player.order === 'shuffle') {
     // Insert fetched results among unplayed tracks without disturbing the visited prefix.
     const sequence = [...perm]
@@ -917,8 +947,10 @@ export function moveQueue(from: number, to: number) {
       sequence.splice(sequence.indexOf(anchor) + (from < to ? 1 : 0), 0, moved)
     }
   }
-  const [entry] = player.queue.splice(from, 1)
-  player.queue.splice(to, 0, entry)
+  const reordered = player.queue.slice()
+  const [entry] = reordered.splice(from, 1)
+  reordered.splice(to, 0, entry)
+  activeQueue = reordered
   player.index = current ? player.queue.indexOf(current) : -1
   reconcileShuffle(sequence, current)
   prepareNext()
@@ -936,7 +968,7 @@ export function removeQueue(index: number) {
       : undefined
   const successorId = sequence[shuffleAt(cursor + 1) < 0 ? cursor - 1 : cursor + 1]
   freshHistoryContext()
-  player.queue.splice(index, 1)
+  activeQueue = activeQueue.toSpliced(index, 1)
   player.blockedIndex = -1
   const successor =
     player.order === 'shuffle'
@@ -991,7 +1023,7 @@ export function setOrder(order: Order, source: () => Grid) {
       : undefined
   // Keep the path into Random replayable. Never trim a track that a history entry references.
   if (scope && historyContext && player.order === 'normal' && lastRecordedIndex <= player.index) {
-    historyContext.queue.length = player.index + 1
+    historyContext.queue = historyContext.queue.slice(0, player.index + 1)
     historyContext.order = 'random'
     historyContext.incomplete = false
     saveHistory(historyContext)
@@ -1050,9 +1082,9 @@ async function nextRandom() {
       }
       if (blocked(track)) return
       const entry = queueEntry(track)
-      player.queue.push(entry)
+      activeQueue = activeQueue.concat(queueRow(entry))
       if (historyContext) {
-        historyContext.queue.push({ ...entry })
+        historyContext.queue = historyContext.queue.concat({ ...entry })
         saveHistory(historyContext)
       }
       void start(player.queue.length - 1)

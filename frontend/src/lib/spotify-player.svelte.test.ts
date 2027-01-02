@@ -11,6 +11,7 @@ import { session } from './api.svelte'
 import { disposeHistory } from './listening-history.svelte'
 import type { Track } from './music'
 import {
+  continueQueue,
   disposePlayback,
   collectionTrackIsCurrent,
   enqueue,
@@ -228,6 +229,18 @@ test('rejected seek restores progress and leaves playback running', async () => 
   await vi.advanceTimersByTimeAsync(PROVIDER_POLL_MS)
   expect(player.time).toBe(state.progress)
   expect(player.suspended).toBe(false)
+  expect(player.playing).toBe(true)
+})
+
+test('switching Spotify devices identifies a replacement pause before starting the new device', async () => {
+  vi.useFakeTimers()
+  play([REMOTE])
+  await vi.waitFor(() => expect(player.playing).toBe(true))
+  spotify.deviceId = 'fixture-next-device'
+  play([REMOTE])
+  await vi.advanceTimersByTimeAsync(0)
+  expect(command.mock.calls.map(([action]) => action)).toEqual(['play', 'pause', 'play'])
+  expect(command).toHaveBeenCalledWith('pause', 'replace')
   expect(player.playing).toBe(true)
 })
 
@@ -1479,4 +1492,78 @@ test('a growing collection keeps unread tracks after its previous last song play
   while (plan.remaining) remaining.push((await take())?.rawId)
   expect(remaining).toEqual(['0', '1', String(length)])
   expect(plan.warning).toBe('')
+})
+
+test('loading all songs publishes the remaining pages together', async () => {
+  const length = 1200
+  const tracks = Array.from({ length }, (_, i) => ({ ...LOCAL, rawId: String(i), id: 'local:track:' + i }))
+  player.order = 'normal'
+  await playDisplayed(tracks[0], tracks)
+  await vi.waitFor(() => expect(player.canLoadRemaining).toBe(true))
+  const initial = player.queue.length
+  const sizes: number[] = []
+  const stop = $effect.root(() => {
+    $effect(() => {
+      sizes.push(player.queue.length)
+    })
+  })
+  try {
+    await tick()
+    loadRemainingQueue()
+    await vi.waitFor(() => expect(player.incompleteQueue).toBe(false))
+    expect(sizes).toEqual([initial, length])
+  } finally {
+    stop()
+  }
+})
+
+test('load all makes staged local tracks available before a stalled read finishes', async () => {
+  player.order = 'normal'
+  const version = play([LOCAL, LOCAL])
+  await vi.waitFor(() => expect(player.playing).toBe(true))
+  const stalled = deferred<void>()
+  const staged = deferred<void>()
+  const successor = { ...LOCAL, id: 'local:track:staged', rawId: 'staged' }
+  async function* pages() {
+    yield [successor]
+    staged.resolve()
+    await stalled.promise
+  }
+  const done = continueQueue(pages(), version)
+  loadRemainingQueue()
+  try {
+    await staged.promise
+    jump(1)
+    await vi.waitFor(() => expect(player.queue[2]?.id).toBe(successor.id))
+    expect(player.index).toBe(1)
+  } finally {
+    stalled.resolve()
+    await done
+  }
+})
+
+test('a deferred duplicate does not hide a playable successor during load all', async () => {
+  const previous = player.avoidDuplicates
+  player.order = 'shuffle'
+  player.avoidDuplicates = true
+  const version = play([LOCAL, LOCAL])
+  await vi.waitFor(() => expect(player.playing).toBe(true))
+  const stalled = deferred<void>()
+  const successor = { ...LOCAL, id: 'local:track:unique', rawId: 'unique', title: 'Fixture successor' }
+  async function* pages() {
+    yield [successor]
+    await stalled.promise
+  }
+  const done = continueQueue(pages(), version)
+  loadRemainingQueue()
+  try {
+    await vi.waitFor(() => expect(player.queue[2]?.id).toBe(successor.id))
+    next()
+    await vi.waitFor(() => expect(player.song?.id).toBe(successor.id))
+  } finally {
+    stalled.resolve()
+    await done
+    player.avoidDuplicates = previous
+    player.order = 'normal'
+  }
 })
