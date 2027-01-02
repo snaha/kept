@@ -2,6 +2,7 @@
 # Run in the ARM64 Bookworm builder from the source root.
 set -euo pipefail
 tools=$(cd "$(dirname "$0")" && pwd)
+python3 "$tools/update-test.py"
 arch=$1
 version=$(python3 -c 'import json; print(json.load(open("desktop/package.json"))["version"])')
 name=Kept-$version-pi-$arch
@@ -39,7 +40,8 @@ esac
 cargo build --locked --manifest-path engine/Cargo.toml --profile pi --no-default-features --target "$target"
 out=$stage/$name
 mkdir "$out"
-cp "engine/target/$target/pi/kept-engine" engine/start.sh "$tools"/{install.sh,kept-pi.service,README.md} "$out/"
+cp "engine/target/$target/pi/kept-engine" engine/start.sh "$tools"/{install.sh,kept-pi.service,README.md,update-runner.py} "$out/"
+echo "$version" > "$out/version"
 cp -r web "$out/"
 find "$out/web" -type f \( -name '*.js' -o -name '*.css' -o -name '*.html' \) -exec gzip -9k {} +
 tar -C "$stage" -czf "$stage/$name.tar.gz" "$name"

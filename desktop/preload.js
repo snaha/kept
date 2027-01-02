@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('desktop', {
   chooseFolder: () => desktopCall('choose-folder'),
   finishSetup: () => desktopCall('finish-setup'),
   macComputerName: process.platform === 'darwin' ? () => desktopCall('mac-computer-name') : undefined,
+  nativeUpdate: (action, version) => desktopCall('native-update', action, version),
   openRelease: (version, file) => desktopCall('open-release', version, file),
   profiles: () => desktopCall('profiles'),
   switchProfile: (mode, name) => desktopCall('switch-profile', mode, name),
@@ -53,6 +54,7 @@ contextBridge.exposeInMainWorld('desktop', {
     rustEngine && process.platform === 'darwin'
       ? {
           status: () => desktopCall('pi-status'),
+          software: (action, version) => desktopCall('pi-update', action, version),
           send: (address, code) => desktopCall('pi-send', address, code),
           retry: () => desktopCall('pi-retry'),
           forget: () => desktopCall('pi-forget'),

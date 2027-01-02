@@ -3,6 +3,8 @@
   import { releaseUrl } from '../../../shared/updates'
   import { downloadLabel, installHint, summary, type Preference } from './update-policy'
   import type { createUpdates } from './updates.svelte'
+  import NativeUpdate from './native-update.svelte'
+  import CompanionUpdates from './companion-updates.svelte'
   import SettingGroup from './setting-group.svelte'
   import SettingRow from './setting-row.svelte'
   import Button from './ui/button.svelte'
@@ -21,6 +23,9 @@
   }
   const install = $derived(client.install)
   const release = $derived(client.available)
+  const native = $derived(
+    !!window.desktop?.nativeUpdate && install.automatic && !install.target.startsWith('portable-'),
+  )
   const host = $derived(install.target === 'web')
   const highlights = $derived(summary(release?.highlights ?? []))
   const MIB = 1_048_576
@@ -94,10 +99,17 @@
               {/each}
             </ul>
           {/if}
+          {#if release.file && native}
+            {#key release.version}<NativeUpdate version={release.version} />{/key}
+          {/if}
           <div class="actions">
             {#if release.file}
-              <Button size="sm" onclick={() => release && open(release.version, release.file)}>
-                {downloadLabel(install.target)}
+              <Button
+                size="sm"
+                variant={native ? 'outline' : 'default'}
+                onclick={() => release && open(release.version, release.file)}
+              >
+                {native ? 'Download in browser' : downloadLabel(install.target)}
               </Button>
               {#if release.size}<span class="setting-help">{Math.ceil(release.size / MIB)} MB</span>{/if}
             {/if}
@@ -109,7 +121,11 @@
               {release.file ? 'Full notes & downloads' : 'View release & downloads'} ↗
             </Button>
           </div>
-          <p class="setting-help">{installHint(install.target)}</p>
+          <p class="setting-help">
+            {native && install.target === 'mac'
+              ? 'For a browser download, ' + installHint(install.target).replace('Quit', 'quit')
+              : installHint(install.target)}
+          </p>
           {#if release.file?.includes('not-notarized')}
             <p class="setting-help">
               This Mac build isn’t notarized by Apple. See the release notes for installation steps.
@@ -152,6 +168,7 @@
   {/if}
   {#if client.savedError}<p role="alert" class="setting-help">Couldn’t save update preferences on this device.</p>{/if}
 </SettingGroup>
+{#if window.desktop?.plugin || window.desktop?.piSound?.software}<CompanionUpdates />{/if}
 
 <style>
   .release {

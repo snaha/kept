@@ -26,6 +26,10 @@ pub struct Row {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Command {
     Claim,
+    Software {
+        action: String,
+        version: Option<String>,
+    },
     Poll,
     Disconnect,
     Answer {
@@ -490,6 +494,51 @@ impl Pending {
 
 pub fn handle(e: &Arc<Engine>, token: &str, cmd: Command) -> Result<Value> {
     let link = e.link.as_ref().ok_or("Disabled")?;
+    if !link.authorized(token) {
+        return Err("Unpaired".into());
+    }
+    // Only the locally enabled supervisor chooses packages and paths. The
+    // paired desktop can request the public stable release, never send code.
+    if let Command::Software { action, version } = &cmd {
+        let Some(dir) = std::env::var_os("KEPT_UPDATE_CHANNEL").map(std::path::PathBuf::from)
+        else {
+            return Ok(json!({"phase":"disabled"}));
+        };
+        let status: Value = serde_json::from_slice(&fs::read(dir.join("status"))?)?;
+        if action == "status" {
+            return Ok(status);
+        }
+        let apply = action == "apply";
+        let _transfer = if apply {
+            Some(link.transfer.try_lock().map_err(|_| "Busy")?)
+        } else {
+            None
+        };
+        if apply {
+            idle(e)?;
+            if status["phase"] != "ready"
+                || version.is_none()
+                || status["next"].as_str() != version.as_deref()
+            {
+                return Err("Update changed".into());
+            }
+        } else if action != "prepare"
+            || matches!(status["phase"].as_str(), Some("downloading" | "restarting"))
+        {
+            return Err("Unexpected command".into());
+        }
+        let message = json!({"action":action,"version":version,"owner":format!("{:x}", Sha256::digest(token.as_bytes()))});
+        link.publish(token, || {
+            let path = dir.join("request");
+            if path.exists() {
+                return Err("Busy".into());
+            }
+            fs::write(dir.join("pending"), serde_json::to_vec(&message)?)?;
+            fs::rename(dir.join("pending"), path)?;
+            Ok(())
+        })?;
+        return Ok(json!({"phase": if apply {"restarting"} else {"downloading"}}));
+    }
     let mut transfer = link.transfer.try_lock().map_err(|_| "Busy")?;
     if !link.authorized(token) {
         return Err("Unpaired".into());

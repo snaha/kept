@@ -1,4 +1,7 @@
 [
+  {"version":"0.12.0","category":"Updates","platform":"desktop","text":"Download updates in Kept and review Spotify adapter changes separately."},
+  {"version":"0.12.0","category":"Updates","platform":"mac","text":"Reuse compatible sound models and restart to install when playback is paused."},
+  {"version":"0.12.0","category":"Updates","platform":"pi","text":"Opt in to paired updates to approve Pi releases from your Mac."},
   {"version":"0.11.2","category":"Performance","platform":"desktop","text":"Load large queues faster and use less memory during playback."},
   {"version":"0.11.2","category":"Spotify","platform":"desktop","text":"Playback checks handle rapid skips better. Update Spotify in Settings → Plugins to recognize alternate release titles."},
   {"version":"0.11.1","category":"Playback","text":"Shuffle the full selection and optionally skip repeated tracks across playlists."},

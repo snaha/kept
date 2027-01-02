@@ -175,3 +175,68 @@ it('restores phone focus to Display when the reminder is visible', async () => {
   await tick()
   expect(document.activeElement === trigger).toBe(true)
 })
+
+it('downloads only on request, preserves separate installation consent and offers a Spotify review', async () => {
+  const nativeUpdate = vi.fn(async (action: string) => ({
+    phase: action === 'status' ? 'idle' : 'ready',
+    version: '0.12.0',
+  }))
+  const plugin = vi.fn(async (action: string) =>
+    action === 'list' || action === 'apply'
+      ? { plugins: [{ id: 'spotify', repo: 'fixture/adapter', verified: false, sha: 'abcd1234' }] }
+      : { mode: 'Update', repo: 'fixture/adapter', sha: 'abcd1234', token: 'reviewed' },
+  )
+  vi.stubGlobal('desktop', { nativeUpdate, plugin })
+  vi.stubGlobal('fetch', async () => Response.json(latest()))
+  const client = start()
+  await client.check()
+  const view = render(UpdateSettings, { client })
+  await tick()
+  expect(nativeUpdate).toHaveBeenCalledWith('status', '0.12.0')
+  await view.getByRole('button', { name: 'Download in Kept' }).click()
+  expect(nativeUpdate).toHaveBeenLastCalledWith('download', '0.12.0')
+  await view.getByRole('button', { name: 'Check Spotify' }).click()
+  expect(plugin).toHaveBeenLastCalledWith('update', 'spotify')
+  await view.getByRole('button', { name: 'Review update' }).click()
+  expect(plugin).toHaveBeenLastCalledWith('apply', 'reviewed')
+  await expect.element(view.getByText('Update cancelled.')).toBeVisible()
+  await view.getByRole('button', { name: 'Restart & Update' }).click()
+  expect(nativeUpdate).toHaveBeenLastCalledWith('install', '0.12.0')
+})
+
+it('requires a separate action after a paired Pi prepares a release', async () => {
+  const software = vi.fn(async (action: string) =>
+    action === 'status'
+      ? { phase: 'idle' }
+      : action === 'prepare'
+        ? { phase: 'ready', next: '0.12.1' }
+        : { phase: 'installed', version: '0.12.1' },
+  )
+  vi.stubGlobal('desktop', { piSound: { status: async () => ({ paired: true }), software } })
+  vi.stubGlobal('fetch', async () => Response.json(latest()))
+  const client = start()
+  await client.check()
+  const view = render(UpdateSettings, { client })
+  await tick()
+  expect(software).not.toHaveBeenCalled()
+  await view.getByRole('button', { name: 'Check & download' }).click()
+  expect(software).toHaveBeenCalledTimes(2)
+  expect(software).toHaveBeenLastCalledWith('prepare', undefined)
+  cleanup()
+  software.mockResolvedValueOnce({ phase: 'ready', next: '0.12.1' })
+  const reopened = render(UpdateSettings, { client })
+  await reopened.getByRole('button', { name: 'Check & download' }).click()
+  expect(software).toHaveBeenLastCalledWith('status', undefined)
+  await reopened.getByRole('button', { name: 'Update Pi' }).click()
+  expect(software).toHaveBeenLastCalledWith('apply', '0.12.1')
+})
+
+it('points to a fresh update check when a cached release is superseded', async () => {
+  vi.stubGlobal('desktop', { nativeUpdate: async () => ({ phase: 'changed' }) })
+  vi.stubGlobal('fetch', async () => Response.json(latest()))
+  const client = start()
+  await client.check()
+  const view = render(UpdateSettings, { client })
+  await expect.element(view.getByText(/The release changed/)).toBeVisible()
+  expect(view.getByRole('button', { name: 'Retry download' }).query()).toBeFalsy()
+})

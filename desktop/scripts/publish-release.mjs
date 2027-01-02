@@ -15,7 +15,7 @@ if (!preview && tag !== `v${pkg.version}`) throw new Error('Release tag must mat
 const highlights = preview
   ? ''
   : await readFile(new URL(`../../docs/releases/${pkg.version}.md`, import.meta.url), 'utf8')
-const assets = (await readdir(release)).filter((file) => /\.(zip|dmg|AppImage|deb|tar\.gz|md)$/.test(file)).sort()
+const assets = (await readdir(release)).filter((file) => /\.(zip|patch|dmg|AppImage|deb|tar\.gz|md)$/.test(file)).sort()
 if (!assets.some((file) => /\.(zip|AppImage)$/.test(file))) throw new Error('No desktop download was produced.')
 const piDownloads = []
 if (!preview) {

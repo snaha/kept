@@ -290,7 +290,7 @@
         {:else if activeTab === 'activity'}
           <ChangeHistory {content} />
         {:else if activeTab === 'about'}
-          {#if updates.current}<UpdateSettings client={updates.current} portalTarget={dialog} />{/if}
+          {#if updates.current && dialog}<UpdateSettings client={updates.current} portalTarget={dialog} />{/if}
           <ProfileSettings portalTarget={dialog} />
           <SettingGroup title="Help and licences">
             <SettingRow label="Server" help={session.base} />
