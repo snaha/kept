@@ -426,18 +426,20 @@ export function startControlHost(socket: (url: string) => WebSocket = (url) => n
   let ws: WebSocket | undefined
   let retry: ReturnType<typeof setTimeout> | undefined
   let url = ''
+  let listening = $state(false)
   let lastQueue: ControlTrack[] | undefined
   let queueRevision = 0
-  let latest: { state: PlaybackState; queue: ControlTrack[] } | undefined
+
   const close = () => {
     clearTimeout(retry)
     retry = undefined
+    listening = false
+    lastQueue = undefined
     const old = ws
     ws = undefined
     old?.close()
   }
   const publish = (state: PlaybackState, queue: ControlTrack[]) => {
-    latest = { state, queue }
     if (ws?.readyState !== WebSocket.OPEN) return
     const queueChanged = queue !== lastQueue
     if (queueChanged) queueRevision++
@@ -464,15 +466,16 @@ export function startControlHost(socket: (url: string) => WebSocket = (url) => n
     const mine = socket(url)
     ws = mine
     lastQueue = undefined
-    mine.onopen = () => {
-      if (ws !== mine) return
-      if (latest) publish(latest.state, latest.queue)
-      else publish(controlState(), player.queue.map(wireTrack))
-    }
     mine.onmessage = (event) => {
       if (ws !== mine) return
       try {
-        applyCommand(JSON.parse(String(event.data)))
+        const message = JSON.parse(String(event.data))
+        if (message?.type === 'listeners') {
+          listening = message.active === true
+          if (!listening) lastQueue = undefined
+          return
+        }
+        applyCommand(message)
       } catch {
         player.error = 'The remote command could not be applied. Please try again.'
       }
@@ -480,25 +483,29 @@ export function startControlHost(socket: (url: string) => WebSocket = (url) => n
     mine.onclose = (event) => {
       if (ws !== mine) return
       ws = undefined
+      listening = false
+      lastQueue = undefined
       if (event?.code !== HOST_REPLACED_CODE) retry = setTimeout(connect, RETRY_MS)
     }
   }
   const stop = $effect.root(() => {
-    const queue = $derived(player.queue.map(wireTrack))
+    const queue = $derived(listening ? player.queue.map(wireTrack) : [])
     const time = $derived(Math.floor(player.time))
     const state = $derived(controlState(time))
     $effect(() => {
       const status = desktop.status
       const next =
         status?.phase === 'ready' && (status.engine !== 'rust' || status.capabilities?.mixedQueue) && status.share
-          ? `ws://127.0.0.1:${status.share.webPort}/control?h=${encodeURIComponent(status.password)}`
+          ? `ws://127.0.0.1:${status.share.webPort}/control?h=${encodeURIComponent(status.password)}&demand=1`
           : ''
       if (next === url) return
       url = next
       close()
       connect()
     })
-    $effect(() => publish(state, queue))
+    $effect(() => {
+      if (listening) publish(state, queue)
+    })
   })
   return () => {
     stop()

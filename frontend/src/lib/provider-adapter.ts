@@ -112,12 +112,13 @@ const DRIFT_SECONDS = 1
 const SMOOTH_MS = 2000
 const RECENT_PAUSE_MS = 30_000
 const RECENT_PAUSE_POLL_MS = 3000
-const SEEK_RECOVERY_MS = 15_000
+const RECOVERY_WINDOW_MS = 15_000
 const RECOVERY_POLL_MS = 2000
 const PAUSED_POLL_MS = 10_000
 const MAX_BACKOFF_MS = 15_000
 const MAX_OBSERVATION_GAP_MS = 3500
 const SETTLE_MS = 4500
+const SKIP_CONFIRM_MS = 2000
 const POSITION_TOLERANCE_SECONDS = 3
 const END_WINDOW_SECONDS = 2
 const END_JITTER_SECONDS = 0.5
@@ -194,6 +195,7 @@ export function createProviderAdapter({
   let timer: unknown
   let retryAt = 0
   let polling = false
+  let lastStart = -Infinity
   let current: { trackId: string; duration: number; deviceId: string } | undefined
   let last: { progress: number; playing: boolean; at: number } | undefined
 
@@ -263,7 +265,7 @@ export function createProviderAdapter({
     return Math.min(current?.duration || Infinity, last.progress + elapsed)
   }
 
-  function follow(progress: number, playing: boolean, checkPosition: boolean, started?: number) {
+  function follow(progress: number, playing: boolean, checkPosition: boolean, started?: number, replacing = false) {
     stopPolling()
     const at = clock()
     last = { progress, playing, at }
@@ -271,7 +273,10 @@ export function createProviderAdapter({
     awaitingPosition = checkPosition
     pendingSince = started
     if (!playing) pausedAt = at
-    schedule(owner, started !== undefined ? pollMs / 2 : pollMs, 'Confirming')
+    // Spotify can still report the preceding song during a burst of skips.
+    // Coalesce those reads, never the Play or Pause commands themselves.
+    const delay = started !== undefined ? pollMs / 2 : pollMs
+    schedule(owner, replacing ? Math.max(delay, SKIP_CONFIRM_MS) : delay, 'Confirming')
   }
   const idOf = (track: Track) => {
     if (track.available === false || track.unavailableReason) return
@@ -411,8 +416,11 @@ export function createProviderAdapter({
         schedule(mine, samples >= CONFIRM_SAMPLES ? MAX_BACKOFF_MS : pollMs)
         return
       }
-      if (!state && clock() < recoveryUntil) {
-        schedule(mine, RECOVERY_POLL_MS, 'Recovering after seek')
+      // A pause can arrive before the first matching poll after a skip.
+      // Give stale same-device replies time to catch up without sending
+      // another transport command or masking a device transfer.
+      if (clock() < recoveryUntil && (!state || (!transfer && !confirmed && !last?.playing))) {
+        schedule(mine, RECOVERY_POLL_MS, confirmed ? 'Recovering after seek' : 'Checking playback')
         return
       }
       const available = !state ? await commands.deviceAvailable?.(expected.deviceId).catch(() => undefined) : undefined
@@ -422,6 +430,7 @@ export function createProviderAdapter({
         stats.unavailable++
         record('unavailable')
       }
+      const pendingPause = last?.playing === false
       const started = confirmed
       if (transfer) stats.transfers++
       record(transfer || other ? 'transfer' : 'missing')
@@ -431,6 +440,8 @@ export function createProviderAdapter({
       else if (available)
         observer.lost(name() + ' still lists this device but stopped reporting playback. Check the device.')
       else if (transfer) observer.lost(name() + ' moved to another device.')
+      else if (!started && pendingPause)
+        observer.lost(name() + ' did not confirm the pause. Check the playback device.')
       else if (!started) observer.lost(name() + ' could not start this track. Check the playback device.')
       else if (other) observer.lost(name() + ' is playing something else. Playback was left alone.')
       else observer.lost(name() + ' stopped reporting this track. Check the playback device.')
@@ -522,6 +533,7 @@ export function createProviderAdapter({
       ensureReady()
       const trackId = idOf(track)
       if (!trackId) throw new Error(`This ${name()} track cannot be played.`)
+      const previousDevice = current?.deviceId
       stopPolling()
       confirmed = false
       current = undefined
@@ -541,9 +553,12 @@ export function createProviderAdapter({
       }
       if (mine !== owner) return
       current = { trackId, duration: track.duration ?? 0, deviceId }
-      follow(0, true, true, started)
+      const replacing =
+        previousDevice === deviceId && started - lastStart < SETTLE_MS && current.duration > END_WINDOW_SECONDS
+      lastStart = clock()
+      follow(0, true, true, started, replacing)
     },
-    async pause() {
+    async pause(intent) {
       const previous = last
       const progress = estimate()
       stopPolling()
@@ -554,12 +569,15 @@ export function createProviderAdapter({
       let deadline: ReturnType<typeof setTimeout> | undefined
       try {
         await Promise.race([
-          commands.command('pause'),
+          commands.command('pause', intent ?? 'explicit'),
           new Promise<never>((_, reject) => {
             deadline = setTimeout(() => reject(new Error(`${name()} did not confirm the pause.`)), PAUSE_TIMEOUT_MS)
           }),
         ])
-        if (mine === owner && previous) follow(progress, false, false, started)
+        if (mine === owner && previous) {
+          follow(progress, false, false, started)
+          if (!confirmed) recoveryUntil = clock() + RECOVERY_WINDOW_MS
+        }
       } catch (error) {
         if (mine === owner && current && connected()) {
           failedConfirmation()
@@ -602,7 +620,7 @@ export function createProviderAdapter({
         await commands.command('seek', seconds)
         if (mine === owner) {
           follow(seconds, previous?.playing ?? false, true, started)
-          recoveryUntil = clock() + SEEK_RECOVERY_MS
+          recoveryUntil = clock() + RECOVERY_WINDOW_MS
         }
       } catch (error) {
         if (mine === owner) {

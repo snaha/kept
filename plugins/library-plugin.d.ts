@@ -34,7 +34,7 @@ export type CachePolicy = { renewalWindowMs?: number; albumPageSize?: number; sa
 export type Capabilities = { manualSearch?: boolean; cache?: CachePolicy; albums?: boolean; playlists?: boolean; seek?: boolean; queryLimit?: number; replace?: boolean; reportsEnd?: boolean }
 export type SearchPage = { tracks: Song[]; next?: number }
 export type Playback = { uncertain?: boolean; ended?: boolean; trackId: string; playing: boolean; progress: number; duration: number; deviceId?: string }
-export type Command = ['play', string] | ['pause'] | ['resume', number] | ['seek', number]
+export type Command = ['play', string] | ['pause', ('explicit' | 'replace')?] | ['resume', number] | ['seek', number]
 export type LibraryPlugin = {
   capabilities?: Capabilities
   init?(): Result<void>

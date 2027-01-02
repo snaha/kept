@@ -38,14 +38,31 @@ const scope = () => (window.desktop ? `desktop:${session.username}` : key())
 const key = () => `music.history.v1:${window.desktop ? 'desktop' : session.base}:${session.username}`
 
 // Keep signed local artwork URLs out of persisted history. Recreate them on use.
-function storedTrack(track: Track): Track {
-  const { albumInfo: _albumInfo, ...rest } = track
+function storedContext(context: ListeningContext): ListeningContext {
+  // History crosses the desktop bridge. Copy the nested fields once here
+  // instead of asking Svelte to structuredClone every scalar in the queue.
+  const origins = new Map<PlaybackOrigin, PlaybackOrigin>()
+  function storedOrigin(origin?: PlaybackOrigin) {
+    if (!origin) return
+    const saved = origins.get(origin)
+    if (saved) return saved
+    const { id, rawId, source, kind, title, cover } = origin
+    const copy = { id, rawId, source, kind, title, cover: source === 'local' ? '' : cover }
+    origins.set(origin, copy)
+    return copy
+  }
   return {
-    ...rest,
-    playbackOrigin: rest.playbackOrigin
-      ? { ...rest.playbackOrigin, cover: rest.playbackOrigin.source === 'local' ? '' : rest.playbackOrigin.cover }
-      : undefined,
-    cover: track.source === 'local' ? '' : track.cover,
+    ...context,
+    origin: storedOrigin(context.origin),
+    permutation: context.permutation.slice(),
+    queue: context.queue.map(({ albumInfo: _albumInfo, ...track }) => ({
+      ...track,
+      playbackOrigin: storedOrigin(track.playbackOrigin),
+      cover: track.source === 'local' ? '' : track.cover,
+      ...(track.catalogRef && { catalogRef: { ...track.catalogRef } }),
+      ...(track.coverVariants && { coverVariants: track.coverVariants.slice() }),
+      ...(track.origins && { origins: track.origins.map((origin) => ({ ...origin })) }),
+    })),
   }
 }
 export function historyTrack(track: Track): Track {
@@ -142,16 +159,12 @@ function snapshot(entries = listeningHistory.entries, changedContext?: Listening
   const contexts = new Map(entries.map((e) => [e.context.id, e.context]))
   if (onlyNew) for (const id of contexts.keys()) if (queuedContexts.get(scope())?.has(id)) contexts.delete(id)
   if (changedContext) contexts.set(changedContext.id, changedContext)
-  return $state.snapshot({
+  return {
     version: HISTORY_SCHEMA_VERSION,
     scope: scope(),
-    contexts: [...contexts.values()].map((c) => ({
-      ...c,
-      origin: c.origin ? { ...c.origin, cover: c.origin.source === 'local' ? '' : c.origin.cover } : undefined,
-      queue: c.queue.map(storedTrack),
-    })),
+    contexts: Array.from(contexts.values(), storedContext),
     entries: entries.map(({ context, ...e }) => ({ ...e, contextId: context.id })),
-  })
+  }
 }
 function enqueue<T>(task: () => Promise<T>, reportFailure = true) {
   const activeAccount = account

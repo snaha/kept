@@ -4,7 +4,7 @@ export type PlaybackAdapter = {
   available(track: Track): void
   prepare(track: Track): Promise<void>
   start(track: Track, offset?: number): Promise<void>
-  pause(): Promise<void>
+  pause(intent?: 'replace'): Promise<void>
   canReplace?(): boolean
   stop?(): void
   resume(): Promise<void>
@@ -56,7 +56,7 @@ export class PlaybackController {
       const outgoing = this.active
       if (outgoing && !(outgoing === track.source && next.canReplace?.())) {
         try {
-          await this.adapters[outgoing]?.pause()
+          await this.adapters[outgoing]?.pause(outgoing !== 'local' && track.source !== 'local' ? 'replace' : undefined)
           if (current() && outgoing !== track.source) this.releaseSource(outgoing)
         } catch (error) {
           if (outgoing === 'local' || track.source !== 'local') throw error

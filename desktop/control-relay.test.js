@@ -287,3 +287,21 @@ test('control relay survives a message size error from either role', { timeout: 
   secondPhone.send(JSON.stringify(command))
   assert.deepEqual(await secondHost.next(), command)
 })
+
+test('on-demand hosts track the first and last phone and discard idle queue frames', (t) => {
+  const { upgrade } = relayFixture(t)
+  const host = upgrade('/control?h=admin-secret&demand=1')
+  const phone = () => upgrade('/control?c=control-secret')
+  const first = phone()
+  const second = phone()
+  first.terminate()
+  second.terminate()
+  host.emit('message', JSON.stringify({ type: 'state', state: { queueRevision: 1 } }))
+  const next = phone()
+  assert.deepEqual(
+    host.messages,
+    [false, true, false, true].map((active) => ({ type: 'listeners', active })),
+  )
+  assert.equal(next.messages.length, 1)
+  assert.equal(next.messages[0].state, undefined)
+})

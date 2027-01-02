@@ -134,7 +134,7 @@ test('a mixed queue replays: skipping through local and spotify entries starts e
   const { controller, remote } = setup()
   const queue = [local('1'), spotify(), local('2'), spotify('1234567890abcdefghijkl')]
   for (const track of queue) await controller.play(track)
-  assert.deepEqual(remote.commands, ['play:' + SPOTIFY_ID, 'pause', 'play:1234567890abcdefghijkl'])
+  assert.deepEqual(remote.commands, ['play:' + SPOTIFY_ID, 'pause:explicit', 'play:1234567890abcdefghijkl'])
   assert.equal(controller.current?.rawId, '1234567890abcdefghijkl')
 })
 
